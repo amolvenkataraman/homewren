@@ -215,7 +215,8 @@ func startXMPP(ctx context.Context, cfg config.Config, certs *tlscert.Loader, st
 		PublicURL: cfg.PublicURL, UploadMax: cfg.UploadMax, AuthBurst: cfg.AuthBurst,
 		S2S: cfg.XMPPS2S, S2SAddr: cfg.XMPPS2SAddr, S2STLSAddr: cfg.XMPPS2STLSAddr,
 		ComponentAddr: cfg.XMPPComponentAddr, ComponentKeyFile: api.ComponentKeyFile(cfg), ComponentAnyAddress: cfg.XMPPComponentAnyAddress, ComponentLAN: cfg.XMPPComponentLAN,
-		ComponentBurst: cfg.BridgeBurst, ComponentRate: cfg.BridgeRate}
+		ComponentBurst: cfg.BridgeBurst, ComponentRate: cfg.BridgeRate,
+		Backoff: apiSrv.LoginBackoff()} // wrong passwords count against an account over HTTP and XMPP alike
 	if cfg.XMPPS2S && cfg.FedCA != "" {
 		// Extra roots for peers' certificates, as for HCP federation.
 		pem, err := os.ReadFile(cfg.FedCA)
