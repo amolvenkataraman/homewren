@@ -60,6 +60,9 @@ type Server struct {
 	openTimeout time.Duration  // Bridges profile: how long open-chat waits for a bridge (bridges_open.go)
 
 	reach reachState // reach, contact rules, requests and lookup (reach.go)
+
+	closing   chan struct{} // closed by BeginShutdown (events.go)
+	closeOnce sync.Once
 }
 
 // New wires the routes. The server is API-only: web clients are hosted
@@ -69,7 +72,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	if burst <= 0 {
 		burst = 10
 	}
-	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: newLimiter(burst, 6*time.Second), fails: limit.NewBackoff(), mux: http.NewServeMux(),
+	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: newLimiter(burst, 6*time.Second), fails: limit.NewBackoff(), mux: http.NewServeMux(), closing: make(chan struct{}),
 		bridgeLimit: newBridgeLimiter(cfg.BridgeBurst, cfg.BridgeRate), botLimit: newBridgeLimiter(botBurst, botRate)}
 	s.setFeatures()  // spec §2.1 (federation.go)
 	s.loadPresence() // spec §6.12 (presence.go)

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -148,6 +149,7 @@ func run() error {
 		apiSrv.EnablePush(ctx, push.NewSender(vapid, cfg.PushSubject, cfg.PushAllowPrivate, pushHosts), vapid.PublicKey(), pushHosts)
 		log.Printf("push: on, only to %s", cfg.PushHosts)
 	}
+	closeMedia := func() {}
 	if cfg.CallsEnabled() {
 		// The media server is in this process (internal/sfu): one UDP port for
 		// every call, optional ICE over TCP, no STUN or TURN (spec §6.9).
@@ -157,6 +159,7 @@ func run() error {
 			return fmt.Errorf("calls: %w (HCP_CALLS=off turns calls off)", err)
 		}
 		defer m.Close()
+		closeMedia = m.Close // at the start of shutdown: frees UDP/TCP media ports for the next start at once
 		apiSrv.EnableCalls(m)
 		go func() {
 			defer safe.Recover("calls")
@@ -170,11 +173,16 @@ func run() error {
 		}
 	}
 
+	// Request contexts end with the drain deadline at the latest (BaseContext);
+	// long-polls and WebSockets end at once when shutdown starts (BeginShutdown).
+	reqCtx, endRequests := context.WithCancel(context.Background())
+	defer endRequests()
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           apiSrv,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return reqCtx },
 	}
 	errc := make(chan error, 2)
 	if cfg.XMPP {
@@ -204,11 +212,21 @@ func run() error {
 	case <-ctx.Done():
 	}
 	log.Print("shutting down")
+	closeMedia()
+	apiSrv.BeginShutdown() // long-polls answer, WebSockets close: clients reconnect to the next process
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(sctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	err = srv.Shutdown(sctx)
+	endRequests()
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		// A request that outlived the drain is cut off; that's still a clean stop.
+		log.Print("shutdown: some requests were still running after 10 s; closed them")
+		srv.Close()
+	case err != nil && !errors.Is(err, http.ErrServerClosed):
 		return err
 	}
+	log.Print("stopped")
 	return nil
 }
 

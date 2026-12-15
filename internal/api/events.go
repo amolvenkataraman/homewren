@@ -63,10 +63,20 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		case <-sub.Kill:
 			herr.Write(w, herr.New(herr.AuthRequired, "session revoked"))
 			return
+		case <-s.closing:
+			writeEvents(w, after, nil) // the server is stopping: an empty answer, the client polls again
+			return
 		case <-r.Context().Done():
 			return
 		}
 	}
+}
+
+// BeginShutdown ends long-polls (with an empty answer) and closes WebSockets
+// (going away), so http.Server.Shutdown doesn't wait its whole deadline on
+// them and clients reconnect to the next process at once.
+func (s *Server) BeginShutdown() {
+	s.closeOnce.Do(func() { close(s.closing) })
 }
 
 func writeEvents(w http.ResponseWriter, after int64, evs []store.Event) {
@@ -282,6 +292,9 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		case <-sub.Kill:
 			wc.send(ctx, map[string]any{"op": "events", "next": cursor, "events": []any{}})
 			c.Close(websocket.StatusPolicyViolation, "session revoked")
+			return
+		case <-s.closing:
+			c.Close(websocket.StatusGoingAway, "server restarting")
 			return
 		case <-ping.C:
 			pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
