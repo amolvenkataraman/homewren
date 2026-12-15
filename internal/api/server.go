@@ -273,6 +273,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.cors(w, r) {
 		return
 	}
+	bodyDeadline(w, r) // deadline.go
 	s.mux.ServeHTTP(w, r)
 }
 
