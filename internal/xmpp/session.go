@@ -79,11 +79,25 @@ func (ss *session) start(parent context.Context, c *xconn) {
 	ss.sub = ss.srv.hub.Subscribe(ss.user.ID, ss.device, true)
 	ss.cursor, _ = ss.srv.st.CurrentSeq(ss.ctx)
 	ss.srv.register(ss)
-	go ss.run()
+	go ss.runSafe()
+}
+
+// runSafe is run in a goroutine: a panic ends the session (or, for a remote
+// contact, stops following them until their next stanza) but not hcpd.
+func (ss *session) runSafe() {
+	defer catch("session "+ss.full, func() {
+		if ss.remote {
+			ss.srv.dropRemote(ss)
+		} else {
+			ss.end("internal-server-error", "")
+		}
+	})
+	ss.run()
 }
 
 // serve reads stanzas from c until it closes, then detaches or ends.
 func (ss *session) serve(c *xconn) {
+	defer catch("session "+ss.full, func() { ss.end("internal-server-error", "") })
 	for {
 		el, err := c.next()
 		if err != nil {

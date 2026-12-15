@@ -47,7 +47,7 @@ func (s *Server) watchPush(r store.XMPPPush) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.pushes[pushKey(r)] = cancel
 	s.s2sMu.Unlock()
-	go s.runPush(ctx, r)
+	s.goSafe("push watcher "+r.JID, func() { s.runPush(ctx, r) })
 }
 
 // unwatchPush stops a device's watchers for an app server (node "" = all).
