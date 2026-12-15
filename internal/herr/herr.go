@@ -34,6 +34,7 @@ const (
 	PolicyRestricted    = "policy.restricted"
 	GroupSize           = "limit.group_size"
 	UploadSize          = "limit.upload_size"
+	UploadQuota         = "limit.upload_quota" // the account's uploads would pass the server's per-account cap (§6.6)
 	ConflictTxn         = "conflict.txn"
 	ConflictUsername    = "conflict.username"
 	FederationNoDomain  = "federation.no_domain"
@@ -69,7 +70,7 @@ func Status(code string) int {
 		return http.StatusForbidden
 	case GroupSize, ConflictTxn, ConflictUsername, FederationNoDomain, ConflictImport:
 		return http.StatusConflict
-	case UploadSize:
+	case UploadSize, UploadQuota:
 		return http.StatusRequestEntityTooLarge
 	case BadRequest:
 		return http.StatusBadRequest

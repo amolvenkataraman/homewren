@@ -426,7 +426,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"api":    s.cfg.PublicURL + "/v1",
 		"server": map[string]string{"name": "hcpd", "version": Version},
 		"domain": domain,
-		"limits": map[string]any{"group_size": s.st.Settings().GroupLimit, "upload_bytes": s.cfg.UploadMax},
+		"limits": map[string]any{"group_size": s.st.Settings().GroupLimit, "upload_bytes": s.cfg.UploadMax, "upload_quota_bytes": s.cfg.UploadQuota},
 	}
 	d["registration"] = s.st.Settings().Registration
 	profiles := []string{"core", "media", "search", "admin"}

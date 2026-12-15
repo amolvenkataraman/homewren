@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
@@ -21,6 +22,11 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, herr.New(herr.UploadSize, "file too large"))
 		return
 	}
+	uid := principal(r).User.ID
+	if err := s.checkQuota(r.Context(), uid, r.ContentLength); err != nil {
+		herr.Write(w, err)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.UploadMax)
 	info, err := s.disk.Save(r.Body, r.Header.Get("Content-Type"), s.cfg.UploadMax)
 	if errors.Is(err, media.ErrTooLarge) {
@@ -35,11 +41,24 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
-	if err := s.st.RecordUpload(r.Context(), principal(r).User.ID, info); err != nil {
+	if err := s.checkQuota(r.Context(), uid, info.Size, info.ID); err != nil {
+		s.dropUnrecorded(r.Context(), info.ID)
+		herr.Write(w, err)
+		return
+	}
+	if err := s.st.RecordUpload(r.Context(), uid, info); err != nil {
 		herr.Write(w, err)
 		return
 	}
 	writeJSON(w, 200, info)
+}
+
+// dropUnrecorded removes a file just saved but refused, unless someone
+// already holds the same content.
+func (s *Server) dropUnrecorded(ctx context.Context, id string) {
+	if _, have, err := s.st.FileInfo(ctx, id); err == nil && !have {
+		s.disk.Remove(id)
+	}
 }
 
 // download: GET /v1/media/{id} with a bearer token or a signed URL;

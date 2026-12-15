@@ -20,6 +20,7 @@ One Go process: HTTP API, WebSocket hub and migration runner. One Postgres datab
 | `HCP_ALLOW_REGISTER` | `false` | `true` opens self-registration (the default for the Admin › Settings value). On a public (non-loopback) `HCP_PUBLIC_URL`, hcpd refuses to start with registration open unless this is `true`, and then logs a warning; `false` closes a registration left open in Admin › Settings. On a public server the first account is **not** made admin: create it with `hcpd -create-admin <name>` (only a loopback test setup keeps "first sign-up is admin"). Bots default to admins only (Admin › Settings) |
 | `HCP_GROUP_LIMIT` | `50` | Cap on group size, set by the admin (lower it if you like) |
 | `HCP_UPLOAD_MAX` | `26214400` | Max upload bytes |
+| `HCP_UPLOAD_QUOTA` | `2147483648` (2 GiB) | Bytes of files one account may hold (each file counted once per account, a file already held costs nothing); `0` for no cap. Applies to paired servers' uploads for their people too. Past it: `limit.upload_quota` |
 | `DATABASE_URL` `pool_max_conns` | `16` | Database connections; add `?pool_max_conns=N` to the URL to change it |
 | (none) | | Third parties are refused like plaintext (spec §5.4); there is deliberately no setting. Admins can add hosts in Server administration |
 

@@ -25,6 +25,16 @@ func (s *Store) RecordUpload(ctx context.Context, userID string, f media.Info) e
 	})
 }
 
+// UploadUsage is how many bytes of files the user has uploaded and still
+// holds (each file counted once), and whether fileID is already one of them.
+func (s *Store) UploadUsage(ctx context.Context, userID, fileID string) (int64, bool, error) {
+	var used int64
+	var have bool
+	err := s.Pool.QueryRow(ctx, `SELECT COALESCE(sum(f.size), 0), COALESCE(bool_or(f.id = $2), false)
+		FROM uploads u JOIN files f ON f.id = u.file_id WHERE u.user_id = $1`, userID, fileID).Scan(&used, &have)
+	return used, have, err
+}
+
 // FileInfo returns stored metadata, or ok=false.
 func (s *Store) FileInfo(ctx context.Context, id string) (media.Info, bool, error) {
 	f := media.Info{ID: id}
