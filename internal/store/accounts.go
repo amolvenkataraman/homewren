@@ -136,6 +136,29 @@ func (s *Store) SetPassword(ctx context.Context, userID, hash string) error {
 	return err
 }
 
+// ChangePassword replaces the user's password hash and ends every other
+// session of the account (HTTP devices, XMPP sessions, bots' and bridges'
+// devices aside: those are other accounts), like an admin's reset. It
+// returns the revoked devices, so the caller closes their connections.
+func (s *Store) ChangePassword(ctx context.Context, userID, hash, keepDevice string) ([]string, error) {
+	var revoked []string
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash=$2 WHERE id=$1`, userID, hash); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `UPDATE devices SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL AND id <> $2 RETURNING id`, userID, keepDevice)
+		if err != nil {
+			return err
+		}
+		if revoked, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM push_subscriptions p USING devices d WHERE d.id = p.device_id AND d.user_id=$1 AND d.id <> $2`, userID, keepDevice)
+		return err
+	})
+	return revoked, err
+}
+
 // Devices lists the user's active logins.
 func (s *Store) Devices(ctx context.Context, userID, currentDevice string) ([]Device, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT id, name, created_at, last_seen, platform FROM devices

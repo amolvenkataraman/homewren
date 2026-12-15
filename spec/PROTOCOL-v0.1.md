@@ -133,7 +133,7 @@ Web clients run on their own origins, so servers MUST support CORS on every endp
 - WebSocket clients send `{"op":"auth","token":…}` as the first frame (preferred), or pass `?token=`.
 - A disabled account can't log in (`auth.disabled`), and disabling one revokes all its tokens.
 - **Revoked sessions.** When a device's token is revoked (logout, `DELETE /me/devices/{id}`, an admin disabling the account or setting a new password), the server closes that device's WebSocket with code `1008` and reason `session revoked`, and answers every later request with `401 auth.required`. There is no event for it. The client then wipes its local data and returns to sign-in.
-- **Your account:** `PATCH /me` `{display_name?, avatar?}` (avatar: a file id you uploaded, or `null`); `POST /me/password` `{old, new}`; `GET /me/devices` lists your devices `{id, name, created_at, last_seen, current, platform}`; `DELETE /me/devices/{id}` revokes one.
+- **Your account:** `PATCH /me` `{display_name?, avatar?}` (avatar: a file id you uploaded, or `null`); `POST /me/password` `{old, new}` (ends every other session of the account); `GET /me/devices` lists your devices `{id, name, created_at, last_seen, current, platform}`; `DELETE /me/devices/{id}` revokes one.
 
 ### 5.4 Third parties
 Principle 10 is enforced with a shared list and two actions.
@@ -502,7 +502,7 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `POST /auth/logout` | | `204` |
 | `GET /me` | | User, plus `admin` |
 | `PATCH /me` | `{display_name?, avatar?}` | User |
-| `POST /me/password` | `{old, new}` | `204`; a wrong `old` is `403` `auth.invalid` |
+| `POST /me/password` | `{old, new}` | `204`; every other session of the account ends (its devices are revoked, XMPP sessions included), as after an admin's reset; a wrong `old` is `403` `auth.invalid` |
 | `GET /me/devices` | | `[{id, name, created_at, last_seen, current, platform}]` (`platform`: as declared at login, or `null`) |
 | `DELETE /me/devices/{id}` | | `204` |
 | `GET /users` | `q=` (prefix of username or name) | `[User]`, at most 50: this server's people and the bots you may use (§11.1); never bridged people or bridges' own users, yours included |
