@@ -153,7 +153,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	m.HandleFunc("GET /v1/fed/conversations/{id}", s.fedIn(s.fedConv))
 	m.HandleFunc("POST /v1/fed/conversations/{id}/messages", s.fedIn(s.fedSend))
 	m.HandleFunc("POST /v1/fed/conversations/{id}/actions", s.fedIn(s.fedAction))
-	m.HandleFunc("POST /v1/fed/media", s.fedIn(s.fedUpload))
+	m.HandleFunc("POST /v1/fed/media", s.fedUpload) // streams the file; authenticates itself
 	m.HandleFunc("GET /v1/fed/media/{id}", s.fedIn(s.fedDownload))
 	m.HandleFunc("PUT /v1/push/subscription", a(s.setPushSub))
 	m.HandleFunc("DELETE /v1/push/subscription", a(s.delPushSub))

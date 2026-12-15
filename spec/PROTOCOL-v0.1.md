@@ -949,7 +949,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
   <Unix time>
   <hex SHA-256 of the body>
   ```
-  The request carries `HCP-Fed-From`, `HCP-Fed-To`, `HCP-Fed-Time` and `HCP-Fed-Sig` (base64url). The receiver refuses a time more than 5 minutes from its own, another receiver's domain, an unknown sender, or a bad signature, with `federation.unpaired`.
+  The request carries `HCP-Fed-From`, `HCP-Fed-To`, `HCP-Fed-Time` and `HCP-Fed-Sig` (base64url). The receiver refuses a time more than 5 minutes from its own, another receiver's domain, an unknown sender, or a bad signature, with `federation.unpaired`. It checks the headers (time, receiver, a known or open-tier sender) before reading the body, and MAY close the connection without reading it. Bodies are at most 1 MiB, except `POST /fed/media` (up to `limits.upload_bytes`, streamed and checked against the signed hash once read); larger ones get `413`. Because the signature covers the body's hash, a receiver can stream a file to disk and check it afterwards, and a sender can stream a file it has hashed first.
 - **Every response is signed** too, in `HCP-Fed-Sig`, over `HCP-FED-v1 response`, the request's signature, the status and the hex SHA-256 of the body, one per line. The caller checks it with the same key. An answer can't be forged, or replayed for another request.
 - **Why signatures and not mutual TLS.** TLS often ends at a reverse proxy in front of the server (§5.1), where a client certificate never reaches it. Signatures pass through the proxy and bind every message to the server's key.
 - Servers never follow redirects between each other.

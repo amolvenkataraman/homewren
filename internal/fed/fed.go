@@ -170,12 +170,20 @@ func bodyHash(body []byte) string {
 }
 
 func requestString(method, uri, from, to string, ts int64, body []byte) []byte {
+	return requestStringHash(method, uri, from, to, ts, bodyHash(body))
+}
+
+func requestStringHash(method, uri, from, to string, ts int64, sum string) []byte {
 	return []byte("HCP-FED-v1 request\n" + method + "\n" + uri + "\n" + from + "\n" + to + "\n" +
-		strconv.FormatInt(ts, 10) + "\n" + bodyHash(body))
+		strconv.FormatInt(ts, 10) + "\n" + sum)
 }
 
 func responseString(reqSig string, status int, body []byte) []byte {
-	return []byte("HCP-FED-v1 response\n" + reqSig + "\n" + strconv.Itoa(status) + "\n" + bodyHash(body))
+	return responseStringHash(reqSig, status, bodyHash(body))
+}
+
+func responseStringHash(reqSig string, status int, sum string) []byte {
+	return []byte("HCP-FED-v1 response\n" + reqSig + "\n" + strconv.Itoa(status) + "\n" + sum)
 }
 
 // SignRequest adds the signature headers to an outgoing request.
@@ -194,14 +202,26 @@ func (id *Identity) SignResponse(reqSig string, status int, body []byte) string 
 	return b64.EncodeToString(ed25519.Sign(id.Priv, responseString(reqSig, status, body)))
 }
 
+// SignResponseHash is SignResponse given the body's sha256 (hex), so a large
+// body can be streamed after the header is sent.
+func (id *Identity) SignResponseHash(reqSig string, status int, sum string) string {
+	return b64.EncodeToString(ed25519.Sign(id.Priv, responseStringHash(reqSig, status, sum)))
+}
+
 // ErrBadSignature: a request or response isn't signed by the expected key.
 var ErrBadSignature = errors.New("federation: bad or missing signature")
 
 // VerifyRequest checks an incoming request's signature against key, and that
 // it was addressed to us (to) recently.
 func VerifyRequest(r *http.Request, body []byte, key ed25519.PublicKey, to string) error {
+	return VerifyRequestHash(r, bodyHash(body), key, to)
+}
+
+// CheckEnvelope checks what can be checked before the body is read: the
+// request is signed, recent and addressed to us (to).
+func CheckEnvelope(r *http.Request, to string) error {
 	ts, err := strconv.ParseInt(r.Header.Get(HdrTime), 10, 64)
-	if err != nil {
+	if err != nil || r.Header.Get(HdrSig) == "" {
 		return ErrBadSignature
 	}
 	if d := time.Since(time.Unix(ts, 0)); d > MaxSkew || d < -MaxSkew {
@@ -210,9 +230,19 @@ func VerifyRequest(r *http.Request, body []byte, key ed25519.PublicKey, to strin
 	if !strings.EqualFold(r.Header.Get(HdrTo), to) {
 		return errors.New("federation: request is addressed to another server")
 	}
+	return nil
+}
+
+// VerifyRequestHash is VerifyRequest given the body's sha256 (hex), so a
+// large body can be streamed to disk and checked afterwards.
+func VerifyRequestHash(r *http.Request, sum string, key ed25519.PublicKey, to string) error {
+	if err := CheckEnvelope(r, to); err != nil {
+		return err
+	}
+	ts, _ := strconv.ParseInt(r.Header.Get(HdrTime), 10, 64)
 	sig, err := b64.DecodeString(r.Header.Get(HdrSig))
 	if err != nil || len(key) != ed25519.PublicKeySize ||
-		!ed25519.Verify(key, requestString(r.Method, r.URL.RequestURI(), r.Header.Get(HdrFrom), to, ts, body), sig) {
+		!ed25519.Verify(key, requestStringHash(r.Method, r.URL.RequestURI(), r.Header.Get(HdrFrom), to, ts, sum), sig) {
 		return ErrBadSignature
 	}
 	return nil

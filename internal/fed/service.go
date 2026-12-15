@@ -529,19 +529,38 @@ func (f *Service) openPeer(ctx context.Context, domain string) (store.FedPeer, e
 // peer with its pinned key, or (open tier) from any HCP server whose
 // published key signed it.
 func (f *Service) Authenticate(ctx context.Context, r *http.Request, body []byte) (store.FedPeer, error) {
+	p, err := f.PeerFor(ctx, r)
+	if err != nil {
+		return p, err
+	}
+	return f.VerifyHash(ctx, r, p, bodyHash(body))
+}
+
+// PeerFor is the half of Authenticate that needs no body: the request is
+// signed, recent and addressed to us, and HCP-Fed-From names a usable peer
+// (paired, or an open-tier server). Callers read the body only after it.
+func (f *Service) PeerFor(ctx context.Context, r *http.Request) (store.FedPeer, error) {
 	from := strings.ToLower(r.Header.Get(HdrFrom))
 	if from == "" || r.Header.Get(HdrSig) == "" {
 		return store.FedPeer{}, store.ErrUnpaired("server-to-server requests must be signed")
 	}
-	p, err := f.usablePeer(ctx, from)
-	if err != nil {
-		return p, err
+	if err := CheckEnvelope(r, f.opt.Domain); err != nil {
+		return store.FedPeer{}, store.ErrUnpaired(err.Error())
 	}
-	err = VerifyRequest(r, body, p.Key, f.opt.Domain)
+	return f.usablePeer(ctx, from)
+}
+
+// VerifyHash is the other half: the signature over the body, given its
+// sha256 (hex), with the key of the peer PeerFor found.
+func (f *Service) VerifyHash(ctx context.Context, r *http.Request, p store.FedPeer, sum string) (store.FedPeer, error) {
+	err := VerifyRequestHash(r, sum, p.Key, f.opt.Domain)
 	if errors.Is(err, ErrBadSignature) && p.Trust == store.TrustOpen && f.openOK() {
 		// The open peer may have a new key: refetch once.
-		if p, err = f.openPeer(ctx, from); err == nil {
-			err = VerifyRequest(r, body, p.Key, f.opt.Domain)
+		var err2 error
+		if p, err2 = f.openPeer(ctx, p.Domain); err2 == nil {
+			err = VerifyRequestHash(r, sum, p.Key, f.opt.Domain)
+		} else {
+			err = err2
 		}
 	}
 	if err != nil {
