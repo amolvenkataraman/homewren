@@ -84,7 +84,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
-	if !s.limit.allow("pw:" + principal(r).User.ID) {
+	if !s.limit.Allow("pw:" + principal(r).User.ID) {
 		herr.Write(w, &herr.Error{Code: herr.RateLimited, Message: "too many attempts, try again shortly", RetryAfter: 6})
 		return
 	}

@@ -10,6 +10,7 @@ import (
 	"hcpd/internal/auth"
 	"hcpd/internal/herr"
 	"hcpd/internal/ids"
+	"hcpd/internal/limit"
 	"hcpd/internal/store"
 )
 
@@ -26,7 +27,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, herr.Forbiddenf("registration is closed"))
 		return
 	}
-	if !s.limit.allow("reg:" + s.clientIP(r)) {
+	if !s.limit.Allow("reg:" + limit.IPKey(s.clientIP(r))) {
 		herr.Write(w, &herr.Error{Code: herr.RateLimited, Message: "too many attempts, try again shortly", RetryAfter: 6})
 		return
 	}
@@ -73,29 +74,58 @@ type loginReq struct {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	if !s.limit.allow("login:" + s.clientIP(r)) {
-		herr.Write(w, &herr.Error{Code: herr.RateLimited, Message: "too many attempts, try again shortly", RetryAfter: 6})
-		return
-	}
 	var req loginReq
 	if err := readJSON(w, r, &req); err != nil {
 		herr.Write(w, err)
 		return
 	}
+	ip := s.clientIP(r)
 	lp := strings.ToLower(strings.TrimSpace(req.Username))
+	tooMany := func(reason string, wait int) {
+		limit.LogFailure("http", ip, lp, reason)
+		herr.Write(w, &herr.Error{Code: herr.RateLimited, Message: "too many attempts, try again shortly", RetryAfter: wait})
+	}
+	// Per address (IPv6 by /64), then per account whoever asks: the same
+	// answer for accounts that don't exist, so it reveals nothing.
+	if !s.limit.Allow("login:" + limit.IPKey(ip)) {
+		tooMany("rate_limited", 6)
+		return
+	}
+	if d := s.fails.Wait(lp); d > 0 {
+		tooMany("backoff", limit.RetryAfter(d))
+		return
+	}
+	busy := func() {
+		limit.LogFailure("http", ip, lp, "busy")
+		herr.Write(w, auth.ErrBusy)
+	}
 	u, hash, disabled, err := s.st.Credentials(r.Context(), lp)
 	if err != nil {
 		if e := herr.As(err); e != nil && e.Code == herr.AuthInvalid {
-			auth.VerifyDummy(req.Password) // same cost as a real check
+			if auth.VerifyDummy(req.Password) != nil { // same cost as a real check
+				busy()
+				return
+			}
+			s.fails.Fail(lp)
+			limit.LogFailure("http", ip, lp, "unknown_user")
 		}
 		herr.Write(w, err)
 		return
 	}
-	if !auth.VerifyPassword(req.Password, hash) {
+	ok, err := auth.CheckPassword(req.Password, hash)
+	if err != nil {
+		busy()
+		return
+	}
+	if !ok {
+		s.fails.Fail(lp)
+		limit.LogFailure("http", ip, lp, "wrong_password")
 		herr.Write(w, herr.New(herr.AuthInvalid, "wrong username or password"))
 		return
 	}
+	s.fails.Success(lp)
 	if disabled { // only after the password check, so it reveals nothing to guessers
+		limit.LogFailure("http", ip, lp, "disabled")
 		herr.Write(w, herr.New(herr.AuthDisabled, "this account is disabled"))
 		return
 	}

@@ -20,6 +20,7 @@ import (
 	"hcpd/internal/fed"
 	"hcpd/internal/herr"
 	"hcpd/internal/hub"
+	"hcpd/internal/limit"
 	"hcpd/internal/media"
 	"hcpd/internal/push"
 	"hcpd/internal/store"
@@ -35,6 +36,7 @@ type Server struct {
 	hub   *hub.Hub
 	disk  *media.Disk
 	limit *limiter
+	fails *limit.Backoff // per-account backoff after wrong passwords, shared with XMPP (LoginBackoff)
 	mux   *http.ServeMux
 
 	pusher    Pusher // nil: Push profile off
@@ -66,7 +68,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	if burst <= 0 {
 		burst = 10
 	}
-	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: newLimiter(burst, 6*time.Second), mux: http.NewServeMux(),
+	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: newLimiter(burst, 6*time.Second), fails: limit.NewBackoff(), mux: http.NewServeMux(),
 		bridgeLimit: newBridgeLimiter(cfg.BridgeBurst, cfg.BridgeRate), botLimit: newBridgeLimiter(botBurst, botRate)}
 	s.setFeatures()  // spec §2.1 (federation.go)
 	s.loadPresence() // spec §6.12 (presence.go)
@@ -392,46 +394,16 @@ func (s *Server) clientIP(r *http.Request) string {
 	return a.String()
 }
 
-// limiter is a per-IP token bucket for login and registration.
-type limiter struct {
-	mu     sync.Mutex
-	burst  float64
-	refill time.Duration
-	b      map[string]*bucket
-}
+// limiter is a token bucket per key (internal/limit: stale buckets are
+// evicted, never the whole map).
+type limiter = limit.Limiter
 
-type bucket struct {
-	tokens float64
-	last   time.Time
-}
+func newLimiter(burst int, refill time.Duration) *limiter { return limit.New(burst, refill) }
 
-func newLimiter(burst int, refill time.Duration) *limiter {
-	return &limiter{burst: float64(burst), refill: refill, b: map[string]*bucket{}}
-}
-
-func (l *limiter) allow(key string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	if len(l.b) > 10000 {
-		l.b = map[string]*bucket{}
-	}
-	b := l.b[key]
-	if b == nil {
-		b = &bucket{tokens: l.burst, last: now}
-		l.b[key] = b
-	}
-	b.tokens += float64(now.Sub(b.last)) / float64(l.refill)
-	if b.tokens > l.burst {
-		b.tokens = l.burst
-	}
-	b.last = now
-	if b.tokens < 1 {
-		return false
-	}
-	b.tokens--
-	return true
-}
+// LoginBackoff is the per-account backoff after wrong passwords; the XMPP
+// front door shares it, so guesses count against an account whichever way
+// they come.
+func (s *Server) LoginBackoff() *limit.Backoff { return s.fails }
 
 // --- discovery and health ---
 

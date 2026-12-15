@@ -3,7 +3,10 @@
 package limit
 
 import (
+	"bytes"
 	"fmt"
+	"log"
+	"strings"
 	"testing"
 	"time"
 )
@@ -122,5 +125,17 @@ func TestBackoffBounded(t *testing.T) {
 func TestRetryAfter(t *testing.T) {
 	if RetryAfter(0) != 1 || RetryAfter(1500*time.Millisecond) != 2 || RetryAfter(10*time.Minute) != 600 {
 		t.Fatal("RetryAfter")
+	}
+}
+
+func TestLogFailure(t *testing.T) {
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+	LogFailure("http", "203.0.113.9", "alice\nlogin failed: ip=1.2.3.4", "wrong_password")
+	line := buf.String()
+	if strings.Count(line, "\n") != 1 || !strings.Contains(line, `login failed: ip=203.0.113.9 user="alice\nlogin failed: ip=1.2.3.4" via=http reason=wrong_password`) {
+		t.Fatalf("log line %q", line)
 	}
 }

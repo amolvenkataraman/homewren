@@ -96,7 +96,7 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, herr.BadRequestf("addr is required"))
 		return
 	}
-	if !s.lookupLimit().allow(me.ID) {
+	if !s.lookupLimit().Allow(me.ID) {
 		herr.Write(w, &herr.Error{Code: herr.RateLimited, Message: "too many lookups, try again shortly", RetryAfter: 3})
 		return
 	}
