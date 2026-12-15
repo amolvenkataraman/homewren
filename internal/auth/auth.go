@@ -39,13 +39,31 @@ const hashSlots = 2
 
 var slots = make(chan struct{}, hashSlots)
 
-func idKey(pw, salt []byte, t, m uint32, p uint8, n uint32) []byte {
-	slots <- struct{}{}
+// SlotWait is how long a password check waits for a free hash slot before
+// giving up with rate_limited: a flood of logins must not pile up goroutines
+// (each holding a request) for ever.
+var SlotWait = 10 * time.Second
+
+// ErrBusy: every hash slot stayed taken for SlotWait. It is a rate_limited error.
+var ErrBusy = &herr.Error{Code: herr.RateLimited, Message: "the server is busy checking passwords, try again shortly", RetryAfter: 5}
+
+func idKey(pw, salt []byte, t, m uint32, p uint8, n uint32) ([]byte, error) {
+	select {
+	case slots <- struct{}{}:
+	default:
+		tm := time.NewTimer(SlotWait)
+		select {
+		case slots <- struct{}{}:
+			tm.Stop()
+		case <-tm.C:
+			return nil, ErrBusy
+		}
+	}
 	defer func() {
 		<-slots
 		releaseSoon()
 	}()
-	return argon2.IDKey(pw, salt, t, m, p, n)
+	return argon2.IDKey(pw, salt, t, m, p, n), nil
 }
 
 // The Go runtime keeps freed hash memory for reuse, so a burst of logins
@@ -76,38 +94,57 @@ func HashPassword(pw string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key := idKey([]byte(pw), salt, argTime, argMemory, argThreads, argKeyLen)
+	key, err := idKey([]byte(pw), salt, argTime, argMemory, argThreads, argKeyLen)
+	if err != nil {
+		return "", err
+	}
 	b64 := base64.RawStdEncoding
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argMemory, argTime, argThreads,
 		b64.EncodeToString(salt), b64.EncodeToString(key)), nil
 }
 
-// VerifyPassword checks pw against an encoded hash in constant time.
+// VerifyPassword checks pw against an encoded hash in constant time. It
+// reports false when no hash slot frees up in time; use CheckPassword to tell
+// that apart.
 func VerifyPassword(pw, encoded string) bool {
+	ok, _ := CheckPassword(pw, encoded)
+	return ok
+}
+
+// CheckPassword checks pw against an encoded hash in constant time. The error
+// is ErrBusy (rate_limited) when every hash slot stayed taken for SlotWait.
+func CheckPassword(pw, encoded string) (bool, error) {
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
-		return false
+		return false, nil
 	}
 	var m, t uint32
 	var p uint8
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil || m > 1<<20 || t > 16 || p == 0 {
-		return false // malformed, or parameters that would cost unreasonable memory or time
+		return false, nil // malformed, or parameters that would cost unreasonable memory or time
 	}
 	b64 := base64.RawStdEncoding
 	salt, err1 := b64.DecodeString(parts[4])
 	want, err2 := b64.DecodeString(parts[5])
 	if err1 != nil || err2 != nil {
-		return false
+		return false, nil
 	}
-	got := idKey([]byte(pw), salt, t, m, p, uint32(len(want)))
-	return subtle.ConstantTimeCompare(got, want) == 1
+	got, err := idKey([]byte(pw), salt, t, m, p, uint32(len(want)))
+	if err != nil {
+		return false, err
+	}
+	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
 // dummyHash makes failed logins for unknown users cost the same as real ones.
 var dummyHash, _ = HashPassword("not a real password")
 
-// VerifyDummy burns the same time as a real verification.
-func VerifyDummy(pw string) { VerifyPassword(pw, dummyHash) }
+// VerifyDummy burns the same time as a real verification. Its error is
+// ErrBusy, as from CheckPassword, so an unknown user waits and fails alike.
+func VerifyDummy(pw string) error {
+	_, err := CheckPassword(pw, dummyHash)
+	return err
+}
 
 // NewToken returns a random bearer token and the hash to store.
 func NewToken() (string, []byte, error) {
