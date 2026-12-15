@@ -7,7 +7,7 @@
 // it becomes a stack (list → chat) with a back button. The open conversation
 // lives in the URL hash (#/c/<id>) so a refresh lands in the same place.
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ApiError, NetworkError, api, clearSession, discover, getSession, isThirdPartyRefusal, onUnauthorized, saveSession } from './lib/api'
 import { cspState, narrowCsp, onServerRefused, reportServerRefused } from './lib/guard'
 import { ThirdPartyError, normalizeHost, refused as refusedHost, type TpWarning } from './lib/thirdparty'
@@ -20,6 +20,7 @@ import { closeNotifications, dismissHint, enableNotifications, hintDismissed, on
 import { hangUp } from './lib/call'
 import { resumeOutbox, unsentCount } from './lib/actions'
 import { clearOutbox } from './lib/outbox'
+import { dismissUpdate, onUpdateChange, updateAvailable } from './lib/update'
 import { ConfirmHost, Icon, Spinner, Toaster, ViewerHost, toast } from './components/ui'
 import { CallBar, IncomingCall, QuietCall } from './components/Call'
 import { PhoneCall } from './components/PhoneCall'
@@ -184,6 +185,7 @@ export default function App() {
   if (phase === 'login') {
     return (
       <>
+        <UpdateBar />
         <Login
           note={loginNote}
           onDone={() => {
@@ -281,6 +283,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           </span>
         </div>
       )}
+      <UpdateBar />
       <CallBar current={entry ? conv : null} onReturn={open} />
       <NotifyHint />
       <div className="flex min-h-0 flex-1">
@@ -307,6 +310,27 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       <ViewerHost />
       <Toaster />
       <ConfirmHost />
+    </div>
+  )
+}
+
+/**
+ * A new version of this app was deployed and its service worker has taken
+ * over: the page still runs the old code until it reloads (lib/update.ts).
+ */
+function UpdateBar() {
+  const show = useSyncExternalStore(onUpdateChange, updateAvailable)
+  if (!show) return null
+  return (
+    <div role="status" className="flex items-center gap-3 border-b border-line bg-accent-soft px-3 py-1.5 text-sm">
+      <Icon name="download" className="size-4 shrink-0" />
+      <span className="min-w-0 flex-1">New version available.</span>
+      <button type="button" className="btn-primary min-h-9 px-3 text-sm" onClick={() => location.reload()}>
+        Reload
+      </button>
+      <button type="button" className="icon-btn size-9" aria-label="Later" onClick={dismissUpdate}>
+        <Icon name="close" className="size-4" />
+      </button>
     </div>
   )
 }
