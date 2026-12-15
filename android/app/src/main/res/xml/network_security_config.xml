@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Release builds: encrypted or nothing. Plain http is refused for every host, so the app can't be talked down
+     to it; the debug build (src/debug/res/xml) allows it for test-mode servers.
+     Certificates: the system's CAs (a public CA such as Let's Encrypt works as is) and CAs the person installed on
+     the phone (Settings > Security > Encryption & credentials > Install a certificate > CA certificate), so a
+     household's own CA works for the home server. Trusting a CA is the phone owner's choice, made in system settings. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

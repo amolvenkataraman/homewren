@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hcp.example/schemas/0.1/body.json",
+  "title": "HCP message body",
+  "description": "SPDX-License-Identifier: MIT. Offsets count Unicode code points; e is exclusive. No HTML.",
+  "type": "object",
+  "required": ["text"],
+  "properties": {
+    "text": { "type": "string", "maxLength": 16000 },
+    "spans": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "required": ["t", "s", "e"],
+        "properties": {
+          "t": { "enum": ["bold", "italic", "code", "link", "mention"] },
+          "s": { "type": "integer", "minimum": 0 },
+          "e": { "type": "integer", "minimum": 0 },
+          "href": { "type": "string", "format": "uri" },
+          "addr": { "type": "string" }
+        },
+        "allOf": [
+          { "if": { "properties": { "t": { "const": "link" } } }, "then": { "required": ["href"] } },
+          { "if": { "properties": { "t": { "const": "mention" } } }, "then": { "required": ["addr"] } }
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,64 @@
+# CLAUDE.md: working rules for this repo
+
+## What this is
+The reference server for an open chat protocol (working name **HCP**) built for households: one server in your house holds every message, and phones and laptops are thin windows onto it. Read `docs/01-PROJECT.md` for the why. The current task is in `docs/02-PROTOTYPE-TODAY.md`. Decisions that changed the original handoff are logged in `docs/09-DECISIONS.md`.
+
+## Stack (decided, don't relitigate)
+- **Go 1.24+** (the dev laptop has 1.27.5 in `~/.local/go`), one static binary. Use the stdlib `net/http` router (Go 1.22+ method and path patterns). Don't add a web framework.
+- **Postgres 16+** through `github.com/jackc/pgx/v5`. No ORM. Write plain SQL in `internal/store`.
+- **WebSocket:** `github.com/coder/websocket`.
+- **Passwords:** argon2id (`golang.org/x/crypto/argon2`).
+- **IDs:** UUIDv7 (`github.com/google/uuid`), rendered with a type prefix (`u_`, `d_`, `c_`, `m_`, `k_` call). See the spec.
+- **Web client:** a separate app, never served by hcpd (server and client are separate, like a mail server and webmail). React + TypeScript + Tailwind CSS v4, built with Vite in `web/`. Keep dependencies minimal: no UI kit or state library. No inline scripts or styles in the build, no CDN, no `dangerouslySetInnerHTML`.
+- **Migrations:** numbered SQL files in `migrations/`, applied at startup by a tiny runner (a `schema_migrations` table). No migration framework.
+
+## Layout
+```
+cmd/hcpd/main.go          entrypoint: config, migrations, HTTP server
+internal/config           env-based config
+internal/store            all SQL; one file per aggregate (users, convs, messages, events, media)
+internal/auth             password hashing, sessions/tokens, middleware
+internal/api              HTTP handlers, JSON in/out, error mapping
+internal/hub              in-memory fan-out of new events to open WebSockets and long-polls
+internal/media            content-addressed blob storage on disk
+web/                      the separate PWA web client (React + Tailwind, Vite); not part of the Go build
+internal/tlscert          TLS certificate loading and reloading
+deploy/, docker-compose.yml, Dockerfile   container setup (Caddy terminates TLS in compose)
+migrations/               SQL
+spec/                     protocol spec and JSON Schemas (licensed separately, see docs/07)
+docs/                     project docs (docs/10-PERFORMANCE.md: load-test results)
+internal/push             Web Push (RFC 8291 encryption, VAPID)
+internal/sfu              the calls' media server, in-process (Pion WebRTC SFU: ICE-lite, host candidates only)
+internal/thirdparty       the third-party refusal list (spec §5.4), built from spec/third-party-hosts.json
+tools/loadtest            load generator: throughput, fan-out, bandwidth, memory
+android/                  Kotlin/Compose app (texts and calls); see android/README.md
+```
+
+## Rules
+- **A secure channel, not a wiretap (the owner's non-negotiable, forever).** One company seeing who you message is worse than plaintext on a server in your home. Inside the protocol (a client and its own server, HCP server to HCP server) no company that gains that view or control is ever in the path: never Google Play Services/FCM, browser Web Push, public STUN/TURN or hosted media (LiveKit Cloud included), telemetry, crash reporting, code/font CDNs, hosted AI or big-tech services. Push goes only to the operator's own UnifiedPush distributor (`HCP_PUSH_HOSTS`). Calls route all media through hcpd's own in-process SFU (`internal/sfu`) with an empty ICE list: no separate media server, no STUN or TURN, nothing but the one binary (the owner's rule: libraries yes, other servers no). Operator-chosen cloud hosting, tunnels and proxies are allowed but shown: amber when the encryption passes through untouched (Tailscale, TCP/TLS passthrough), red when the provider decrypts (Cloudflare Tunnel or proxy, ngrok HTTP, any TLS-terminating CDN). Anything that decrypts is red. Bridges (WhatsApp, carrier lines) are outside the protocol; public CA certificates are fine. Spec §1 principle 10.
+- **Third parties: refuse or warn (spec §5.4).** The canonical list is `spec/third-party-hosts.json`; each category's `action` is `refuse` (enforced like plaintext, `transport.third_party`, never configurable away) or `warn` (allowed, reported in discovery `warnings`, shown by clients). It is embedded via `hcpd/spec` and enforced by `internal/thirdparty`; clients bundle it too. Every outbound HTTP client in hcpd goes through `thirdparty.Transport`/`DialContext`. Admins can only add entries (`blocked_hosts` table). Add offenders to the list, not to code; audit new libraries for built-in hosts (WebRTC SDKs often fall back to Google STUN when given no ICE servers); run `tools/check-third-party.py` on built artifacts.
+- **The spec is the contract.** If code and `spec/PROTOCOL-v0.1.md` disagree, either fix the code or update the spec in the same change, and say which in the commit message.
+- **The spec is also published** as a claude.ai artifact (slug `d5ead6b9-7b27-450c-b67b-96c4ae4321ca`). After changing the spec, run `python3 tools/spec_html.py spec/PROTOCOL-v0.1.md <out>/index.html` and republish that file to the same slug.
+- **Addresses depend on context.** Store localparts only; render bare addresses outside conversations and in `off` conversations, qualified ones in `on`/`locked` conversations (spec §3.2). Accept bare usernames everywhere.
+- **Every write is idempotent.** Message sends carry `txn`; the pair (device, txn) is unique, and a retry returns the original message.
+- **The host assigns order.** Never trust client timestamps for ordering. Per-conversation `n` and global event `seq` come from the database inside one transaction.
+- **Events commit in seq order.** `seq` comes only from the `event_seq` counter row via `store.appendEvent`; never a sequence, never a direct insert into `events`. Lock order: conversation row, then `event_seq`, taken last. Lock conversation and message rows with `FOR NO KEY UPDATE`, never `FOR UPDATE`: event and message inserts take foreign-key `KEY SHARE` locks after `event_seq`, and `FOR UPDATE` blocks those (a real deadlock the tests caught).
+- **Deleted means gone.** Message events store only the message id and are filled in with current state when served. Deleting a message also deletes its revisions.
+- **Ephemeral means not stored.** `persist: false` messages never touch Postgres and can't carry files. They go through the hub only.
+- **Values from users are text.** The web client renders user content as React text (never `dangerouslySetInnerHTML`); message spans become React elements.
+- **Encrypted or refused.** Every request must arrive over TLS, or from a trusted proxy that reports HTTPS (`Server.secure`). Plain HTTP only with the `-insecure-plaintext-for-testing` flag; never make that an env variable or config default.
+- **API-only, cross-origin.** CORS on every endpoint; auth is bearer tokens, never cookies.
+- **Errors** use the shape `{"error":{"code":"…","message":"…"}}` with the codes listed in the spec.
+- **Tests:** `go test ./...` runs unit tests. Integration tests need `DATABASE_URL`, and `docker compose up -d db` provides one. Every acceptance test in `docs/02-PROTOTYPE-TODAY.md` should have a matching integration test.
+- **Keep it boring.** No microservices, no message queue, no Redis, no sidecars (calls included). One process, one database, files on disk.
+- **Licence header:** Go files are AGPL-3.0-or-later (add an SPDX line). Files in `spec/` are CC BY 4.0 (prose) or MIT (schemas and `third-party-hosts.json`).
+
+## Commands
+```
+export PATH=$HOME/.local/go/bin:$PATH        # Go on the dev laptop
+docker compose up -d db                       # Postgres for dev (podman-compose on the dev laptop)
+DATABASE_URL=postgres://hcp:hcp@localhost:5432/hcp?sslmode=disable go run ./cmd/hcpd -insecure-plaintext-for-testing   # local testing only
+tools/dev-cert.sh && HCP_TLS_CERT=cert.pem HCP_TLS_KEY=key.pem DATABASE_URL=… go run ./cmd/hcpd                  # TLS on :8443
+DATABASE_URL=postgres://hcp:hcp@localhost:5432/hcp?sslmode=disable go test ./...
+cd web && nvm use 22 && npm ci && npm run dev   # web client on :5173 (Vite 8 needs Node 20.19+); enter the server address at login
+```

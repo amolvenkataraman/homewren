@@ -1,0 +1,190 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+@import 'tailwindcss';
+
+/* Surfaces and text, light first; dark follows the system setting. One
+   accent (blue-600 #2563eb: white text on it is 5.2:1). */
+:root {
+  --c-bg: #ffffff;
+  --c-rail: #f3f4f7;
+  --c-panel: #ffffff;
+  --c-raised: #eceef2;
+  --c-line: #e1e4ea;
+  --c-fg: #0f1115;
+  --c-muted: #5b6270;
+  --c-bubble: #e9ebf0;
+  --c-bubble-fg: #0f1115;
+  --c-ring: #2563eb;
+  --c-accent: #2563eb;
+  --c-accent-hover: #1d4ed8;
+  --c-accent-soft: #dbe7fd;
+  /* Chat marks (lib/marks.ts): your bubbles come in three tones on the
+     accent's hue (221°). Reduced, slightly discoloured: still secure but
+     features are lost (white on it 5.8:1). Muted, much more discoloured: the
+     lock isn't green, a potential security risk (white on it 6.4:1).
+     The network badge is a neutral disc (a light grey, so it shows on white). */
+  --c-accent-reduced: #3c62b4;
+  --c-accent-muted: #4f5e80;
+  --c-accent-muted-fg: #ffffff;
+  --c-badge: #e3e6ec;
+  /* Presence (spec 6.12), never a lock colour: online blue, away violet, do
+     not disturb the text colour, offline grey; the shapes differ too. */
+  --c-pres-online: #2563eb;
+  --c-pres-idle: #7c3aed;
+  --c-pres-dnd: #0f1115;
+  --c-pres-offline: #5b6270;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --c-bg: #0f1115;
+    --c-rail: #0a0c0f;
+    --c-panel: #15181d;
+    --c-raised: #1d2128;
+    --c-line: #272c35;
+    --c-fg: #e9ebef;
+    --c-muted: #9aa2ae;
+    --c-bubble: #242932;
+    --c-bubble-fg: #e9ebef;
+    --c-ring: #6ea0ff;
+    --c-accent: #2563eb;
+    --c-accent-hover: #3b74f0;
+    --c-accent-soft: #1a2a4a;
+    --c-accent-reduced: #375dae; /* white on it: 6.3:1 */
+    --c-accent-muted: #3a4763; /* #e9ebef on it: 7.8:1 */
+    --c-accent-muted-fg: #e9ebef;
+    --c-badge: #2a2f39;
+    --c-pres-online: #6ea0ff;
+    --c-pres-idle: #a78bfa;
+    --c-pres-dnd: #e9ebef;
+    --c-pres-offline: #9aa2ae;
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+  --color-bg: var(--c-bg);
+  --color-rail: var(--c-rail);
+  --color-panel: var(--c-panel);
+  --color-raised: var(--c-raised);
+  --color-line: var(--c-line);
+  --color-fg: var(--c-fg);
+  --color-muted: var(--c-muted);
+  --color-bubble: var(--c-bubble);
+  --color-bubble-fg: var(--c-bubble-fg);
+  --color-ring: var(--c-ring);
+  --color-accent: var(--c-accent);
+  --color-accent-hover: var(--c-accent-hover);
+  --color-accent-soft: var(--c-accent-soft);
+  --color-accent-reduced: var(--c-accent-reduced);
+  --color-accent-muted: var(--c-accent-muted);
+  --color-accent-muted-fg: var(--c-accent-muted-fg);
+  --color-badge: var(--c-badge);
+  --color-pres-online: var(--c-pres-online);
+  --color-pres-idle: var(--c-pres-idle);
+  --color-pres-dnd: var(--c-pres-dnd);
+  --color-pres-offline: var(--c-pres-offline);
+}
+
+@keyframes pop {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes rise {
+  from { opacity: 0.2; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes slide-in {
+  from { transform: translateX(100%); }
+  to { transform: none; }
+}
+@keyframes blink {
+  0%, 80%, 100% { opacity: 0.3; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-2px); }
+}
+@keyframes flash {
+  from { background-color: color-mix(in srgb, var(--c-accent) 18%, transparent); }
+  to { background-color: transparent; }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-bg font-sans text-fg antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* 16px inputs: no zoom-on-focus on iOS. */
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+  :focus-visible {
+    outline: 2px solid var(--c-ring);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  [role='button'] {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-accent px-4 font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50;
+  }
+  .btn-secondary {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-panel px-4 font-medium text-fg transition-colors hover:bg-raised disabled:opacity-50;
+  }
+  .btn-danger {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-red-600 px-4 font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-50;
+  }
+  .btn-ghost {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 font-medium text-accent transition-colors hover:bg-accent-soft disabled:opacity-50 dark:text-[#8db4ff];
+  }
+  .icon-btn {
+    @apply inline-flex size-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-raised hover:text-fg disabled:opacity-40;
+  }
+  .field {
+    @apply min-h-11 w-full rounded-xl border border-line bg-bg px-3.5 py-2 text-fg placeholder:text-muted focus:border-accent focus:outline-none focus-visible:outline-2 focus-visible:outline-ring;
+  }
+  .label {
+    @apply mb-1.5 block text-sm font-medium text-muted;
+  }
+  .typing-dot {
+    @apply inline-block size-2 rounded-full bg-current;
+    animation: blink 1.2s infinite ease-in-out;
+  }
+  .typing-dot:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+  .typing-dot:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+  .flash {
+    animation: flash 1.6s ease-out;
+  }
+  .scroller {
+    overflow-anchor: none;
+    overscroll-behavior: contain;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .typing-dot {
+    animation: none;
+    opacity: 0.7;
+  }
+}

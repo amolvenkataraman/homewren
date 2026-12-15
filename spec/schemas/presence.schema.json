@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hcp.example/schemas/0.1/presence",
+  "title": "HCP Presence",
+  "description": "SPDX-License-Identifier: MIT. Spec §6.12: GET /presence and the presence.snapshot event's data. $defs.person is a presence event's data about someone else; $defs.self is GET and PUT /me/status, and a presence event's data about yourself.",
+  "type": "object",
+  "required": [
+    "people",
+    "me"
+  ],
+  "properties": {
+    "people": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/person"
+      },
+      "description": "Everyone the viewer may see who isn't offline: people on this server, and the viewer's own bridges' users. A person on this server who isn't listed is offline"
+    },
+    "me": {
+      "$ref": "#/$defs/self"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "state": {
+      "enum": [
+        "online",
+        "idle",
+        "dnd",
+        "offline"
+      ],
+      "description": "As others see the person: dnd, else online if a device is in use, else idle, else offline. invisible always shows as offline"
+    },
+    "person": {
+      "type": "object",
+      "required": [
+        "addr",
+        "state"
+      ],
+      "properties": {
+        "addr": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/state"
+        },
+        "mobile": {
+          "const": true,
+          "description": "Only with state online: every device in use is a phone. Absent otherwise"
+        }
+      },
+      "additionalProperties": false
+    },
+    "self": {
+      "type": "object",
+      "required": [
+        "addr",
+        "state",
+        "status",
+        "until"
+      ],
+      "properties": {
+        "addr": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/state",
+          "description": "What others see of you now"
+        },
+        "mobile": {
+          "const": true
+        },
+        "status": {
+          "enum": [
+            "auto",
+            "idle",
+            "dnd",
+            "invisible"
+          ],
+          "description": "What you chose; auto is online or idle from activity"
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "When status goes back to auto; null: until you change it"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

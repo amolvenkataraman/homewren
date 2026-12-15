@@ -1,0 +1,498 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// ChatView.tsx: the open conversation: header, message list and composer.
+//
+// The list shows persisted messages ascending by n, with this session's
+// disappearing messages merged in by time and our pending sends at the end.
+// It keeps the view pinned to the bottom while you're there, keeps your
+// place when older history is prepended, loads older pages when you scroll
+// near the top, and posts the read marker for the highest message on screen
+// while the page is visible.
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { deleteMessage, discard, markRead, retry, toggleReaction } from '../lib/actions'
+import {
+  S,
+  amOwner,
+  avatarOf,
+  convTitle,
+  findMsg,
+  isMe,
+  loadOlder,
+  memberOf,
+  nameIn,
+  others,
+  presenceFor,
+  quoteState,
+  sameAddr,
+  sortedMsgs,
+  useStore,
+  type Entry,
+  type Pending,
+} from '../lib/store'
+import { fmtSeparator } from '../lib/text'
+import type { Message } from '../lib/types'
+import { Icon, Spinner, confirmAction, showError, toast } from './ui'
+import { SecurityLock } from './ThirdParty'
+import { MessageRow, PendingRow, TypingRow, type MenuAt, type MsgAction } from './Message'
+import MessageMenu, { type MenuAction } from './MessageMenu'
+import Composer, { type ComposerMode } from './Composer'
+import { FedMarker } from './Sidebar'
+import { CallButtons, CallLogRow, CallStage } from './Call'
+import { C } from '../lib/call'
+import { has, isExternal, memberNetwork, networkLabel } from '../lib/features'
+import { badgeNet, bubbleTone, convAvatarMark, headerSubtitle } from '../lib/marks'
+import { FeatureNotice, entryNetworks } from './Tier'
+import { MarkedAvatar, RING } from './Marks'
+import { stateText } from '../lib/presence'
+
+const RUN_GAP = 3 * 60 * 1000 // same sender within 3 min → one run
+const SEPARATOR_GAP = 15 * 60 * 1000 // a centred time label after 15 min
+
+type Row =
+  | { kind: 'sep'; key: string; label: string }
+  | { kind: 'msg'; key: string; m: Message; mine: boolean; first: boolean; last: boolean; showName: boolean; seen: string }
+  | { kind: 'pending'; key: string; p: Pending; first: boolean; last: boolean }
+
+const msgTime = (m: Message & { _arrived?: number }) => Date.parse(m.ts?.recv) || m._arrived || 0
+
+export default function ChatView({
+  convId,
+  onBack,
+  onTogglePanel,
+  panelOpen,
+}: {
+  convId: string
+  onBack: () => void
+  onTogglePanel: () => void
+  panelOpen: boolean
+}) {
+  useStore()
+  const e = S.convs.get(convId)
+  const [mode, setMode] = useState<ComposerMode>(null)
+  const [bottomTick, setBottomTick] = useState(0)
+  const [focusTick, setFocusTick] = useState(0)
+
+  // A message we were replying to or editing may vanish (deleted).
+  useEffect(() => {
+    if (mode && e) {
+      const cur = e.msgs.get(mode.m.id)
+      if (!cur || cur.deleted) setMode(null)
+    }
+  })
+
+  if (!e) return null
+  const ext = isExternal(e.info)
+  const title = convTitle(e)
+  const isGroup = e.info.type === 'group'
+  const other = !isGroup ? others(e)[0] : undefined
+  const typingNames = [...e.typing.keys()].map((a) => nameIn(e, a))
+  const pres = presenceFor(other)
+  const subtitle = typingNames.length
+    ? typingNames.length === 1
+      ? `${typingNames[0]} is typing…`
+      : 'Several people are typing…'
+    : // "on XMPP · frank@jabber.org", "3 people · on XMPP and WhatsApp too", "@bob" (lib/marks.ts).
+      (pres ? stateText(pres) + ' · ' : '') + headerSubtitle(e, isMe, entryNetworks(e))
+
+  return (
+    <section className="flex min-w-0 flex-1 flex-col bg-bg" aria-label={`Conversation: ${title}`}>
+      <header className="flex h-16 shrink-0 items-center gap-2 border-b border-line px-2 sm:px-4">
+        <button type="button" className="icon-btn sm:hidden" onClick={onBack} aria-label="Back to conversations">
+          <Icon name="back" />
+        </button>
+        <MarkedAvatar name={title} seed={other?.addr || e.info.id} url={other ? avatarOf(other.addr) : undefined} size="sm" mark={convAvatarMark(e, isMe)} ring={RING.bg} presence={pres} />
+        <div className="min-w-0 flex-1">
+          <h2 className="flex items-center gap-1.5 truncate font-semibold leading-tight">
+            <span className="truncate">{title}</span>
+            {/* External chats say their network in the subtitle instead of the globe. */}
+            {!ext && <FedMarker e={e} />}
+          </h2>
+          <p className={`truncate text-xs ${typingNames.length ? 'text-accent dark:text-[#8db4ff]' : 'text-muted'}`} title={subtitle}>
+            {subtitle}
+          </p>
+        </div>
+        {/* During a call here, the call bar carries the lock. */}
+        {C.conv !== convId && <SecurityLock place="header" conv={e.info} />}
+        {has(e.info, 'calls') && <CallButtons conv={convId} />}
+        <button
+          type="button"
+          className={`icon-btn ${panelOpen ? 'bg-raised text-fg' : ''}`}
+          onClick={onTogglePanel}
+          aria-pressed={panelOpen}
+          aria-label={isGroup ? 'Members and settings' : 'Conversation details'}
+          title={isGroup ? 'Members and settings' : 'Details'}
+        >
+          <Icon name={isGroup ? 'users' : 'info'} />
+        </button>
+      </header>
+
+      <FeatureNotice e={e} />
+
+      {C.conv === convId && <CallStage />}
+
+      <MessageList
+        e={e}
+        bottomTick={bottomTick}
+        typingNames={typingNames}
+        onReply={(m) => {
+          setMode({ kind: 'reply', m })
+          setFocusTick((t) => t + 1)
+        }}
+        onEdit={(m) => {
+          setMode({ kind: 'edit', m })
+          setFocusTick((t) => t + 1)
+        }}
+      />
+      <p className="sr-only" aria-live="polite">
+        {typingNames.length ? subtitle : ''}
+      </p>
+
+      <Composer
+        e={e}
+        mode={mode}
+        setMode={setMode}
+        focusTick={focusTick}
+        onSent={() => setBottomTick((t) => t + 1)}
+        onEditLast={() => {
+          if (!has(e.info, 'edit')) return
+          const m = [...sortedMsgs(e)].reverse().find((x) => isMe(x.from.addr) && !x.deleted && (x.type === 'msg.text' || x.type === 'msg.file'))
+          if (m) setMode({ kind: 'edit', m })
+        }}
+      />
+    </section>
+  )
+}
+
+function MessageList({
+  e,
+  bottomTick,
+  typingNames,
+  onReply,
+  onEdit,
+}: {
+  e: Entry
+  bottomTick: number
+  typingNames: string[]
+  onReply: (m: Message) => void
+  onEdit: (m: Message) => void
+}) {
+  const convId = e.info.id
+  const scroller = useRef<HTMLDivElement>(null)
+  const atBottom = useRef(true)
+  const forceBottom = useRef(true)
+  const lastHeight = useRef(0)
+  const firstKey = useRef<string | null>(null)
+  const [menu, setMenu] = useState<{ m: Message; anchor: HTMLElement; at?: { x: number; y: number }; reactOnly?: boolean } | null>(null)
+  const [highlight, setHighlight] = useState<string | null>(null)
+  const isGroup = e.info.type === 'group'
+  const owner = amOwner(e)
+  // Your bubbles: full accent, slightly discoloured when features are lost, much more when the lock isn't green (lib/marks.ts).
+  const tone = bubbleTone(e, S.disc?.features)
+  const [openedAt] = useState(() => Date.now())
+  const can = {
+    read: has(e.info, 'read'),
+    reactions: has(e.info, 'reactions'),
+    replies: has(e.info, 'replies'),
+    edit: has(e.info, 'edit'),
+    delete: has(e.info, 'delete'),
+  }
+
+  // ---- rows ----
+  const persisted = sortedMsgs(e)
+  const eph = [...e.eph].sort((a, b) => msgTime(a) - msgTime(b))
+  const merged: Message[] = []
+  {
+    let j = 0
+    for (const m of persisted) {
+      while (j < eph.length && msgTime(eph[j]) < msgTime(m)) merged.push(eph[j++])
+      merged.push(m)
+    }
+    while (j < eph.length) merged.push(eph[j++])
+  }
+
+  // "Seen by …": under the last loaded message each other member has read
+  // (skipping their own messages, where it goes without saying).
+  const seenAt = new Map<number, string[]>()
+  for (const mem of e.info.members) {
+    if (!can.read || isMe(mem.addr) || !mem.read_n) continue
+    let target: Message | null = null
+    for (const m of persisted) {
+      if (m.n > mem.read_n) break
+      target = m
+    }
+    if (!target || sameAddr(target.from.addr, mem.addr)) continue
+    const list = seenAt.get(target.n) || []
+    list.push(mem.display_name || mem.addr)
+    seenAt.set(target.n, list)
+  }
+
+  const rows: Row[] = []
+  let prev: Message | null = null
+  for (const m of merged) {
+    const t = msgTime(m)
+    const pt = prev ? msgTime(prev) : 0
+    const sep = !prev || t - pt > SEPARATOR_GAP
+    if (sep && m.ts?.recv) rows.push({ kind: 'sep', key: `sep-${m.id}`, label: fmtSeparator(m.ts.recv) })
+    // Call-log rows stand alone; they never join a run of bubbles.
+    const sameRun = !sep && !!prev && sameAddr(prev.from.addr, m.from.addr) && t - pt < RUN_GAP && m.type !== 'hcp.call' && prev.type !== 'hcp.call'
+    const mine = isMe(m.from.addr)
+    const seenNames = m.persist !== false ? seenAt.get(m.n) : undefined
+    const seen = seenNames ? (isGroup ? `Seen by ${seenNames.join(', ')}` : 'Seen') : ''
+    rows.push({ kind: 'msg', key: m.persist === false ? `e-${m.id}` : m.id, m, mine, first: !sameRun, last: true, showName: isGroup && !mine && !sameRun, seen })
+    prev = m
+  }
+  for (const p of e.pending) rows.push({ kind: 'pending', key: `p-${p.txn}`, p, first: true, last: true })
+  // Fix up first/last within runs (pending rows join a run of our own messages).
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]
+    const n = rows[i + 1]
+    if (r.kind === 'sep') continue
+    if (r.kind === 'pending') {
+      const before = rows[i - 1]
+      r.first = !(before && ((before.kind === 'msg' && before.mine) || before.kind === 'pending'))
+    }
+    const nextJoins = n && ((n.kind === 'msg' && !n.first) || (n.kind === 'pending' && (r.kind === 'pending' || (r.kind === 'msg' && r.mine))))
+    r.last = !nextJoins
+    // A "seen" line under a bubble ends its run visually.
+    if (r.kind === 'msg' && r.seen) r.last = true
+  }
+
+  // ---- scrolling ----
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const fk = rows.find((r) => r.kind === 'msg')?.key ?? null
+    if (forceBottom.current || atBottom.current) {
+      el.scrollTop = el.scrollHeight
+      forceBottom.current = false
+    } else if (fk !== firstKey.current && lastHeight.current) {
+      // Older messages were prepended: keep what the user was reading in place.
+      el.scrollTop += el.scrollHeight - lastHeight.current
+    }
+    firstKey.current = fk
+    lastHeight.current = el.scrollHeight
+    // Not enough to fill the screen? Fetch more.
+    if (el.scrollHeight <= el.clientHeight + 40 && e.hasMore && !e.loadingOlder) loadOlder(convId).catch(showError)
+  })
+
+  useEffect(() => {
+    if (bottomTick) {
+      forceBottom.current = true
+      const el = scroller.current
+      if (el) el.scrollTop = el.scrollHeight
+    }
+  }, [bottomTick])
+
+  // ---- read markers ----
+  const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const scheduleRead = useCallback(() => {
+    clearTimeout(readTimer.current)
+    readTimer.current = setTimeout(() => {
+      const el = scroller.current
+      if (!el || document.visibilityState !== 'visible') return
+      const bottom = el.getBoundingClientRect().bottom
+      const items = el.querySelectorAll<HTMLElement>('li[data-n]')
+      for (let i = items.length - 1; i >= 0; i--) {
+        if (items[i].getBoundingClientRect().top < bottom - 4) {
+          void markRead(convId, Number(items[i].dataset.n))
+          return
+        }
+      }
+    }, 300)
+  }, [convId])
+
+  useEffect(() => {
+    scheduleRead()
+  })
+  useEffect(() => {
+    const on = () => scheduleRead()
+    document.addEventListener('visibilitychange', on)
+    window.addEventListener('focus', on)
+    return () => {
+      document.removeEventListener('visibilitychange', on)
+      window.removeEventListener('focus', on)
+      clearTimeout(readTimer.current)
+    }
+  }, [scheduleRead])
+
+  const onScroll = () => {
+    const el = scroller.current
+    if (!el) return
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+    if (el.scrollTop < 400 && e.hasMore && !e.loadingOlder) loadOlder(convId).catch(showError)
+    scheduleRead()
+  }
+
+  // ---- jumping to a message (reply quotes, search results) ----
+  const jumpTo = useCallback(
+    async (id: string) => {
+      for (let i = 0; i < 20 && !document.getElementById(`m-${id}`); i++) {
+        const cur = S.convs.get(convId)
+        if (!cur?.hasMore) break
+        await loadOlder(convId)
+        await new Promise((r) => requestAnimationFrame(() => r(null)))
+      }
+      const el = document.getElementById(`m-${id}`)
+      if (!el) return toast('That message isn’t available.', 'info')
+      el.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+      setHighlight(id)
+      setTimeout(() => setHighlight((h) => (h === id ? null : h)), 1700)
+    },
+    [convId],
+  )
+  useEffect(() => {
+    const on = (ev: Event) => {
+      const d = (ev as CustomEvent).detail
+      if (d?.conv === convId) void jumpTo(d.id)
+    }
+    window.addEventListener('hcp:jump', on)
+    return () => window.removeEventListener('hcp:jump', on)
+  }, [convId, jumpTo])
+
+  // ---- actions ----
+  const myKeys = (m: Message) => Object.entries(m.reactions || {}).filter(([, l]) => l.some((a) => isMe(a))).map(([k]) => k)
+
+  const onAction = useCallback(
+    (a: MsgAction, m: Message, arg?: string | HTMLElement | MenuAt) => {
+      if ((a === 'menu' || a === 'reactions') && arg instanceof HTMLElement) setMenu({ m, anchor: arg, reactOnly: a === 'reactions' })
+      else if (a === 'menu' && arg && typeof arg === 'object' && 'el' in arg)
+        setMenu({ m, anchor: arg.el, at: arg.x !== undefined && arg.y !== undefined ? { x: arg.x, y: arg.y } : undefined })
+      else if (a === 'reply') onReply(m)
+      else if (a === 'edit') onEdit(m)
+      else if (a === 'jump' && typeof arg === 'string') void jumpTo(arg)
+      else if (a === 'react' && typeof arg === 'string') {
+        const cur = S.convs.get(m.conv)?.msgs.get(m.id) || m
+        const mine = Object.entries(cur.reactions || {}).some(([k, l]) => k === arg && l.some((x) => isMe(x)))
+        toggleReaction(cur, arg, mine).catch(showError)
+      }
+    },
+    [onReply, onEdit, jumpTo],
+  )
+  const onPending = useCallback((a: 'retry' | 'discard', p: Pending) => (a === 'retry' ? retry(p) : discard(p)), [])
+  const onMediaLoad = useCallback(() => {
+    const el = scroller.current
+    if (el && atBottom.current) el.scrollTop = el.scrollHeight
+  }, [])
+
+  async function onMenuAction(a: MenuAction, m: Message, quick?: boolean) {
+    setMenu(null)
+    if (a === 'reply') onReply(m)
+    else if (a === 'edit') onEdit(m)
+    else if (a === 'copy') {
+      try {
+        await navigator.clipboard.writeText(m.body?.text || m.fallback || '')
+        toast('Copied.', 'info')
+      } catch {
+        toast('Couldn’t copy (the browser blocked it).')
+      }
+    } else if (a === 'delete') {
+      // Shift+click skips the question.
+      const ok = quick || await confirmAction({
+        title: 'Delete this message?',
+        body: 'It will be removed for everyone in this conversation. This can’t be undone.',
+        action: 'Delete',
+        danger: true,
+      })
+      if (ok) deleteMessage(m).catch(showError)
+    }
+  }
+
+  const closeMenu = useCallback(() => setMenu(null), [])
+  const menuMsg = menu ? findMsg(e, menu.m.id) || menu.m : null
+  const persistedMenu = menuMsg && menuMsg.persist !== false && !menuMsg.deleted
+
+  return (
+    <div ref={scroller} onScroll={onScroll} className="scroller relative min-h-0 flex-1 overflow-y-auto pb-3" tabIndex={-1}>
+      <div className="flex min-h-11 items-center justify-center py-3 text-xs text-muted">
+        {e.loadingOlder ? (
+          <Spinner className="size-4" />
+        ) : e.hasMore ? (
+          <button type="button" className="btn-ghost text-xs" onClick={() => loadOlder(convId).catch(showError)}>
+            Load earlier messages
+          </button>
+        ) : persisted.length ? (
+          'This is the beginning of the conversation.'
+        ) : e.eph.length || e.pending.length ? (
+          ''
+        ) : (
+          'No messages yet. Say hello!'
+        )}
+      </div>
+      <ol className="flex flex-col" aria-label="Messages">
+        {rows.map((r) => {
+          if (r.kind === 'sep')
+            return (
+              <li key={r.key} className="mb-1 mt-4 text-center text-xs font-medium text-muted" role="separator">
+                {r.label}
+              </li>
+            )
+          if (r.kind === 'pending') return <PendingRow key={r.key} p={r.p} first={r.first} last={r.last} tone={tone} onAction={onPending} />
+          const m = r.m
+          if (m.type === 'hcp.call') return <CallLogRow key={r.key} m={m} />
+          const quoted = m.reply_to ? findMsg(e, m.reply_to) || null : null
+          // Not loaded: fetched with GET /messages/{id}; 404 means we can't see it.
+          const qs = m.reply_to && !quoted && !m.deleted ? quoteState(e, m.reply_to) : 'ok'
+          const reactNames: [string, string][] = Object.entries(m.reactions || {}).map(([k, l]) => [k, l.map((a) => nameIn(e, a)).join(', ')])
+          // People on another network: their network beside their name (spec §10.7)
+          // and a badge on their avatar (never on you).
+          const mem = isGroup && !r.mine ? memberOf(e, m.from.addr) : undefined
+          const net = mem && r.showName ? memberNetwork(e.info, mem) : null
+          const badge = mem ? badgeNet(e, mem, isMe) : null
+          return (
+            <MessageRow
+              key={r.key}
+              m={m}
+              mine={r.mine}
+              isGroup={isGroup}
+              first={r.first}
+              last={r.last}
+              name={nameIn(e, m.from.addr)}
+              nameTag={net ? networkLabel(net) : ''}
+              badgeNet={badge || ''}
+              tone={tone}
+              avatarUrl={avatarOf(m.from.addr)}
+              showName={r.showName}
+              quoted={quoted}
+              quotedName={quoted ? nameIn(e, quoted.from.addr) : ''}
+              quoteNote={qs === 'missing' ? 'Message unavailable' : qs === 'loading' ? 'Loading…' : ''}
+              seen={r.seen}
+              canReply={can.replies && m.persist !== false && !m.deleted}
+              canReact={can.reactions}
+              canEdit={can.edit && m.persist !== false && !m.deleted && isMe(m.from.addr) && (m.type === 'msg.text' || m.type === 'msg.file')}
+              highlighted={highlight === m.id}
+              fresh={msgTime(m) > openedAt}
+              myReactions={myKeys(m).join('\n')}
+              reactionNames={JSON.stringify(reactNames)}
+              onAction={onAction}
+              onMediaLoad={onMediaLoad}
+            />
+          )
+        })}
+        {typingNames.length > 0 && <TypingRow names={typingNames} isGroup={isGroup} />}
+      </ol>
+      {menu && menuMsg && !menuMsg.deleted && (
+        <MessageMenu
+          m={menuMsg}
+          anchor={menu.anchor}
+          at={menu.at}
+          reactOnly={menu.reactOnly}
+          mine={myKeys(menuMsg)}
+          allowed={{
+            react: can.reactions && !!persistedMenu,
+            reply: can.replies && !!persistedMenu,
+            edit: can.edit && !!persistedMenu && isMe(menuMsg.from.addr) && (menuMsg.type === 'msg.text' || menuMsg.type === 'msg.file'),
+            copy: !!(menuMsg.body?.text || menuMsg.fallback),
+            delete: can.delete && !!persistedMenu && (isMe(menuMsg.from.addr) || owner),
+          }}
+          onReact={(k) => {
+            setMenu(null)
+            onAction('react', menuMsg, k)
+          }}
+          onAction={(a, quick) => void onMenuAction(a, menuMsg, quick)}
+          onClose={closeMenu}
+        />
+      )}
+    </div>
+  )
+}

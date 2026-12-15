@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hcp.example/schemas/0.1/message.json",
+  "title": "HCP Message",
+  "description": "SPDX-License-Identifier: MIT",
+  "type": "object",
+  "required": [
+    "id",
+    "conv",
+    "n",
+    "from",
+    "ts",
+    "type",
+    "persist",
+    "edited",
+    "deleted"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^m_[0-9a-f]{32}$"
+    },
+    "conv": {
+      "type": "string",
+      "pattern": "^c_[0-9a-f]{32}$"
+    },
+    "n": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Host-assigned, gap-free per conversation, starting at 1. 0 for ephemeral messages."
+    },
+    "from": {
+      "type": "object",
+      "required": [
+        "addr"
+      ],
+      "properties": {
+        "addr": {
+          "type": "string",
+          "pattern": "^[a-z0-9._-]{1,64}(@[^@\\s]+)?$",
+          "description": "Bare in local-only conversations, qualified once federation is on or locked (spec §3.2)."
+        },
+        "device": {
+          "type": "string",
+          "pattern": "^d_[0-9a-f]{32}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ts": {
+      "type": "object",
+      "required": [
+        "recv"
+      ],
+      "properties": {
+        "sent": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "recv": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "type": {
+      "type": "string",
+      "pattern": "^(msg\\.text|msg\\.file|hcp\\.[a-z0-9-]+(\\.[a-z0-9-]+)*|[a-z0-9-]+(\\.[a-z0-9-]+){2,})$",
+      "description": "hcp.* types (such as hcp.call) are written by the server only; clients can't send them."
+    },
+    "body": {
+      "$ref": "body.schema.json",
+      "description": "Absent on tombstones, and on hcp.call messages."
+    },
+    "fallback": {
+      "type": "string",
+      "description": "Required for extension types."
+    },
+    "reply_to": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^m_[0-9a-f]{32}$"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "file.schema.json"
+      },
+      "maxItems": 20
+    },
+    "persist": {
+      "type": "boolean"
+    },
+    "origin": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "net"
+      ],
+      "properties": {
+        "net": {
+          "type": "string"
+        },
+        "remote_id": {
+          "type": "string"
+        },
+        "remote_from": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "imported": {
+          "type": "boolean"
+        }
+      }
+    },
+    "edited": {
+      "type": "boolean"
+    },
+    "deleted": {
+      "type": "boolean"
+    },
+    "reactions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "txn": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "Only on the viewer's own messages: the txn the sending device chose. Never on hcp.* messages."
+    },
+    "call": {
+      "$ref": "call.schema.json",
+      "description": "On hcp.call messages (spec §6.9): the call as it ended. Absent on tombstones."
+    },
+    "actions": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "Buttons on a bot's message (§11.6)",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "style": {
+            "enum": [
+              "default",
+              "primary",
+              "danger"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "interaction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Set on a bot's answer to an interaction (§11.7)",
+      "required": [
+        "id",
+        "by"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^i_[0-9a-f]{32}$"
+        },
+        "by": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "private": {
+      "type": "boolean",
+      "description": "A private bot answer, delivered only to the invoker and never stored (§11.7)"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "not": {
+              "enum": [
+                "msg.text",
+                "msg.file"
+              ]
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "fallback"
+        ]
+      }
+    }
+  ]
+}

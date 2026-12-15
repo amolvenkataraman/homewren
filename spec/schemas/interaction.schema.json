@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hcp.example/schemas/0.1/interaction",
+  "title": "HCP interaction and response",
+  "description": "SPDX-License-Identifier: MIT. Spec §11.5–11.7. The interaction.new event's data, and the body of POST /interactions/{id}/respond under $defs.response.",
+  "type": "object",
+  "required": [
+    "id",
+    "conv"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^i_[0-9a-f]{32}$"
+    },
+    "kind": {
+      "enum": [
+        "command",
+        "action"
+      ]
+    },
+    "conv": {
+      "type": "string",
+      "pattern": "^c_[0-9a-f]{32}$"
+    },
+    "by": {
+      "type": "string",
+      "minLength": 1
+    },
+    "bot": {
+      "type": "string",
+      "minLength": 1
+    },
+    "command": {
+      "type": "string"
+    },
+    "options": {
+      "type": "object"
+    },
+    "message": {
+      "type": "string",
+      "pattern": "^m_[0-9a-f]{32}$"
+    },
+    "action": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "expired": {
+      "type": "boolean",
+      "description": "The interaction was purged (a day after it was made); only id and conv are left (§11.5)"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "command"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "command",
+          "options"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "action"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "message",
+          "action"
+        ]
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "required": [
+            "expired"
+          ]
+        }
+      },
+      "then": {
+        "required": [
+          "kind",
+          "by",
+          "bot"
+        ]
+      }
+    }
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "response": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "message",
+            "update",
+            "ack"
+          ]
+        },
+        "private": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "body": {
+              "$ref": "body.schema.json"
+            },
+            "fallback": {
+              "type": "string"
+            },
+            "files": {
+              "type": "array",
+              "maxItems": 20
+            },
+            "actions": {
+              "type": "array",
+              "maxItems": 10
+            }
+          }
+        },
+        "txn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Makes a message answer idempotent; default: the interaction id (§11.7)"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "message"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "message"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "update"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "message"
+            ]
+          }
+        }
+      ],
+      "additionalProperties": false
+    }
+  }
+}

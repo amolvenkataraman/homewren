@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hcp.example/schemas/0.1/call.json",
+  "title": "HCP Call",
+  "description": "SPDX-License-Identifier: MIT. A call in a conversation (spec §6.9): the data of call.* events, the call of an hcp.call message, GET /conversations/{id}/call, and the calls in GET /sync.",
+  "type": "object",
+  "required": [
+    "id",
+    "conv",
+    "kind",
+    "by",
+    "state",
+    "started_at",
+    "answered_at",
+    "ended_at",
+    "participants",
+    "declined",
+    "end_reason"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^k_[0-9a-f]{32}$"
+    },
+    "conv": {
+      "type": "string",
+      "pattern": "^c_[0-9a-f]{32}$"
+    },
+    "kind": {
+      "enum": [
+        "audio",
+        "video"
+      ]
+    },
+    "by": {
+      "type": "string",
+      "description": "The caller's address, in the conversation's form."
+    },
+    "state": {
+      "enum": [
+        "ringing",
+        "active",
+        "ended"
+      ]
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "answered_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "ended_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "participants": {
+      "type": "array",
+      "description": "Members connected to the media server now, by address, each once (a member may be connected from several devices). Empty once ended.",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "declined": {
+      "type": "array",
+      "description": "Members who declined, by address. A device stops ringing when its own address is here.",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "end_reason": {
+      "enum": [
+        null,
+        "hangup",
+        "declined",
+        "missed",
+        "failed"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

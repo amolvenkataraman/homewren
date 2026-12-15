@@ -1,0 +1,307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hcp.example/schemas/0.1/conversation.json",
+  "title": "HCP Conversation",
+  "description": "SPDX-License-Identifier: MIT",
+  "type": "object",
+  "required": [
+    "id",
+    "type",
+    "host",
+    "federation",
+    "history",
+    "members",
+    "last_n",
+    "created_at"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^c_[0-9a-f]{32}$"
+    },
+    "type": {
+      "enum": [
+        "direct",
+        "group"
+      ]
+    },
+    "title": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
+    },
+    "host": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Hosting server's domain; null when the server you are talking to hosts it."
+    },
+    "federation": {
+      "enum": [
+        "off",
+        "on",
+        "locked"
+      ]
+    },
+    "last_n": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "last_message": {
+      "$ref": "message.schema.json"
+    },
+    "unread": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "history": {
+      "enum": [
+        "joined",
+        "shared"
+      ]
+    },
+    "members": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "addr",
+          "display_name",
+          "role",
+          "read_n"
+        ],
+        "properties": {
+          "addr": {
+            "type": "string",
+            "pattern": "^[a-z0-9._-]{1,64}(@[^@\\s]+)?$"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "member"
+            ]
+          },
+          "read_n": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "enum": [
+              "person",
+              "bot",
+              "bridged"
+            ]
+          },
+          "bridged": {
+            "type": "object",
+            "required": [
+              "net"
+            ],
+            "properties": {
+              "net": {
+                "type": "string"
+              },
+              "remote": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "description": "Bridged people (§6.2, §10.3): their network, and how people there know them. The address is <net>/<id>"
+          },
+          "avatar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "avatar_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "bridges": {
+      "type": "array",
+      "description": "Bridges with members here, or whose portal this is (§10.7)",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "net",
+          "name",
+          "federated",
+          "reaches"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "net": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "federated": {
+            "type": "boolean"
+          },
+          "reaches": {
+            "type": "array"
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "encrypted": {
+            "type": "boolean",
+            "description": "Whether the portal's remote chat is end-to-end encrypted, as its bridge reported (§10.4); absent when it hasn't said"
+          },
+          "relays_household": {
+            "type": "boolean",
+            "description": "The bridge relays other household members, labelled, so they may join this portal (§10.6)"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "federation_peers": {
+      "enum": [
+        "paired",
+        "any"
+      ],
+      "description": "Which servers a federated conversation admits people from (§12.4)"
+    },
+    "tier": {
+      "enum": [
+        "hcp",
+        "external"
+      ],
+      "description": "external when anyone is reached through another network (§6.2)"
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true,
+      "description": "What every party supports (§2.1)"
+    },
+    "security": {
+      "type": "object",
+      "description": "The conversation's lock, computed by the server (§5.4, §6.2)",
+      "required": [
+        "level",
+        "parties"
+      ],
+      "properties": {
+        "level": {
+          "enum": [
+            "local",
+            "secure",
+            "platform",
+            "middleman",
+            "compromised"
+          ]
+        },
+        "parties": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "name",
+              "level",
+              "why"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "server",
+                  "network",
+                  "bridge",
+                  "bot",
+                  "proxy"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "level": {
+                "enum": [
+                  "local",
+                  "secure",
+                  "platform",
+                  "middleman",
+                  "compromised"
+                ]
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "bots": {
+      "type": "array",
+      "description": "The bots in the conversation, for the lock sheet (§11.8)",
+      "items": {
+        "type": "object",
+        "required": [
+          "addr",
+          "name",
+          "owner",
+          "reads",
+          "reaches"
+        ],
+        "properties": {
+          "addr": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "reads": {
+            "enum": [
+              "mentions",
+              "all"
+            ]
+          },
+          "reaches": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

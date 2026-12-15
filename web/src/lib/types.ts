@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Protocol object shapes (spec/PROTOCOL-v0.1.md §4, §6, §8).
+
+export interface Discovery {
+  hcp: string
+  api: string
+  server?: { name: string; version: string }
+  domain: string | null
+  profiles?: string[]
+  limits?: { group_size?: number; upload_bytes?: number }
+  /** Set by servers started in plaintext test mode. */
+  insecure?: boolean
+  /** Whether anyone may create an account (closed: the admin makes them). */
+  registration?: 'open' | 'closed'
+  /** Third parties refused (spec §5.4): the server's list version and size. */
+  third_party?: {
+    refused: boolean
+    list_version: string
+    hosts: number
+    /** Third parties the operator chose (warn categories): shown to people, not refused. */
+    warnings?: { about: 'server' | 'media' | 'push' | 'proxy'; host?: string; listed?: string; provider?: string; category: string; level?: string; detected?: string[]; why?: string }[]
+  }
+  /** The media server, when the Calls profile is on (spec §6.9). */
+  calls?: { v?: number; udp?: number; tcp?: number }
+  /** Protocol version and the features this server offers (spec §2.1). */
+  version?: string
+  features?: string[]
+  /** Who may make bots (§11.1). */
+  bots?: { create: 'everyone' | 'admins' | 'off' }
+}
+
+export interface User {
+  id: string
+  addr: string
+  display_name: string
+  avatar?: string | null
+  /** Signed thumbnail URL of the avatar, for the viewer (spec §6.1). */
+  avatar_url?: string
+  /** Only on GET /me. */
+  admin?: boolean
+  /** Only on GET /me: how far this account's conversations may reach (§6.10). */
+  reach?: Reach
+  /** person (absent), bot (§11) or bridged (§10). */
+  kind?: 'person' | 'bot' | 'bridged'
+  /** A bot: its owner, what it reads and the hosts it says it reaches (§11.1). */
+  bot?: BotInfo
+  /** A bridged person: their network and how they're known there (§10.3). */
+  bridged?: BridgedInfo
+}
+
+/** A bridged person (§10.3): the network's code and how people know them there. */
+export interface BridgedInfo {
+  net?: string
+  remote?: string
+}
+
+/** An account's reach, set by an admin (§6.10). */
+export type Reach = 'local' | 'verified' | 'open'
+
+export interface Member {
+  addr: string
+  display_name: string
+  role: 'owner' | 'member'
+  read_n: number
+  avatar?: string | null
+  avatar_url?: string
+  /** person (absent), bot (§11) or bridged (§10). */
+  kind?: 'person' | 'bot' | 'bridged'
+  /** A bridged person: their network and how they're known there (§10.3). */
+  bridged?: BridgedInfo
+  /** The network a remote member is reached through: hcp, xmpp, matrix, whatsapp… (absent for local people). */
+  network?: string
+  /** A remote member's server: paired or open (§12.8). */
+  trust?: 'paired' | 'open'
+}
+
+/** A bridge a conversation reaches (§10.7). */
+export interface ConvBridge {
+  id?: string
+  net: string
+  name?: string
+  federated?: boolean
+  /** Hosts the bridge connects to, checked against the third-party list (§5.4). */
+  reaches?: { host: string; category?: string | null; action?: 'refuse' | 'warn' | null; level?: 'middleman' | 'compromised' | null }[]
+  servers?: string[]
+  encrypted?: boolean
+}
+
+/**
+ * hcp: every member is local or on an HCP server federating natively.
+ * external: someone is reached through XMPP, a bridge or Matrix. Absent means hcp.
+ */
+export type Tier = 'hcp' | 'external'
+
+export type Federation = 'off' | 'on' | 'locked'
+export type History = 'joined' | 'shared'
+
+export interface Conversation {
+  id: string
+  type: 'direct' | 'group'
+  title: string | null
+  host: string | null
+  federation: Federation
+  history: History
+  members: Member[]
+  last_n: number
+  created_at: string
+  /** Absent means hcp (older servers). See lib/features.ts. */
+  tier?: Tier
+  /** Features every party supports; absent means all the client knows. Gate UI with has() in lib/features.ts. */
+  features?: string[]
+  bridges?: ConvBridge[]
+  /** The conversation's lock, computed by the server (five levels; lib/security.ts). Absent on older servers. */
+  security?: import('./security').ConvSecurity
+  // Only in GET /conversations and GET /sync:
+  last_message?: Message | null
+  unread?: number
+}
+
+export type SpanType = 'bold' | 'italic' | 'code' | 'link' | 'mention'
+export interface Span {
+  t: SpanType
+  s: number
+  e: number
+  href?: string
+  addr?: string
+}
+export interface Body {
+  text: string
+  spans?: Span[]
+}
+
+export interface FileRef {
+  id: string
+  mime?: string
+  size?: number
+  name?: string
+  w?: number
+  h?: number
+  url?: string
+  /** Signed URL of a thumbnail (images only, spec §6.6). */
+  thumb?: string
+}
+
+export interface Message {
+  id: string
+  conv: string
+  n: number
+  from: { addr: string; device?: string }
+  ts: { sent?: string; recv: string }
+  type: string
+  body?: Body
+  fallback?: string
+  reply_to?: string | null
+  files?: FileRef[]
+  persist: boolean
+  origin?: unknown
+  edited: boolean
+  deleted: boolean
+  reactions?: Record<string, string[]>
+  /** Only on our own messages: the txn the sending device chose. */
+  txn?: string
+  /** On hcp.call messages: the call as it ended (spec §6.9). */
+  call?: Call
+}
+
+export interface Call {
+  id: string
+  conv: string
+  kind: 'audio' | 'video'
+  by: string
+  state: 'ringing' | 'active' | 'ended'
+  started_at: string
+  answered_at: string | null
+  ended_at: string | null
+  participants: string[]
+  // Members who declined, by address (spec §6.9).
+  declined?: string[]
+  end_reason: null | 'hangup' | 'declined' | 'missed' | 'failed'
+}
+
+export interface Device {
+  id: string
+  name: string
+  created_at: string
+  last_seen: string | null
+  current: boolean
+}
+
+export interface AdminUser extends User {
+  admin: boolean
+  disabled: boolean
+  reach?: Reach
+  /** PATCH answers: conversations the account left because its reach was lowered. */
+  left?: { id: string; title: string | null }[]
+  created_at: string
+  last_seen: string | null
+  devices: number
+}
+
+export interface HcpEvent {
+  seq: number
+  type: string
+  conv: string | null
+  at: string
+  data: any // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
+export interface EphemeralEvent {
+  type: 'typing' | 'msg.new' | string
+  conv: string
+  at: string
+  data: any // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
+/** A host a bridge or bot reaches, as the server classified it (§5.4). */
+export interface ReachedHost {
+  host: string
+  category?: string | null
+  action?: 'refuse' | 'warn' | null
+  level?: 'middleman' | 'compromised' | null
+}
+
+/** A bot's public facts (§6.1, §11.1). */
+export interface BotInfo {
+  owner: string
+  about?: string
+  public?: boolean
+  reads?: 'mentions' | 'all'
+  reaches?: ReachedHost[]
+}
+
+/** A Bot object (§11.1): GET /bots, GET /admin/bots. */
+export interface Bot extends User {
+  disabled: boolean
+  allow_refused: boolean
+  needs_approval: boolean
+  deleted?: boolean
+  commands?: { name: string; description: string }[]
+  left?: { id: string; title: string | null }[]
+}
+
+/** A Bridge object (§10.1): GET /me/bridges, GET /admin/bridges. */
+export interface BridgeObj {
+  id: string
+  net: string
+  name: string
+  about?: string
+  /** The owner's address; null only for one the migration left without (§10.9). */
+  owner: string | null
+  /** The bridge's own user, `*net/owner`. */
+  user: string
+  federated: boolean
+  reaches: ReachedHost[]
+  features: string[]
+  relays_household?: boolean
+  disabled: boolean
+  allow_refused?: boolean
+  needs_approval?: boolean
+  /** Why an admin must act on it. */
+  note?: string
+  deleted?: boolean
+  created_at: string
+  transport?: 'http' | 'xmpp-component'
+  component?: { domain: string; connected: boolean }
+  /** Whether the bridge program is connected to hcpd now (§6.12). */
+  connected?: boolean
+  /** Not in the spec's object (yet): the lock a new portal starts with. */
+  level?: string
+}
+
+/** POST /me/bridges, POST /admin/bridges, POST …/token. */
+export interface BridgeCreated {
+  bridge: BridgeObj
+  token?: string
+  /** An XMPP component's secret (§10.1). */
+  secret?: string
+}

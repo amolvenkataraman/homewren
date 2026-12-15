@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hcp.example/schemas/0.1/event.json",
+  "title": "HCP Event",
+  "description": "SPDX-License-Identifier: MIT. data depends on type (spec \u00a78); msg.* events carry the message's current state.",
+  "type": "object",
+  "required": [
+    "seq",
+    "type",
+    "conv",
+    "at",
+    "data"
+  ],
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "type": {
+      "type": "string"
+    },
+    "conv": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^c_[0-9a-f]{32}$"
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": false
+}

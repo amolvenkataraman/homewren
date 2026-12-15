@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hcp.example/schemas/0.1/bridge",
+  "title": "HCP Bridge",
+  "description": "SPDX-License-Identifier: MIT. Spec §10.1: a bridge belongs to one owner.",
+  "type": "object",
+  "required": [
+    "id",
+    "net",
+    "name",
+    "owner",
+    "user",
+    "federated",
+    "reaches",
+    "level",
+    "relays_household",
+    "needs_approval"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^b_[0-9a-f]{32}$"
+    },
+    "net": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,32}$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "owner": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The owner's username: the one person the bridge works for. null only for a bridge the migration left without one (§10.9), which is paused"
+    },
+    "about": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "user": {
+      "type": "string",
+      "pattern": "^\\*[a-z0-9-]{1,32}/[^\\s/@*]{1,100}$",
+      "description": "The bridge's own user, *<net>/<owner> (§3.1); *<net>/!<id> without an owner or once deleted"
+    },
+    "federated": {
+      "type": "boolean"
+    },
+    "reaches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "host"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "action": {
+            "enum": [
+              "refuse",
+              "warn",
+              null
+            ]
+          },
+          "level": {
+            "enum": [
+              "middleman",
+              "compromised",
+              null
+            ],
+            "description": "The lock a listed host sets (§5.4); null when unlisted"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "servers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Per portal only (§10.4, §10.7)"
+    },
+    "encrypted": {
+      "type": "boolean",
+      "description": "Per portal only: whether the remote chat is end-to-end encrypted, as the bridge reported (§10.4, §10.7)"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true,
+      "description": "What the bridge carries (§2.1, §10.1); narrows its conversations' features"
+    },
+    "deleted": {
+      "type": "boolean",
+      "description": "Admin lists only: a deleted bridge"
+    },
+    "device": {
+      "type": "string",
+      "pattern": "^d_[0-9a-f]{32}$",
+      "description": "Only in GET and PATCH /bridge: the device the bridge's token signs in as, in from.device of its sends (§10.2)"
+    },
+    "transport": {
+      "enum": [
+        "http",
+        "xmpp-component"
+      ],
+      "description": "How the bridge connects (§10.1): the client API, or as an XMPP component (§14.13)"
+    },
+    "component": {
+      "type": "object",
+      "required": [
+        "domain",
+        "connected"
+      ],
+      "properties": {
+        "domain": {
+          "type": "string",
+          "description": "The component's domain, a subdomain of the XMPP domain"
+        },
+        "connected": {
+          "type": "boolean",
+          "description": "Whether a gateway is connected now"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Only for transport xmpp-component (§14.13)"
+    },
+    "connected": {
+      "type": "boolean",
+      "description": "Whether the bridge is running: its feed (a long-poll or WebSocket) or its component connection is live now (§6.12, the presence of its own user). Bridges are visible to their owner and admins only"
+    },
+    "level": {
+      "enum": [
+        "local",
+        "secure",
+        "platform",
+        "middleman",
+        "compromised"
+      ],
+      "description": "The lock (§5.4) a new portal on it starts with, before it reports a chat's servers and encryption; the same as lookup's bridge.level (§10.5)"
+    },
+    "relays_household": {
+      "type": "boolean",
+      "description": "The bridge carries other household members' messages in its portals, labelled with their names, so they may join them (§10.6). The bridge declares it (PATCH /bridge)"
+    },
+    "allow_refused": {
+      "type": "boolean",
+      "description": "An admin approved the refused hosts it reaches (§10.1)"
+    },
+    "needs_approval": {
+      "type": "boolean",
+      "description": "It reaches a refused host and no admin approved it: its token gets bridge.pending (§10.1)"
+    },
+    "note": {
+      "type": "string",
+      "description": "Why an admin must act on it (the migration's notes, §10.9)"
+    }
+  },
+  "additionalProperties": false
+}

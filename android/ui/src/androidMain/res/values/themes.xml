@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Every app's window theme. It only matters before Compose draws the first frame and behind the
+         system bars: the window is the app's background colour in light and dark alike, so opening an
+         app in dark mode never flashes white. Everything else is drawn by Compose from the tokens. -->
+    <style name="Theme.Nilaya" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/nilaya_bg</item>
+        <item name="android:colorAccent">@color/nilaya_accent</item>
+        <item name="android:colorBackground">@color/nilaya_bg</item>
+    </style>
+</resources>

@@ -1,0 +1,479 @@
+{
+ "suffix": "dwwvs",
+ "me": {
+  "id": "u_01a275f70fe17e2ea931fad757f3709e",
+  "addr": "ashadwwvs",
+  "display_name": "Asha Rao",
+  "avatar": null,
+  "admin": false
+ },
+ "device": "d_01a275f710317d90b897928fdeb8e2ab",
+ "snapshot": {
+  "seq": 140,
+  "conversations": [
+   {
+    "id": "c_01a275f711f47491ba9858ead2fdf261",
+    "type": "direct",
+    "title": null,
+    "host": null,
+    "federation": "off",
+    "history": "joined",
+    "members": [
+     {
+      "addr": "ashadwwvs",
+      "display_name": "Asha Rao",
+      "role": "owner",
+      "read_n": 1,
+      "avatar": null
+     },
+     {
+      "addr": "bobdwwvs",
+      "display_name": "Bob",
+      "role": "owner",
+      "read_n": 0,
+      "avatar": null
+     }
+    ],
+    "last_n": 1,
+    "created_at": "2026-12-14T19:10:55.987933Z",
+    "last_message": {
+     "id": "m_01a275f711fd7486914fc6038ae61ed6",
+     "conv": "c_01a275f711f47491ba9858ead2fdf261",
+     "n": 1,
+     "from": {
+      "addr": "ashadwwvs",
+      "device": "d_01a275f710317d90b897928fdeb8e2ab"
+     },
+     "ts": {
+      "recv": "2026-12-14T19:10:55.997473Z"
+     },
+     "type": "msg.text",
+     "body": {
+      "text": "Dinner at 7?"
+     },
+     "reply_to": null,
+     "persist": true,
+     "origin": null,
+     "edited": false,
+     "deleted": false,
+     "txn": "t-hello"
+    },
+    "unread": 0
+   }
+  ],
+  "messages": {
+   "c_01a275f711f47491ba9858ead2fdf261": [
+    {
+     "id": "m_01a275f711fd7486914fc6038ae61ed6",
+     "conv": "c_01a275f711f47491ba9858ead2fdf261",
+     "n": 1,
+     "from": {
+      "addr": "ashadwwvs",
+      "device": "d_01a275f710317d90b897928fdeb8e2ab"
+     },
+     "ts": {
+      "recv": "2026-12-14T19:10:55.997473Z"
+     },
+     "type": "msg.text",
+     "body": {
+      "text": "Dinner at 7?"
+     },
+     "reply_to": null,
+     "persist": true,
+     "origin": null,
+     "edited": false,
+     "deleted": false,
+     "txn": "t-hello"
+    }
+   ]
+  }
+ },
+ "events": {
+  "events": [
+   {
+    "seq": 141,
+    "type": "msg.new",
+    "conv": "c_01a275f711f47491ba9858ead2fdf261",
+    "at": "2026-12-14T19:10:56.014089Z",
+    "data": {
+     "id": "m_01a275f7120e70cca083782384945dea",
+     "conv": "c_01a275f711f47491ba9858ead2fdf261",
+     "n": 2,
+     "from": {
+      "addr": "ashadwwvs",
+      "device": "d_01a275f710317d90b897928fdeb8e2ab"
+     },
+     "ts": {
+      "recv": "2026-12-14T19:10:56.014089Z"
+     },
+     "type": "msg.text",
+     "body": {
+      "text": "Bring bread"
+     },
+     "reply_to": null,
+     "persist": true,
+     "origin": null,
+     "edited": false,
+     "deleted": false,
+     "reactions": {
+      "👍": [
+       "bobdwwvs"
+      ]
+     },
+     "txn": "t-second"
+    }
+   },
+   {
+    "seq": 142,
+    "type": "msg.new",
+    "conv": "c_01a275f711f47491ba9858ead2fdf261",
+    "at": "2026-12-14T19:10:56.020881Z",
+    "data": {
+     "id": "m_01a275f712147cf2bd835c79139ae197",
+     "conv": "c_01a275f711f47491ba9858ead2fdf261",
+     "n": 3,
+     "from": {
+      "addr": "bobdwwvs",
+      "device": "d_01a275f710d2757790da935fffd1a6d4"
+     },
+     "ts": {
+      "recv": "2026-12-14T19:10:56.020881Z"
+     },
+     "type": "msg.text",
+     "body": {
+      "text": "Sure, see you at 7"
+     },
+     "reply_to": null,
+     "persist": true,
+     "origin": null,
+     "edited": true,
+     "deleted": false
+    }
+   },
+   {
+    "seq": 143,
+    "type": "msg.new",
+    "conv": "c_01a275f711f47491ba9858ead2fdf261",
+    "at": "2026-12-14T19:10:56.025034Z",
+    "data": {
+     "id": "m_01a275f712187f409e0935610e342c51",
+     "conv": "c_01a275f711f47491ba9858ead2fdf261",
+     "n": 4,
+     "from": {
+      "addr": "bobdwwvs",
+      "device": "d_01a275f710d2757790da935fffd1a6d4"
+     },
+     "ts": {
+      "recv": "2026-12-14T19:10:56.025034Z"
+     },
+     "type": "msg.text",
+     "reply_to": "m_01a275f7120e70cca083782384945dea",
+     "persist": true,
+     "origin": null,
+     "edited": false,
+     "deleted": true
+    }
+   },
+   {
+    "seq": 144,
+    "type": "reaction.added",
+    "conv": "c_01a275f711f47491ba9858ead2fdf261",
+    "at": "2026-12-14T19:10:56.029681Z",
+    "data": {
+     "key": "👍",
+     "addr": "bobdwwvs",
+     "message": "m_01a275f7120e70cca083782384945dea"
+    }
+   },
+   {
+    "seq": 145,
+    "type": "msg.edited",
+    "conv": "c_01a275f711f47491ba9858ead2fdf261",
+    "at": "2026-12-14T19:10:56.033799Z",
+    "data": {
+     "id": "m_01a275f712147cf2bd835c79139ae197",
+     "conv": "c_01a275f711f47491ba9858ead2fdf261",
+     "n": 3,
+     "from": {
+      "addr": "bobdwwvs",
+      "device": "d_01a275f710d2757790da935fffd1a6d4"
+     },
+     "ts": {
+      "recv": "2026-12-14T19:10:56.020881Z"
+     },
+     "type": "msg.text",
+     "body": {
+      "text": "Sure, see you at 7"
+     },
+     "reply_to": null,
+     "persist": true,
+     "origin": null,
+     "edited": true,
+     "deleted": false
+    }
+   },
+   {
+    "seq": 146,
+    "type": "msg.deleted",
+    "conv": "c_01a275f711f47491ba9858ead2fdf261",
+    "at": "2026-12-14T19:10:56.038789Z",
+    "data": {
+     "id": "m_01a275f712187f409e0935610e342c51",
+     "conv": "c_01a275f711f47491ba9858ead2fdf261",
+     "n": 4,
+     "from": {
+      "addr": "bobdwwvs",
+      "device": "d_01a275f710d2757790da935fffd1a6d4"
+     },
+     "ts": {
+      "recv": "2026-12-14T19:10:56.025034Z"
+     },
+     "type": "msg.text",
+     "reply_to": "m_01a275f7120e70cca083782384945dea",
+     "persist": true,
+     "origin": null,
+     "edited": false,
+     "deleted": true
+    }
+   },
+   {
+    "seq": 147,
+    "type": "conv.created",
+    "conv": "c_01a275f7122d7726bf350d43b228f866",
+    "at": "2026-12-14T19:10:56.045194Z",
+    "data": {
+     "id": "c_01a275f7122d7726bf350d43b228f866",
+     "host": null,
+     "type": "group",
+     "title": "Family",
+     "last_n": 0,
+     "history": "joined",
+     "members": [
+      {
+       "addr": "ashadwwvs",
+       "role": "owner",
+       "avatar": null,
+       "read_n": 0,
+       "display_name": "Asha Rao"
+      },
+      {
+       "addr": "bobdwwvs",
+       "role": "member",
+       "avatar": null,
+       "read_n": 0,
+       "display_name": "Bob"
+      }
+     ],
+     "created_at": "2026-12-14T19:10:56.045194Z",
+     "federation": "off"
+    }
+   },
+   {
+    "seq": 148,
+    "type": "member.added",
+    "conv": "c_01a275f7122d7726bf350d43b228f866",
+    "at": "2026-12-14T19:10:56.049856Z",
+    "data": {
+     "by": "bobdwwvs",
+     "addr": "caroldwwvs",
+     "role": "member",
+     "display_name": "Carol"
+    }
+   },
+   {
+    "seq": 149,
+    "type": "msg.new",
+    "conv": "c_01a275f7122d7726bf350d43b228f866",
+    "at": "2026-12-14T19:10:56.055761Z",
+    "data": {
+     "id": "m_01a275f712377ad2b3785d1d227482e8",
+     "conv": "c_01a275f7122d7726bf350d43b228f866",
+     "n": 1,
+     "from": {
+      "addr": "caroldwwvs",
+      "device": "d_01a275f7119279ae9ec23c4a52840da6"
+     },
+     "ts": {
+      "recv": "2026-12-14T19:10:56.055761Z"
+     },
+     "type": "msg.text",
+     "body": {
+      "text": "Hi all"
+     },
+     "reply_to": null,
+     "persist": true,
+     "origin": null,
+     "edited": false,
+     "deleted": false
+    }
+   },
+   {
+    "seq": 150,
+    "type": "conv.updated",
+    "conv": "c_01a275f7122d7726bf350d43b228f866",
+    "at": "2026-12-14T19:10:56.059917Z",
+    "data": {
+     "id": "c_01a275f7122d7726bf350d43b228f866",
+     "host": null,
+     "type": "group",
+     "title": "Family (home)",
+     "last_n": 1,
+     "history": "joined",
+     "members": [
+      {
+       "addr": "ashadwwvs",
+       "role": "owner",
+       "avatar": null,
+       "read_n": 0,
+       "display_name": "Asha Rao"
+      },
+      {
+       "addr": "bobdwwvs",
+       "role": "member",
+       "avatar": null,
+       "read_n": 0,
+       "display_name": "Bob"
+      },
+      {
+       "addr": "caroldwwvs",
+       "role": "member",
+       "avatar": null,
+       "read_n": 1,
+       "display_name": "Carol"
+      }
+     ],
+     "created_at": "2026-12-14T19:10:56.045194Z",
+     "federation": "off"
+    }
+   },
+   {
+    "seq": 151,
+    "type": "conv.updated",
+    "conv": "c_01a275f7122d7726bf350d43b228f866",
+    "at": "2026-12-14T19:10:56.06508Z",
+    "data": {
+     "id": "c_01a275f7122d7726bf350d43b228f866",
+     "host": null,
+     "type": "group",
+     "title": "Family (home)",
+     "last_n": 1,
+     "history": "shared",
+     "members": [
+      {
+       "addr": "ashadwwvs",
+       "role": "owner",
+       "avatar": null,
+       "read_n": 0,
+       "display_name": "Asha Rao"
+      },
+      {
+       "addr": "bobdwwvs",
+       "role": "member",
+       "avatar": null,
+       "read_n": 0,
+       "display_name": "Bob"
+      },
+      {
+       "addr": "caroldwwvs",
+       "role": "member",
+       "avatar": null,
+       "read_n": 1,
+       "display_name": "Carol"
+      }
+     ],
+     "created_at": "2026-12-14T19:10:56.045194Z",
+     "federation": "off"
+    }
+   },
+   {
+    "seq": 152,
+    "type": "member.removed",
+    "conv": "c_01a275f7122d7726bf350d43b228f866",
+    "at": "2026-12-14T19:10:56.068511Z",
+    "data": {
+     "by": "ashadwwvs",
+     "addr": "caroldwwvs"
+    }
+   },
+   {
+    "seq": 153,
+    "type": "read.updated",
+    "conv": "c_01a275f711f47491ba9858ead2fdf261",
+    "at": "2026-12-14T19:10:56.07194Z",
+    "data": {
+     "n": 3,
+     "addr": "ashadwwvs"
+    }
+   },
+   {
+    "seq": 154,
+    "type": "conv.created",
+    "conv": "c_01a275f7124a793d91a84b1283e51802",
+    "at": "2026-12-14T19:10:56.074416Z",
+    "data": {
+     "id": "c_01a275f7124a793d91a84b1283e51802",
+     "host": null,
+     "type": "group",
+     "title": "Book club",
+     "last_n": 0,
+     "history": "joined",
+     "members": [
+      {
+       "addr": "bobdwwvs",
+       "role": "owner",
+       "avatar": null,
+       "read_n": 0,
+       "display_name": "Bob"
+      },
+      {
+       "addr": "ashadwwvs",
+       "role": "member",
+       "avatar": null,
+       "read_n": 0,
+       "display_name": "Asha Rao"
+      }
+     ],
+     "created_at": "2026-12-14T19:10:56.074416Z",
+     "federation": "off"
+    }
+   },
+   {
+    "seq": 155,
+    "type": "member.removed",
+    "conv": "c_01a275f7124a793d91a84b1283e51802",
+    "at": "2026-12-14T19:10:56.078314Z",
+    "data": {
+     "by": "bobdwwvs",
+     "addr": "ashadwwvs"
+    }
+   }
+  ],
+  "next": 155
+ },
+ "revokedDevice": "d_01a275f711f0786fbf30e3ca67521d2d",
+ "discovery": {
+  "api": "http://localhost:8090/v1",
+  "domain": null,
+  "hcp": "0.1",
+  "insecure": true,
+  "limits": {
+   "group_size": 50,
+   "upload_bytes": 26214400
+  },
+  "profiles": [
+   "core",
+   "media",
+   "search",
+   "admin",
+   "push"
+  ],
+  "push": {
+   "vapid_key": "BA2jP2Q3Y48pwtGlDAXusFJX_kUJczSFreIV06oj-0R5uSDyvUWwJzshI92ZKxw91GeqtzaQZfVCoOst0I74UIo"
+  },
+  "registration": "open",
+  "server": {
+   "name": "hcpd",
+   "version": "0.1.0"
+  }
+ }
+}

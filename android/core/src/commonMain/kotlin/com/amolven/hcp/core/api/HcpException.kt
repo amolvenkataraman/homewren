@@ -1,0 +1,39 @@
+package com.amolven.hcp.core.api
+
+import kotlinx.io.IOException
+
+/** An error answer from the server: HTTP status plus `{"error":{"code","message"}}` (§9). */
+class HcpException(val status: Int, val code: String, message: String) : Exception(message) {
+    /** The token no longer works: signed out on the server (logout elsewhere, device revoked, account disabled). */
+    val signedOut: Boolean get() = status == 401
+
+    /** Worth retrying with the same request (sends are idempotent by txn). */
+    val retryable: Boolean get() = status >= 500 || status == 429
+}
+
+/** The request never got an HTTP answer: offline, DNS, refused, timed out. */
+class HcpNetworkException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** A failure that is about not reaching the server, rather than the server saying no. */
+val Throwable.isNetwork: Boolean get() = this is IOException && this !is com.amolven.hcp.core.net.ForeignHostException
+
+/** Worth trying again with the same request. */
+val Throwable.isRetryable: Boolean get() = isNetwork || (this is HcpException && retryable)
+
+/** What to tell a person about a failed call. Callers rethrow cancellation before asking. */
+fun Throwable.userMessage(host: String): String = when (this) {
+    is HcpException -> when {
+        signedOut -> "This phone was signed out on the server. Sign in again."
+        code == "rate_limited" -> "Too many attempts. Wait a minute and try again."
+        code == "limit.upload_size" -> "That file is larger than the server accepts."
+        code == "transport.insecure" -> "The server refused an unencrypted connection. Use its https:// address."
+        code == "transport.third_party" -> message?.takeIf { it.isNotBlank() }
+            ?: "The server refused this connection because a third party is in the path (a CDN, cloud proxy or tunnel)."
+        else -> message?.takeIf { it.isNotBlank() } ?: "The server answered with an error ($status)."
+    }
+    is com.amolven.hcp.core.net.ThirdPartyHostException -> "This app refuses third parties, so it didn't contact ${com.amolven.hcp.core.net.redact(url)} (${entry.category})."
+    is com.amolven.hcp.core.net.ForeignHostException -> "This app only talks to your own server, so it refused to contact another one (${com.amolven.hcp.core.net.redact(url)})."
+    is kotlinx.serialization.SerializationException -> "$host sent something this app doesn't understand. The app or the server may need updating."
+    is IOException -> "Couldn't reach $host. Check your connection."
+    else -> message ?: "Something went wrong (${this::class.simpleName})."
+}

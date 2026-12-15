@@ -1,0 +1,999 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package api
+
+// Federation profile (spec §12): admin pairing endpoints, the
+// server-to-server API under /v1/fed/, and forwarding of client writes in
+// conversations hosted on another server. Clients only ever talk to their
+// own server: a write in a replica goes to the host, and comes back through
+// the host's feed as a local event.
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"hcpd/internal/fed"
+	"hcpd/internal/herr"
+	"hcpd/internal/ids"
+	"hcpd/internal/media"
+	"hcpd/internal/store"
+	"hcpd/internal/thirdparty"
+)
+
+// FedOptions configure EnableFederation.
+type FedOptions struct {
+	Mode         string         // closed | open | both
+	URL          string         // this server's API base for peers (default PublicURL + "/v1")
+	RootCAs      *x509.CertPool // extra roots for peers' TLS (nil: the system's)
+	VerifyDomain bool           // check a pairing peer's domain through its discovery document
+	DiscoveryURL func(domain string) string
+	PollTimeout  time.Duration
+	// OpenAllowPrivate: open-tier peers may be at private addresses (tests only).
+	OpenAllowPrivate bool
+}
+
+// SetFederationFallback lets addresses on domains without an HCP server be
+// reached another way (XMPP server to server). A no-op when federation is off.
+func (s *Server) SetFederationFallback(fn fed.FallbackFunc) {
+	if s.fed != nil {
+		s.fed.SetFallback(fn)
+	}
+}
+
+// EnableFederation turns on the Federation profile: it loads (or makes) the
+// server's federation key and starts pulling from every peer until ctx ends.
+func (s *Server) EnableFederation(ctx context.Context, o FedOptions) error {
+	if s.cfg.Domain == "" {
+		return errors.New("federation needs a server domain (HCP_DOMAIN)")
+	}
+	switch o.Mode {
+	case fed.ModeClosed, fed.ModeOpen, fed.ModeBoth:
+	default:
+		return errors.New("federation mode must be closed, open or both")
+	}
+	if o.URL == "" {
+		o.URL = s.cfg.PublicURL + "/v1"
+	}
+	if !strings.HasPrefix(o.URL, "https://") {
+		return errors.New("the federation URL must be https:// (server-to-server traffic is always TLS)")
+	}
+	if err := thirdparty.CheckURL(o.URL, "federate from"); errors.Is(err, thirdparty.ErrThirdParty) {
+		return err
+	}
+	seed, err := s.st.Secret(ctx, "fed_key", fed.NewSeed)
+	if err != nil {
+		return err
+	}
+	id, err := fed.IdentityFromSeed(seed)
+	if err != nil {
+		return err
+	}
+	f := fed.New(s.st, s.disk, id, fed.Options{Domain: s.cfg.Domain, URL: o.URL, Mode: o.Mode, RootCAs: o.RootCAs,
+		VerifyDomain: o.VerifyDomain, DiscoveryURL: o.DiscoveryURL, UploadMax: s.cfg.UploadMax, PollTimeout: o.PollTimeout, OpenAllowPrivate: o.OpenAllowPrivate})
+	f.OnApplied = func(res *store.Applied) {
+		s.notify(ctx, res.Conv, res.Extra...)
+		s.onLeave(res)
+		if res.NewMsg != nil {
+			s.queueMsgPush(res.Conv, res.NewMsg.ID, res.NewMsg.Sender, res.NewMsg.N)
+		}
+	}
+	s.fed = f
+	return f.Start(ctx)
+}
+
+// fedWake wakes peers long-polling this server's feed.
+func (s *Server) fedWake() {
+	if s.fed != nil {
+		s.fed.Wake()
+	}
+}
+
+func (s *Server) fedOff() error {
+	if s.cfg.Domain == "" {
+		return herr.New(herr.FederationNoDomain, "this server has no domain; federation needs one")
+	}
+	return herr.Forbiddenf("federation is off on this server (HCP_FEDERATION)")
+}
+
+// setFeatures records what this server implements (spec §2.1): the base
+// set, search, and calls when the Calls profile is on.
+func (s *Server) setFeatures() {
+	f := append(append([]string{}, store.BaseFeatures...), store.FeatSearch, store.FeatBots)
+	if s.media != nil {
+		f = append(f, store.FeatCalls)
+	}
+	s.st.SetFeatures(f)
+}
+
+// fedFeatures is what this server carries across servers: its own features
+// that federation v0.1 can carry.
+func (s *Server) fedFeatures() []string {
+	have := map[string]bool{}
+	for _, f := range s.st.Features() {
+		have[f] = true
+	}
+	out := []string{}
+	for _, f := range store.FedFeatures {
+		if have[f] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// fedInfo is GET /fed/info: version and the features carried across servers.
+func (s *Server) fedInfo(w http.ResponseWriter, r *http.Request, _ store.FedPeer, _ []byte) {
+	writeJSON(w, 200, fed.Info{Version: fed.ProtocolVersion, Features: s.fedFeatures()})
+}
+
+// fedDiscovery adds versions and features, and the Federation profile, to discovery.
+func (s *Server) fedDiscovery(d map[string]any) {
+	d["version"] = fed.ProtocolVersion
+	d["features"] = s.st.Features()
+	if s.fed == nil {
+		return
+	}
+	if p, ok := d["profiles"].([]string); ok {
+		d["profiles"] = append(p, "federation")
+	}
+	pub := s.fed.Identity().Pub
+	tiers := []string{}
+	switch s.fed.Mode() {
+	case fed.ModeClosed:
+		tiers = []string{"paired"}
+	case fed.ModeOpen:
+		tiers = []string{"open"}
+	case fed.ModeBoth:
+		tiers = []string{"paired", "open"}
+	}
+	d["federation"] = map[string]any{"key": fed.KeyString(pub), "fingerprint": fed.Fingerprint(pub), "url": s.fed.URL(), "tiers": tiers,
+		"features": s.fedFeatures()}
+}
+
+// peerWarnings: peers on warned hosts (tunnels, cloud) are allowed and shown.
+func (s *Server) peerWarnings() []Warning {
+	if s.fed == nil {
+		return nil
+	}
+	peers, err := s.st.FedPeers(context.Background())
+	if err != nil {
+		return nil
+	}
+	var ws []Warning
+	for _, p := range peers {
+		if p.Status != "paired" {
+			continue
+		}
+		if e, ok := thirdparty.WarningURL(p.URL); ok {
+			w := listWarning("peer", hostOf(p.URL), e)
+			w.Why = "The federated server " + p.Domain + " is reached through " + e.Host + ". " + w.Why
+			ws = append(ws, w)
+		} else if p.Via != nil && *p.Via != "" {
+			ws = append(ws, Warning{About: "peer", Host: hostOf(p.URL), Provider: *p.Via, Category: ProxyCategory, Level: thirdparty.Compromised,
+				Why: "The federated server " + p.Domain + " sits behind " + *p.Via + ", which terminates TLS in front of it and can read every message."})
+		}
+	}
+	return ws
+}
+
+// --- admin: pairing and peers (spec §12.2) ---
+
+type peerView struct {
+	store.FedPeer
+	Key         string   `json:"key"`
+	Fingerprint string   `json:"fingerprint"`
+	Warning     *Warning `json:"warning,omitempty"`
+}
+
+func viewPeer(p store.FedPeer) peerView {
+	v := peerView{FedPeer: p, Key: fed.KeyString(p.Key), Fingerprint: fed.Fingerprint(p.Key)}
+	if e, ok := thirdparty.WarningURL(p.URL); ok {
+		w := listWarning("peer", hostOf(p.URL), e)
+		v.Warning = &w
+	}
+	return v
+}
+
+func (s *Server) fedCreateInvite(w http.ResponseWriter, r *http.Request) {
+	if s.fed == nil {
+		herr.Write(w, s.fedOff())
+		return
+	}
+	if s.fed.Mode() == fed.ModeOpen {
+		herr.Write(w, herr.Forbiddenf("pairing is off: HCP_FEDERATION is open"))
+		return
+	}
+	inv, exp, err := s.fed.CreateInvite(r.Context(), principal(r).User.ID)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"invite": inv.Encode(), "url": inv.URL, "domain": inv.Domain,
+		"fingerprint": fed.Fingerprint(s.fed.Identity().Pub), "expires_at": exp})
+}
+
+func (s *Server) fedListPeers(w http.ResponseWriter, r *http.Request) {
+	if s.fed == nil {
+		herr.Write(w, s.fedOff())
+		return
+	}
+	peers, err := s.st.FedPeers(r.Context())
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	out := make([]peerView, 0, len(peers))
+	for _, p := range peers {
+		out = append(out, viewPeer(p))
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) fedAddPeer(w http.ResponseWriter, r *http.Request) {
+	if s.fed == nil {
+		herr.Write(w, s.fedOff())
+		return
+	}
+	var req struct {
+		Invite string `json:"invite"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		herr.Write(w, err)
+		return
+	}
+	p, err := s.fed.Pair(r.Context(), req.Invite)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, viewPeer(p))
+}
+
+func (s *Server) fedPatchPeer(w http.ResponseWriter, r *http.Request) {
+	if s.fed == nil {
+		herr.Write(w, s.fedOff())
+		return
+	}
+	var req struct {
+		Status string `json:"status"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		herr.Write(w, err)
+		return
+	}
+	d := strings.ToLower(r.PathValue("domain"))
+	if err := s.st.SetFedPeerStatus(r.Context(), d, req.Status); err != nil {
+		herr.Write(w, err)
+		return
+	}
+	if req.Status == "paired" {
+		s.fed.EnsureLoop(d)
+	} else {
+		s.fed.StopLoop(d)
+	}
+	p, _, err := s.st.FedPeer(r.Context(), d)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	writeJSON(w, 200, viewPeer(p))
+}
+
+func (s *Server) fedDeletePeer(w http.ResponseWriter, r *http.Request) {
+	if s.fed == nil {
+		herr.Write(w, s.fedOff())
+		return
+	}
+	d := strings.ToLower(r.PathValue("domain"))
+	if err := s.st.DeleteFedPeer(r.Context(), d); err != nil {
+		herr.Write(w, err)
+		return
+	}
+	s.fed.StopLoop(d)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- the server-to-server API (/v1/fed/, spec §12.4) ---
+
+// bufWriter collects a response so it can be signed.
+type bufWriter struct {
+	h      http.Header
+	status int
+	buf    bytes.Buffer
+}
+
+func (b *bufWriter) Header() http.Header { return b.h }
+func (b *bufWriter) WriteHeader(code int) {
+	if b.status == 0 {
+		b.status = code
+	}
+}
+func (b *bufWriter) Write(p []byte) (int, error) {
+	if b.status == 0 {
+		b.status = 200
+	}
+	return b.buf.Write(p)
+}
+
+// fedSigned runs h and signs its response for the requesting server.
+func (s *Server) fedSigned(w http.ResponseWriter, r *http.Request, h func(w http.ResponseWriter)) {
+	bw := &bufWriter{h: http.Header{}}
+	h(bw)
+	if bw.status == 0 {
+		bw.status = 200
+	}
+	for k, v := range bw.h {
+		w.Header()[k] = v
+	}
+	w.Header().Set(fed.HdrSig, s.fed.Identity().SignResponse(r.Header.Get(fed.HdrSig), bw.status, bw.buf.Bytes()))
+	w.WriteHeader(bw.status)
+	w.Write(bw.buf.Bytes())
+}
+
+type fedHandler func(w http.ResponseWriter, r *http.Request, peer store.FedPeer, body []byte)
+
+// fedIn authenticates a server-to-server request: TLS always (even in test
+// mode), then a signature by a paired peer's pinned key or an open peer's
+// published one.
+func (s *Server) fedIn(h fedHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.fed == nil {
+			herr.Write(w, herr.NotFoundf("federation is off on this server"))
+			return
+		}
+		if !s.secure(r) {
+			herr.Write(w, herr.New(herr.TransportInsecure, "server-to-server requests must use TLS"))
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.cfg.UploadMax+1<<20))
+		if err != nil {
+			herr.Write(w, herr.New(herr.UploadSize, "request too large"))
+			return
+		}
+		s.fedSigned(w, r, func(w http.ResponseWriter) {
+			peer, err := s.fed.Authenticate(r.Context(), r, body)
+			if err != nil {
+				herr.Write(w, err)
+				return
+			}
+			h(w, r, peer, body)
+		})
+	}
+}
+
+// fedPair is POST /fed/pair: a server using one of our invites.
+func (s *Server) fedPair(w http.ResponseWriter, r *http.Request) {
+	if s.fed == nil {
+		herr.Write(w, herr.NotFoundf("federation is off on this server"))
+		return
+	}
+	if !s.secure(r) {
+		herr.Write(w, herr.New(herr.TransportInsecure, "server-to-server requests must use TLS"))
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<16))
+	if err != nil {
+		herr.Write(w, herr.BadRequestf("request too large"))
+		return
+	}
+	s.fedSigned(w, r, func(w http.ResponseWriter) {
+		out, err := s.fed.AcceptPair(r.Context(), r, body)
+		if err != nil {
+			herr.Write(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(out)
+	})
+}
+
+// fedUser is GET /fed/users/{username}: does this user exist, and their name.
+func (s *Server) fedUser(w http.ResponseWriter, r *http.Request, peer store.FedPeer, _ []byte) {
+	// Every answer takes at least fedUserFloor, so a missing account (no
+	// rules to check) can't be told from a refusing one by its speed.
+	defer func(start time.Time) {
+		if d := fedUserFloor - time.Since(start); d > 0 {
+			time.Sleep(d)
+		}
+	}(time.Now())
+	// as is a plain HCP address on the asking server: never xmpp: or any
+	// other scheme, which would name a different person (spec §3.2).
+	if strings.Contains(r.URL.Query().Get("as"), ":") {
+		herr.Write(w, herr.BadRequestf("as is an address on the asking server, without a scheme"))
+		return
+	}
+	u, ok, err := s.st.LocalFedUser(r.Context(), strings.ToLower(r.PathValue("username")))
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	if ok {
+		// Reach and contact rules (spec §6.10, §12.8): someone the asker
+		// can't reach answers exactly like someone who doesn't exist. as
+		// counts only when it is on the asking server.
+		as := strings.ToLower(r.URL.Query().Get("as"))
+		if _, dom, _ := strings.Cut(as, "@"); dom != peer.Domain {
+			as = ""
+		}
+		d, err := s.st.DecideFor(r.Context(), u.ID, as, peer.Domain, peer.Trust == store.TrustPaired && peer.Status == "paired")
+		if err != nil {
+			herr.Write(w, err)
+			return
+		}
+		ok = d != store.Refuse
+	}
+	if !ok {
+		herr.Write(w, herr.NotFoundf("no such user"))
+		return
+	}
+	writeJSON(w, 200, map[string]string{"addr": u.Addr + "@" + s.cfg.Domain, "display_name": u.DisplayName})
+}
+
+// fedUserFloor is the least time GET /fed/users takes to answer.
+const fedUserFloor = 25 * time.Millisecond
+
+// fedEvents is GET /fed/events?after=&timeout=: the feed of conversations
+// hosted here, as the peer's users may see them (long-poll, like /v1/events).
+func (s *Server) fedEvents(w http.ResponseWriter, r *http.Request, peer store.FedPeer, _ []byte) {
+	after, err := intParam(r, "after", 0, 0, 1<<62)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	timeout, err := intParam(r, "timeout", 0, 0, 60)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
+	for {
+		wake := s.fed.WakeCh()
+		evs, next, err := s.st.FedEventsAfter(r.Context(), peer.Domain, after, 500)
+		if err != nil {
+			herr.Write(w, err)
+			return
+		}
+		left := time.Until(deadline)
+		if len(evs) > 0 || left <= 0 {
+			writeJSON(w, 200, map[string]any{"next": next, "events": evs})
+			return
+		}
+		after = next
+		t := time.NewTimer(min(left, 2*time.Second))
+		select {
+		case <-r.Context().Done():
+			t.Stop()
+			return
+		case <-wake:
+		case <-t.C:
+		}
+		t.Stop()
+	}
+}
+
+// fedConv is GET /fed/conversations/{id}: a snapshot for a new replica.
+func (s *Server) fedConv(w http.ResponseWriter, r *http.Request, peer store.FedPeer, _ []byte) {
+	c, err := s.st.FedConversation(r.Context(), peer.Domain, r.PathValue("id"))
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	writeJSON(w, 200, c)
+}
+
+// fedSendReq is POST /fed/conversations/{id}/messages: a message from a
+// user of the peer. txn is the idempotency id the peer derives from the
+// sending device and its txn, so retries return the original.
+type fedSendReq struct {
+	As string `json:"as"`
+	store.SendInput
+}
+
+type fedWriteResp struct {
+	Message *store.Message `json:"message,omitempty"`
+	Seq     int64          `json:"seq"`
+}
+
+func (s *Server) fedSend(w http.ResponseWriter, r *http.Request, peer store.FedPeer, body []byte) {
+	var req fedSendReq
+	if err := json.Unmarshal(body, &req); err != nil {
+		herr.Write(w, herr.BadRequestf("malformed JSON"))
+		return
+	}
+	convID := r.PathValue("id")
+	me, err := s.st.FedActor(r.Context(), peer.Domain, req.As, convID)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	dev, err := s.st.FedDevice(r.Context(), me.ID)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	req.Persist = nil // ephemeral messages don't cross servers in v0.1
+	// A request holds at most store.MaxHeldMessages (spec §6.10).
+	if full, err := s.st.RequestFull(r.Context(), convID); err != nil {
+		herr.Write(w, err)
+		return
+	} else if full {
+		herr.Write(w, herr.Forbiddenf("this conversation takes no more messages until someone answers"))
+		return
+	}
+	m, created, seq, err := s.st.Send(r.Context(), me, dev, convID, &req.SendInput)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	status := 200
+	if created {
+		status = http.StatusCreated
+		s.notify(r.Context(), convID)
+		s.queueMsgPush(convID, m.ID, me.ID, m.N)
+	}
+	m.Txn = ""
+	writeJSON(w, status, fedWriteResp{Message: m, Seq: seq})
+}
+
+// fedActionReq is POST /fed/conversations/{id}/actions: every other write
+// by a user of the peer. id makes retries safe.
+type fedActionReq struct {
+	ID              string      `json:"id"`
+	As              string      `json:"as"`
+	Op              string      `json:"op"` // edit | delete | react | unreact | read | add_member | remove_member | update
+	Message         string      `json:"message,omitempty"`
+	Key             string      `json:"key,omitempty"`
+	Body            *store.Body `json:"body,omitempty"`
+	N               *int64      `json:"n,omitempty"`
+	Addr            string      `json:"addr,omitempty"`
+	Title           *string     `json:"title,omitempty"`
+	Federation      *string     `json:"federation,omitempty"`
+	History         *string     `json:"history,omitempty"`
+	FederationPeers *string     `json:"federation_peers,omitempty"`
+}
+
+func (s *Server) fedAction(w http.ResponseWriter, r *http.Request, peer store.FedPeer, body []byte) {
+	var req fedActionReq
+	if err := json.Unmarshal(body, &req); err != nil {
+		herr.Write(w, herr.BadRequestf("malformed JSON"))
+		return
+	}
+	if req.ID == "" || len(req.ID) > 128 {
+		herr.Write(w, herr.BadRequestf("id is required (1-128 bytes)"))
+		return
+	}
+	ctx := r.Context()
+	if status, res, ok, err := s.st.FedWrite(ctx, peer.Domain, req.ID); err != nil {
+		herr.Write(w, err)
+		return
+	} else if ok {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		w.Write(res)
+		return
+	}
+	convID := r.PathValue("id")
+	me, err := s.st.FedActor(ctx, peer.Domain, req.As, convID)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	inConv := func() error {
+		c, _, ok, err := s.st.MessageConv(ctx, req.Message)
+		if err == nil && (!ok || c != convID) {
+			err = herr.NotFoundf("no such message")
+		}
+		return err
+	}
+	var seq int64
+	var extra []string
+	switch req.Op {
+	case "edit":
+		if err = inConv(); err == nil {
+			_, seq, err = s.st.Edit(ctx, me, req.Message, req.Body)
+		}
+	case "delete":
+		if err = inConv(); err == nil {
+			_, seq, err = s.st.Delete(ctx, me, req.Message)
+		}
+	case "react", "unreact":
+		if err = inConv(); err == nil {
+			_, seq, err = s.st.React(ctx, me, req.Message, req.Key, req.Op == "react")
+		}
+	case "read":
+		if req.N == nil {
+			err = herr.BadRequestf("n is required")
+		} else {
+			seq, err = s.st.MarkRead(ctx, me, convID, *req.N)
+		}
+	case "add_member":
+		if _, _, err = s.fed.EnsureRemoteUser(ctx, req.Addr, me.Addr); err == nil {
+			_, seq, err = s.st.AddMember(ctx, me, convID, req.Addr)
+		}
+	case "remove_member":
+		var removed string
+		_, removed, seq, err = s.st.RemoveMember(ctx, me, convID, req.Addr)
+		extra = append(extra, removed)
+	case "update":
+		_, seq, err = s.st.UpdateConversation(ctx, me, convID, store.ConvUpdate{Title: req.Title, Federation: req.Federation,
+			History: req.History, FederationPeers: req.FederationPeers})
+	default:
+		err = herr.BadRequestf("unknown op")
+	}
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	if seq > 0 {
+		s.notify(ctx, convID, extra...)
+	}
+	res, _ := json.Marshal(fedWriteResp{Seq: seq})
+	if err := s.st.SaveFedWrite(ctx, peer.Domain, req.ID, 200, res); err != nil {
+		log.Printf("federation: remembering write %s from %s: %v", req.ID, peer.Domain, err)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(res)
+}
+
+// fedUpload is POST /fed/media: a file a peer's user is about to send in a
+// conversation hosted here (raw bytes; HCP-Fed-As names the user).
+func (s *Server) fedUpload(w http.ResponseWriter, r *http.Request, peer store.FedPeer, body []byte) {
+	as := strings.ToLower(r.Header.Get(fed.HdrAs))
+	if !ids.ValidLocalpart(as) {
+		herr.Write(w, herr.BadRequestf("HCP-Fed-As is required"))
+		return
+	}
+	u, ok, err := s.st.RemoteUser(r.Context(), as+"@"+peer.Domain)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	if !ok {
+		herr.Write(w, herr.Forbiddenf("that user shares no conversation with this server"))
+		return
+	}
+	if int64(len(body)) > s.cfg.UploadMax {
+		herr.Write(w, herr.New(herr.UploadSize, "file too large"))
+		return
+	}
+	info, err := s.disk.Save(bytes.NewReader(body), r.Header.Get("Content-Type"), s.cfg.UploadMax)
+	if errors.Is(err, media.ErrEmpty) {
+		herr.Write(w, herr.BadRequestf("empty upload"))
+		return
+	}
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	if err := s.st.RecordUpload(r.Context(), u.ID, info); err != nil {
+		herr.Write(w, err)
+		return
+	}
+	writeJSON(w, 200, info)
+}
+
+// fedDownload is GET /fed/media/{id}: a file on a message the peer's users
+// can see (or one they uploaded).
+func (s *Server) fedDownload(w http.ResponseWriter, r *http.Request, peer store.FedPeer, _ []byte) {
+	id := r.PathValue("id")
+	if !ids.ValidFile(id) {
+		herr.Write(w, herr.NotFoundf("no such file"))
+		return
+	}
+	ok, err := s.st.FedCanReadFile(r.Context(), peer.Domain, id)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	info, have, err := s.st.FileInfo(r.Context(), id)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	b, rerr := os.ReadFile(s.disk.Path(id))
+	if !ok || !have || rerr != nil {
+		herr.Write(w, herr.NotFoundf("no such file"))
+		return
+	}
+	w.Header().Set("Content-Type", info.Mime)
+	w.Write(b)
+}
+
+// --- forwarding client writes in conversations hosted elsewhere ---
+
+// fedRoute wraps authenticated client handlers. Writes in a replica (a
+// conversation hosted on another server) go to the host; requests that name
+// people on other servers first make sure those people have local rows.
+func (s *Server) fedRoute(local http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		var host *string
+		var convID string
+		switch r.Pattern {
+		case "POST /v1/conversations":
+			if s.fed != nil && !s.ensureRemoteBody(w, r, func(b []byte) []string {
+				var req createConvReq
+				json.Unmarshal(b, &req)
+				return req.Members
+			}) {
+				return
+			}
+		case "POST /v1/conversations/{id}/messages", "PATCH /v1/conversations/{id}", "POST /v1/conversations/{id}/members",
+			"DELETE /v1/conversations/{id}/members/{addr}", "POST /v1/conversations/{id}/read", "POST /v1/conversations/{id}/call":
+			convID = r.PathValue("id")
+			h, _, err := s.st.ConvHost(ctx, convID)
+			if err != nil {
+				herr.Write(w, err)
+				return
+			}
+			host = h
+			if host == nil && r.Pattern == "POST /v1/conversations/{id}/members" && s.fed != nil {
+				if !s.ensureRemoteBody(w, r, func(b []byte) []string {
+					var req addrReq
+					json.Unmarshal(b, &req)
+					return []string{req.Addr}
+				}) {
+					return
+				}
+			}
+		case "PATCH /v1/messages/{id}", "DELETE /v1/messages/{id}", "PUT /v1/messages/{id}/reactions/{key}", "DELETE /v1/messages/{id}/reactions/{key}":
+			c, h, _, err := s.st.MessageConv(ctx, r.PathValue("id"))
+			if err != nil {
+				herr.Write(w, err)
+				return
+			}
+			convID, host = c, h
+		}
+		if host == nil {
+			local(w, r)
+			return
+		}
+		s.forward(w, r, local, *host, convID)
+	}
+}
+
+// ensureRemoteBody reads the body, makes sure every remote address in it
+// has a local row (asking the person's server), and restores the body.
+func (s *Server) ensureRemoteBody(w http.ResponseWriter, r *http.Request, addrs func([]byte) []string) bool {
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		herr.Write(w, herr.BadRequestf("request too large"))
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(b))
+	as := s.qualify(principal(r).User.Addr)
+	for _, a := range addrs(b) {
+		if _, _, err := s.fed.EnsureRemoteUser(r.Context(), a, as); err != nil {
+			herr.Write(w, err)
+			return false
+		}
+	}
+	return true
+}
+
+// qualify turns a bare address into this server's qualified one, for the host.
+func (s *Server) qualify(addr string) string {
+	a := strings.ToLower(strings.TrimSpace(addr))
+	if !strings.Contains(a, "@") {
+		return a + "@" + s.cfg.Domain
+	}
+	return a
+}
+
+func writeID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// forward sends a client's write in a replica to its host, waits until the
+// host's feed has brought the result here, and answers like the local handler.
+func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.HandlerFunc, host, convID string) {
+	ctx := r.Context()
+	p := principal(r)
+	if r.Pattern == "POST /v1/conversations/{id}/call" {
+		herr.Write(w, herr.BadRequestf("calls with people on other servers aren't supported yet"))
+		return
+	}
+	if s.fed == nil {
+		herr.Write(w, &herr.Error{Code: store.CodeFedUnavailable, HTTP: 503, Message: "this conversation is hosted on " + host + ", and federation is off on this server"})
+		return
+	}
+	// Members only, as locally (a replica holds the same membership).
+	if _, err := s.st.GetConversation(ctx, p.User.ID, convID); err != nil {
+		herr.Write(w, err)
+		return
+	}
+	if r.Pattern == "POST /v1/conversations/{id}/messages" {
+		s.forwardSend(w, r, local, host, convID)
+		return
+	}
+	req := fedActionReq{ID: writeID(), As: p.User.Addr, Message: r.PathValue("id")}
+	switch r.Pattern {
+	case "PATCH /v1/messages/{id}":
+		var e editReq
+		if err := readJSON(w, r, &e); err != nil {
+			herr.Write(w, err)
+			return
+		}
+		req.Op, req.Body = "edit", e.Body
+	case "DELETE /v1/messages/{id}":
+		req.Op = "delete"
+	case "PUT /v1/messages/{id}/reactions/{key}":
+		req.Op, req.Key = "react", r.PathValue("key")
+	case "DELETE /v1/messages/{id}/reactions/{key}":
+		req.Op, req.Key = "unreact", r.PathValue("key")
+	case "POST /v1/conversations/{id}/read":
+		var rr readReq
+		if err := readJSON(w, r, &rr); err != nil {
+			herr.Write(w, err)
+			return
+		}
+		if rr.N == nil {
+			herr.Write(w, herr.BadRequestf("n is required"))
+			return
+		}
+		req.Op, req.N, req.Message = "read", rr.N, ""
+	case "POST /v1/conversations/{id}/members":
+		var ar addrReq
+		if err := readJSON(w, r, &ar); err != nil {
+			herr.Write(w, err)
+			return
+		}
+		req.Op, req.Addr, req.Message = "add_member", s.qualify(ar.Addr), ""
+	case "DELETE /v1/conversations/{id}/members/{addr}":
+		req.Op, req.Addr, req.Message = "remove_member", s.qualify(r.PathValue("addr")), ""
+	case "PATCH /v1/conversations/{id}":
+		var up store.ConvUpdate
+		if err := readJSON(w, r, &up); err != nil {
+			herr.Write(w, err)
+			return
+		}
+		req.Op, req.Message = "update", ""
+		req.Title, req.Federation, req.History, req.FederationPeers = up.Title, up.Federation, up.History, up.FederationPeers
+	}
+	body, _ := json.Marshal(req)
+	res, err := s.fed.Forward(ctx, host, "POST", "/fed/conversations/"+convID+"/actions", body, nil)
+	if err == nil {
+		err = res.Err()
+	}
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	var out fedWriteResp
+	json.Unmarshal(res.Body, &out)
+	if err := s.fed.CatchUp(ctx, host, out.Seq); err != nil {
+		log.Printf("federation: catching up with %s: %v", host, err)
+	}
+	switch req.Op {
+	case "edit", "delete":
+		m, err := s.st.Message(ctx, p.User.ID, req.Message)
+		if err != nil {
+			herr.Write(w, err)
+			return
+		}
+		writeJSON(w, 200, m)
+	case "update", "add_member":
+		c, err := s.st.GetConversation(ctx, p.User.ID, convID)
+		if err != nil {
+			herr.Write(w, err)
+			return
+		}
+		writeJSON(w, 200, c)
+	case "remove_member":
+		if req.Addr == s.qualify(p.User.Addr) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		c, err := s.st.GetConversation(ctx, p.User.ID, convID)
+		if err != nil {
+			herr.Write(w, err)
+			return
+		}
+		writeJSON(w, 200, c)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// fedTxn is the idempotency id a send carries to the host: derived from the
+// sending device and its txn, so a retry (even after a restart) is the same
+// write.
+func fedTxn(deviceID, txn string) string {
+	h := sha256.Sum256([]byte(deviceID + "\n" + txn))
+	return "f" + hex.EncodeToString(h[:20])
+}
+
+func (s *Server) forwardSend(w http.ResponseWriter, r *http.Request, local http.HandlerFunc, host, convID string) {
+	ctx := r.Context()
+	p := principal(r)
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		herr.Write(w, herr.BadRequestf("request too large"))
+		return
+	}
+	var in store.SendInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		herr.Write(w, herr.BadRequestf("malformed JSON: "+err.Error()))
+		return
+	}
+	if !in.Persistent() { // ephemeral: reaches only this server's members in v0.1
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		local(w, r)
+		return
+	}
+	if err := in.Validate(); err != nil {
+		herr.Write(w, err)
+		return
+	}
+	if m, err := s.st.ReplaySend(ctx, p.User, p.DeviceID, convID, &in); err != nil || m != nil {
+		if err != nil {
+			herr.Write(w, err)
+		} else {
+			writeJSON(w, 200, m)
+		}
+		return
+	}
+	for _, f := range in.Files {
+		ok, err := s.st.CanReadFile(ctx, p.User.ID, f.ID)
+		if err != nil {
+			herr.Write(w, err)
+			return
+		}
+		if !ok {
+			herr.Write(w, herr.BadRequestf("unknown file "+f.ID))
+			return
+		}
+		if err := s.fed.PushFile(ctx, host, p.User.Addr, f.ID); err != nil {
+			herr.Write(w, err)
+			return
+		}
+	}
+	fwd := fedSendReq{As: p.User.Addr, SendInput: in}
+	fwd.Txn = fedTxn(p.DeviceID, in.Txn)
+	body, _ := json.Marshal(fwd)
+	res, err := s.fed.Forward(ctx, host, "POST", "/fed/conversations/"+convID+"/messages", body, nil)
+	if err == nil {
+		err = res.Err()
+	}
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	var out fedWriteResp
+	if err := json.Unmarshal(res.Body, &out); err != nil || out.Message == nil || out.Message.Conv != convID {
+		herr.Write(w, fed.Unavailable(host+" gave a bad answer"))
+		return
+	}
+	s.st.ExpectFedEcho(out.Message.ID) // the feed brings it back as p.User's (spec §12.6)
+	if err := s.fed.CatchUp(ctx, host, out.Seq); err != nil {
+		log.Printf("federation: catching up with %s: %v", host, err)
+	}
+	applied, err := s.st.ClaimFedSend(ctx, host, out.Message, p.User, p.DeviceID, &in)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	if applied.Changed && s.fed.OnApplied != nil {
+		s.fed.OnApplied(applied)
+	}
+	m, err := s.st.Message(ctx, p.User.ID, out.Message.ID)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, m)
+}

@@ -1,0 +1,4 @@
+/data/
+/hcpd
+*.pem
+*.pid

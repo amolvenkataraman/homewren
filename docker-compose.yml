@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A working, encrypted server from scratch: `docker compose up -d`, then https://localhost:8443
+# Caddy terminates TLS with its own local CA (clients warn until you trust it) and forwards
+# plain HTTP to hcpd, which accepts it only from this network and only when Caddy reports
+# that the client used HTTPS. For a real deployment, give Caddy your hostname instead.
+# Calls: hcpd is its own media server. Signalling goes over its WebSocket (through Caddy);
+# media goes straight to hcpd on 7882/udp (and 7881/tcp when UDP is blocked), never through
+# Caddy. Set HCP_MEDIA_IPS to the address phones reach this machine at (default 127.0.0.1:
+# this machine only).
+# Needs Docker, or Podman 4+ (netavark). Podman 3.x's CNI can't create this network;
+# there, run the containers in one pod and point them at 127.0.0.1 instead.
+services:
+  db:
+    image: docker.io/library/postgres:16
+    environment:
+      POSTGRES_USER: hcp
+      POSTGRES_PASSWORD: hcp
+      POSTGRES_DB: hcp
+      PGDATA: /pgdata/16
+    volumes:
+      - pgdata:/pgdata
+    ports:
+      - "127.0.0.1:5432:5432"   # for local development and tests
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hcp"]
+      interval: 2s
+      retries: 30
+    networks: [hcp]
+
+  hcpd:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://hcp:hcp@db:5432/hcp?sslmode=disable
+      HCP_LISTEN: ":8080"
+      HCP_PUBLIC_URL: https://localhost:8443
+      HCP_TRUSTED_PROXIES: 172.28.0.0/24
+      # HCP_DOMAIN: home.example                    # optional: only to open conversations to federation
+      # HCP_CORS_ORIGINS: https://chat-app.example  # default "*": any web client may connect
+      # Calls: the addresses clients send media to (no STUN, so say them): the LAN address
+      # for phones at home, a WireGuard address, a public one with the ports forwarded.
+      HCP_MEDIA_IPS: ${HCP_MEDIA_IPS:-127.0.0.1}
+      # Caddy's certificate, so apps can check that TLS ends at the household's own proxy
+      # (spec §5.4, GET /tls-binding). Without it their check fails closed (red). For a
+      # real hostname: /caddy/caddy/certificates/<issuer>/<host>/<host>.crt
+      HCP_TLS_PROXY_CERT: /caddy/caddy/certificates/local/localhost/localhost.crt
+    volumes:
+      - media:/data
+      - caddydata:/caddy:ro
+    ports:
+      - "7882:7882/udp"    # call media (HCP_MEDIA_UDP)
+      - "7881:7881/tcp"    # call media over TCP, when UDP is blocked (HCP_MEDIA_TCP)
+    networks: [hcp]
+
+  proxy:
+    image: docker.io/library/caddy:2
+    depends_on: [hcpd]
+    # TLS for hcpd (8443), with Caddy's local CA for localhost. For real hostnames,
+    # edit deploy/Caddyfile.
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro,z
+      - caddydata:/data
+    ports:
+      - "8443:8443"
+    networks: [hcp]
+
+networks:
+  hcp:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  pgdata:
+  media:
+  caddydata:

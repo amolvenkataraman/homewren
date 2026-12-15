@@ -1,0 +1,251 @@
+package com.amolven.hcp.core
+
+import com.amolven.hcp.core.api.Call
+import com.amolven.hcp.core.api.CallJoin
+import com.amolven.hcp.core.api.Event
+import com.amolven.hcp.core.api.From
+import com.amolven.hcp.core.api.Hcp
+import com.amolven.hcp.core.api.Message
+import com.amolven.hcp.core.api.Ts
+import com.amolven.hcp.core.cache.Cache
+import com.amolven.hcp.core.calls.Calls
+import com.amolven.hcp.core.state.ChatStore
+import com.amolven.hcp.core.state.NotificationTracker
+import kotlinx.datetime.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Calls (§6.9): when a device rings and stops, how call rows read for each viewer, and who a participant is. */
+class CallsTest {
+    private val now = Instant.parse("2026-12-14T19:00:30Z").toEpochMilliseconds()
+    private fun isMe(a: String) = a == "asha"
+
+    private fun call(
+        id: String = "k_1", by: String = "bob", state: String = "ringing", kind: String = "audio",
+        participants: List<String> = listOf(by), declined: List<String> = emptyList(), conv: String = "c_1",
+        started: String = "2026-12-14T19:00:00Z", answered: String? = null, ended: String? = null, reason: String? = null,
+    ) = Call(id = id, conv = conv, kind = kind, by = by, state = state, startedAt = started, answeredAt = answered, endedAt = ended,
+        participants = participants, declined = declined, endReason = reason)
+
+    // ---------------------------------------------------------------- ringing
+
+    @Test
+    fun `rings for someone else's ringing call, young enough`() {
+        assertTrue(Calls.shouldRing(call(), ::isMe, now))
+        // Not our own call (started on any of our devices).
+        assertFalse(Calls.shouldRing(call(by = "asha"), ::isMe, now))
+        // Not once it's active, or ended.
+        assertFalse(Calls.shouldRing(call(state = "active", participants = listOf("bob", "carol")), ::isMe, now))
+        assertFalse(Calls.shouldRing(call(state = "ended"), ::isMe, now))
+        // Not older than 45 s (a /sync or cache find after a restart).
+        assertFalse(Calls.shouldRing(call(started = "2026-12-14T18:59:40Z"), ::isMe, now))
+        assertTrue(Calls.shouldRing(call(started = "2026-12-14T18:59:46Z"), ::isMe, now))
+    }
+
+    @Test
+    fun `stops ringing when another of my devices answers or declines`() {
+        // Another device of mine joined: I'm in participants.
+        assertFalse(Calls.shouldRing(call(state = "active", participants = listOf("bob", "asha")), ::isMe, now))
+        // Even while still "ringing" (the join hint lands before the state changes).
+        assertFalse(Calls.shouldRing(call(participants = listOf("bob", "asha")), ::isMe, now))
+        // Declined on another device.
+        assertFalse(Calls.shouldRing(call(declined = listOf("asha")), ::isMe, now))
+        // In a group, someone else declining doesn't stop me ringing.
+        assertTrue(Calls.shouldRing(call(declined = listOf("carol")), ::isMe, now))
+        // Once ringing, a group call someone else answered keeps ringing here; mine answered elsewhere stops it.
+        val groupActive = call(state = "active", participants = listOf("bob", "carol"), declined = listOf("dave"))
+        assertTrue(Calls.keepsRinging(groupActive, ::isMe))
+        assertFalse(Calls.keepsRinging(groupActive.copy(participants = listOf("bob", "asha")), ::isMe))
+        assertFalse(Calls.keepsRinging(groupActive.copy(declined = listOf("asha")), ::isMe))
+        assertFalse(Calls.keepsRinging(groupActive.copy(state = "ended"), ::isMe))
+    }
+
+    @Test
+    fun `ring target skips calls dismissed here and picks the oldest`() {
+        val a = call(id = "k_a", conv = "c_a", started = "2026-12-14T19:00:10Z")
+        val b = call(id = "k_b", conv = "c_b", started = "2026-12-14T19:00:05Z")
+        assertEquals("k_b", Calls.ringTarget(listOf(a, b), ::isMe, now, emptySet())?.id)
+        assertEquals("k_a", Calls.ringTarget(listOf(a, b), ::isMe, now, setOf("k_b"))?.id)
+        assertNull(Calls.ringTarget(listOf(a, b), ::isMe, now, setOf("k_a", "k_b")))
+        // The deadline is 45 s after the call started (or after we first saw it, if that was earlier).
+        assertEquals(Instant.parse("2026-12-14T19:00:45Z").toEpochMilliseconds(), Calls.ringDeadline(call(), now))
+    }
+
+    @Test
+    fun `end for everyone is for the caller or a group owner`() {
+        assertTrue(Calls.canEndForEveryone(call(by = "asha"), ::isMe, group = false, owner = false))
+        assertFalse(Calls.canEndForEveryone(call(), ::isMe, group = false, owner = true))
+        assertTrue(Calls.canEndForEveryone(call(), ::isMe, group = true, owner = true))
+        assertFalse(Calls.canEndForEveryone(call(), ::isMe, group = true, owner = false))
+    }
+
+    // ---------------------------------------------------------------- call rows
+
+    private fun row(c: Call?, fallback: String? = null) =
+        Message(id = "m", conv = "c_1", n = 5, from = From(c?.by ?: "bob"), ts = Ts(recv = "2026-12-14T19:01:00Z"), type = Message.TYPE_CALL,
+            fallback = fallback, call = c)
+
+    @Test
+    fun `call rows are worded for the viewer`() {
+        val noAnswer = row(call(by = "asha", state = "ended", ended = "2026-12-14T19:00:45Z", reason = "missed"))
+        assertEquals(Calls.Line("Voice call · No answer", false), Calls.line(noAnswer, ::isMe))
+        assertEquals(Calls.Line("Missed voice call", true), Calls.line(noAnswer) { it == "bob" })
+
+        val cancelled = row(call(by = "asha", state = "ended", ended = "2026-12-14T19:00:08Z", reason = "missed", kind = "video"))
+        assertEquals("Video call · Cancelled", Calls.line(cancelled, ::isMe).text)
+
+        val declined = row(call(by = "asha", state = "ended", declined = listOf("bob"), ended = "2026-12-14T19:00:09Z", reason = "declined"))
+        assertEquals(Calls.Line("Voice call · Declined", false), Calls.line(declined, ::isMe))
+        assertEquals(Calls.Line("You declined a voice call", false), Calls.line(declined) { it == "bob" })
+        assertEquals(Calls.Line("Missed voice call", true), Calls.line(declined) { it == "carol" })
+
+        // A group call I declined that others answered isn't "missed" for me... and one I declined that ended unanswered.
+        val iDeclinedMissed = row(call(by = "bob", state = "ended", declined = listOf("asha"), ended = "2026-12-14T19:00:45Z", reason = "missed"))
+        assertEquals("You declined a voice call", Calls.line(iDeclinedMissed, ::isMe).text)
+
+        val answered = row(call(by = "bob", state = "ended", kind = "video", answered = "2026-12-14T19:00:03Z", ended = "2026-12-14T19:00:08Z", reason = "hangup"))
+        assertEquals(Calls.Line("Video call · 5 s", false), Calls.line(answered, ::isMe))
+        val long = row(call(by = "bob", state = "ended", answered = "2026-12-14T19:00:00Z", ended = "2026-12-14T20:05:00Z", reason = "hangup"))
+        assertEquals("Voice call · 1 h 5 min", Calls.line(long, ::isMe).text)
+
+        assertEquals("Video call failed", Calls.line(row(call(kind = "video", state = "ended", reason = "failed")), ::isMe).text)
+        // No call object (an old server): the server's fallback.
+        assertEquals(Calls.Line("Missed voice call", true), Calls.line(row(null, fallback = "Missed voice call"), ::isMe))
+    }
+
+    @Test
+    fun `durations and the call clock`() {
+        assertEquals("0 s", Calls.duration(-5))
+        assertEquals("59 s", Calls.duration(59_000))
+        assertEquals("3 min", Calls.duration(170_000))
+        assertEquals("0:07", Calls.clock(7_400))
+        assertEquals("12:34", Calls.clock((12 * 60 + 34) * 1000L))
+        assertEquals("1:02:03", Calls.clock((3600 + 2 * 60 + 3) * 1000L))
+    }
+
+    @Test
+    fun `list previews and missed-call notifications use the viewer's wording`() {
+        val r = Recorded.load()
+        val (store, _) = recordedStore(r)
+        val mine = row(call(by = r.asha, state = "ended", ended = "2026-12-14T19:00:45Z", reason = "missed", conv = r.direct)).copy(conv = r.direct, from = From(r.asha))
+        assertEquals("Voice call · No answer", store.preview(mine))
+        val theirs = row(call(by = r.bob, state = "ended", ended = "2026-12-14T19:00:45Z", reason = "missed", conv = r.direct)).copy(conv = r.direct, from = From(r.bob))
+        assertEquals("Missed voice call", store.preview(theirs))
+
+        val tracker = NotificationTracker(store)
+        val e = store.entry(r.direct)!!
+        // An answered call doesn't notify; a missed one does, with the viewer's wording.
+        val answered = theirs.copy(id = "m_ans", n = 900, call = call(by = r.bob, state = "ended", answered = "2026-12-14T19:00:03Z",
+            ended = "2026-12-14T19:00:08Z", reason = "hangup", conv = r.direct))
+        tracker.message(e, answered, "msg.new")
+        assertTrue(tracker.drain().isEmpty())
+        tracker.message(e, theirs.copy(id = "m_miss", n = 901), "msg.new")
+        val thread = tracker.drain().single().second!!
+        assertEquals("Missed voice call", thread.lines.last().text)
+    }
+
+    // ---------------------------------------------------------------- participants
+
+    @Test
+    fun `participants map to members by addr, never by name`() {
+        assertEquals("bob", Calls.participantAddr(mapOf("addr" to "bob", "user" to "u_1"), null))
+        assertEquals("bob", Calls.participantAddr(emptyMap(), """{"addr":"bob","user":"u_1"}"""))
+        assertNull(Calls.participantAddr(emptyMap(), "not json"))
+        assertNull(Calls.participantAddr(emptyMap(), """{"addr":5}"""))
+        assertNull(Calls.participantAddr(emptyMap(), null))
+    }
+
+    @Test
+    fun `tile labels number second devices`() {
+        val people = listOf(
+            Calls.Who("d_me", "asha", local = true),
+            Calls.Who("d_bob1", "bob", local = false),
+            Calls.Who("d_me2", "asha", local = false),
+            Calls.Who("d_bob2", "bob", local = false),
+            Calls.Who("d_me3", "asha", local = false),
+            Calls.Who("d_x", null, local = false),
+        )
+        val names = mapOf("bob" to "Bob")
+        val labels = Calls.labels(people, ::isMe) { names[it] ?: it }
+        assertEquals(
+            listOf("You", "Bob", "You (other device)", "Bob (2)", "You (other device 2)", "Someone"),
+            people.map { labels[it.identity] },
+        )
+        // Our own other devices aren't someone answering.
+        assertEquals(3, Calls.others(people, ::isMe))
+        assertEquals(0, Calls.others(listOf(people[0], people[2]), ::isMe))
+    }
+
+    // ---------------------------------------------------------------- the store's calls
+
+    private fun event(seq: Long, type: String, c: Call) =
+        Event(seq = seq, type = type, conv = c.conv, at = "2026-12-14T19:00:00Z", data = Hcp.json.encodeToJsonElement(Call.serializer(), c))
+
+    @Test
+    fun `the store follows call events, sync and the cache`() {
+        val r = Recorded.load()
+        val (store, rec) = recordedStore(r)
+        val c = call(by = r.bob, conv = r.direct, participants = listOf(r.bob))
+        store.applyEvents(listOf(event(9_001, "call.started", c)))
+        assertEquals(c, store.call(r.direct))
+        assertTrue("call call.started" in rec.log)
+
+        // Bob's call is answered on another of Asha's devices: the store has the update, and this device stops ringing.
+        val answered = c.copy(state = "active", participants = listOf(r.bob, r.asha), answeredAt = "2026-12-14T19:00:10Z")
+        store.applyEvents(listOf(event(9_002, "call.updated", answered)))
+        assertEquals("active", store.call(r.direct)?.state)
+        assertFalse(Calls.shouldRing(store.call(r.direct)!!, store::isMe, now))
+
+        // Cached with the head and restored.
+        val head = Cache.head(store)!!
+        assertEquals(listOf(answered), head.calls)
+        val restored = ChatStore { now }
+        Cache.restore(restored, Cache.decodeHead(Cache.encodeHead(head))!!, store.conversations().mapNotNull { Cache.conv(store, it.id) })
+        assertEquals(answered, restored.call(r.direct))
+
+        store.applyEvents(listOf(event(9_003, "call.ended", answered.copy(state = "ended", endReason = "hangup"))))
+        assertNull(store.call(r.direct))
+
+        // GET …/call answering null clears it; a call for a conversation we don't have is ignored.
+        store.setCall(r.direct, c)
+        assertEquals(c, store.call(r.direct))
+        store.setCall(r.direct, null)
+        assertNull(store.call(r.direct))
+        store.applyEvents(listOf(event(9_004, "call.started", c.copy(id = "k_2", conv = "c_unknown"))))
+        assertNull(store.call("c_unknown"))
+
+        // /sync lists calls in progress.
+        store.bootstrap(r.snapshot.copy(calls = listOf(c)))
+        assertEquals(c, store.call(r.direct))
+        store.reset()
+        assertTrue(store.calls().isEmpty())
+    }
+
+    @Test
+    fun `start and join answers decode`() {
+        val j = Hcp.json.decodeFromString(
+            CallJoin.serializer(),
+            """{"call":{"id":"k_1","conv":"c_1","kind":"video","by":"bob","state":"ringing","started_at":"2026-12-14T19:00:00Z",
+               "answered_at":null,"ended_at":null,"participants":["bob"],"declined":[],"end_reason":null},
+               "media":{"v":2,"ice_servers":[]}}""",
+        )
+        assertEquals("video", j.call.kind)
+        assertTrue(j.call.ringing)
+        assertEquals(2, j.media.v)
+        assertTrue(j.media.iceServers.isEmpty(), "no STUN or TURN (§6.9)")
+    }
+
+    @Test
+    fun `discovery says calls are version 2`() {
+        val d = Hcp.json.decodeFromString(
+            com.amolven.hcp.core.api.Discovery.serializer(),
+            """{"hcp":"0.1","api":"https://chat.home.example/v1","profiles":["core","calls"],"calls":{"v":2,"udp":7882,"tcp":7881}}""",
+        )
+        assertEquals(2, d.calls?.v)
+        assertEquals(7882, d.calls?.udp)
+        assertEquals(null, d.calls?.mediaUrl)
+    }
+}

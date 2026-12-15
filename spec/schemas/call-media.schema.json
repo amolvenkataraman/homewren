@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hcp.example/schemas/0.1/call-media.json",
+  "title": "HCP call media",
+  "description": "SPDX-License-Identifier: MIT. The media object of POST /conversations/{id}/call and POST /calls/{id}/join (spec §6.9, Calls profile v2): media goes through the HCP server itself, negotiated on the HCP WebSocket (call-signal.schema.json), with no ICE servers.",
+  "type": "object",
+  "required": ["v", "ice_servers"],
+  "properties": {
+    "v": { "const": 2, "description": "Calls profile version." },
+    "ice_servers": {
+      "type": "array",
+      "maxItems": 0,
+      "description": "Always empty: no STUN or TURN. Clients MUST pass an empty ICE server list."
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,135 @@
+# Reference server architecture
+
+## Shape
+One Go process: HTTP API, WebSocket hub and migration runner. One Postgres database. Files on disk under `HCP_DATA_DIR` (default `./data`). The server is **API-only**: web clients are separate static apps hosted anywhere, calling it cross-origin (CORS), like webmail and a mail server.
+
+**Encryption is required.** The server either terminates TLS itself (TLS 1.3, `HCP_TLS_CERT`/`HCP_TLS_KEY`, reloaded on renewal) or sits behind a reverse proxy that does, in which case it accepts plain HTTP only from `HCP_TRUSTED_PROXIES` and only for requests the proxy reports as HTTPS. Anything else gets `transport.insecure`. Plain HTTP for testing needs the `-insecure-plaintext-for-testing` command-line flag (deliberately not an env variable). Later the server can split ALPN on 443 for XMPP.
+
+## Config (env)
+| Var | Default | Meaning |
+|---|---|---|
+| `DATABASE_URL` | (required) | Postgres connection string |
+| `HCP_DOMAIN` | (empty) | Optional server domain, needed only to open conversations to federation. Stored in `server_meta`; it can change only while no conversation has ever had federation on |
+| `HCP_LISTEN` | `:8443` | Listen address |
+| `HCP_TLS_CERT`, `HCP_TLS_KEY` | (none) | PEM certificate chain and key: serve TLS directly |
+| `HCP_TRUSTED_PROXIES` | (none) | Comma-separated IPs or CIDRs of reverse proxies that terminate TLS. Required (with `HCP_PUBLIC_URL`) when there's no certificate |
+| `HCP_CORS_ORIGINS` | `*` | Web client origins allowed to call the API |
+| `HCP_DATA_DIR` | `./data` | Media storage |
+| `HCP_PUBLIC_URL` | `https://localhost:<port>` | The `https://` address clients use; in discovery and signed media URLs |
+| `HCP_ALLOW_REGISTER` | `true` in dev | Open registration on or off |
+| `HCP_GROUP_LIMIT` | `50` | Cap on group size, set by the admin (lower it if you like) |
+| `HCP_UPLOAD_MAX` | `26214400` | Max upload bytes |
+| `DATABASE_URL` `pool_max_conns` | `16` | Database connections; add `?pool_max_conns=N` to the URL to change it |
+| (none) | | Third parties are refused like plaintext (spec §5.4); there is deliberately no setting. Admins can add hosts in Server administration |
+| `HCP_PUSH_HOSTS` | (none: push off) | Your own UnifiedPush distributor(s), `host` or `host:port`, comma-separated. Vendor push services (Google, Apple, Mozilla, Microsoft…) are refused |
+| `HCP_AUTH_BURST` | `10` | Login and sign-up attempts per client address before rate limiting (refills one per 6 s) |
+| `HCP_CALLS` | `on` | The Calls profile (spec §6.9). hcpd is its own media server (`internal/sfu`, a Pion WebRTC SFU in the same process): no LiveKit, no TURN or STUN, no other server. `off` turns calls off |
+| `HCP_MEDIA_UDP` | `:7882` | Calls: the one UDP port every call's media uses (ICE-lite, DTLS-SRTP). Open it in the firewall; it is not HTTP, so a reverse proxy doesn't carry it |
+| `HCP_MEDIA_TCP` | `:7881` | Calls: ICE over TCP, for networks that block UDP; `off` to disable |
+| `HCP_MEDIA_IPS` | the machine's IPv4 addresses | Calls: the addresses phones and browsers send media to, comma-separated, exactly as they can reach this machine (the LAN address; a public or VPN address if people call from outside). hcpd has no STUN, so it can't discover a public address itself: behind NAT, forward the two media ports and list the public address here |
+| `HCP_CALL_MAX_PARTICIPANTS` | `12` | Calls: media sessions in one call (also 4 per user, and `HCP_MEDIA_MAX_SESSIONS` in all) |
+| `HCP_MEDIA_MAX_SESSIONS` | `64` | Calls: media sessions on the server at once |
+| `HCP_FEDERATION` | `off` | Federation between HCP servers (spec §12): `closed` (paired servers only), `open` (any HCP server that allows it, by its domain's published key), `both`. Needs `HCP_DOMAIN` and an `https` URL |
+| `HCP_FED_URL` | `HCP_PUBLIC_URL` + `/v1` | The API base other servers reach this one at (`https://…/v1`); may be a VPN or LAN address |
+| `HCP_FED_CA` | (none) | A PEM file of extra roots for peers' certificates (private CAs, dev certs) |
+| `HCP_FED_VERIFY_DOMAIN` | `false` | At pairing, also check that `https://<peer domain>/.well-known/hcp` publishes the peer's key |
+| `HCP_XMPP` | `off` | `on` starts the XMPP front door (spec §14). Needs a domain (`HCP_DOMAIN` or `HCP_XMPP_DOMAIN`) and, outside test mode, `HCP_TLS_CERT`/`HCP_TLS_KEY`: XMPP clients connect with TLS to hcpd itself |
+| `HCP_XMPP_DOMAIN` | `HCP_DOMAIN` | The XMPP domain: JIDs are `user@<it>`, groups are rooms at `groups.<it>`, uploads at `upload.<it>` |
+| `HCP_XMPP_ADDR` | `:5222` | XMPP client port with STARTTLS (required before SASL); `off` to disable |
+| `HCP_XMPP_TLS_ADDR` | `:5223` | XMPP direct TLS port (XEP-0368, ALPN `xmpp-client`); `off` to disable |
+| `HCP_XMPP_S2S_ADDR` | `:5269` | With `HCP_XMPP=on` and `HCP_FEDERATION=open` or `both`: the port other XMPP servers connect to (STARTTLS required); `off` to disable. Needs `HCP_TLS_CERT` covering `<domain>` and `groups.<domain>` |
+| `HCP_XMPP_S2S_TLS_ADDR` | `:5270` | Direct TLS port for other XMPP servers (XEP-0368, ALPN `xmpp-server`); `off` to disable |
+| `HCP_XMPP_COMPONENT_LISTEN` | off | The component port for XMPP gateways (XEP-0114, spec §14.13), such as `127.0.0.1:5347`. Needs `HCP_XMPP=on`. Must be the loopback or `localhost` (a LAN address with `HCP_XMPP_COMPONENT_LAN=on`): component streams aren't encrypted. Only gateways registered as bridges connect; secrets derive from `component.key` in `HCP_DATA_DIR` |
+| `HCP_XMPP_COMPONENT_LAN` | `off` | `on` lets the component port listen on, and accept, a private (LAN) address. Anyone on the LAN can read the traffic |
+| `HCP_XMPP_COMPONENT_ANY_ADDRESS` | `off` | `on` lets the component port listen on, and accept, any address. Only behind your own encrypted tunnel |
+
+Call timing is in `config.Config`, not the environment: ring for 45 s before a call is missed, and end a call 10 s after its last media session goes. Presence comes straight from the media connections (no polling); a 1 s sweep only handles those deadlines and drops the media of people who are no longer members.
+
+**Calls, standalone or behind a reverse proxy.** Signalling is the API and its WebSocket (`/v1/ws`), so it goes wherever the API goes: straight to hcpd with `HCP_TLS_CERT`, or through a reverse proxy that terminates TLS (`HCP_TRUSTED_PROXIES`; the proxy must pass WebSockets). Media never goes through the proxy: devices send it straight to hcpd's media ports (`HCP_MEDIA_UDP`, `HCP_MEDIA_TCP`) at the addresses in `HCP_MEDIA_IPS`, encrypted with DTLS-SRTP whose fingerprints came over the TLS-protected WebSocket. So in both setups open UDP 7882 and TCP 7881 to hcpd itself, and set `HCP_MEDIA_IPS` to the address devices reach the machine at (in a container, the host's address, not the container's). A tunnel or proxy that carries only HTTP can't carry calls. Some numbers: a 3-person video call costs hcpd about 7% of one laptop core and ~48 MiB of memory in all (docs/10-PERFORMANCE.md).
+
+One of a certificate, trusted proxies, or the test flag is required, or the server refuses to start.
+
+## Storage
+See `migrations/0001_init.sql`. Main tables:
+- `users`, `devices` (token hash, last seen, revoked)
+- `conversations` (type, title, host, `last_n`), `members` (role, `read_n`, joined/left `seq`)
+- `messages` (id, conv, `n`, sender, device, `txn`, type, body JSONB, files JSONB, origin JSONB, deleted, edited, timestamps, generated `tsv`)
+- `revisions` (old bodies), `reactions` (message, key, user)
+- `event_seq` (one-row counter that hands out `seq`), `events` (seq, conv, type, data JSONB, created_at)
+- `files` (content id, mime, size, dims), `uploads` (file, user: who may use it), `message_files` (links)
+- `server_meta` (optional domain, media signing key)
+- `conversations.federation` (`off` / `on` / `locked`); conversation IDs never embed a domain, and `host` is NULL for conversations this server hosts
+- `messages.seq` (the seq of its `msg.new`), so history and search use the same membership ranges as events
+- `protocol_ids` (later: our message id ↔ XMPP stanza-id ↔ Matrix event id ↔ provider id)
+- XMPP (`migrations/0007_xmpp.sql`): `xmpp_resources` (user, resource → device: each XMPP resource is an HCP device), `xmpp_message_ids` (the XMPP side of `protocol_ids`: the id an XMPP client gave a message; our stanza-id is the message id), `xmpp_uploads` (HTTP upload slots and download links → files), `xmpp_remote_cursors` (how far each contact on another XMPP server has been sent their events), `xmpp_push` (XEP-0357 registrations per device: app server, node, secret options), `xmpp_blocks` (XEP-0191 block lists: JIDs and domains elsewhere)
+- `calls` (`migrations/0003_calls.sql`: conversation, kind, caller and caller's device, state, times, current `participants`, everyone who `joined`, who `declined`; at most one not-ended call per conversation), and `messages.call_id` for the `hcp.call` log message. Call mutations lock the conversation row, then the call row, then `event_seq`
+
+Partition `messages` and `events` by month later (Postgres declarative partitioning); not needed for the prototype.
+
+## Writing a message (one transaction)
+```
+BEGIN;
+  -- idempotency
+  SELECT … FROM messages WHERE device_id=$dev AND txn=$txn;      -- if found: COMMIT, return it (200)
+  -- membership check
+  SELECT 1 FROM members WHERE conv_id=$c AND user_id=$u AND left_seq IS NULL;
+  -- number it
+  UPDATE conversations SET last_n = last_n + 1 WHERE id=$c RETURNING last_n;   -- row lock serialises senders
+  INSERT INTO messages (…, n, txn_hash) VALUES (…, $last_n, $hash);
+  UPDATE members SET read_n = $last_n WHERE conv_id=$c AND user_id=$u AND left_seq IS NULL;  -- own messages are read
+  UPDATE event_seq SET v = v + 1 RETURNING v;                    -- global row lock: commit order = seq order
+  INSERT INTO events (seq, conv_id, type, data) VALUES ($v, $c, 'msg.new', '{"id": $msg_id}');
+COMMIT;
+hub.Notify(conv_id, seq)
+```
+The `UPDATE … RETURNING` row lock on the conversation keeps `n` gap-free under concurrency. The unique index on `(device_id, txn)` is the backstop for idempotency races (catch the unique violation, re-select, return 200, or `conflict.txn` if `txn_hash` differs).
+
+**Why a counter row, not BIGSERIAL.** A sequence hands out values at insert time, so transaction A can take seq 100, B take 101, and B commit first. A client syncing in between sees 101, moves its cursor past it, and never gets 100. Taking `seq` from `event_seq` holds a row lock until commit, so events always commit in `seq` order. This serialises all event writes on the server, which is fine at household scale (thousands per second). **Lock order is always conversation row, then `event_seq`,** in every write path, to avoid deadlocks. Take `event_seq` as the last statement before `COMMIT` to keep the lock short.
+
+**Every event write** (membership, edits, deletes, reactions, read markers) goes through one helper, `store.appendEvent(tx, …)`, that does the counter update and insert. Nothing else inserts into `events`.
+
+**Message events hold only the id.** `msg.new`, `msg.edited` and `msg.deleted` store `{"id": …}`; when serving events the server loads current message state in one query and fills it in. Edited and deleted text therefore never stays in the log, and deleting a message also deletes its `revisions`.
+
+## Event visibility query
+A user sees an event if they were a member when it was written:
+```sql
+SELECT e.* FROM events e
+WHERE e.seq > $after
+  AND (e.user_id = $user
+       OR EXISTS (SELECT 1 FROM members m
+                  WHERE m.conv_id = e.conv_id AND m.user_id = $user
+                    AND e.seq >= m.joined_seq
+                    AND (m.left_seq IS NULL OR e.seq <= m.left_seq)))
+ORDER BY e.seq LIMIT 500;
+```
+`EXISTS` rather than a join, because someone who left and rejoined has two member rows and a join would return their events twice.
+`joined_seq` and `left_seq` are the `seq` of the `member.added` and `member.removed` events. User-scoped events with no conversation (like `session.revoked`) go in `events` with `conv_id NULL` and `user_id` set.
+
+## Bootstrap (`GET /v1/sync`)
+In one `REPEATABLE READ, READ ONLY` transaction: read `event_seq.v`, the user's conversations with unread counts, and the latest page of each. Because events commit in `seq` order, everything at or below that `seq` is in the snapshot, and the client follows `/v1/events` from it.
+
+## Hub (in-memory)
+- Holds open WebSockets and waiting long-polls, indexed by user.
+- On commit, the writer calls `hub.Notify(convID, seq)`. The hub looks up current members of that conversation (cache, invalidated on membership change) and wakes their connections. Each connection then runs the visibility query from its cursor. This keeps the database the single source of truth; the hub only says "look".
+- Ephemeral traffic (typing, `persist:false` messages) is fanned out directly by the hub to connected members and never stored.
+- Use `LISTEN/NOTIFY` only if a second process is ever added. Not needed now.
+
+## Media
+- Store at `data/media/ab/cd/<sha256>`. Write to a temp file while hashing, then rename. Same hash means same file.
+- Record MIME (sniff with `http.DetectContentType`, trust the header only if it agrees), size, and image dimensions via `image.DecodeConfig` (register png, jpeg, gif and webp decoders).
+- Serve with `Content-Type`, `Cache-Control: private, max-age=31536000, immutable`, and `Content-Disposition: inline` for images, `attachment` otherwise.
+- Each upload adds an `uploads (file, user)` row, so a second person uploading the same bytes owns it too.
+- Signed URLs: `HMAC-SHA256(media_key, id|user|exp)`, valid for about an hour, added to file references when messages are served. `media_key` is random, generated at first start and kept in `server_meta`.
+- Garbage collection: a periodic task deletes files that no `message_files` row references and that are older than 24 hours (rows and bytes on disk).
+
+## Search
+`messages.tsv` is a generated `tsvector` (`simple` config so names and mixed languages work; Devanagari tokenizes correctly, checked on Postgres 16 in both UTF-8 and C locales). Query with `websearch_to_tsquery('simple', $q)`, joined to the visibility rules (current or past membership range), newest first, limit 50. Also match `body->>'text' ILIKE '%' || $q || '%'` through the `pg_trgm` index, for partial words and Hinglish spellings; at household volume both are instant.
+
+## Web client
+- A separate React + TypeScript + Tailwind app in `web/`, built with Vite and hosted anywhere (it may move to its own repository). The user types a server address; the client reads `/.well-known/hcp` there and calls the absolute `api` URL. The service worker caches only the client's own shell, never API or media responses.
+- State: the token in `localStorage` (prototype), conversations and messages in memory, rebuilt from `GET /v1/sync` on load. Store the last `seq` in memory and resync on reconnect. Upsert messages by `id`.
+- Images load through the signed `url` on each file reference.
+- All user content via `textContent`. Render spans by building text nodes, never HTML strings.
+
+## Later: how XMPP and Matrix attach
+They are front doors that translate to the same core. The XMPP layer maps a JID to an address, stanza-id and origin-id to `protocol_ids`, MAM to history paging, and carbons to the event log. The Matrix layer maps rooms to conversations, events to messages, and `/sync` to the event log. Server-held encryption devices live in a `crypto_devices` table owned by the respective layer. Libraries: `mautrix-go` (MPL-2.0; includes goolm, a pure-Go Olm/Megolm) and `mellium.im/xmpp` (BSD-2, pre-1.0). Test against Complement (Matrix) and XMPP Interop Testing.

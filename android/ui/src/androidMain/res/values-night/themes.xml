@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- values/themes.xml, on the dark background. -->
+    <style name="Theme.Nilaya" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nilaya_bg</item>
+        <item name="android:colorAccent">@color/nilaya_accent</item>
+        <item name="android:colorBackground">@color/nilaya_bg</item>
+    </style>
+</resources>

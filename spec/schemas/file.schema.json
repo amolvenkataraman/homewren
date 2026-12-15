@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hcp.example/schemas/0.1/file.json",
+  "title": "HCP file reference",
+  "description": "SPDX-License-Identifier: MIT",
+  "type": "object",
+  "required": ["id", "mime", "size"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "mime": { "type": "string" },
+    "size": { "type": "integer", "minimum": 0 },
+    "name": { "type": "string", "maxLength": 255 },
+    "w": { "type": "integer", "minimum": 1 },
+    "h": { "type": "integer", "minimum": 1 },
+    "duration_ms": { "type": "integer", "minimum": 0 },
+    "url": { "type": "string", "description": "Short-lived signed download URL. Added by the server when serving; never sent by clients and never stored." }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: plain http is allowed, for an hcpd started with -insecure-plaintext-for-testing (calls'
+     media is DTLS-SRTP either way). The address must be typed as http://; the app never falls back to it on its own.
+     Certificates as in release: system CAs plus CAs the person installed (a home CA). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

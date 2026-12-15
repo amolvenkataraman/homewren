@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package sfu
+
+import (
+	"errors"
+	"log"
+	"sync"
+	"time"
+
+	"github.com/pion/rtcp"
+	"github.com/pion/sdp/v3"
+	"github.com/pion/webrtc/v4"
+)
+
+// Negotiation timing.
+const (
+	offerDebounce = 40 * time.Millisecond
+	offerResend   = 5 * time.Second  // an unanswered offer is sent again (lost frame, reconnect)
+	offerGiveUp   = 20 * time.Second // and the session closes when it stays unanswered
+	detachGiveUp  = 20 * time.Second // a session whose socket is gone closes unless one re-attaches
+	videoStale    = 3 * time.Second  // a camera or screen that sent nothing this long counts as off
+	maxCandidates = 32
+	maxSlots      = 96 // receive transceivers on one PeerConnection
+)
+
+// participant is one device's session in a call: one PeerConnection that
+// publishes up to three tracks (mids 0, 1, 2: mic, camera, screen) and
+// receives everyone else's in "slots".
+type participant struct {
+	room  *room
+	who   Who
+	sid   string
+	pc    *webrtc.PeerConnection
+	pubTx [3]*webrtc.RTPTransceiver
+
+	mu         sync.Mutex
+	sig        Signal
+	detachedAt time.Time
+	pub        [3]*upTrack
+	publishing [3]bool // what the client says it sends (call.mute)
+	stale      [3]bool // published, but nothing arrived for videoStale
+	slots      []*downTrack
+	connected  bool
+	closed     bool
+	candidates int
+
+	offering bool // an offer is waiting for its answer
+	pending  bool // something changed meanwhile: offer again after the answer
+	offerSDP string
+	offerAt  time.Time
+	timer    *time.Timer
+}
+
+func newParticipant(s *SFU, who Who, sid string, sig Signal) (*participant, error) {
+	pc, err := s.api.NewPeerConnection(webrtc.Configuration{
+		// No ICE servers, ever (spec §6.9): hcpd offers its own host candidates only.
+		BundlePolicy:  webrtc.BundlePolicyMaxBundle,
+		RTCPMuxPolicy: webrtc.RTCPMuxPolicyRequire,
+	})
+	if err != nil {
+		return nil, err
+	}
+	p := &participant{who: who, sid: sid, pc: pc, sig: sig, publishing: [3]bool{true, false, false}}
+	kinds := [3]webrtc.RTPCodecType{webrtc.RTPCodecTypeAudio, webrtc.RTPCodecTypeVideo, webrtc.RTPCodecTypeVideo}
+	for i, k := range kinds {
+		tx, err := pc.AddTransceiverFromKind(k, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly})
+		if err != nil {
+			pc.Close()
+			return nil, err
+		}
+		p.pubTx[i] = tx
+	}
+	pc.OnTrack(p.onTrack)
+	pc.OnConnectionStateChange(p.onState)
+	return p, nil
+}
+
+// start sends the first offer.
+func (p *participant) start() { p.negotiate() }
+
+func (p *participant) send(b []byte) {
+	p.mu.Lock()
+	sig := p.sig
+	p.mu.Unlock()
+	if sig != nil && b != nil {
+		sig.Send(b)
+	}
+}
+
+func (p *participant) attach(sig Signal) {
+	p.mu.Lock()
+	p.sig = sig
+	p.detachedAt = time.Time{}
+	offer := p.offerSDP
+	p.mu.Unlock()
+	if offer != "" {
+		p.sendOffer(offer)
+	}
+	p.room.rosterChanged()
+}
+
+func (p *participant) detach(sig Signal) {
+	p.mu.Lock()
+	if p.sig == sig {
+		p.sig = nil
+		p.detachedAt = time.Now()
+	}
+	p.mu.Unlock()
+}
+
+func (p *participant) isConnected() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.connected && !p.closed
+}
+
+func (p *participant) published() []*upTrack {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []*upTrack
+	for _, u := range p.pub {
+		if u != nil {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func (p *participant) audio() *upTrack {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.pub[0]
+}
+
+func (p *participant) mutedAudio() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.publishing[0]
+}
+
+func (p *participant) slotList() []*downTrack {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]*downTrack(nil), p.slots...)
+}
+
+func (p *participant) setMute(audio, video, screen bool) {
+	p.mu.Lock()
+	p.publishing = [3]bool{audio, video, screen}
+	p.mu.Unlock()
+	p.room.rosterChanged()
+}
+
+func (p *participant) rosterEntry() rosterEntry {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	on := func(i int) bool { return p.publishing[i] && p.pub[i] != nil && !p.stale[i] }
+	return rosterEntry{Device: p.who.Device, User: p.who.User, Addr: p.who.Addr,
+		Audio: p.publishing[0], Video: on(1), Screen: on(2), Connected: p.connected}
+}
+
+// trackMap: which of this client's mids carry whose track now.
+func (p *participant) trackMap() map[string]TrackInfo {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.trackMapLocked()
+}
+
+func (p *participant) trackMapLocked() map[string]TrackInfo {
+	m := map[string]TrackInfo{}
+	for _, d := range p.slots {
+		mid := d.tx.Mid()
+		if mid == "" {
+			continue
+		}
+		if u := d.source(); u != nil {
+			m[mid] = TrackInfo{Device: u.owner.who.Device, Addr: u.owner.who.Addr, Source: sourceNames[u.source]}
+		}
+	}
+	return m
+}
+
+// ---- negotiation (the server always offers) ----
+
+// negotiate schedules an offer: at once if none is outstanding (after a
+// short debounce, so a burst of changes is one offer), else after the answer.
+func (p *participant) negotiate() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	if p.offering {
+		p.pending = true
+		return
+	}
+	if p.timer == nil {
+		p.timer = time.AfterFunc(offerDebounce, p.makeOffer)
+	}
+}
+
+func (p *participant) makeOffer() {
+	p.mu.Lock()
+	p.timer = nil
+	if p.closed || p.offering {
+		p.mu.Unlock()
+		return
+	}
+	p.offering, p.pending = true, false
+	p.mu.Unlock()
+
+	err := func() error {
+		offer, err := p.pc.CreateOffer(nil)
+		if err != nil {
+			return err
+		}
+		gathered := webrtc.GatheringCompletePromise(p.pc)
+		if err := p.pc.SetLocalDescription(offer); err != nil {
+			return err
+		}
+		select {
+		case <-gathered: // host candidates on the mux: immediate
+		case <-time.After(5 * time.Second):
+			return errors.New("gathering timed out")
+		}
+		return nil
+	}()
+	if err != nil {
+		log.Printf("sfu: offer for %s in %s: %v", p.who.Device, p.room.id, err)
+		p.close(ReasonFailed)
+		return
+	}
+	sdpText := p.pc.LocalDescription().SDP
+	p.mu.Lock()
+	p.offerSDP, p.offerAt = sdpText, time.Now()
+	p.mu.Unlock()
+	p.sendOffer(sdpText)
+}
+
+func (p *participant) sendOffer(sdpText string) {
+	p.send(frame(offerFrame{Op: "call.offer", Call: p.room.id, SID: p.sid, SDP: sdpText, Tracks: p.trackMap()}))
+}
+
+// answer applies the client's answer to the outstanding offer.
+func (p *participant) answer(sdpText string) error {
+	if len(sdpText) > 64<<10 {
+		return errors.New("sdp too large")
+	}
+	p.mu.Lock()
+	if !p.offering || p.offerSDP == "" {
+		p.mu.Unlock()
+		return errors.New("no offer is waiting for an answer")
+	}
+	p.mu.Unlock()
+	var parsed sdp.SessionDescription
+	if err := parsed.UnmarshalString(sdpText); err != nil {
+		return errors.New("malformed sdp")
+	}
+	if err := p.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: sdpText}); err != nil {
+		p.close(ReasonFailed)
+		return err
+	}
+	p.mu.Lock()
+	p.offering, p.offerSDP = false, ""
+	again := p.pending
+	p.mu.Unlock()
+	if again {
+		p.negotiate()
+	}
+	return nil
+}
+
+func (p *participant) candidate(c webrtc.ICECandidateInit) error {
+	p.mu.Lock()
+	p.candidates++
+	n := p.candidates
+	p.mu.Unlock()
+	if n > maxCandidates {
+		return errors.New("too many candidates")
+	}
+	if len(c.Candidate) > 512 {
+		return errors.New("candidate too long")
+	}
+	// Not needed (ICE-lite learns addresses from the client's checks); a
+	// candidate before the answer or a malformed one is simply ignored.
+	_ = p.pc.AddICECandidate(c)
+	return nil
+}
+
+// ---- media ----
+
+func (p *participant) onTrack(remote *webrtc.TrackRemote, recv *webrtc.RTPReceiver) {
+	src := -1
+	for i, tx := range p.pubTx {
+		if tx.Receiver() == recv {
+			src = i
+		}
+	}
+	if src < 0 || remote.Kind() != p.pubTx[src].Kind() {
+		return // only the three publish transceivers carry media in
+	}
+	u := newUpTrack(p, src, remote, recv)
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	old := p.pub[src]
+	p.pub[src] = u
+	p.stale[src] = false
+	p.mu.Unlock()
+	if old != nil {
+		p.room.unpublish(old)
+	}
+	go u.readLoop()
+	p.room.publish(u)
+}
+
+// subscribe gives this participant u: a free slot of its kind, or a new one
+// (which needs a new offer).
+func (p *participant) subscribe(u *upTrack) {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	var free *downTrack
+	for _, d := range p.slots {
+		s := d.source()
+		if s == u {
+			p.mu.Unlock()
+			return
+		}
+		if s == nil && free == nil && d.kind == u.kind {
+			free = d
+		}
+	}
+	if free != nil {
+		p.mu.Unlock()
+		free.setSource(u)
+		u.addSub(free)
+		return
+	}
+	if len(p.slots) >= maxSlots {
+		p.mu.Unlock()
+		log.Printf("sfu: %s in %s has %d slots; not adding more", p.who.Device, p.room.id, maxSlots)
+		return
+	}
+	d := newDownTrack(p, u.kind, len(p.slots))
+	tx, err := p.pc.AddTransceiverFromTrack(d, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendonly})
+	if err != nil {
+		p.mu.Unlock()
+		log.Printf("sfu: add track for %s: %v", p.who.Device, err)
+		return
+	}
+	d.tx = tx
+	p.slots = append(p.slots, d)
+	p.mu.Unlock()
+	d.setSource(u)
+	u.addSub(d)
+	go d.readRTCP(tx.Sender())
+	p.negotiate()
+}
+
+func (p *participant) unsubscribe(u *upTrack) {
+	for _, d := range p.slotList() {
+		if d.source() == u {
+			d.setSource(nil)
+			u.removeSub(d)
+		}
+	}
+}
+
+// clearPub forgets a published track that ended.
+func (p *participant) clearPub(u *upTrack) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pub[u.source] == u {
+		p.pub[u.source] = nil
+		return true
+	}
+	return false
+}
+
+func (p *participant) onState(st webrtc.PeerConnectionState) {
+	switch st {
+	case webrtc.PeerConnectionStateConnected:
+		p.mu.Lock()
+		was := p.connected
+		p.connected = !p.closed
+		p.mu.Unlock()
+		if !was {
+			p.room.presence()
+			p.room.rosterChanged()
+		}
+	case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
+		p.close(ReasonFailed)
+	}
+}
+
+// discard drops a session that never made it into a room.
+func (p *participant) discard() {
+	p.mu.Lock()
+	p.closed = true
+	p.mu.Unlock()
+	go p.pc.Close()
+}
+
+// close ends the session: tells the client (unless it asked), closes the
+// PeerConnection, and takes its tracks out of the room.
+func (p *participant) close(reason string) {
+	p.mu.Lock()
+	if p.closed || p.room == nil {
+		p.mu.Unlock()
+		return
+	}
+	p.closed = true
+	was := p.connected
+	p.connected = false
+	if p.timer != nil {
+		p.timer.Stop()
+		p.timer = nil
+	}
+	sig := p.sig
+	p.mu.Unlock()
+	if sig != nil && reason != ReasonLeft {
+		sig.Send(frame(closedFrame{Op: "call.closed", Call: p.room.id, SID: p.sid, Reason: reason}))
+	}
+	go p.pc.Close() // can take a moment (DTLS close_notify); nothing waits for it
+	p.room.remove(p)
+	if was {
+		p.room.presence()
+	}
+}
+
+// secondTick: offers left unanswered, sockets gone, liveness, and the
+// bitrate this publisher should aim for.
+func (p *participant) secondTick(now time.Time) {
+	p.mu.Lock()
+	resend := p.offering && p.offerSDP != "" && now.Sub(p.offerAt) >= offerResend
+	giveUp := p.offering && p.offerSDP != "" && now.Sub(p.offerAt) >= offerGiveUp
+	gone := p.sig == nil && !p.detachedAt.IsZero() && now.Sub(p.detachedAt) >= detachGiveUp
+	offer := p.offerSDP
+	p.mu.Unlock()
+	switch {
+	case giveUp || gone:
+		p.close(ReasonFailed)
+		return
+	case resend:
+		p.sendOffer(offer)
+	}
+	p.sendTarget()
+}
+
+// refreshLive marks cameras and screens that stopped sending; true if that changed.
+func (p *participant) refreshLive(now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	changed := false
+	for i := 1; i < 3; i++ {
+		stale := p.pub[i] != nil && now.Sub(p.pub[i].lastAt()) >= videoStale
+		if stale != p.stale[i] {
+			p.stale[i] = stale
+			changed = true
+		}
+	}
+	return changed
+}
+
+// sendTarget asks this publisher's encoder (REMB, which libwebrtc honours
+// as an upper bound alongside its own transport-wide estimate) to stay
+// under the sum of its active sources' targets, scaled down by the worst
+// subscriber's loss so one poor link doesn't drown in packets.
+func (p *participant) sendTarget() {
+	cfg := p.room.sfu.cfg
+	targets := [3]int{cfg.AudioTarget, cfg.CameraTarget, cfg.ScreenTarget}
+	var ssrcs []uint32
+	total := 0.0
+	for _, u := range p.published() {
+		ssrcs = append(ssrcs, uint32(u.remote.SSRC()))
+		t := float64(targets[u.source])
+		if u.kind == webrtc.RTPCodecTypeVideo {
+			t *= u.downFactor()
+		}
+		total += t
+	}
+	if len(ssrcs) == 0 {
+		return
+	}
+	_ = p.pc.WriteRTCP([]rtcp.Packet{&rtcp.ReceiverEstimatedMaximumBitrate{Bitrate: float32(total), SSRCs: ssrcs}})
+}

@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hcp.example/schemas/0.1/bridge-open",
+  "title": "HCP bridge.open and its answer",
+  "description": "SPDX-License-Identifier: MIT. Spec §10.5: starting a chat with <net>/<text>. request is the data of the bridge.open event (user-scoped to the bridge); answer is the body of POST /bridge/opens/{id}; the portal the bridge creates for it names the request with \"open\" in POST /bridge/conversations.",
+  "$defs": {
+    "request": {
+      "type": "object",
+      "required": [
+        "id",
+        "target",
+        "addr",
+        "by",
+        "expires_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^o_[0-9a-f]{32}$"
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The text after the first /, exactly as typed: opaque to the server"
+        },
+        "addr": {
+          "type": "string",
+          "description": "<net>/<target>, as typed"
+        },
+        "by": {
+          "type": "string",
+          "description": "The owner, who asked"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "After this the person already had an answer (bridge.offline): skip it"
+        }
+      },
+      "additionalProperties": false
+    },
+    "answer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "conv"
+          ],
+          "properties": {
+            "conv": {
+              "type": "string",
+              "pattern": "^c_[0-9a-f]{32}$",
+              "description": "A portal of this bridge with its owner a current, unheld member"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "error"
+          ],
+          "properties": {
+            "error": {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "enum": [
+                    "bridge.not_found",
+                    "bridge.not_allowed",
+                    "bridge.unreachable",
+                    "reach.denied",
+                    "bad_request"
+                  ]
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 500,
+                  "description": "Shown to the person: a full sentence"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "target": {
+      "type": "object",
+      "required": [
+        "target"
+      ],
+      "properties": {
+        "target": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{1,32}/.{1,200}$",
+          "description": "POST /conversations from a person: open a bridged chat"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

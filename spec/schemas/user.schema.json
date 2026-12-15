@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hcp.example/schemas/0.1/user",
+  "title": "HCP User",
+  "description": "SPDX-License-Identifier: MIT. Spec §6.1, §10.3, §11.1.",
+  "type": "object",
+  "required": [
+    "id",
+    "addr",
+    "display_name"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^u_[0-9a-f]{32}$"
+    },
+    "addr": {
+      "type": "string",
+      "minLength": 1
+    },
+    "display_name": {
+      "type": "string"
+    },
+    "avatar": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "avatar_url": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "admin": {
+      "type": "boolean"
+    },
+    "kind": {
+      "enum": [
+        "person",
+        "bot",
+        "bridged"
+      ],
+      "default": "person"
+    },
+    "bot": {
+      "type": "object",
+      "required": [
+        "owner",
+        "public",
+        "reads"
+      ],
+      "properties": {
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "about": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 500
+        },
+        "public": {
+          "type": "boolean"
+        },
+        "reads": {
+          "enum": [
+            "mentions",
+            "all"
+          ]
+        },
+        "reaches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "host"
+            ],
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "category": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "action": {
+                "enum": [
+                  "refuse",
+                  "warn",
+                  null
+                ]
+              },
+              "level": {
+                "enum": [
+                  "middleman",
+                  "compromised",
+                  null
+                ],
+                "description": "The lock a listed host sets (§5.4)"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "bridged": {
+      "type": "object",
+      "required": [
+        "net",
+        "remote"
+      ],
+      "properties": {
+        "net": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{1,32}$"
+        },
+        "remote": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Bridged people (§6.2, §10.3): their network, and how people there know them. The address is <net>/<id>"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "bot"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "bot"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "bridged"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "bridged"
+        ]
+      }
+    }
+  ]
+}
