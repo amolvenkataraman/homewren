@@ -12,6 +12,9 @@ The reference server for **HCP**, an open chat protocol for households (working 
 
 Status: Phase 1 (calls and the app), plus XMPP apps as clients and XMPP server-to-server (Phase 3; see below). Federation between HCP servers (Phase 2; see below). No Matrix or bridges yet. Performance: [`docs/10-PERFORMANCE.md`](docs/10-PERFORMANCE.md).
 
+## Compliance
+HCP ships no compliance features: no scanning, no intercept hooks, no ID or age checks, no mandated retention. Its bot, bridge and admin APIs are open, so an operator can build what their jurisdiction requires. Compliance is the job of whoever runs the server; the developers take no part in it and no liability for it (see the AGPL's warranty and liability sections).
+
 ## Run it
 
 Everything, encrypted, from scratch (Postgres, hcpd, and Caddy terminating TLS with a local CA; its config is [`deploy/Caddyfile`](deploy/Caddyfile)):

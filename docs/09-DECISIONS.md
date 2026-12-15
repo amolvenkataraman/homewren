@@ -2,6 +2,12 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-15: no compliance machinery (owner)
+The owner said: "the app wont include compliance for any bullshit rules that governments may enforce - its open enough for people to build out what they want with the available APIs but none will be provided with the app itself (as in compliance is the job of the sysadmin and the devs do not take any part or liability in it)".
+- **Never shipped:** content or client-side scanning, lawful-intercept hooks or key escrow, ID or age verification, mandated retention or logging, reporting to authorities, geo-blocking. Features whose purpose is compliance are declined even when optional.
+- **Operators:** the bot, bridge and admin APIs stay general enough for an operator to add whatever their jurisdiction requires, outside this project. Compliance is the operator's responsibility; the AGPL's no-warranty and no-liability terms apply.
+- Same stance as "a secure channel, not a wiretap": built-in compliance machinery is a wiretap waiting to be switched on.
+
 ## 2026-12-15: presence within the platform, Discord's model (owner)
 The owner said: "next up is state (online, away / afk, dnd, offline like discord) which for now is within the platform only", then asked for "mobile online" as a separate state, and for bridged accounts to leave the People lists.
 - **States** (spec §6.12): online, idle ("Away", automatic after 10 minutes without input on every device, or when every device is in the background), do not disturb, invisible (shown as offline), offline. Online adds `mobile` when only phones are in use. No "last seen", ever.
