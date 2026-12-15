@@ -13,6 +13,7 @@ One Go process: HTTP API, WebSocket hub and migration runner. One Postgres datab
 | `HCP_LISTEN` | `:8443` | Listen address |
 | `HCP_TLS_CERT`, `HCP_TLS_KEY` | (none) | PEM certificate chain and key: serve TLS directly |
 | `HCP_TRUSTED_PROXIES` | (none) | Comma-separated IPs or CIDRs of reverse proxies that terminate TLS. Required (with `HCP_PUBLIC_URL`) when there's no certificate |
+| `HCP_TLS_PROXY_CERT` | (none) | Behind a proxy: the proxy's certificate file(s), comma-separated, reread within a minute. `GET /v1/tls-binding` pins their keys (spec §5.4). Without it every app shows a red lock: hcpd warns loudly at startup and discovery reports `tls.proxy_pins` (`missing` or `unreadable`) |
 | `HCP_CORS_ORIGINS` | `*` | Web client origins allowed to call the API |
 | `HCP_DATA_DIR` | `./data` | Media storage |
 | `HCP_PUBLIC_URL` | `https://localhost:<port>` | The `https://` address clients use; in discovery and signed media URLs |

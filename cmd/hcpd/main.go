@@ -115,6 +115,7 @@ func run() error {
 
 	events := hub.New()
 	apiSrv := api.New(cfg, st, events, disk)
+	checkProxyPins(apiSrv, cfg)
 	// Push only to the operator's own distributor (HCP_PUSH_HOSTS); never a
 	// vendor's push service. Unset: the Push profile is off.
 	pushHosts, err := push.ParseHosts(cfg.PushHosts)

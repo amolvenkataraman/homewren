@@ -451,5 +451,8 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Insecure {
 		d["insecure"] = true // clients should warn: test mode, no encryption
 	}
+	if st, _ := s.ProxyPinState(); st != "" {
+		d["tls"] = map[string]string{"proxy_pins": st} // spec §5.4: why a lock is red
+	}
 	writeJSON(w, 200, d)
 }
