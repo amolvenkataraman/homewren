@@ -29,19 +29,19 @@ const mixedGroup = {
   ],
 } as any
 // Alice, Bob and Erin, all at home.
-const household = { type: 'group', tier: 'hcp', federation: 'off', members: [member('alice'), member('bob'), member('erin')] } as any
+const household = { type: 'group', tier: 'hcp', federation: 'off', security: { level: 'local' }, members: [member('alice'), member('bob'), member('erin')] } as any
 
 test('bubble tone: the full accent only while the lock is green', () => {
   for (const level of ['local', 'secure']) assert.equal(bubbleTone({ security: { level } } as any), 'accent', level)
   for (const level of ['platform', 'middleman', 'compromised']) assert.equal(bubbleTone({ security: { level } } as any), 'muted', level)
   // An unknown level from a newer server reads as platform.
   assert.equal(bubbleTone({ security: { level: 'teleported' } } as any), 'muted')
-  // Older servers without `security`: local or secure, so the accent.
-  assert.equal(bubbleTone(household), 'accent')
-  assert.equal(bubbleTone({ federation: 'on', members: [] } as any), 'accent')
+  // Without `security` nothing vouches for the chat (fails closed): muted.
+  assert.equal(bubbleTone({ federation: 'off', members: [] } as any), 'muted')
+  assert.equal(bubbleTone({ federation: 'on', members: [] } as any), 'muted')
   // A store entry works like its conversation; amber without another network still tones down.
   assert.equal(bubbleTone({ info: { tier: 'hcp', security: { level: 'middleman' } } } as any), 'muted')
-  assert.equal(bubbleTone(null), 'accent')
+  assert.equal(bubbleTone(null), 'muted')
 })
 
 test('bubble tone: slightly discoloured when secure but features are lost', () => {
