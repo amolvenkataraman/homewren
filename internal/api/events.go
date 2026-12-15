@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -45,11 +46,17 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 	deadline := time.NewTimer(time.Duration(timeout) * time.Second)
 	defer deadline.Stop()
-	for {
+	for first := true; ; first = false {
 		evs, err := s.st.EventsAfter(r.Context(), p.User.ID, after, eventBatch)
 		if err != nil {
 			herr.Write(w, err)
 			return
+		}
+		if first && len(evs) == 0 {
+			if err := s.checkCursor(r.Context(), after); err != nil {
+				herr.Write(w, err)
+				return
+			}
 		}
 		if len(evs) > 0 || timeout == 0 {
 			writeEvents(w, after, evs)
@@ -77,6 +84,24 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 // them and clients reconnect to the next process at once.
 func (s *Server) BeginShutdown() {
 	s.closeOnce.Do(func() { close(s.closing) })
+}
+
+// checkCursor refuses a position past the server's last seq: it comes from
+// another history (the server was restored from an older backup). Waiting
+// there would silently skip every event up to it, so the client must start
+// again from GET /sync (spec §8, events.resync).
+func (s *Server) checkCursor(ctx context.Context, after int64) error {
+	if after == 0 {
+		return nil
+	}
+	cur, err := s.st.CurrentSeq(ctx)
+	if err != nil {
+		return err
+	}
+	if after > cur {
+		return herr.New(herr.EventsResync, fmt.Sprintf("this server's events end at %d, before your position %d (restored from a backup?): call GET /sync and follow from its seq", cur, after))
+	}
+	return nil
 }
 
 func writeEvents(w http.ResponseWriter, after int64, evs []store.Event) {
@@ -255,6 +280,11 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			case "sync":
 				if op.After < 0 {
 					err = wc.send(ctx, wsError(herr.BadRequest, "after must be >= 0"))
+					break
+				}
+				if he := herr.As(s.checkCursor(ctx, op.After)); he != nil {
+					cursor = -1 // nothing more until a sync from a good position
+					err = wc.send(ctx, wsError(he.Code, he.Message))
 					break
 				}
 				cursor = op.After

@@ -565,6 +565,7 @@ An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "dat
 - **Ordering guarantee:** events become visible in `seq` order. Once a client has seen `seq` N, no event with a lower `seq` appears later, so "everything after N" never misses anything. (The reference server takes `seq` from a counter row locked until commit.)
 - **Message events carry current state.** `msg.new`, `msg.edited` and `msg.deleted` deliver the message as it is when the event is served, not as it was when written. Replaying old events can show a `msg.new` that is already edited or a tombstone, and clients MUST upsert messages by `id`. This keeps edited and deleted text out of the log.
 - **Starting point:** a new or wiped device calls `GET /sync` and follows from the `seq` it returns, rather than replaying from 0. The snapshot is consistent: everything up to that `seq` is in it, and nothing after.
+- **A position from another history:** if `after` is past the server's latest `seq` (the server was restored from an older backup), the server answers `events.resync` (409) to the long-poll, or as an `error` frame to `sync` and then sends nothing more until the next `sync`. The client MUST then call `GET /sync`, replace what it holds, and follow from the returned `seq`. A server restored from a backup SHOULD first raise its counter past any `seq` it handed out before, so that clients see new events rather than this error.
 
 **Long-poll:** `GET /events?after=N&timeout=30` returns at once if events exist after N, or holds until one arrives or the timeout passes (then `events: []`). It returns at most 500 events; `next` is the `seq` to use next time (the last returned, or N when there are none).
 
@@ -591,6 +592,7 @@ HTTP status plus `{"error":{"code":"…","message":"…"}}`.
 | `limit.upload_size` | 413 | File too large |
 | `limit.upload_quota` | 413 | The account's files would pass the server's per-account cap (§6.6) |
 | `conflict.txn` | 409 | `txn` reused for a different request |
+| `events.resync` | 409 | The event position is past the server's latest `seq` (restored from a backup): call `GET /sync` and follow from its `seq` (§8) |
 | `conflict.username` | 409 | Username taken |
 | `federation.no_domain` | 409 | Opening a conversation to federation needs a server domain |
 | `federation.unpaired` | 403 | Not a server this one federates with: unknown, disabled, outside the allowed tiers, or a bad signature (§12.1, §12.3) |

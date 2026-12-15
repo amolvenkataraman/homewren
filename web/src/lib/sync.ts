@@ -16,7 +16,7 @@
 // so overlapping deliveries are harmless.
 
 import { api, ApiError, getSession, refreshBlockedHosts, triggerUnauthorized } from './api'
-import { S, applyEphemeral, applyEvents, loadPresence, setConn } from './store'
+import { S, applyEphemeral, applyEvents, bootstrap, loadPresence, setConn } from './store'
 import { Activity } from './presence'
 import type { HcpEvent } from './types'
 import { reportServerRefused } from './guard'
@@ -212,6 +212,12 @@ function connectWS() {
         if (code.startsWith('auth.')) {
           running = false // the app wipes the session and stops us
           triggerUnauthorized(new ApiError(401, code, f.error?.message || 'Signed out'))
+        } else if (code === 'events.resync') {
+          // The server's history is behind our position (restored from a
+          // backup): rebuild from GET /sync, then follow from its seq.
+          void resync().then(() => {
+            if (ws === sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ op: 'sync', after: S.lastSeq }))
+          })
         } else if (code === 'rate_limited') {
           // Presence ops only: the next change goes through.
         } else if (code === 'transport.third_party') {
@@ -288,12 +294,31 @@ async function startPolling() {
     } catch (err) {
       if ((err as Error).name === 'AbortError' || !polling) break
       if (err instanceof ApiError && err.status === 401) break
+      if (err instanceof ApiError && err.code === 'events.resync') {
+        await resync()
+        continue
+      }
       setConn('offline')
       await new Promise((res) => setTimeout(res, delay))
       delay = Math.min(delay * 2, 30000)
     }
   }
   polling = false
+}
+
+// resync rebuilds the store from GET /sync when the server says our event
+// position is past its history (events.resync, spec §8).
+let resyncing: Promise<void> | null = null
+function resync(): Promise<void> {
+  if (!resyncing) {
+    const disc = S.disc
+    resyncing = (disc ? bootstrap(disc, S.deviceId) : Promise.resolve())
+      .catch((err) => console.warn('resync', err))
+      .finally(() => {
+        resyncing = null
+      })
+  }
+  return resyncing
 }
 
 function stopPolling() {
