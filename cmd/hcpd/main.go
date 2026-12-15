@@ -39,6 +39,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") { // bridge subcommands (bridges.go)
+		if err := subcommand(os.Args[1], os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
@@ -153,6 +159,9 @@ func run() error {
 		if err := startFederation(ctx, cfg, apiSrv); err != nil {
 			return err
 		}
+	}
+	if err := startBuiltinBridges(ctx, cfg, apiSrv); err != nil { // bridges.go
+		return err
 	}
 
 	srv := &http.Server{

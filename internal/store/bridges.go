@@ -79,6 +79,8 @@ type Bridge struct {
 	// "xmpp-component" (XEP-0114, spec §14.13), with Component set.
 	Transport string           `json:"transport"`
 	Component *BridgeComponent `json:"component,omitempty"`
+	// Builtin: hcpd runs this bridge itself (spec §10.10, builtin.go).
+	Builtin *BuiltinInfo `json:"builtin,omitempty"`
 	// Connected: the bridge has a live feed or connection now (its own
 	// user's presence, spec §6.12). Filled in when served (Store.Live).
 	Connected bool `json:"connected"`
@@ -87,13 +89,16 @@ type Bridge struct {
 	DeviceID string `json:"-"` // the one device its token signs in as
 	OwnerID  string `json:"-"` // "" without an owner
 	ownerOff bool   // the owner's account is disabled
-	deleted  bool
+	// builtinOff: a built-in bridge whose network the admin turned off
+	// for its owner (builtin.go).
+	builtinOff bool
+	deleted    bool
 }
 
 // Usable reports whether the bridge may work now: it has an active owner,
 // isn't paused or deleted, and needs no approval.
 func (b *Bridge) Usable() bool {
-	return b != nil && !b.Disabled && !b.NeedsApproval && b.OwnerID != "" && !b.ownerOff
+	return b != nil && !b.Disabled && !b.NeedsApproval && b.OwnerID != "" && !b.ownerOff && !b.builtinOff
 }
 
 // UseErr is the error the bridge's token (or its owner opening a chat)
@@ -106,6 +111,8 @@ func (b *Bridge) UseErr() *herr.Error {
 		return herr.New(herr.BridgePending, "The "+b.Name+" bridge reaches "+b.refusedHosts()+", so an admin must approve it first (Settings › Bridges).")
 	case b.OwnerID == "":
 		return herr.New(herr.BridgeOffline, "The "+b.Name+" bridge has no owner. An admin must name one (Settings › Bridges).")
+	case b.builtinOff && !b.Disabled && !b.ownerOff:
+		return herr.New(herr.BridgeOffline, "An admin turned the built-in "+b.Name+" bridge off for you (Settings › Bridges).")
 	}
 	return herr.New(herr.BridgeOffline, "The "+b.Name+" bridge is paused. Resume it in Settings › Bridges.")
 }
@@ -268,6 +275,9 @@ func (s *Store) loadBridges(ctx context.Context, q querier) error {
 		return err
 	}
 	if err := s.decorateBridges(ctx, q, list); err != nil { // transport (components.go)
+		return err
+	}
+	if err := s.decorateBuiltin(ctx, q, list); err != nil { // built-in bridges (builtin.go)
 		return err
 	}
 	reg := &bridgeReg{byID: map[string]*Bridge{}, byUser: map[string]*Bridge{}, byOwnerNet: map[string]*Bridge{}}
@@ -702,7 +712,10 @@ func (s *Store) ListBridges(ctx context.Context) ([]*Bridge, error) {
 	if err != nil {
 		return nil, err
 	}
-	return list, s.decorateBridges(ctx, s.Pool, list) // transport (components.go)
+	if err := s.decorateBridges(ctx, s.Pool, list); err != nil { // transport (components.go)
+		return nil, err
+	}
+	return list, s.decorateBuiltin(ctx, s.Pool, list) // built-in bridges (builtin.go)
 }
 
 func (s *Store) liveBridge(id string) (*Bridge, error) {

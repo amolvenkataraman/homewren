@@ -49,6 +49,7 @@ const (
 	BridgeNotFound      = "bridge.not_found"   // the bridge found no such person or chat (§10.5)
 	BridgeNotAllowed    = "bridge.not_allowed" // the network or the person doesn't allow it (§10.5)
 	BridgeUnreachable   = "bridge.unreachable" // the bridge can't reach its network now (§10.5)
+	BridgeLogin         = "bridge.login"       // a built-in bridge's network refused the login (§10.10)
 	ConflictImport      = "conflict.import"    // backfill after a portal's first live message (§10.4)
 	BotNotAllowed       = "bot.not_allowed"    // can't add this bot here, or it may not join yet (§11.1, §11.3)
 	Internal            = "internal"
@@ -71,7 +72,7 @@ func Status(code string) int {
 		return http.StatusConflict
 	case UploadSize:
 		return http.StatusRequestEntityTooLarge
-	case BadRequest:
+	case BadRequest, BridgeLogin:
 		return http.StatusBadRequest
 	case RateLimited:
 		return http.StatusTooManyRequests

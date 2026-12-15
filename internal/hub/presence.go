@@ -76,6 +76,9 @@ type pUser struct {
 	timer    *time.Timer
 	timerAt  time.Time
 	lastLeft time.Time // a session closed or hid
+
+	bridged  map[string]*bridgedReport // a bridged person: reports by bridge id (presence_bridged.go)
+	audience map[string]bool           // a bridged person: who saw the last change
 }
 
 // PresenceSession is one connected device: a WebSocket, an XMPP session, or
@@ -342,6 +345,9 @@ func (p *Presence) Shown(userID string) View {
 // --- computing and sending ---
 
 func (p *Presence) compute(u *pUser) View {
+	if u.bridged != nil {
+		return bridgedView(u)
+	}
 	st, _ := u.effStatus(p.now())
 	live, dnd, active, desktop := 0, false, false, false
 	for s := range u.sessions {
@@ -407,17 +413,38 @@ func (p *Presence) fire(userID string) {
 			return
 		}
 	}
+	if u.bridged != nil {
+		// A bridged person: to the audience, and to whoever saw the last
+		// change (so a lost audience sees them go offline).
+		aud := u.audienceOf()
+		for a := range u.audience {
+			aud[a] = true
+		}
+		if v != u.shown {
+			u.shown = v
+			p.h.presenceAudience(aud, eventFrame("presence", Person{Addr: u.Addr, View: v}))
+		}
+		u.audience = u.audienceOf()
+		if len(u.bridged) == 0 {
+			u.bridged = nil
+		}
+		p.gc(u)
+		return
+	}
 	if v != u.shown {
 		u.shown = v
 		others := eventFrame("presence", Person{Addr: u.Addr, View: v})
 		p.h.presenceFanout(u.ID, u.Owner, others, eventFrame("presence", p.selfLocked(u)))
+		if u.Owner != "" && v.State == Offline {
+			p.bridgeOffline(u.ID) // a bridge stopped: its reports end (presence_bridged.go)
+		}
 	}
 	p.gc(u)
 }
 
 // gc forgets a user with nothing left to remember.
 func (p *Presence) gc(u *pUser) {
-	if len(u.sessions) == 0 && u.timer == nil && u.status == StatusAuto && u.shown.State == Offline {
+	if len(u.sessions) == 0 && u.timer == nil && u.status == StatusAuto && u.shown.State == Offline && u.bridged == nil {
 		delete(p.users, u.ID)
 	}
 }
@@ -443,7 +470,7 @@ func (p *Presence) Snapshot(viewer PresenceIdent) Snapshot {
 func (p *Presence) snapshotLocked(viewer PresenceIdent) Snapshot {
 	snap := Snapshot{People: []Person{}}
 	for _, u := range p.users {
-		if u.ID == viewer.ID || u.shown.State == Offline || (u.Owner != "" && u.Owner != viewer.ID) {
+		if u.ID == viewer.ID || u.shown.State == Offline || (u.Owner != "" && u.Owner != viewer.ID) || (u.bridged != nil && !u.mayView(viewer.ID)) {
 			continue
 		}
 		snap.People = append(snap.People, Person{Addr: u.Addr, View: u.shown})
@@ -511,6 +538,22 @@ func (h *Hub) presenceFanout(userID, owner string, others, self []byte) {
 		}
 		select {
 		case s.Eph <- f:
+		default:
+		}
+	}
+}
+
+// presenceAudience sends a bridged person's change to the watching
+// connections of the people allowed to see it.
+func (h *Hub) presenceAudience(audience map[string]bool, frame []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for s := range h.viewers {
+		if !audience[s.User] {
+			continue
+		}
+		select {
+		case s.Eph <- frame:
 		default:
 		}
 	}

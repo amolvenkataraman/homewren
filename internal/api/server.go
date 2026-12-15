@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"hcpd/internal/auth"
+	"hcpd/internal/bridgehost"
 	"hcpd/internal/config"
 	"hcpd/internal/fed"
 	"hcpd/internal/herr"
@@ -57,6 +58,8 @@ type Server struct {
 	openTimeout time.Duration  // Bridges profile: how long open-chat waits for a bridge (bridges_open.go)
 
 	reach reachState // reach, contact rules, requests and lookup (reach.go)
+
+	builtin builtinState // built-in bridges (builtin.go)
 }
 
 // New wires the routes. The server is API-only: web clients are hosted
@@ -171,10 +174,12 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	m.HandleFunc("PATCH /v1/me/bridges/{id}", a(s.updateBridge(false)))
 	m.HandleFunc("POST /v1/me/bridges/{id}/token", a(s.bridgeToken(false)))
 	m.HandleFunc("DELETE /v1/me/bridges/{id}", a(s.deleteBridge(false)))
+	s.builtinRoutes(a) // built-in bridges (builtin.go)
 	m.HandleFunc("GET /v1/bridge", a(s.bridgeOnly(s.bridgeSelf)))
 	m.HandleFunc("PATCH /v1/bridge", a(s.bridgeOnly(s.bridgeDeclare)))
 	m.HandleFunc("PUT /v1/bridge/users/{addr}", a(s.bridgeOnly(s.bridgePutUser)))
 	m.HandleFunc("GET /v1/bridge/users/{addr}", a(s.bridgeOnly(s.bridgeUser)))
+	m.HandleFunc("PUT /v1/bridge/users/{addr}/presence", a(s.bridgeOnly(s.bridgePresence))) // bridge_presence.go
 	m.HandleFunc("GET /v1/bridge/users", a(s.bridgeOnly(s.bridgeUsers)))
 	m.HandleFunc("POST /v1/bridge/conversations", a(s.bridgeOnly(s.bridgeCreatePortal)))
 	m.HandleFunc("GET /v1/bridge/conversations", a(s.bridgeOnly(s.bridgePortal)))
@@ -339,7 +344,7 @@ func (s *Server) trusted(a netip.Addr) bool {
 // or to a trusted reverse proxy that says so. The proxy-to-server hop may be
 // plain HTTP; it must be local.
 func (s *Server) secure(r *http.Request) bool {
-	if r.TLS != nil {
+	if r.TLS != nil || bridgehost.IsPrivate(r) { // TLS, or hcpd's own private socket (§10.10)
 		return true
 	}
 	a, ok := remoteAddr(r)

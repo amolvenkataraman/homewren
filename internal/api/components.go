@@ -31,6 +31,7 @@ type bridgeCreateReq struct {
 	Transport string `json:"transport"`
 	Domain    string `json:"domain"`
 	Prefix    string `json:"prefix"`
+	builtinCreateFields
 }
 
 // createComponentBridge registers a component bridge, or reports false

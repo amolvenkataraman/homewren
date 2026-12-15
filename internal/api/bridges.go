@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"hcpd/internal/auth"
+	"hcpd/internal/bridgehost"
 	"hcpd/internal/herr"
 	"hcpd/internal/ids"
 	"hcpd/internal/store"
@@ -121,6 +122,12 @@ func (s *Server) bridgeAct(next http.HandlerFunc) http.HandlerFunc {
 		p := principal(r)
 		hdr := strings.TrimSpace(r.Header.Get(ActAsHeader))
 		b := s.st.BridgeOfUser(p.User.ID)
+		private := bridgehost.IsPrivate(r)
+		if private && (b == nil || b.Builtin == nil) {
+			// hcpd's private socket is for its own bridge worker (§10.10).
+			herr.Write(w, herr.Forbiddenf("only hcpd's built-in bridges use this socket"))
+			return
+		}
 		if b == nil {
 			if hdr != "" {
 				herr.Write(w, herr.New(herr.BridgeActAs, "only a bridge can act as someone else"))
@@ -133,7 +140,9 @@ func (s *Server) bridgeAct(next http.HandlerFunc) http.HandlerFunc {
 			herr.Write(w, e)
 			return
 		}
-		if ok, wait := s.bridgeLimit.take(b.ID); !ok {
+		// The built-in worker has its own lane (the private socket) outside
+		// the bridges' rate budget (spec §10.10).
+		if ok, wait := s.bridgeLimit.take(b.ID); !private && !ok {
 			herr.Write(w, &herr.Error{Code: herr.RateLimited, Message: "this bridge is sending too fast", RetryAfter: wait})
 			return
 		}
@@ -257,6 +266,10 @@ func (s *Server) bridgeOnly(h func(w http.ResponseWriter, r *http.Request, b *st
 // or an admin (POST /admin/bridges, approve). An admin's own bridge is
 // approved with allow_refused.
 func (s *Server) createBridge(w http.ResponseWriter, r *http.Request, owner store.User, req *bridgeCreateReq, approve bool) {
+	if req.Builtin != "" { // hcpd's own bridge (builtin.go)
+		s.createBuiltin(w, r, owner, req, approve)
+		return
+	}
 	if s.createComponentBridge(w, r, owner, req, approve) { // "transport": "xmpp-component" (components.go)
 		return
 	}
@@ -281,6 +294,10 @@ func (s *Server) adminCreateBridge(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Prefix != "" {
 		herr.Write(w, herr.BadRequestf("bridges have no prefix any more: they belong to one owner (spec §10.1)"))
+		return
+	}
+	if req.Builtin != "" {
+		herr.Write(w, herr.BadRequestf("people add built-in bridges themselves, with their own login (Settings › Bridges)"))
 		return
 	}
 	owner, err := s.st.OwnerFor(r.Context(), req.Owner)
@@ -385,6 +402,10 @@ func (s *Server) updateBridge(admin bool) http.HandlerFunc {
 			herr.Write(w, herr.BadRequestf("the bridge declares relays_household itself (PATCH /bridge)"))
 			return
 		}
+		if b.Builtin != nil && (up.Reaches != nil || up.Features != nil) {
+			herr.Write(w, herr.Forbiddenf("hcpd sets a built-in bridge's hosts and features from its account (spec §10.10)"))
+			return
+		}
 		nb, kill, err := s.st.UpdateBridge(r.Context(), b.ID, up, admin)
 		if err != nil {
 			herr.Write(w, err)
@@ -392,6 +413,9 @@ func (s *Server) updateBridge(admin bool) http.HandlerFunc {
 		}
 		if kill != "" {
 			s.hub.KillDevice(nb.UserID, kill)
+		}
+		if nb.Builtin != nil {
+			s.kickBuiltin()
 		}
 		writeJSON(w, 200, s.st.Live(nb))
 	}
@@ -405,6 +429,10 @@ func (s *Server) bridgeToken(admin bool) http.HandlerFunc {
 		}
 		if s.st.IsComponent(b.ID) {
 			s.rotateComponentSecret(w, r, b.ID) // a component gets a new secret (components.go)
+			return
+		}
+		if b.Builtin != nil {
+			herr.Write(w, herr.Forbiddenf("hcpd keeps a built-in bridge's token to itself (spec §10.10)"))
 			return
 		}
 		tok, hash, err := newBridgeToken()
@@ -428,12 +456,19 @@ func (s *Server) deleteBridge(admin bool) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		if b.Builtin != nil {
+			s.builtinTeardown(r.Context(), b) // log its device out, forget its state (builtin.go)
+		}
 		nb, convs, err := s.st.DeleteBridge(r.Context(), b.ID)
 		if err != nil {
 			herr.Write(w, err)
 			return
 		}
 		s.hub.KillDevice(nb.UserID, nb.DeviceID)
+		if b.Builtin != nil {
+			_ = s.st.ForgetBuiltin(r.Context(), b.ID)
+			s.kickBuiltin()
+		}
 		for _, c := range convs {
 			s.notify(r.Context(), c)
 		}

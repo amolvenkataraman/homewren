@@ -43,6 +43,9 @@ type Store struct {
 	bots         atomic.Pointer[botReg]                     // Bots profile: every bot, by user id and username (bots.go)
 	fedEchoes    sync.Map                                   // message ids our people sent to a host, expected back in its feed (fed.go)
 	bridgeLive   atomic.Pointer[func(userID string) bool]   // SetBridgeLive
+
+	// SetBuiltinState (builtin.go)
+	builtinState atomic.Pointer[func(b *Bridge) (string, string)]
 }
 
 // SetBridgeLive sets the function that says whether a bridge's own user is
@@ -61,6 +64,7 @@ func (s *Store) Live(b *Bridge) *Bridge {
 	if c.Component != nil && c.Component.Connected {
 		c.Connected = true
 	}
+	s.liveBuiltin(&c) // built-in bridges' state (builtin.go)
 	return &c
 }
 

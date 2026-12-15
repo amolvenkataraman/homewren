@@ -38,6 +38,9 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	if runTestWorker() { // builtin_test.go: hcpd's host started this binary as its Matrix worker
+		return
+	}
 	adminURL = os.Getenv("DATABASE_URL")
 	if adminURL == "" {
 		fmt.Println("DATABASE_URL not set: skipping integration tests")
