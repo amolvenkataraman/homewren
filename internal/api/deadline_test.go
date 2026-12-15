@@ -41,10 +41,9 @@ func TestBodyReadDeadline(t *testing.T) {
 	}
 
 	// A long-poll longer than the body deadline still completes normally.
-	r := alice.poll(0, 1)
-	_ = r
+	head := alice.poll(0, 0).Next
 	before := time.Now()
-	alice.poll(1<<40, 1)
+	alice.poll(head, 1)
 	if time.Since(before) < 900*time.Millisecond {
 		t.Fatal("long-poll returned early")
 	}
