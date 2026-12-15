@@ -92,8 +92,9 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
      * computer (app/src/test/.../shots). Never called by the app.
      */
     @androidx.annotation.VisibleForTesting
-    internal fun showForReview(s: SavedSession?, refusal: String? = null, thirdParty: Boolean = true, conn: ConnState = ConnState.Live) {
+    internal fun showForReview(s: SavedSession?, refusal: String? = null, thirdParty: Boolean = true, conn: ConnState = ConnState.Live, tls: TlsResult? = null) {
         _conn.value = conn
+        _tls.value = tls
         saved = s
         if (s == null) {
             this.refusal = null

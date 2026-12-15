@@ -579,6 +579,11 @@ class ScreenshotsTest {
             presence()
             return
         }
+        // HCP_SHOTS_ONLY=prodfix: just the production-readiness renders (android-*.png).
+        if (System.getenv("HCP_SHOTS_ONLY") == "prodfix") {
+            prodfix()
+            return
+        }
         chats()
         external()
         // The lock's sheets before the levels: the third-party explanation shows only until it has been read.
@@ -591,6 +596,67 @@ class ScreenshotsTest {
         minimisedCall()
         phones()
         presence()
+    }
+
+    /**
+     * Production fixes: Account's "Send crash log to…" (the row and its picker), a notification reply that didn't go
+     * ("Not sent: tap to retry"), and the lock when the phone's TLS check was blocked (amber, not green).
+     */
+    private fun prodfix() {
+        val app = RuntimeEnvironment.getApplication()
+        val alice = chat(home, homeMedia)
+        // A crash log as the handler writes it (traces only).
+        com.amolven.hcp.CrashLog.file(app).writeText(
+            "time 2026-12-15T09:12:44Z · app 0.1.0 (14) · Android 35 · thread main\njava.lang.IllegalStateException\n\tat com.amolven.hcp.a.b(SourceFile:12)\n" +
+                "\n----\n" +
+                "time 2026-12-15T10:02:03Z · app 0.1.0 (14) · Android 35 · thread DefaultDispatcher-worker-2\njava.lang.NullPointerException\n\tat com.amolven.hcp.c.d(SourceFile:40)\n",
+        )
+        val people = listOf(User(addr = "bob", displayName = "Bob"), User(addr = "charlie", displayName = "Charlie"), User(addr = "dave", displayName = "Dave"))
+        for ((suffix, light) in listOf("dark" to false, "light" to true)) {
+            shot("android-account-crashlog-$suffix", light = light) { Insets { AccountScreen(alice, nav()) } }
+            shot("android-crashlog-picker-$suffix", light = light, waitMs = 600) { Insets { AccountScreen(alice, nav(), crashPicker = true, searchPeople = { people }) } }
+            val tls = com.amolven.hcp.core.net.TlsResult(com.amolven.hcp.core.net.TlsCheck.Unchecked, com.amolven.hcp.core.net.TlsPin("ed25519:K", "9141:6864"), "9141:6864", blocked = true)
+            alice.showForReview(alice.saved, tls = tls)
+            val blocked = alice.security()!!
+            check(blocked.state == LockState.ThirdParty) { "a blocked TLS check is amber" }
+            shot("android-lock-tls-blocked-$suffix", light = light) { Sheet({ App(alice) }) { SecurityContent(blocked) } }
+            shot("android-account-tls-blocked-$suffix", light = light) { Insets { AccountScreen(alice, nav()) } }
+            alice.showForReview(alice.saved)
+        }
+        com.amolven.hcp.CrashLog.clear(app)
+        notSentShot(app, "android-notification-not-sent")
+    }
+
+    /**
+     * The "Not sent: tap to retry" notification as Android lays it out: the platform's own expanded template, built
+     * from the real Notification (the shade itself is the system's and can't render here), on a shade-like backdrop.
+     */
+    private fun notSentShot(app: Application, name: String) {
+        RuntimeEnvironment.setQualifiers("w412dp-h915dp-port-notnight-420dpi")
+        val n = com.amolven.hcp.notify.Notifier(app).notSentNotification("c_bob", "Bob", "On my way, 10 minutes", "t-1")
+        // Robolectric's clock starts in 1970, so the header's time would read "in 57y": leave it out of the picture.
+        n.extras.putBoolean(android.app.Notification.EXTRA_SHOW_WHEN, false)
+        val views = android.app.Notification.Builder.recoverBuilder(app, n).createBigContentView()
+            ?: android.app.Notification.Builder.recoverBuilder(app, n).createContentView()
+        val density = app.resources.displayMetrics.density
+        val w = (412 * density).toInt()
+        val frame = android.widget.FrameLayout(app)
+        val card = views.apply(app, frame)
+        card.setBackgroundColor(android.graphics.Color.WHITE)
+        frame.addView(card)
+        frame.measure(exactly(w - (24 * density).toInt()), atMost((600 * density).toInt()))
+        frame.layout(0, 0, frame.measuredWidth, frame.measuredHeight)
+        val pad = (12 * density).toInt()
+        val bitmap = Bitmap.createBitmap(w, frame.measuredHeight + 2 * pad, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(android.graphics.Color.rgb(0xDD, 0xE3, 0xEA))
+        canvas.save()
+        canvas.translate(pad.toFloat(), pad.toFloat())
+        frame.draw(canvas)
+        canvas.restore()
+        File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        check(n.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString() == com.amolven.hcp.notify.Notifier.NOT_SENT)
+        check(n.actions.map { it.title.toString() } == listOf("Retry", "Open chat"))
     }
 
     /**
