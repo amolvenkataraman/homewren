@@ -158,6 +158,13 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		c.Close(websocket.StatusPolicyViolation, "auth failed")
 		return
 	}
+	// The socket skips the HTTP middleware, so mark bridges and bots here as
+	// bridgeAct and botGate do: the call and presence guards depend on it.
+	if e := s.wsKind(p); e != nil {
+		wc.send(ctx, wsError(e.Code, e.Message))
+		c.Close(websocket.StatusPolicyViolation, "auth failed")
+		return
+	}
 
 	sub := s.hub.Subscribe(p.User.ID, p.DeviceID, true)
 	defer s.hub.Unsubscribe(sub)
@@ -288,6 +295,27 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// wsKind sets p.Bridge or p.Bot for a bridge's or bot's token, like the
+// bridgeAct and botGate middleware, and refuses a disabled bridge or a
+// deleted bot.
+func (s *Server) wsKind(p *auth.Principal) *herr.Error {
+	if b := s.st.BridgeOfUser(p.User.ID); b != nil {
+		if e := b.UseErr(); e != nil {
+			return e
+		}
+		p.Bridge = b
+		return nil
+	}
+	if b := s.st.BotOf(p.User.ID); b != nil {
+		p.Bot = b
+		return nil
+	}
+	if p.User.Kind == "bot" {
+		return herr.New(herr.AuthRequired, "this bot was deleted")
+	}
+	return nil
 }
 
 // wakeCoalesce is how long a WebSocket waits after a wake before fetching events.
