@@ -24,8 +24,9 @@ subprojects {
         plugins.withId(id) {
             (extensions.getByName("android") as CommonExtension<*, *, *, *, *, *>).apply {
                 compileSdk = 36
-                // Android 8.0: java.time for dates, and the Keystore AES key that seals the session (23+).
-                defaultConfig.minSdk = 26
+                // Android 10: TLS 1.3 on every connection, and the TLS exporter the TLS-binding check needs
+                // (SSLSockets.exportKeyingMaterial, spec §5.4). Also java.time and the Keystore AES key (26, 23).
+                defaultConfig.minSdk = 29
                 compileOptions {
                     sourceCompatibility = JavaVersion.VERSION_17
                     targetCompatibility = JavaVersion.VERSION_17

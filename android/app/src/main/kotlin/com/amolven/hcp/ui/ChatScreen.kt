@@ -702,17 +702,11 @@ private fun PhotoAction(icon: NIcons, label: String, onClick: () -> Unit) {
 }
 
 /**
- * Saves a photo into the phone's own Pictures/Chat through MediaStore: no storage permission on Android 10 and
- * later. The file comes from the server's signed URL over the app's one allowlisted client. Older Android opens the
- * photo in another app instead, which can save it, so the app never asks for a storage permission.
+ * Saves a photo into the phone's own Pictures/Chat through MediaStore: no storage permission (the app needs
+ * Android 10 or later). The file comes from the server's signed URL over the app's one allowlisted client.
  */
 private suspend fun savePhoto(context: android.content.Context, f: FileRef): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
     val url = f.url ?: return@withContext false
-    if (android.os.Build.VERSION.SDK_INT < 29) {
-        return@withContext kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isSuccess
-        }
-    }
     runCatching {
         val resolver = context.contentResolver
         val values = android.content.ContentValues().apply {
