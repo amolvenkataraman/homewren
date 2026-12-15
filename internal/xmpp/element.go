@@ -262,7 +262,8 @@ func (l *limitReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// maxStanza bounds one top-level element (plus read-ahead).
+// maxStanza bounds one top-level element (plus read-ahead) once the peer
+// has authenticated; before that, SetMax lowers it (Config.PreAuthStanza).
 const maxStanza = 512 << 10
 
 // Reader reads a stream: its header, then top-level elements.
@@ -270,14 +271,25 @@ type Reader struct {
 	lim *limitReader
 	br  *bufio.Reader
 	dec *xml.Decoder
+	max int64
 }
 
 // NewReader wraps a connection. Call Reset after a stream restart.
 func NewReader(r io.Reader) *Reader {
 	lim := &limitReader{r: r, n: maxStanza}
-	rd := &Reader{lim: lim, br: bufio.NewReaderSize(lim, 4096)}
+	rd := &Reader{lim: lim, br: bufio.NewReaderSize(lim, 4096), max: maxStanza}
 	rd.Reset()
 	return rd
+}
+
+// SetMax bounds each following element at n bytes (0: maxStanza). The
+// decoder never reads past the bound, so an oversized element fails with
+// errTooBig before more than n bytes of it are parsed.
+func (r *Reader) SetMax(n int64) {
+	if n <= 0 || n > maxStanza {
+		n = maxStanza
+	}
+	r.max = n
 }
 
 // Reset starts a new XML document on the same buffered input (stream restart).
@@ -292,7 +304,7 @@ var ErrStreamEnd = errors.New("xmpp: stream closed")
 // Next returns the next top-level element. A stream header comes back as an
 // element named stream (namespace nsStream) with no children.
 func (r *Reader) Next() (*Element, error) {
-	r.lim.n = maxStanza
+	r.lim.n = r.max
 	for {
 		tok, err := r.dec.Token()
 		if err != nil {

@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ import (
 	"time"
 
 	"hcpd/internal/hub"
+	"hcpd/internal/limit"
 	"hcpd/internal/media"
 	"hcpd/internal/store"
 )
@@ -46,8 +48,21 @@ type Config struct {
 	Insecure     bool        // test mode: allow authentication without TLS when TLS is nil
 	PublicURL    string      // the HTTPS API base, for upload slots
 	UploadMax    int64
-	AuthBurst    int           // SASL attempts per client address before rate limiting
+	AuthBurst    int           // SASL attempts per client address (IPv6: per /64) before rate limiting
 	ResumeFor    time.Duration // how long a stream-management session waits to be resumed (default 5 min)
+
+	// Backoff slows password guessing per account; share the HTTP API's so
+	// both front doors count the same failures. nil: one of its own.
+	Backoff *limit.Backoff
+
+	// Before authentication (finding 3): a connection has PreAuthTime in all
+	// to authenticate (default 45 s), and each element it sends is capped at
+	// PreAuthStanza bytes (default 16 KiB). Connections are capped per
+	// address (IPv6: per /64) and in all, on every XMPP port together.
+	PreAuthTime   time.Duration
+	PreAuthStanza int64
+	MaxConnsPerIP int // default 64
+	MaxConns      int // default 4096
 
 	// Server-to-server XMPP (spec §14.10): on when the server federates openly
 	// (HCP_FEDERATION open or both). Peers authenticate with certificates
@@ -60,6 +75,8 @@ type Config struct {
 	S2SResolve      func(ctx context.Context, domain string) []Target // where a domain's server listens; nil = DNS SRV
 	S2SAllowPrivate bool                                              // dial peers at loopback/private addresses (tests); never for open federation
 	S2SNoClientCert bool                                              // don't offer our certificate to peers, so they use dialback
+	S2SMaxPerDomain int                                               // remote contacts followed per XMPP domain (default 1000)
+	S2SDialbackRate time.Duration                                     // one dialback check per address (IPv6: /64) per this, burst 5 (default 6 s)
 
 	// Components (XEP-0114, spec §14.13): gateways registered as bridges.
 	ComponentAddr       string  // the component port (5347); "" = off (the default)
@@ -87,7 +104,8 @@ type Server struct {
 	hub     *hub.Hub
 	talked  talkLog // remote JIDs users' own sessions wrote to (reach.go)
 	disk    *media.Disk
-	limit   *limiter
+	limit   *limit.Limiter
+	backoff *limit.Backoff
 	linkKey []byte
 	OnMsg   OnMessage
 
@@ -100,7 +118,7 @@ type Server struct {
 	outs    map[string]*outConn           // outgoing server connections by "from|to"
 	remotes map[string]*session           // remote XMPP contacts by bare JID: deliver their events
 	dbKey   []byte                        // dialback secret
-	pending map[string]chan bool          // dialback verifications waiting, by stream id
+	dbLimit *limit.Limiter                // dialback checks we make on peers' behalf, by address and by domain
 	pushes  map[string]context.CancelFunc // XEP-0357 watchers by device|app server|node
 
 	compMu   sync.Mutex
@@ -109,6 +127,11 @@ type Server struct {
 
 	// Counters of authenticated incoming server streams, by method.
 	S2SExternal, S2SDialback atomic.Int64
+
+	connMu    sync.Mutex
+	conns     int            // open XMPP connections, every port
+	connsByIP map[string]int // by limit.IPKey
+	connLog   time.Time      // last "connection refused: cap" line (one a minute)
 }
 
 // New prepares a server. Call Serve or ServeListener to accept connections.
@@ -131,6 +154,27 @@ func New(ctx context.Context, cfg Config, st *store.Store, h *hub.Hub, disk *med
 	if cfg.ResumeFor <= 0 {
 		cfg.ResumeFor = 5 * time.Minute
 	}
+	if cfg.Backoff == nil {
+		cfg.Backoff = limit.NewBackoff()
+	}
+	if cfg.PreAuthTime <= 0 {
+		cfg.PreAuthTime = DefaultPreAuthTime
+	}
+	if cfg.PreAuthStanza <= 0 {
+		cfg.PreAuthStanza = DefaultPreAuthStanza
+	}
+	if cfg.MaxConnsPerIP <= 0 {
+		cfg.MaxConnsPerIP = DefaultMaxConnsPerIP
+	}
+	if cfg.MaxConns <= 0 {
+		cfg.MaxConns = DefaultMaxConns
+	}
+	if cfg.S2SMaxPerDomain <= 0 {
+		cfg.S2SMaxPerDomain = DefaultS2SMaxPerDomain
+	}
+	if cfg.S2SDialbackRate <= 0 {
+		cfg.S2SDialbackRate = 6 * time.Second
+	}
 	if cfg.TLS != nil {
 		cfg.TLS = cfg.TLS.Clone()
 		cfg.TLS.NextProtos = []string{"xmpp-client"}
@@ -143,9 +187,10 @@ func New(ctx context.Context, cfg Config, st *store.Store, h *hub.Hub, disk *med
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: newLimiter(cfg.AuthBurst, 6*time.Second), linkKey: key,
-		sessions: map[string]map[*session]struct{}{}, smIDs: map[string]*session{},
-		outs: map[string]*outConn{}, remotes: map[string]*session{}, pending: map[string]chan bool{}, comps: map[string]*compConn{}}
+	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: limit.New(cfg.AuthBurst, 6*time.Second), backoff: cfg.Backoff, linkKey: key,
+		sessions: map[string]map[*session]struct{}{}, smIDs: map[string]*session{}, connsByIP: map[string]int{},
+		dbLimit: limit.New(5, cfg.S2SDialbackRate),
+		outs:    map[string]*outConn{}, remotes: map[string]*session{}, comps: map[string]*compConn{}}
 	s.dbKey = make([]byte, 32)
 	rand.Read(s.dbKey)
 	if cfg.S2S {
@@ -155,7 +200,7 @@ func New(ctx context.Context, cfg Config, st *store.Store, h *hub.Hub, disk *med
 		if err := s.startRemotes(ctx); err != nil {
 			return nil, err
 		}
-		go s.watchRemotes(ctx)
+		s.goSafe("remote contacts watcher", func() { s.watchRemotes(ctx) })
 		if err := s.startPushes(ctx); err != nil {
 			return nil, err
 		}
@@ -237,23 +282,115 @@ func (s *Server) ServeS2SListener(ctx context.Context, l net.Listener, direct bo
 	return s.accept(ctx, l, func(c net.Conn) { s.serveS2S(ctx, c, direct) })
 }
 
+// Defaults for the pre-authentication limits and caps (Config).
+const (
+	DefaultPreAuthTime     = 45 * time.Second
+	DefaultPreAuthStanza   = 16 << 10
+	DefaultMaxConnsPerIP   = 64
+	DefaultMaxConns        = 4096
+	DefaultS2SMaxPerDomain = 1000
+)
+
+// accept serves connections on l until ctx ends or l is closed. Any other
+// Accept error (EMFILE when out of file descriptors, ECONNABORTED, …) is
+// logged and retried after a growing pause: it must never stop hcpd.
 func (s *Server) accept(ctx context.Context, l net.Listener, serve func(net.Conn)) error {
 	go func() { <-ctx.Done(); l.Close() }()
+	var pause time.Duration
+	var logged time.Time
 	for {
 		c, err := l.Accept()
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				time.Sleep(100 * time.Millisecond)
-				continue
+			if pause == 0 {
+				pause = 5 * time.Millisecond
+			} else if pause *= 2; pause > time.Second {
+				pause = time.Second
 			}
-			return err
+			if time.Since(logged) > time.Minute {
+				logged = time.Now()
+				logf("accept on %s: %v (retrying in %v)", l.Addr(), err, pause)
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(pause):
+			}
+			continue
 		}
-		go serve(c)
+		pause = 0
+		key := limit.IPKey(c.RemoteAddr().String())
+		if !s.takeConn(key) {
+			c.Close()
+			continue
+		}
+		go func() {
+			defer s.releaseConn(key)
+			defer catch("connection from "+key, nil)
+			serve(c)
+		}()
 	}
+}
+
+// takeConn counts a new connection from key against the caps.
+func (s *Server) takeConn(key string) bool {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	if s.conns >= s.cfg.MaxConns || s.connsByIP[key] >= s.cfg.MaxConnsPerIP {
+		if time.Since(s.connLog) > time.Minute {
+			s.connLog = time.Now()
+			logf("connection from %s refused: %d open from there (cap %d), %d in all (cap %d)", key, s.connsByIP[key], s.cfg.MaxConnsPerIP, s.conns, s.cfg.MaxConns)
+		}
+		return false
+	}
+	s.conns++
+	s.connsByIP[key]++
+	return true
+}
+
+func (s *Server) releaseConn(key string) {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	s.conns--
+	if s.connsByIP[key]--; s.connsByIP[key] <= 0 {
+		delete(s.connsByIP, key)
+	}
+}
+
+// Conns is the number of open XMPP connections (tests).
+func (s *Server) Conns() int {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	return s.conns
+}
+
+// catch is deferred at the top of a goroutine: a panic there is logged with
+// its stack and the goroutine ends, but hcpd keeps running. then, if set,
+// cleans up after a panic.
+func catch(what string, then func()) {
+	v := recover()
+	if v == nil {
+		return
+	}
+	logf("panic in %s: %v\n%s", what, v, debug.Stack())
+	if then != nil {
+		defer func() {
+			if v := recover(); v != nil {
+				logf("panic cleaning up after %s: %v", what, v)
+			}
+		}()
+		then()
+	}
+}
+
+// goSafe runs fn in a goroutine that survives a panic (see catch).
+func (s *Server) goSafe(what string, fn func()) {
+	go func() {
+		defer catch(what, nil)
+		fn()
+	}()
 }
 
 // --- JIDs ---
@@ -432,44 +569,3 @@ func (s *Server) mac(parts ...string) string {
 }
 
 func logf(format string, args ...any) { log.Printf("xmpp: "+format, args...) }
-
-// limiter is a per-address token bucket for SASL attempts.
-type limiter struct {
-	mu     sync.Mutex
-	burst  float64
-	refill time.Duration
-	b      map[string]*bucket
-}
-
-type bucket struct {
-	tokens float64
-	last   time.Time
-}
-
-func newLimiter(burst int, refill time.Duration) *limiter {
-	return &limiter{burst: float64(burst), refill: refill, b: map[string]*bucket{}}
-}
-
-func (l *limiter) allow(key string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	if len(l.b) > 10000 {
-		l.b = map[string]*bucket{}
-	}
-	b := l.b[key]
-	if b == nil {
-		b = &bucket{tokens: l.burst, last: now}
-		l.b[key] = b
-	}
-	b.tokens += float64(now.Sub(b.last)) / float64(l.refill)
-	if b.tokens > l.burst {
-		b.tokens = l.burst
-	}
-	b.last = now
-	if b.tokens < 1 {
-		return false
-	}
-	b.tokens--
-	return true
-}

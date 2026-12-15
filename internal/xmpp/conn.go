@@ -16,6 +16,7 @@ import (
 	"hcpd/internal/auth"
 	"hcpd/internal/herr"
 	"hcpd/internal/ids"
+	"hcpd/internal/limit"
 	"hcpd/internal/store"
 )
 
@@ -32,6 +33,24 @@ type xconn struct {
 
 	peerID   string   // outgoing server streams: the peer's stream id (for dialback)
 	features *Element // and its features
+
+	deadline time.Time // before authentication: when the connection's time is up (Config.PreAuthTime)
+}
+
+// preAuth starts the connection's pre-authentication budget: it must
+// authenticate by then, and its elements are capped at PreAuthStanza.
+func (c *xconn) preAuth() { c.deadline = time.Now().Add(c.srv.cfg.PreAuthTime) }
+
+// authed ends the pre-authentication limits.
+func (c *xconn) authed() { c.deadline = time.Time{} }
+
+// within is d from now, but no later than the pre-authentication deadline.
+func (c *xconn) within(d time.Duration) time.Time {
+	t := time.Now().Add(d)
+	if !c.deadline.IsZero() && c.deadline.Before(t) {
+		return c.deadline
+	}
+	return t
 }
 
 const (
@@ -82,8 +101,24 @@ func (c *xconn) streamError(cond, text string) {
 }
 
 func (c *xconn) next() (*Element, error) {
-	c.nc.SetReadDeadline(time.Now().Add(readIdle))
-	return c.rd.Next()
+	pre := !c.deadline.IsZero()
+	if pre {
+		c.rd.SetMax(c.srv.cfg.PreAuthStanza)
+	} else {
+		c.rd.SetMax(0)
+	}
+	c.nc.SetReadDeadline(c.within(readIdle))
+	el, err := c.rd.Next()
+	if err != nil {
+		var ne net.Error
+		switch {
+		case errors.Is(err, errTooBig):
+			c.streamError("policy-violation", "stanza too large")
+		case pre && errors.As(err, &ne) && ne.Timeout():
+			c.streamError("connection-timeout", "authenticate sooner")
+		}
+	}
+	return el, err
 }
 
 // openStream reads the client's stream header and answers with ours and the features.
@@ -112,10 +147,11 @@ func (c *xconn) openStream(features string) error {
 
 func (s *Server) serveConn(ctx context.Context, nc net.Conn, direct bool) {
 	c := &xconn{srv: s, nc: nc}
+	c.preAuth()
 	defer c.close()
 	if direct {
 		tc := tls.Server(nc, s.cfg.TLS)
-		tc.SetDeadline(time.Now().Add(30 * time.Second))
+		tc.SetDeadline(c.within(30 * time.Second))
 		if err := tc.Handshake(); err != nil {
 			nc.Close()
 			return
@@ -165,7 +201,7 @@ func (c *xconn) negotiate(ctx context.Context) error {
 					return err
 				}
 				tc := tls.Server(c.nc, s.cfg.TLS)
-				tc.SetDeadline(time.Now().Add(30 * time.Second))
+				tc.SetDeadline(c.within(30 * time.Second))
 				if err := tc.Handshake(); err != nil {
 					return err
 				}
@@ -253,7 +289,9 @@ func (c *xconn) sasl(ctx context.Context, el *Element) (bool, error) {
 		return fail("invalid-mechanism", "")
 	}
 	host, _, _ := net.SplitHostPort(c.nc.RemoteAddr().String())
-	if !c.srv.limit.allow(host) {
+	s := c.srv
+	if !s.limit.Allow(limit.IPKey(host)) {
+		limit.LogFailure("xmpp", host, "", "rate_limited")
 		return fail("temporary-auth-failure", "too many attempts, try again shortly")
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(el.Text))
@@ -267,33 +305,61 @@ func (c *xconn) sasl(ctx context.Context, el *Element) (bool, error) {
 	authz, authc, pw := parts[0], parts[1], parts[2]
 	lp := strings.ToLower(strings.TrimSpace(authc))
 	if l, dom, ok := strings.Cut(lp, "@"); ok {
-		if dom != c.srv.cfg.Domain {
+		if dom != s.cfg.Domain {
+			limit.LogFailure("xmpp", host, lp, "unknown_user")
 			return fail("not-authorized", "")
 		}
 		lp = l
 	}
-	if authz != "" && parseJID(authz).bare() != lp+"@"+c.srv.cfg.Domain {
+	if authz != "" && parseJID(authz).bare() != lp+"@"+s.cfg.Domain {
 		return fail("invalid-authzid", "")
 	}
-	if !ids.ValidLocalpart(lp) {
-		auth.VerifyDummy(pw)
+	// Per-account backoff (finding 2): keyed by the name as typed, whether
+	// or not the account exists, and answered the same either way.
+	if w := s.backoff.Wait(lp); w > 0 {
+		limit.LogFailure("xmpp", host, lp, "backoff")
+		return fail("temporary-auth-failure", "too many attempts, try again shortly")
+	}
+	// wrong fails a guess: the same for a missing account and a wrong password.
+	wrong := func(reason string) (bool, error) {
+		s.backoff.Fail(lp)
+		limit.LogFailure("xmpp", host, lp, reason)
 		return fail("not-authorized", "")
 	}
-	u, hash, disabled, err := c.srv.st.Credentials(ctx, lp)
+	busy := func() (bool, error) {
+		limit.LogFailure("xmpp", host, lp, "busy")
+		return fail("temporary-auth-failure", "the server is busy, try again shortly")
+	}
+	if !ids.ValidLocalpart(lp) {
+		if auth.VerifyDummy(pw) != nil {
+			return busy()
+		}
+		return wrong("unknown_user")
+	}
+	u, hash, disabled, err := s.st.Credentials(ctx, lp)
 	if err != nil {
 		if e := herr.As(err); e != nil && e.Code == herr.AuthInvalid {
-			auth.VerifyDummy(pw)
-			return fail("not-authorized", "")
+			if auth.VerifyDummy(pw) != nil {
+				return busy()
+			}
+			return wrong("unknown_user")
 		}
 		return false, err
 	}
-	if !auth.VerifyPassword(pw, hash) {
-		return fail("not-authorized", "")
+	ok, err := auth.CheckPassword(pw, hash)
+	if err != nil {
+		return busy()
+	}
+	if !ok {
+		return wrong("wrong_password")
 	}
 	if disabled {
+		limit.LogFailure("xmpp", host, lp, "disabled")
 		return fail("account-disabled", "this account is disabled")
 	}
+	s.backoff.Success(lp)
 	c.user = &u
+	c.authed()
 	return true, c.writeString(`<success xmlns="` + nsSASL + `"/>`)
 }
 
