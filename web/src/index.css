@@ -26,9 +26,9 @@
   --c-accent-muted: #4f5e80;
   --c-accent-muted-fg: #ffffff;
   --c-badge: #e3e6ec;
-  /* Presence (spec 6.12), never a lock colour: online blue, away violet, do
+  /* Presence (spec 6.12): online green (owner), told apart from the lock greens by shape, away violet, do
      not disturb the text colour, offline grey; the shapes differ too. */
-  --c-pres-online: #2563eb;
+  --c-pres-online: #1a8a3e;
   --c-pres-idle: #7c3aed;
   --c-pres-dnd: #0f1115;
   --c-pres-offline: #5b6270;
@@ -53,7 +53,7 @@
     --c-accent-muted: #3a4763; /* #e9ebef on it: 7.8:1 */
     --c-accent-muted-fg: #e9ebef;
     --c-badge: #2a2f39;
-    --c-pres-online: #6ea0ff;
+    --c-pres-online: #4cc27a;
     --c-pres-idle: #a78bfa;
     --c-pres-dnd: #e9ebef;
     --c-pres-offline: #9aa2ae;

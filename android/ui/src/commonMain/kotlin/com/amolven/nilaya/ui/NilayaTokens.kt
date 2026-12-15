@@ -67,7 +67,7 @@ data class NilayaColors(
     /** Skeleton blocks while loading. */
     val skeleton: Color,
     /**
-     * Presence (avatar indicator): online and on-phone in blue, away in violet; never a lock colour (greens, yellow,
+     * Presence (avatar indicator): online and on-phone in green (owner, told apart from the lock greens by shape), away in violet; not otherwise a lock colour (yellow,
      * amber, red). Do not disturb uses [fg], offline [muted]. Each at least 3:1 on [bg] and [surface].
      */
     val presenceOnline: Color,
@@ -107,7 +107,7 @@ object NilayaTokens {
         bubbleInBorder = Color(0xFFDBE0E7),
         quoteOut = Color(0x29FFFFFF),
         skeleton = Color(0xFFDDE3E9),
-        presenceOnline = Color(0xFF2F5FB3), // 6.2:1 on surface, 5.7:1 on bg
+        presenceOnline = Color(0xFF1A8A3E), // green (owner): 4.4:1 on surface, 4.1:1 on bg
         presenceAway = Color(0xFF7B3FA0), // 6.9:1 on surface, 6.3:1 on bg
         dark = false,
     )
@@ -143,7 +143,7 @@ object NilayaTokens {
         bubbleInBorder = Color(0x00000000),
         quoteOut = Color(0x24000000),
         skeleton = Color(0xFF1D2631),
-        presenceOnline = Color(0xFF6EA0FF), // 6.5:1 on surface, 7.2:1 on bg
+        presenceOnline = Color(0xFF4CC27A), // green (owner): 7.4:1 on surface, 8.2:1 on bg
         presenceAway = Color(0xFFB48CE0), // 6.2:1 on surface, 6.8:1 on bg
         dark = true,
     )
