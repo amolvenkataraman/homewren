@@ -66,6 +66,10 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 			herr.Write(w, err)
 			return
 		}
+		if members == nil { // a retry (same device and txn): delivered already
+			writeJSON(w, http.StatusOK, m)
+			return
+		}
 		frame, _ := json.Marshal(ephemeralFrame{Op: "ephemeral", Event: ephemeralEvent{Type: "msg.new", Conv: convID, At: m.TS.Recv, Data: m}})
 		s.hub.Ephemeral(members, p.DeviceID, frame)
 		writeJSON(w, http.StatusCreated, m)

@@ -43,6 +43,7 @@ type Store struct {
 	bots         atomic.Pointer[botReg]                     // Bots profile: every bot, by user id and username (bots.go)
 	fedEchoes    sync.Map                                   // message ids our people sent to a host, expected back in its feed (fed.go)
 	bridgeLive   atomic.Pointer[func(userID string) bool]   // SetBridgeLive
+	ephTxns      ephTxns                                    // persist:false sends seen lately, by (device, txn) (ephemeral.go)
 
 	// FirstUserAdmin: the first account to sign up becomes the admin. Init
 	// sets it only for a loopback public URL (a test setup); a public
