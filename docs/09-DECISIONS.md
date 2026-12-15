@@ -7,6 +7,7 @@ The owner said: "the app wont include compliance for any bullshit rules that gov
 - **Never shipped:** content or client-side scanning, lawful-intercept hooks or key escrow, ID or age verification, mandated retention or logging, reporting to authorities, geo-blocking. Features whose purpose is compliance are declined even when optional.
 - **Operators:** the bot, bridge and admin APIs stay general enough for an operator to add whatever their jurisdiction requires, outside this project. Compliance is the operator's responsibility; the AGPL's no-warranty and no-liability terms apply.
 - Same stance as "a secure channel, not a wiretap": built-in compliance machinery is a wiretap waiting to be switched on.
+- **Parental controls are wanted, and aren't compliance.** The owner: "It WILL come with good parental controls and other things that are more of a 'as a former child this would be good to have for children' but none are compliance as they will mostly be account restrictions rather than logging (admin can see the full db anyway so theres that)". They restrict an account (who can contact the child, reach, bridges, federation, calls, quiet hours); they don't log or report.
 
 ## 2026-12-15: presence within the platform, Discord's model (owner)
 The owner said: "next up is state (online, away / afk, dnd, offline like discord) which for now is within the platform only", then asked for "mobile online" as a separate state, and for bridged accounts to leave the People lists.

@@ -15,6 +15,8 @@ Status: Phase 1 (calls and the app), plus XMPP apps as clients and XMPP server-t
 ## Compliance
 HCP ships no compliance features: no scanning, no intercept hooks, no ID or age checks, no mandated retention. Its bot, bridge and admin APIs are open, so an operator can build what their jurisdiction requires. Compliance is the job of whoever runs the server; the developers take no part in it and no liability for it (see the AGPL's warranty and liability sections).
 
+Parental controls are a different thing and are part of HCP: they restrict what a child's account can do (who can reach them, which networks, calls, quiet hours). They don't log or report.
+
 ## Run it
 
 Everything, encrypted, from scratch (Postgres, hcpd, and Caddy terminating TLS with a local CA; its config is [`deploy/Caddyfile`](deploy/Caddyfile)):
