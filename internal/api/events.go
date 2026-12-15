@@ -270,6 +270,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 
 	ping := time.NewTicker(30 * time.Second)
 	defer ping.Stop()
+	heard := time.Now() // the client's last op: a talking client needs no ping (WSQuietPing)
 	for {
 		var err error
 		select {
@@ -277,6 +278,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
+			heard = time.Now()
 			if ok, warn, closeIt := budget.op(op.Op, time.Now()); !ok {
 				if closeIt {
 					c.Close(websocket.StatusPolicyViolation, "too many ops")
@@ -339,6 +341,9 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			c.Close(websocket.StatusGoingAway, "server restarting")
 			return
 		case <-ping.C:
+			if time.Since(heard) < WSQuietPing {
+				break // it's alive: don't wake a phone that pings on its own schedule
+			}
 			pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			err = c.Ping(pctx)
 			cancel()
