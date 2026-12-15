@@ -289,7 +289,11 @@ fun AccountScreen(chat: Chat, nav: Nav, start: String = "main") {
                                     NText("Connected to $host", style = Nilaya.type.bodyLargeStrong, maxLines = 1)
                                     val providers = report.warnings.mapNotNull { it.provider ?: it.host }.distinct()
                                     NText(
-                                        report.state.label + " · " + if (providers.isEmpty()) "reached directly" else "through ${providers.joinToString(", ")}",
+                                        report.state.label + " · " + when {
+                                            providers.isNotEmpty() -> "through ${providers.joinToString(", ")}"
+                                            report.tlsBlocked -> "not checked, the TLS check was blocked"
+                                            else -> "reached directly"
+                                        },
                                         style = Nilaya.type.body, color = c.muted, maxLines = 2,
                                     )
                                 }

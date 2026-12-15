@@ -6,7 +6,6 @@ import java.security.MessageDigest
 import java.security.cert.Certificate
 import java.security.cert.X509Certificate
 import android.net.ssl.SSLSockets
-import android.os.Build
 import com.amolven.hcp.core.net.TlsStatement
 import javax.net.ssl.SSLSocket
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,12 +38,22 @@ object TlsObserver {
     const val LOCAL_BINDING = "Hcp-Local-Binding"
     const val LOCAL_SPKI = "Hcp-Local-Spki"
     const val LOCAL_TLS = "Hcp-Local-Tls"
+    private const val LOCAL_PREFIX = "Hcp-Local-"
 
     val interceptor = Interceptor { chain ->
         val connection = chain.connection()
         val handshake = connection?.handshake()
         if (handshake != null) observe(chain.request().url.host, handshake.peerCertificates)
-        val response = chain.proceed(chain.request())
+        // Only this interceptor may say what the phone saw: the same headers from the network (the server, or
+        // anything in between) are dropped first. Otherwise a phone that can't read its own binding (a socket without
+        // the exporter) or plain http would take the other side's word for it.
+        val response = chain.proceed(chain.request()).let { r ->
+            if (r.headers.names().any { it.startsWith(LOCAL_PREFIX, ignoreCase = true) }) {
+                r.newBuilder().removeHeader(LOCAL_BINDING).removeHeader(LOCAL_SPKI).removeHeader(LOCAL_TLS).build()
+            } else {
+                r
+            }
+        }
         if (handshake == null || !chain.request().url.encodedPath.endsWith("/tls-binding")) return@Interceptor response
         // Spec §5.4: the server signs where TLS ended for this connection; the app compares it with its own side.
         val binding = (connection.socket() as? SSLSocket)?.takeIf { handshake.tlsVersion == TlsVersion.TLS_1_3 }?.let(::exporter)
@@ -57,11 +66,10 @@ object TlsObserver {
     }
 
     /**
-     * RFC 9266's channel binding for [socket] (base64url), or null where the phone can't give it: Android 10 (API 29)
-     * added the exporter API, for the platform's own TLS sockets only.
+     * RFC 9266's channel binding for [socket] (base64url), or null where the phone can't give it: the exporter API
+     * (Android 10, the app's minimum) works for the platform's own TLS sockets only.
      */
     private fun exporter(socket: SSLSocket): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         return runCatching {
             if (!SSLSockets.isSupportedSocket(socket)) return null
             // The context is empty, not absent (RFC 9266).

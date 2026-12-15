@@ -63,6 +63,9 @@ data class SecurityReport(
 ) {
     /** Red because the phone's own check caught a decrypting middlebox (or a substituted server key). */
     val tlsBroken: Boolean get() = tls?.check == TlsCheck.Terminated || tls?.check == TlsCheck.KeyChanged
+
+    /** Amber because the phone's own check couldn't run: the server's statement was blocked or broken on the way. */
+    val tlsBlocked: Boolean get() = tls?.blocked == true && tls.check == TlsCheck.Unchecked
 }
 
 object SecurityLock {
@@ -77,7 +80,8 @@ object SecurityLock {
      *   ([tls]) finding TLS terminated before the server or the statement not signed by the pinned key.
      * - Amber: any other warning ([ThirdPartyWarnings]: a tunnel or cloud host that keeps TLS end to end), or a
      *   certificate from a CA installed on the phone. Such a CA can mint a certificate for any name, so whoever
-     *   controls it could read the traffic; that is someone besides the server in the path.
+     *   controls it could read the traffic; that is someone besides the server in the path. Also amber: the TLS check
+     *   was blocked ([TlsResult.blocked]), so nothing says there isn't someone.
      * - Green otherwise.
      *
      * The loopback test-mode exception ([Loopback.testModeWaived]): a test-mode server reached at a loopback address
@@ -143,8 +147,9 @@ object SecurityLock {
 
         val serverHost = parties.firstOrNull()?.host ?: "your server"
         // Over loopback http there is no TLS to check: whatever the check concluded, it can't make the lock red.
-        val checked = if (tls != null && waived && parties.firstOrNull()?.loopback == true && (tls.check == TlsCheck.Terminated || tls.check == TlsCheck.KeyChanged)) {
-            tls.copy(check = TlsCheck.Unchecked)
+        val checked = if (tls != null && waived && parties.firstOrNull()?.loopback == true) {
+            val broken = tls.check == TlsCheck.Terminated || tls.check == TlsCheck.KeyChanged
+            tls.copy(check = if (broken) TlsCheck.Unchecked else tls.check, blocked = false)
         } else {
             tls
         }
@@ -163,7 +168,7 @@ object SecurityLock {
         val decrypting = warnings.filter { it.decrypts }
         val state = when {
             problems.isNotEmpty() || decrypting.isNotEmpty() -> LockState.NotSecure
-            warnings.isNotEmpty() || parties.any { it.userCa } -> LockState.ThirdParty
+            warnings.isNotEmpty() || parties.any { it.userCa } || (checked?.blocked == true && checked.check == TlsCheck.Unchecked) -> LockState.ThirdParty
             else -> LockState.Secure
         }
         val refusedHost = parties.firstOrNull { list.refusing(it.host) != null }?.host

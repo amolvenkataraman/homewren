@@ -166,15 +166,25 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
      * Spec §5.4, detecting TLS termination: asks the server where this connection's TLS ended (`GET /tls-binding`,
      * signed with its long-term key) and compares that with this phone's side of the same connection. The key is
      * pinned on first use, which can catch a decrypting middlebox (red) but never vouches that there is none; only a
-     * key the person verified can (not yet offered in the app). Offline or an older server: no result, the list decides.
+     * key the person verified can (not yet offered in the app). Offline: no new result. A statement that doesn't arrive
+     * (an error status, or something else in its place) is a blocked check: amber, never green ([TlsResult.blocked]).
      */
     private suspend fun checkTls() {
         val s = withContext(main) { saved } ?: return
+        var blocked = false
         val got = withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 Http.okhttp.newCall(okhttp3.Request.Builder().url(s.api.trimEnd('/') + "/tls-binding").build()).execute().use { res ->
-                    if (!res.isSuccessful) return@runCatching null
-                    val st = com.amolven.hcp.core.api.Hcp.json.decodeFromString(TlsStatement.serializer(), res.body?.string().orEmpty())
+                    val st = if (res.isSuccessful) {
+                        val body = res.body?.string().orEmpty() // a dropped connection here throws, and isn't "blocked"
+                        runCatching { com.amolven.hcp.core.api.Hcp.json.decodeFromString(TlsStatement.serializer(), body) }.getOrNull()
+                    } else {
+                        null
+                    }
+                    if (st == null) {
+                        blocked = true
+                        return@use null
+                    }
                     // This phone's side of that very connection (spec §5.4): the host it asked, the TLS version,
                     // binding and leaf pin (none of them for plain HTTP), and its clock.
                     val url = res.request.url
@@ -182,8 +192,16 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
                     st to TlsSeen(host, res.header(TlsObserver.LOCAL_TLS), res.header(TlsObserver.LOCAL_BINDING),
                         res.header(TlsObserver.LOCAL_SPKI), System.currentTimeMillis() / 1000)
                 }
-            }.getOrNull()
-        } ?: return
+            } catch (e: java.io.IOException) {
+                null // offline or the connection dropped: try again on the next reconnect
+            }
+        }
+        if (got == null) {
+            if (blocked) withContext(main) {
+                if (saved?.token == s.token) _tls.value = TlsResult(com.amolven.hcp.core.net.TlsCheck.Unchecked, s.tlsPin, s.tlsPin?.fingerprint, blocked = true)
+            }
+            return
+        }
         val (st, seen) = got
         val pin = s.tlsPin ?: TlsPin(st.key, st.fingerprint, verified = false).takeIf { st.key.startsWith("ed25519:") } ?: return
         val result = TlsBinding.check(st, pin, Ed25519::verify, seen)

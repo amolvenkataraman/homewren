@@ -15,6 +15,7 @@ import kotlin.test.Test
 import com.amolven.hcp.core.net.TlsBinding
 import com.amolven.hcp.core.net.TlsCheck
 import com.amolven.hcp.core.net.TlsPin
+import com.amolven.hcp.core.net.TlsResult
 import com.amolven.hcp.core.net.TlsSeen
 import com.amolven.hcp.core.net.TlsStatement
 import kotlin.test.assertEquals
@@ -224,6 +225,18 @@ class SecurityLockTest {
         assertEquals(LockState.NotSecure, terminated.state)
         assertTrue(terminated.tlsBroken)
         assertTrue(terminated.problems.single().startsWith("TLS ends before chat.home.example"))
+    }
+
+    @Test
+    fun `the phone's TLS check - a blocked statement is amber, never green`() {
+        val pin = TlsPin("ed25519:K", "9141:6864")
+        val blocked = TlsResult(TlsCheck.Unchecked, pin, pin.fingerprint, blocked = true)
+        val r = SecurityLock.of(home, api, disc(), list = list, tls = blocked)
+        assertEquals(LockState.ThirdParty, r.state, "a blocked /tls-binding must not leave the lock green")
+        assertTrue(r.tlsBlocked)
+        assertTrue(r.problems.isEmpty())
+        // An unchecked result that wasn't blocked (no exporter on this socket) leaves the list to decide.
+        assertEquals(LockState.Secure, SecurityLock.of(home, api, disc(), list = list, tls = TlsResult(TlsCheck.Unchecked, pin)).state)
     }
 
     @Test
