@@ -16,11 +16,14 @@ Needs JDK 17 and the Android SDK (`local.properties` has `sdk.dir`). Gradle is s
 cd android
 export JAVA_HOME=~/.gradle/jdks/temurin-17     # any JDK 17; this one was downloaded for this machine
 nice -n 10 ./gradlew :core:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
-nice -n 10 ./gradlew :app:assembleRelease       # also runs ../tools/check-third-party.py on the APK; fails on a finding
+nice -n 10 ./gradlew :app:assembleRelease       # also runs ../tools/check-third-party.py and checkCallPath on the APK; fails on a finding
 tools/check-no-google.sh                        # fails if a Google service or tracker gets in (and rechecks the APK)
 nice -n 10 ./gradlew :app:lintDebug             # about a minute
 HCP_SHOTS_DIR=/tmp/shots nice -n 10 ./gradlew :app:testDebugUnitTest --tests '*ScreenshotsTest*'   # renders screens as PNGs
 ```
+
+The app needs Android 10 (API 29) or later: TLS 1.3 on every connection, and the TLS exporter the lock's own check
+reads (spec §5.4).
 
 The last line renders the screens on the computer, with no emulator or phone: Robolectric's native graphics draw the
 real composables at a Pixel 7's size, in dark and light, and some at 360 and 480 dp wide; a second set renders the
@@ -102,11 +105,21 @@ skipped.
   thumbnails with a zoomable full-size viewer; disappearing messages (not saved anywhere, dashed outline); history
   pages back as you scroll; read markers move as messages come on screen; call log rows for `hcp.call` messages.
 - **Conversation info:** members, rename, add, remove, leave, the history setting (owners).
-- **Account:** name, picture, password, your devices (sign one out), background delivery, sign out.
+- **Account:** name, picture, password, your devices (sign one out), background delivery, sign out; after a crash,
+  "Send crash log to…" (below).
 - **With the app closed:** a foreground service keeps the WebSocket open (backoff, ping, reconnect when the network
   comes back, long-poll fallback) under a quiet "Connected" notification. It starts with the app and after a
-  reboot; Account › "Only while open" turns it off. New messages post one notification per conversation (sender
-  and text) with Reply and Mark read; nothing while that chat is on screen; read elsewhere clears it.
+  reboot; Account › "Only while open" turns it off. It pings every 25 s while the app is on screen or in a call, and
+  every 3 minutes with only the service holding it (each ping wakes the radio). New messages post one notification per
+  conversation (sender and text) with Reply and Mark read; nothing while that chat is on screen; read elsewhere
+  clears it. A reply the server doesn't have within 9 s turns the notification into "Not sent: tap to retry" (same
+  txn, so never twice).
+- **Sends survive the app being killed:** text sends on their way are kept in `chat/outbox.json` and go again on the
+  next start with their own txn (the server deduplicates). Files and disappearing messages aren't kept.
+- **Crash log, no crash reporting:** the app keeps its last 3 crashes in `filesDir/crash.txt` (exception classes and
+  stack frames only, never an exception's message). Account › "Send crash log to…" sends it as an ordinary message
+  to a person you pick. Release builds keep R8's mapping in `app/build/mappings/<versionCode>.txt` to read the
+  traces (`retrace`); keep those files with the release.
 - **Calls:** voice and video from a chat's bar (when the server's discovery lists `calls`), a "Join" bar when a call is
   in progress, Call back on call rows. Incoming calls ring with the phone's ringtone, full screen over the lock screen
   (Answer, Decline), also with the app closed; ringing stops when another of your devices answers or declines, when
@@ -212,7 +225,9 @@ reporting, no remote fonts or CDNs, no region or cloud lookups, no link previews
 - **The APK.** `:app:assembleRelease` runs the repository's `tools/check-third-party.py` on the release APK and fails
   on any public STUN/TURN host or known push, analytics, crash-reporting, CDN or font host (the bundled list's own
   entries inside `hcp/third-party-hosts.json` excepted, and nothing else); `tools/check-no-google.sh`
-  checks dependencies and sources for Google services and trackers.
+  checks dependencies and sources for Google services and trackers. `checkCallPath` fails the release build when the
+  APK's dex lacks `org.webrtc.PeerConnection`, `createPeerConnection` or `call.join`: R8 once stripped the whole call
+  path (WebRTC is reached through JNI; `proguard-rules.pro` keeps it now).
 
 ## Certificates and plain http
 
@@ -222,8 +237,19 @@ certificate is installed under Settings › Security › Encryption & credential
 
 The release build refuses plain http for every host, so it can't be talked down from https; only the debug build
 (`src/debug/res/xml/`) can use a test-mode server. The sign-in screen says so when an `http://` address is typed
-into a release build. `./gradlew :app:assembleRelease` makes an unsigned APK; sign it with your own key
-(`apksigner`) to install it.
+into a release build. `./gradlew :app:assembleRelease` makes an unsigned APK, to sign with your own key
+(`apksigner`), unless these four are set in `~/.gradle/gradle.properties` (or `-P`, or the environment), when it signs
+`app-release.apk` itself:
+
+```
+HCP_RELEASE_STORE_FILE=/path/to/hcp-release.jks
+HCP_RELEASE_STORE_PASSWORD=…
+HCP_RELEASE_KEY_ALIAS=hcp
+HCP_RELEASE_KEY_PASSWORD=…
+```
+
+The build never makes a key. `versionCode` is `HCP_VERSION_CODE` if set, else the number of commits on HEAD; each
+release must have a higher one than the last, or phones refuse the update.
 
 ## De-Googled phones
 
