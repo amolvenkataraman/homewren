@@ -60,3 +60,168 @@ taskset -c 6-11 go run ./tools/loadtest -base https://localhost:18443 -pid $! -d
 ```
 
 Use a throwaway database: the test creates hundreds of accounts. `HCP_AUTH_BURST` lifts the login rate limit so it can. Scenarios are picked with `-only logins,send,fanout,upload,download,idle`.
+
+## Bridges
+
+Measured 2026-12-15 on the same laptop (load average 2 to 4 from other work), with `tools/loadtest`'s `bridge-*` scenarios (`tools/loadtest/bridges.go`, how to rerun in `tools/loadtest/README.md`). The Discord bridge and the Matrix gateway (`../hcp-bridges`, the gateway built with `-tags goolm`) ran between hcpd and two fake networks: `fakediscord` (Gateway, REST, CDN) and a fake homeserver whose remote people are real mautrix clients, with Olm/Megolm in encrypted rooms. Everything was on loopback; nothing contacted Discord or a Matrix server.
+
+**Method.** hcpd over TLS 1.3 (self-signed P-256), `GOMAXPROCS=1`, pinned to CPU 2. Each bridge process `GOMAXPROCS=1`, pinned either to the same CPU 2 (**shared**: hcpd and every bridge on one core) or to CPU 3 (**own core**). The fakes ran on CPUs 0,6 and 1,7, the load tool on 4,5,10,11, Postgres unpinned. Every run had a fresh throwaway database. hcpd's bridge rate limit was raised (`HCP_BRIDGE_RATE`/`HCP_BRIDGE_BURST` = 100000) except where noted. Each portal had its owner plus 2 household members holding WebSockets, and 5 remote people. Messages carry `t=<send time> k=<id>`: latency is from asking the fake network (or hcpd) to send until the owner's WebSocket (or the fake network) has it, and `k` counts lost and duplicated messages. CPU is from `top` (TIME+), RSS from `ps`. "ms/msg" is CPU time per message relayed.
+
+Across every run below, 0 messages were duplicated. The only losses were to the hcpd race described under fixes, before it was fixed.
+
+### Capacity: one owner, Discord and Matrix at once (4 portals each)
+
+Offered is per network for 15 s; msg/s is both networks together.
+
+| Offered per net | | In, shared | In, own core | Out, shared | Out, own core |
+|---|---|---|---|---|---|
+| 50/s | msg/s | 100 | 100 | 100 | 100 |
+| | p50 / p99 | 16 / 58 ms | 16 / 63 ms | 20 / 48 ms | 15 / 35 ms |
+| 100/s | msg/s | 199 | 199 | 187 | 194 |
+| | p50 / p99 | 71 / 291 ms | 68 / 335 ms | 143 ms / 1.1 s | 93 / 472 ms |
+| 200/s | msg/s | 195 | 175 | 126 | 143 |
+| | p50 / p99 | 6.7 / 16 s | 9.5 / 19 s | 15 / 32 s | 15 / 26 s |
+
+CPU per message at 100/s, shared:
+
+| Direction | hcpd | Discord bridge | Matrix gateway |
+|---|---|---|---|
+| In | 1.36 ms | 0.58 ms | 1.39 ms |
+| Out | 1.56 ms | 0.47 ms | 2.23 ms |
+
+At 100/s per network the core is about 45% busy. RSS:
+
+- hcpd: 27 to 28 MB.
+- Discord bridge: 16 MB.
+- Matrix gateway: 18 to 23 MB.
+
+Each bridge tops out near 100 msg/s per direction, and **it is not CPU that stops it**. At 200/s offered the shared core is still half idle: hcpd 27%, Discord 6%, Matrix 16%. Each bridge relays one message at a time. Every message is one round trip to hcpd, including its Postgres commit, plus the bridge's own synced write, so roughly 10 ms each, whatever the CPU. A core of its own doesn't help for the same reason.
+
+### Matrix: encrypted rooms vs unencrypted (Matrix only)
+
+| Rate, placement | Plain in | E2EE in | Plain out | E2EE out |
+|---|---|---|---|---|
+| 50/s, shared: msg/s | 50 | 50 | 50 | 50 |
+| p50 / p99 | 18 / 39 ms | 21 / 90 ms | 17 / 34 ms | 20 / 99 ms |
+| gateway ms/msg | 2.97 | 3.00 | 6.08 | 5.08 |
+| 100/s, shared: msg/s | 100 | 86 | 99 | 100 |
+| p50 / p99 | 31 / 93 ms | 682 ms / 3.0 s | 149 / 425 ms | 64 / 183 ms |
+| gateway ms/msg | 2.33 | 2.51 | 3.11 | 2.29 |
+| 100/s, own core: msg/s | 100 | 90 | 100 | 100 |
+| p50 / p99 | 36 / 263 ms | 457 ms / 2.2 s | 53 / 109 ms | 50 / 177 ms |
+
+Megolm adds almost no CPU per message. Its cost shows as a queue: at 100/s, encrypted inbound reaches 86 to 90 msg/s and latency grows. The homeserver counted only `m.room.encrypted` events in the encrypted rooms, from both sides; no plaintext message was seen. At low rates, ms/msg includes the fixed cost of /sync and the feed polls, so it reads high. A first set of encrypted runs was discarded: the fake's remote clients, other than the room's creator, didn't know the rooms were encrypted and sent 80% of the inbound messages in plaintext. The fake was fixed, and the table above is from the rerun.
+
+### Media (2 files/s per network for 15 s, each direction)
+
+All files arrived, with no duplicates.
+
+| Size | In p50 / p99 | Out p50 / p99 | hcpd ms/file in / out | Discord ms/file in / out | Matrix ms/file in / out | Bridge RSS peak (D / M) |
+|---|---|---|---|---|---|---|
+| 100 KB, shared | 44 / 97 ms | 11 / 24 ms | 8.5 / 7.0 | 4.0 / 1.3 | 4.0 / 3.3 | 15 / 17 MB |
+| 500 KB, shared | 50 / 72 ms | 14 / 24 ms | 9.2 / 12.3 | 5.7 / 3.0 | 5.7 / 4.0 | 18 / 20 MB |
+| 2 MB, shared | 74 / 94 ms | 23 / 35 ms | 14.8 / 24.5 | 11.0 / 6.3 | 9.7 / 7.0 | 26 / 27 MB |
+| 2 MB, own core | 75 / 97 ms | 17 / 31 ms | 19.8 / 27.3 | 11.3 / 6.0 | 11.7 / 7.0 | 24 / 31 MB |
+| 2 MB, Matrix E2EE, shared | 61 / 161 ms | 24 / 40 ms | 11.7 / 28.7 | — | 13.0 / 13.7 | 28 MB |
+
+A bridge holds each file in memory while relaying it, so RSS grows by about the file size plus a copy. hcpd's 2 MB uploads stay well under its own limits.
+
+### Many owners: 9 people, each with a Discord bridge and a Matrix gateway (18 processes, 36 portals)
+
+| | Discord bridge (each) | Matrix gateway (each) | hcpd |
+|---|---|---|---|
+| Idle CPU over 60 s | 0 to 10 ms (≤ 0.02%) | 10 to 40 ms (0.02 to 0.07%) | 0% |
+| Idle RSS | 13.6 to 13.8 MB | 15.7 to 16.2 MB | 35 MB with the 18 bridges, against 24 MB for the same 9 people without bridges: about 0.6 MB per bridge feed and its portals |
+| All 9 | 124 MB | 144 MB | |
+
+Bursts: every 10 s, each of the 36 portals took 10 messages in and 3 out within a second.
+
+| | In | Out | hcpd | Discord | Matrix |
+|---|---|---|---|---|---|
+| Shared | 1080 of 1080, p50 602 ms, p99 1.4 s | 216 of 216, p50 320 ms, p99 612 ms | 1.48 ms/msg | 0.66 ms/msg | 0.82 ms/msg |
+| Own core | 1080 of 1080, p50 651 ms, p99 1.2 s | 216 of 216, p50 328 ms, p99 645 ms | 1.55 ms/msg | 0.66 ms/msg | 0.82 ms/msg |
+
+Before the hcpd race fix (below), 8 and 5 of the 1080 were lost.
+
+### Mixed: the household's own load while bridges carry 20 msg/s per network each way
+
+| | Solo household (same day) | With bridges, shared | With bridges, own core |
+|---|---|---|---|
+| Send, 32 clients | 576 msg/s | 471 msg/s | 516 msg/s |
+| Fan-out, 50 members × 2 sockets | 14,526 deliveries/s | 14,554 deliveries/s | 13,448 deliveries/s |
+
+Every bridged message arrived (2,400 of 2,400 each way), but **the bridges were starved**. Bridged latency was:
+
+- p50: about 61 s
+- p99: about 99 s
+
+The backlog drained 8 to 9 s after the household scenarios ended. Meanwhile hcpd was at 81% and the bridges at 0 to 1% CPU. Each bridge is one sequential client among 30 to 40 concurrent ones, so it gets a small share of hcpd's single core. A first set of mixed runs stopped counting before the backlog drained and was redone.
+
+### Recovery: kill -9 a bridge under load (one owner, 4 portals, traffic both ways)
+
+| Bridge, rate, downtime | In: sent, lost, duplicated | In caught up | Out: sent, lost, duplicated | Out caught up |
+|---|---|---|---|---|
+| Discord, 20/s, 5 s | 600, 0, 0 | 1.9 s after restart | 600, 0, 0 | 1.8 s |
+| Matrix, 20/s, 5 s | 600, 0, 0 | 1.2 s | 600, 0, 0 | 1.2 s |
+| Discord, 50/s, 10 s | 1500, 0, 0 | 5.5 s | 1500, 0, 0 | 4.6 s |
+| Matrix, 50/s, 10 s | 1500, 0, 0 | 4.7 s | 1500, 0, 0 | 4.7 s |
+
+Inbound is checked from HCP's history and outbound from the fake network's channel, by `k`. Before the catch-up fix (below), the Discord bridge lost every message said in Discord while it was down: 102 of 300 in a 20/s smoke test.
+
+### hcpd's default bridge rate limit
+
+The defaults are `HCP_BRIDGE_RATE=50`, `HCP_BRIDGE_BURST=300`. With 100 msg/s offered into one Discord bridge, it relays **27 msg/s**: p50 18 s, p99 41 s, no loss. Two things cause this:
+
+- The bridge's own `/events` long-poll spends the same budget as its sends, so a busy bridge pays about 2 requests per message.
+- `retry_after` is in whole seconds, so a throttled bridge sleeps a full second at a time.
+
+### Compared with no bridges
+
+| | Native (no bridges) | Bridged |
+|---|---|---|
+| hcpd CPU per message | 0.7 ms (about 1,400 written per CPU-second) | 1.4 to 2.3 ms |
+| Bridge process CPU per message | — | 0.5 to 2.3 ms more |
+| Capacity on one core | 576 msg/s from 32 clients | about 100 msg/s per bridge per direction (serial) |
+
+The bridged hcpd cost covers the act-as request, the bridge's feed and three WebSocket deliveries.
+
+### Bottlenecks found and fixed
+
+1. **Discord bridge state rewrote the whole file, with fsync, on every change** (`hcp-bridges/discord/state/state.go`). The file grows by about 250 bytes per bridged message, so each write got slower.
+
+   | Mappings | Time per write |
+   |---|---|
+   | 100 | 9.5 ms |
+   | 10,000 | 27 ms |
+   | 100,000 | 199 ms |
+
+   Before the fix, at 100/s offered on the shared core, inbound relayed 82 msg/s with p50 468 ms, p99 3.2 s and 3.7 ms/msg. At 400/s it fell to 40 msg/s at 10.8 ms/msg.
+
+   Now the state is a snapshot plus an append-only journal (`<state>.journal`, 0600):
+   - one synced line per change;
+   - folded into the snapshot past 1 MiB;
+   - a torn last line is dropped;
+   - the v1 file still migrates.
+
+   After: 100 msg/s at 0.58 ms/msg, p50 under 100 ms.
+2. **The Matrix gateway saved its whole store after every event** (`hcp-bridges/matrix/internal/gateway/{gateway,hcp_in,matrix_in}.go`, `internal/store/store.go`). Now:
+   - the feed cursor is saved once per batch;
+   - message links and handled markers are noted in memory (`Store.Note`) and saved with the batch position;
+   - an echo is taken only when one exists.
+
+   Replays are safe because every write is keyed by an event ID or txn. Before, at 100/s: inbound 51 msg/s at 5.0 ms/msg; outbound 21 msg/s at 14 ms/msg, p50 16.8 s. After: 100 and 99 msg/s, at 2.3 and 3.1 ms/msg.
+3. **Discord lost messages said while the bridge was down** (`hcp-bridges/discord/bridge/discord.go`, `discordapi/rest.go`). A new Gateway session replays nothing. On READY the bridge now fetches each portal's messages after the newest one it relayed (REST, up to 1,000 per channel) and relays them in order, skipping repeats. The recovery runs above show no losses and no duplicates.
+4. **hcpd answered 500 when two bridges met the same new person at once** (`internal/store/bridges.go`, `PutBridgedUser`): a check-then-insert race on `users_localpart_key`. Two household members in one Discord server hit it. It now tries once more and finds the row. Test: `TestB2BridgedUserRace`.
+5. **The Discord bridge dropped a message on any 500** (`hcp-bridges/discord/hcp/client.go`). Server errors are now tried 3 more times, after 0.5, 1 and 2 s. Every bridge write is idempotent (txn or PUT). `ensureMember` (`bridge/discord.go`) now treats "already a member" after such a retry as success. Tests: `TestRetryServerErrors`, `TestEnsureMemberAfterCommittedRetry`.
+
+### Not run
+
+- No CPU profile of hcpd's bridged-message path.
+- No kill -9 of hcpd itself under bridge load.
+- No recovery test with all 9 owners at once.
+- No load of edits, deletes or reactions.
+- Only 1-core placements, with no multi-core hcpd.
+
+### Running it
+
+See `tools/loadtest/README.md`. It covers building the binaries, `tools/loadtest/bridges.sh` (pinning, throwaway databases, cleanup by PID) and an example per scenario.
