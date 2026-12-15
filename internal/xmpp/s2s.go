@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"hcpd/internal/limit"
 	"hcpd/internal/thirdparty"
 )
 
@@ -155,12 +156,19 @@ func nonPublic(a netip.Addr) bool {
 
 // --- incoming server streams ---
 
+// maxDialbacks is how many domains one incoming stream may ask us to verify
+// by dialback (each check dials out on the peer's behalf).
+const maxDialbacks = 10
+
 func (s *Server) serveS2S(ctx context.Context, nc net.Conn, direct bool) {
 	c := &xconn{srv: s, nc: nc}
+	c.preAuth() // until a domain authenticates (finding 3)
 	defer c.close()
+	ipKey := limit.IPKey(nc.RemoteAddr().String())
+	dialbacks := 0
 	if direct {
 		tc := tls.Server(nc, s.peerServerTLS())
-		tc.SetDeadline(time.Now().Add(30 * time.Second))
+		tc.SetDeadline(c.within(30 * time.Second))
 		if err := tc.Handshake(); err != nil {
 			return
 		}
@@ -224,7 +232,7 @@ func (s *Server) serveS2S(ctx context.Context, nc net.Conn, direct bool) {
 					return
 				}
 				tc := tls.Server(c.nc, s.peerServerTLS())
-				tc.SetDeadline(time.Now().Add(30 * time.Second))
+				tc.SetDeadline(c.within(30 * time.Second))
 				if err := tc.Handshake(); err != nil {
 					return
 				}
@@ -248,6 +256,7 @@ func (s *Server) serveS2S(ctx context.Context, nc net.Conn, direct bool) {
 				mu.Lock()
 				authed[from] = true
 				mu.Unlock()
+				c.authed()
 				s.S2SExternal.Add(1)
 				if c.writeString(`<success xmlns="`+nsSASL+`"/>`) != nil {
 					return
@@ -258,7 +267,20 @@ func (s *Server) serveS2S(ctx context.Context, nc net.Conn, direct bool) {
 				peer, local := strings.ToLower(el.Get("from")), strings.ToLower(el.Get("to"))
 				ok := s.ours(local) && s.checkPeer(peer) == nil
 				if ok && !s.certFor(c.nc, peer) {
-					// Ask the peer's authoritative server whether it made this key.
+					// Ask the peer's authoritative server whether it made this
+					// key. The check runs in this loop, so a stream has at most
+					// one pending; each dials out on the peer's behalf, so
+					// they're also capped per stream and rate-limited per
+					// address and per domain (finding 5).
+					if dialbacks++; dialbacks > maxDialbacks {
+						c.streamError("policy-violation", "too many dialback requests on one stream")
+						return
+					}
+					if !s.dbLimit.Allow("ip|"+ipKey) || !s.dbLimit.Allow("dom|"+peer) {
+						c.write(E(nsDialback, "result", "from", local, "to", peer, "type", "error").
+							Add(stanzaError("wait", "resource-constraint", "too many dialback requests, try again shortly")).BytesIn(nsServer))
+						continue
+					}
 					ok = s.verifyDialback(ctx, local, peer, id, strings.TrimSpace(el.Text))
 				}
 				typ := "invalid"
@@ -267,6 +289,7 @@ func (s *Server) serveS2S(ctx context.Context, nc net.Conn, direct bool) {
 					mu.Lock()
 					authed[peer] = true
 					mu.Unlock()
+					c.authed()
 					s.S2SDialback.Add(1)
 				}
 				c.write(E(nsDialback, "result", "from", local, "to", peer, "type", typ).BytesIn(nsServer))
@@ -552,7 +575,7 @@ func (s *Server) ensurePeer(ctx context.Context, to string) error {
 		}
 		oc.connecting = true
 		oc.done = make(chan struct{})
-		go oc.connect()
+		go oc.connectSafe()
 	}
 	done := oc.done
 	oc.mu.Unlock()
@@ -603,7 +626,7 @@ func (oc *outConn) send(el *Element) {
 	if !oc.connecting {
 		oc.connecting = true
 		oc.done = make(chan struct{})
-		go oc.connect()
+		go oc.connectSafe()
 	}
 }
 
@@ -628,6 +651,23 @@ func (s *Server) bounce(el *Element, cond, text string) {
 			ss.send(e)
 		}
 	}
+}
+
+// connectSafe runs connect in a goroutine: a panic fails the attempt
+// (waiters see an error) instead of stopping hcpd.
+func (oc *outConn) connectSafe() {
+	defer catch("connect "+oc.from+" -> "+oc.to, func() {
+		oc.mu.Lock()
+		defer oc.mu.Unlock()
+		if oc.connecting {
+			oc.connecting = false
+			oc.failedAt = time.Now()
+			oc.lastErr = errors.New("internal error")
+			oc.queue = nil
+			close(oc.done)
+		}
+	})
+	oc.connect()
 }
 
 func (oc *outConn) connect() {
@@ -660,7 +700,7 @@ func (oc *outConn) connect() {
 	}
 	oc.queue = nil
 	oc.c = c
-	go func() { // the stream is one way: read until it closes
+	oc.s.goSafe("stream to "+oc.to, func() { // the stream is one way: read until it closes
 		for {
 			if _, err := c.rd.Next(); err != nil {
 				break
@@ -672,5 +712,5 @@ func (oc *outConn) connect() {
 			oc.c = nil
 		}
 		oc.mu.Unlock()
-	}()
+	})
 }

@@ -88,7 +88,71 @@ func (s *Server) Probe(ctx context.Context, domain string) error {
 	return s.ensurePeer(ctx, domain)
 }
 
-var errAddress = errors.New("this address can't be used here: usernames are a-z, 0-9, dot, underscore and hyphen")
+var (
+	errAddress  = errors.New("this address can't be used here: usernames are a-z, 0-9, dot, underscore and hyphen")
+	errStranger = errors.New("not a member or contact here")
+	errTooMany  = errors.New("too many contacts on that server")
+)
+
+// remoteAllowed applies the checks every remote contact must pass.
+func (s *Server) remoteAllowed(ctx context.Context, j jid) error {
+	if j.local == "" || !ids.ValidLocalpart(j.local) || s.ours(j.domain) {
+		return errAddress
+	}
+	if err := s.checkPeer(j.domain); err != nil {
+		return err
+	}
+	// A paired HCP server's domain speaks only through its pinned key: an
+	// XMPP stream that authenticates as that domain (WebPKI or dialback) is
+	// weaker, so it can't speak for anyone there, not even an address
+	// nobody here has seen yet.
+	if p, ok, err := s.st.FedPeer(ctx, j.domain); err != nil {
+		return err
+	} else if ok && p.Trust == store.TrustPaired {
+		return errors.New(j.domain + " is a paired HCP server: its people are reached over HCP federation only")
+	}
+	return nil
+}
+
+// known returns the remote session of a contact this server already has a
+// row for (a member of a conversation here, or someone a person here wrote
+// to or accepted), and errStranger for anyone else. Stanzas to the groups
+// service and to the bare domain use it, so a stranger's server can't make
+// this one create users, devices and session goroutines (finding 5).
+func (s *Server) known(ctx context.Context, bare string) (*session, error) {
+	bare = strings.ToLower(bare)
+	s.s2sMu.Lock()
+	r := s.remotes[bare]
+	s.s2sMu.Unlock()
+	if r != nil {
+		return r, nil
+	}
+	j := parseJID(bare)
+	if err := s.remoteAllowed(ctx, j); err != nil {
+		return nil, err
+	}
+	u, ok, err := s.st.RemoteUser(ctx, "xmpp:"+bare)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errStranger
+	}
+	return s.startRemote(ctx, u)
+}
+
+// remotesAt counts the remote contacts followed at an XMPP domain.
+func (s *Server) remotesAt(domain string) int {
+	s.s2sMu.Lock()
+	defer s.s2sMu.Unlock()
+	n := 0
+	for _, r := range s.remotes {
+		if parseJID(r.bare).domain == domain {
+			n++
+		}
+	}
+	return n
+}
 
 // remote returns the remote session of a contact's bare JID, creating the
 // remote user on first contact.
@@ -101,20 +165,21 @@ func (s *Server) remote(ctx context.Context, bare string) (*session, error) {
 		return r, nil
 	}
 	j := parseJID(bare)
-	if j.local == "" || !ids.ValidLocalpart(j.local) || s.ours(j.domain) {
-		return nil, errAddress
-	}
-	if err := s.checkPeer(j.domain); err != nil {
+	if err := s.remoteAllowed(ctx, j); err != nil {
 		return nil, err
 	}
-	// A paired HCP server's domain speaks only through its pinned key: an
-	// XMPP stream that authenticates as that domain (WebPKI or dialback) is
-	// weaker, so it can't speak for anyone there, not even an address
-	// nobody here has seen yet.
-	if p, ok, err := s.st.FedPeer(ctx, j.domain); err != nil {
-		return nil, err
-	} else if ok && p.Trust == store.TrustPaired {
-		return nil, errors.New(j.domain + " is a paired HCP server: its people are reached over HCP federation only")
+	// Each new contact is a user, a device and a goroutine: cap them per
+	// server, so one hostile domain can't fill this one (finding 5).
+	if s.remotesAt(j.domain) >= s.cfg.S2SMaxPerDomain {
+		u, ok, err := s.st.RemoteUser(ctx, "xmpp:"+bare)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			logf("new contact %s refused: %d contacts at %s already (cap %d)", bare, s.remotesAt(j.domain), j.domain, s.cfg.S2SMaxPerDomain)
+			return nil, errTooMany
+		}
+		return s.startRemote(ctx, u) // known already: not a new one
 	}
 	// Elsewhere the same address can also be someone on an HCP server: that
 	// is a separate person record (spec §3.2), so XMPP never touches it.
@@ -164,7 +229,7 @@ func (s *Server) startRemote(ctx context.Context, u store.User) (*session, error
 	}
 	ss.cursor = seq
 	s.remotes[bare] = ss
-	go ss.run()
+	go ss.runSafe()
 	return ss, nil
 }
 
@@ -196,7 +261,16 @@ func (s *Server) fromRemote(ctx context.Context, el *Element) {
 	}
 	switch {
 	case to.domain == s.cfg.MUCDomain:
-		r, err := s.remote(ctx, from.bare())
+		// Only people who are already members or contacts here (finding 5).
+		r, err := s.known(ctx, from.bare())
+		if errors.Is(err, errStranger) {
+			if name == "iq" && typ == "get" && len(el.Children) > 0 && el.Children[0].NS() == nsPing {
+				s.sendRemote(E(nsClient, "iq", "type", "result", "id", el.Get("id"), "from", el.Get("to"), "to", el.Get("from")))
+				return
+			}
+			bounce("auth", "registration-required", "only members of a group can use it")
+			return
+		}
 		if err != nil {
 			bounce("cancel", "not-allowed", err.Error())
 			return
@@ -219,7 +293,7 @@ func (s *Server) fromRemote(ctx context.Context, el *Element) {
 			q := el.Children[0]
 			switch q.NS() + " " + q.Name() {
 			case nsPing + " ping", nsDiscoI + " query", nsDiscoIt + " query", nsVersion + " query":
-				if r, err := s.remote(ctx, from.bare()); err == nil {
+				if r, err := s.known(ctx, from.bare()); err == nil {
 					r.handleIQ(el)
 					return
 				}
