@@ -14,7 +14,7 @@
       "items": {
         "$ref": "#/$defs/person"
       },
-      "description": "Everyone the viewer may see who isn't offline: people on this server, and the viewer's own bridges' users. A person on this server who isn't listed is offline"
+      "description": "Everyone the viewer may see who isn't offline: people on this server, the viewer's own bridges' users, and bridged people (net/id) in the viewer's portals whose bridge reported a state (§10.3). A person on this server who isn't listed is offline; a bridged person who isn't listed shows nothing"
     },
     "me": {
       "$ref": "#/$defs/self"

@@ -120,6 +120,21 @@
       "pattern": "^d_[0-9a-f]{32}$",
       "description": "Only in GET and PATCH /bridge: the device the bridge's token signs in as, in from.device of its sends (§10.2)"
     },
+    "builtin": {
+      "type": "object",
+      "description": "Only for a built-in bridge (§10.10): its account and state",
+      "required": ["module", "account", "server", "device", "state", "verified"],
+      "properties": {
+        "module": {"type": "string", "description": "The built-in module, such as matrix"},
+        "account": {"type": ["string", "null"], "description": "The account on the network, such as @alice:example.org"},
+        "server": {"type": ["string", "null"], "description": "The client API URL the account uses"},
+        "device": {"type": ["string", "null"], "description": "The bridge's device on the network; null when logged out"},
+        "state": {"enum": ["off", "paused", "pending", "logged_out", "starting", "running", "error"]},
+        "note": {"type": "string", "description": "Why, in a sentence, when it isn't running"},
+        "verified": {"type": "boolean", "description": "The device is verified with the account's other devices"}
+      },
+      "additionalProperties": false
+    },
     "transport": {
       "enum": [
         "http",

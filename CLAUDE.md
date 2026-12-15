@@ -10,7 +10,7 @@ The reference server for an open chat protocol (working name **HCP**) built for 
 - **Passwords:** argon2id (`golang.org/x/crypto/argon2`).
 - **IDs:** UUIDv7 (`github.com/google/uuid`), rendered with a type prefix (`u_`, `d_`, `c_`, `m_`, `k_` call). See the spec.
 - **Web client:** a separate app, never served by hcpd (server and client are separate, like a mail server and webmail). React + TypeScript + Tailwind CSS v4, built with Vite in `web/`. Keep dependencies minimal: no UI kit or state library. No inline scripts or styles in the build, no CDN, no `dangerouslySetInnerHTML`.
-- **Migrations:** numbered SQL files in `migrations/`, applied at startup by a tiny runner (a `schema_migrations` table). No migration framework.
+- **Migrations:** numbered SQL files in `migrations/`, applied at startup by a tiny runner (a `schema_migrations` table). No migration framework. One exception: in schema `bridge_matrix`, mautrix runs its own upgrades for its crypto and state tables (they follow its version); everything else there is in `migrations/0018_bridge_matrix.sql`.
 
 ## Layout
 ```
@@ -30,6 +30,9 @@ docs/                     project docs (docs/10-PERFORMANCE.md: load-test result
 internal/push             Web Push (RFC 8291 encryption, VAPID)
 internal/sfu              the calls' media server, in-process (Pion WebRTC SFU: ICE-lite, host candidates only)
 internal/thirdparty       the third-party refusal list (spec §5.4), built from spec/third-party-hosts.json
+internal/bridgehost       built-in bridges (spec §10.10): worker supervision, private socket, sealed secrets, scoped outbound dialer
+internal/bridges/<net>    built-in bridge modules (matrix); they talk to hcpd only through the §10 API (internal/bridges/hcp)
+third_party/mautrix       trimmed, patched copy of mautrix-go (goolm only, no cgo); see its HCP-PATCHES.md
 tools/loadtest            load generator: throughput, fan-out, bandwidth, memory
 android/                  Kotlin/Compose app (texts and calls); see android/README.md
 ```
@@ -50,6 +53,7 @@ android/                  Kotlin/Compose app (texts and calls); see android/READ
 - **API-only, cross-origin.** CORS on every endpoint; auth is bearer tokens, never cookies.
 - **Errors** use the shape `{"error":{"code":"…","message":"…"}}` with the codes listed in the spec.
 - **Tests:** `go test ./...` runs unit tests. Integration tests need `DATABASE_URL`, and `docker compose up -d db` provides one. Every acceptance test in `docs/02-PROTOTYPE-TODAY.md` should have a matching integration test.
+- **Built-in bridges** (spec §10.10) run as a supervised copy of hcpd (`hcpd bridge-worker <net>`) and use only the §10 bridge API over hcpd's private socket, never hcpd's tables. Every outbound connection goes through `bridgehost`'s scoped dialer (the bridge's `reaches`, §5.4); never `http.DefaultClient`, `http.Get` or `net.Dial` in `internal/bridges` or `internal/bridgehost`. Off by default; an admin turns each network on. Every other bridge stays external (`hcp-bridges`).
 - **Keep it boring.** No microservices, no message queue, no Redis, no sidecars (calls included). One process, one database, files on disk.
 - **Licence header:** Go files are AGPL-3.0-or-later (add an SPDX line). Files in `spec/` are CC BY 4.0 (prose) or MIT (schemas and `third-party-hosts.json`).
 
