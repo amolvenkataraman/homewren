@@ -28,6 +28,8 @@ BUILD=$BUILD tools/loadtest/bridges.sh e2ee 2 2 -only bridge-inout -nets matrix 
 BUILD=$BUILD tools/loadtest/bridges.sh media 2 2 -only bridge-media -rate 2
 BUILD=$BUILD tools/loadtest/bridges.sh mixed 2 2 -only bridge-mixed -rate 20
 BUILD=$BUILD tools/loadtest/bridges.sh rec-d 2 2 -only bridge-recovery -nets discord -kill discord -rate 20 -dur 30s
+# hcpd's built-in Matrix bridge instead of hcp-matrix (one worker, hcpd's child, pinned with hcpd)
+BUILD=$BUILD HCPD_FLAGS=-insecure-plaintext-for-testing tools/loadtest/bridges.sh bi-100 2 2 -only bridge-inout -nets matrix -rate 100 -dur 15s -builtin-matrix
 ```
 
 Scenarios: `bridge-in` (remote people flood the portals), `bridge-out` (household members post), `bridge-inout` (both, one after the other), `bridge-media` (files of `-sizes` both ways), `bridge-owners` (every owner's bridges idle, then bursts), `bridge-mixed` (the `send` and `fanout` scenarios while bridges carry traffic) and `bridge-recovery` (kill -9 a bridge, restart it, count lost and duplicated messages both ways). The script pins hcpd to the second argument, fakediscord and fakehs to CPUs 0,6 and 1,7, and the tool to 4,5,10,11. It stops only the processes it started, by PID. Postgres is not pinned.

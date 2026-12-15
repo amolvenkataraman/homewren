@@ -55,6 +55,7 @@ var (
 	idleFor     = flag.Duration("idle-for", 60*time.Second, "how long bridge-owners measures idle")
 	killNet     = flag.String("kill", "discord", "bridge-recovery: which bridge to kill -9")
 	downFor     = flag.Duration("down", 5*time.Second, "bridge-recovery: how long it stays down")
+	builtinMx   = flag.Bool("builtin-matrix", false, "use hcpd's built-in Matrix bridge (one worker, hcpd's child) instead of hcp-matrix processes; hcpd needs -insecure-plaintext-for-testing for the loopback fakehs")
 )
 
 var household = []string{"alice", "bob", "charlie", "dave", "eve", "frank", "grace", "heidi", "ivan"}
@@ -204,11 +205,34 @@ type bproc struct {
 	cmd        *exec.Cmd
 	log        *os.File
 	exited     chan struct{}
+	// builtin: hcpd's Matrix worker, hcpd's child (-builtin-matrix); hcpd
+	// starts and restarts it, this tool only finds and kills it.
+	builtin bool
+}
+
+// workerPID finds hcpd's bridge worker (hcpd's only child process).
+func workerPID() int {
+	b, _ := exec.Command("ps", "-o", "pid=", "--ppid", strconv.Itoa(*pid)).Output()
+	for _, f := range strings.Fields(string(b)) {
+		if n, err := strconv.Atoi(f); err == nil {
+			return n
+		}
+	}
+	return 0
 }
 
 func (b *bproc) name() string { return b.net + "-" + b.owner }
 
 func (b *bproc) start() {
+	if b.builtin {
+		// hcpd restarts its worker itself: wait for it.
+		for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if workerPID() != 0 {
+				return
+			}
+		}
+		panic("hcpd's bridge worker didn't come back")
+	}
 	argv := b.args
 	if *bridgeCPUs != "" {
 		argv = append([]string{"taskset", "-c", *bridgeCPUs}, argv...)
@@ -225,15 +249,32 @@ func (b *bproc) start() {
 	go func(c *exec.Cmd, ch chan struct{}) { c.Wait(); close(ch) }(b.cmd, b.exited)
 }
 
-func (b *bproc) pid() int { return b.cmd.Process.Pid }
+func (b *bproc) pid() int {
+	if b.builtin {
+		return workerPID()
+	}
+	return b.cmd.Process.Pid
+}
 
 // kill9 kills the bridge by its pid (this tool's own child only).
 func (b *bproc) kill9() {
+	if b.builtin {
+		if p := workerPID(); p != 0 {
+			syscall.Kill(p, syscall.SIGKILL) // hcpd's child, which hcpd restarts
+			for workerPID() == p {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		return
+	}
 	b.cmd.Process.Signal(syscall.SIGKILL)
 	<-b.exited
 }
 
 func (b *bproc) stop() {
+	if b.builtin {
+		return // hcpd stops its worker
+	}
 	b.cmd.Process.Signal(syscall.SIGTERM)
 	select {
 	case <-b.exited:
@@ -256,6 +297,8 @@ type rig struct {
 	byConv  map[string]*portal
 	fakes   map[string]int // owner → Discord fake index
 	hsURL   string
+
+	builtinOnce sync.Once
 
 	// deliveries to household WebSockets
 	mu       sync.Mutex
@@ -401,7 +444,32 @@ func (r *rig) waitConv(owner, title string) string {
 	panic("no portal " + title + " for " + owner)
 }
 
+// addBuiltinMatrix sets up the owner's built-in Matrix bridge (spec
+// §10.10): a Matrix account on fakehs, POST /me/bridges {builtin}, and the
+// login form's call. One worker process serves every owner.
+func (r *rig) addBuiltinMatrix(owner string) {
+	r.builtinOnce.Do(func() {
+		must(try("PATCH", *base+"/v1/admin/bridges/builtin/matrix", r.people[household[0]].tok, "", map[string]any{"mode": "everyone"}, nil))
+		b := &bproc{net: "matrix", owner: "all", builtin: true}
+		r.mu.Lock()
+		r.procs = append(r.procs, b)
+		r.mu.Unlock()
+	})
+	pw := "mx-password-" + owner
+	must(try("POST", r.hsURL+"/_matrix/client/v3/register", "", "", map[string]any{"username": owner, "password": pw,
+		"auth": map[string]string{"type": "m.login.registration_token", "token": "let-me-in"}}, nil))
+	var cr struct{ Bridge struct{ ID string } }
+	must(try("POST", *base+"/v1/me/bridges", r.people[owner].tok, "", map[string]any{"builtin": "matrix",
+		"account": "@" + owner + ":home.example", "homeserver": r.hsURL}, &cr))
+	must(try("POST", *base+"/v1/me/bridges/"+cr.Bridge.ID+"/login", r.people[owner].tok, "", map[string]any{"password": pw}, nil))
+	r.matrixRooms(owner)
+}
+
 func (r *rig) addMatrix(owner string) {
+	if *builtinMx {
+		r.addBuiltinMatrix(owner)
+		return
+	}
 	tok := createBridge(r.people[owner], "matrix", true, []string{"home.example"})
 	dir := filepath.Join(*workDir, "matrix-"+owner)
 	must(os.MkdirAll(dir, 0o700))
@@ -419,6 +487,11 @@ func (r *rig) addMatrix(owner string) {
 		panic(fmt.Sprintf("hcp-matrix register for %s: %v\n%s", owner, err, out))
 	}
 	b.start()
+	r.matrixRooms(owner)
+}
+
+// matrixRooms makes the owner's rooms on fakehs and waits for the portals.
+func (r *rig) matrixRooms(owner string) {
 	for i := 0; i < *chats; i++ {
 		title := fmt.Sprintf("room-%d", i+1)
 		var out struct{ Room string }

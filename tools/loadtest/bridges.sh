@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # One bridge load-test run in a fresh throwaway database. Usage:
 #   BUILD=<dir> bridges.sh <tag> <hcpd cpu> <bridge cpus> <loadtest flags...>
+# HCPD_FLAGS adds hcpd flags (the built-in Matrix bridge against the loopback
+# fakehs needs -insecure-plaintext-for-testing; hcpd still serves TLS).
 # Starts hcpd (TLS, GOMAXPROCS=1, pinned), fakediscord and fakehs (cores 0-1),
 # runs the loadtest (cores 4-5), then stops everything it started by PID and
 # drops the databases.
@@ -22,7 +24,7 @@ cd $RUN
 HCP_CALLS=off GOMAXPROCS=1 HCP_AUTH_BURST=100000 HCP_BRIDGE_RATE=${HCP_BRIDGE_RATE:-100000} HCP_BRIDGE_BURST=${HCP_BRIDGE_BURST:-100000} \
   HCP_LISTEN=127.0.0.1:18443 HCP_PUBLIC_URL=https://127.0.0.1:18443 HCP_DATA_DIR=$RUN/data \
   HCP_TLS_CERT=$B/cert.pem HCP_TLS_KEY=$B/key.pem \
-  DATABASE_URL="postgres://hcp:hcp@localhost:5432/$DB?sslmode=disable" taskset -c $HCPD_CPU $B/hcpd >$RUN/hcpd.log 2>&1 &
+  DATABASE_URL="postgres://hcp:hcp@localhost:5432/$DB?sslmode=disable" taskset -c $HCPD_CPU $B/hcpd ${HCPD_FLAGS:-} >$RUN/hcpd.log 2>&1 &
 HCPD=$!
 taskset -c 0,6 $B/fakediscord -listen 127.0.0.1:18501 >$RUN/fakediscord.log 2>&1 &
 FD=$!

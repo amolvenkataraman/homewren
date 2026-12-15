@@ -185,6 +185,34 @@ The defaults are `HCP_BRIDGE_RATE=50`, `HCP_BRIDGE_BURST=300`. With 100 msg/s of
 
 The bridged hcpd cost covers the act-as request, the bridge's feed and three WebSocket deliveries.
 
+### Built-in Matrix bridge (hcpd's own worker, one core)
+
+The same Matrix scenarios, rerun on 2026-12-15 against the Matrix bridge built into hcpd (spec §10.10), in place of the external gateway. `tools/loadtest/bridges.sh … -builtin-matrix` with `HCPD_FLAGS=-insecure-plaintext-for-testing` (hcpd still serves TLS; the flag only lets the worker reach the loopback `fakehs`). hcpd was pinned to CPU 2 and its worker, its child, inherits that pin: **hcpd and the bridge share one core**. One worker serves every owner. It talks to hcpd over the private Unix socket, outside the bridge rate budget. Other conditions were as above: 4 portals, 3 household WebSockets each, 5 remote people. Every message arrived exactly once.
+
+| Offered (Matrix only) | In: msg/s, p50 / p99 | Out: msg/s, p50 / p99 | Worker ms/msg in / out | hcpd ms/msg in / out |
+|---|---|---|---|---|
+| 50/s, plain | 50, 17 / 349 ms | 50, 7 / 17 ms | 1.09 / 1.39 | 2.24 / 3.04 |
+| 100/s, plain | 100, 9 / 23 ms | 100, 14 / 110 ms | 1.01 / 1.39 | 1.77 / 2.76 |
+| 200/s, plain | 200, 17 / 36 ms | 199, 20 / 59 ms | 0.78 / 0.87 | 1.44 / 1.86 |
+| 50/s, E2EE | 50, 21 / 39 ms | 50, 10 / 71 ms | 1.88 / 2.55 | 2.17 / 3.29 |
+| 100/s, E2EE | 100, 19 / 61 ms | 100, 19 / 143 ms | 1.52 / 2.39 | 1.65 / 2.61 |
+
+Compared with the external gateway (tables above):
+- **Throughput.** Plain traffic reaches 200 msg/s each way on the shared core. The gateway stopped near 100 msg/s, because it relayed one message at a time. Encrypted inbound at 100/s keeps up: 100 msg/s, p99 61 ms. The gateway managed 86 msg/s, p99 3.0 s. Rooms run in parallel (one lock per room) and each batch's state is one write.
+- **CPU.** The worker spends 0.8 to 2.6 ms per message, against the gateway's 2.3 to 6.1 ms. At 200/s the core is about 45% busy (hcpd 28 to 36%, worker 15 to 17%).
+- **Memory.** Worker RSS is 24 to 25 MB under load (the gateway: 18 to 24 MB). hcpd stays at 27 to 29 MB.
+
+| Scenario | Built-in worker | External gateway (above) |
+|---|---|---|
+| Recovery, 20/s, kill -9 the worker | 600 in and 600 out, 0 lost, 0 duplicated. hcpd restarts it after its 1 s backoff, and it caught up at once | 600 and 600, 0 lost, caught up 1.2 s after its restart |
+| Mixed, 20/s each way under the household's load | 1,200 of 1,200 each way. Latency p50 42 s / 46 s, p99 52 s / 55 s (in / out). Drained 0.2 s after the household load ended | p50 about 61 s, p99 about 99 s, drained after 8 to 9 s |
+| Idle, 1 account (2 portals), 60 s | 10 ms CPU (0.02%), RSS 21.5 MB | 10 to 40 ms, 15.7 to 16.2 MB per gateway |
+| Idle, 9 accounts (18 portals), 60 s | 440 ms CPU (0.73%), RSS 27.7 MB, all in one process | 9 gateways, 144 MB together |
+| Bursts, 9 accounts | in 540 of 540, p50 62 ms, p99 164 ms. out 108 of 108, p99 211 ms | in p50 602 ms, p99 1.4 s (with Discord too) |
+
+- **Per account when idle:** about 0.8 MB of RSS and about 0.09% of a core (50 ms a minute, mostly its /sync long-poll against the fake) after the first. The first costs the worker's base of about 21 MB.
+- **Under the household's full load** the bridge is still starved: hcpd's core is saturated and the worker is one more client of it. The rate-limit exemption removes the throttling but can't add CPU. With hcpd on one core, a household that needs bridged messages to stay prompt during heavy local traffic needs a second core.
+
 ### Bottlenecks found and fixed
 
 1. **Discord bridge state rewrote the whole file, with fsync, on every change** (`hcp-bridges/discord/state/state.go`). The file grows by about 250 bytes per bridged message, so each write got slower.
