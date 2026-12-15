@@ -73,14 +73,17 @@ func run() error {
 		return err
 	}
 	st := store.New(pool, cfg.Domain, cfg.GroupLimit)
-	if !cfg.AllowRegister {
-		st.Defaults.Registration = "closed"
+	if cfg.AllowRegister {
+		st.Defaults.Registration = "open" // the default is closed (finding 6)
 	}
 	if err := st.Init(ctx, cfg.PublicURL); err != nil {
 		return err
 	}
 	if *createAdmin != "" {
 		return makeAdmin(ctx, st, *createAdmin)
+	}
+	if err := checkRegistration(ctx, cfg, st); err != nil {
+		return err
 	}
 	// Spec §5.4: never run on a refused third party (a big-tech service);
 	// a warned one (cloud, tunnel, hosting) is the operator's choice, logged

@@ -11,6 +11,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,6 +43,11 @@ type Store struct {
 	bots         atomic.Pointer[botReg]                     // Bots profile: every bot, by user id and username (bots.go)
 	fedEchoes    sync.Map                                   // message ids our people sent to a host, expected back in its feed (fed.go)
 	bridgeLive   atomic.Pointer[func(userID string) bool]   // SetBridgeLive
+
+	// FirstUserAdmin: the first account to sign up becomes the admin. Init
+	// sets it only for a loopback public URL (a test setup); a public
+	// server gets its admin from hcpd -create-admin.
+	FirstUserAdmin bool
 }
 
 // SetBridgeLive sets the function that says whether a bridge's own user is
@@ -89,9 +96,10 @@ type querier interface {
 }
 
 // New returns a store for an open pool.
-// Set Defaults before Init to change the default settings.
+// Set Defaults before Init to change the default settings. Safe defaults:
+// registration closed, only admins make bots (a bot's webhook is a public URL).
 func New(pool *pgxpool.Pool, domain string, groupLimit int) *Store {
-	s := &Store{Pool: pool, Domain: domain, Defaults: Settings{Registration: "open", GroupLimit: groupLimit, Bots: "everyone"}}
+	s := &Store{Pool: pool, Domain: domain, Defaults: Settings{Registration: "closed", GroupLimit: groupLimit, Bots: "admins"}}
 	s.settings.Store(&s.Defaults)
 	return s
 }
@@ -140,6 +148,7 @@ func (s *Store) Init(ctx context.Context, publicURL string) error {
 		return fmt.Errorf("bad media_key in server_meta: %w", err)
 	}
 	s.Signer = media.NewSigner(kb, publicURL)
+	s.FirstUserAdmin = LoopbackURL(publicURL)
 	if err := s.LoadBlockedHosts(ctx); err != nil {
 		return err
 	}
@@ -150,6 +159,21 @@ func (s *Store) Init(ctx context.Context, publicURL string) error {
 		return err
 	}
 	return s.loadSettings(ctx)
+}
+
+// LoopbackURL reports whether a URL's host is localhost or a loopback
+// address: a test setup nobody else can reach.
+func LoopbackURL(u string) bool {
+	p, err := url.Parse(u)
+	if err != nil {
+		return false
+	}
+	h := p.Hostname()
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(h)
+	return err == nil && a.Unmap().IsLoopback()
 }
 
 // Federation states of a conversation.

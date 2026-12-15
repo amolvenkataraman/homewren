@@ -16,7 +16,7 @@ One Go process: HTTP API, WebSocket hub and migration runner. One Postgres datab
 | `HCP_CORS_ORIGINS` | `*` | Web client origins allowed to call the API |
 | `HCP_DATA_DIR` | `./data` | Media storage |
 | `HCP_PUBLIC_URL` | `https://localhost:<port>` | The `https://` address clients use; in discovery and signed media URLs |
-| `HCP_ALLOW_REGISTER` | `true` in dev | Open registration on or off |
+| `HCP_ALLOW_REGISTER` | `false` | `true` opens self-registration (the default for the Admin › Settings value). On a public (non-loopback) `HCP_PUBLIC_URL`, hcpd refuses to start with registration open unless this is `true`, and then logs a warning; `false` closes a registration left open in Admin › Settings. On a public server the first account is **not** made admin: create it with `hcpd -create-admin <name>` (only a loopback test setup keeps "first sign-up is admin"). Bots default to admins only (Admin › Settings) |
 | `HCP_GROUP_LIMIT` | `50` | Cap on group size, set by the admin (lower it if you like) |
 | `HCP_UPLOAD_MAX` | `26214400` | Max upload bytes |
 | `DATABASE_URL` `pool_max_conns` | `16` | Database connections; add `?pool_max_conns=N` to the URL to change it |

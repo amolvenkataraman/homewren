@@ -272,6 +272,12 @@ func (s *Server) adminUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
+	// A server others can reach opens sign-up only when its operator said so
+	// in the environment too (hcpd refuses to start otherwise).
+	if req.Registration != nil && *req.Registration == "open" && !s.cfg.AllowRegister && !s.cfg.Insecure && !store.LoopbackURL(s.cfg.PublicURL) {
+		herr.Write(w, herr.Forbiddenf("open registration on a public server needs HCP_ALLOW_REGISTER=true in the server's environment"))
+		return
+	}
 	st, err := s.st.UpdateSettings(r.Context(), req)
 	if err != nil {
 		herr.Write(w, err)

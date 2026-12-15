@@ -111,7 +111,7 @@ func FromEnv(insecure bool) (Config, error) {
 		Listen:        env("HCP_LISTEN", ":8443"),
 		DataDir:       env("HCP_DATA_DIR", "./data"),
 		PublicURL:     strings.TrimRight(os.Getenv("HCP_PUBLIC_URL"), "/"),
-		AllowRegister: true,
+		AllowRegister: false, // closed unless HCP_ALLOW_REGISTER=true (cmd/hcpd refuses it on a public URL otherwise)
 		GroupLimit:    50,
 		UploadMax:     26214400,
 		AuthBurst:     10,

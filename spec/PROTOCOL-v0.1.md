@@ -95,12 +95,12 @@ Discovery (§4) carries the protocol `version` (`0.1`) and `features`, the featu
 { "hcp": "0.1", "version": "0.1", "api": "https://chat.home.example/v1",
   "server": { "name": "hcpd", "version": "0.1.0" },
   "domain": null,
-  "registration": "open",
+  "registration": "closed",
   "push": { "vapid_key": "BN3x…", "hosts": ["ntfy.home.example"] },
   "profiles": ["core", "media", "search", "admin", "push", "calls", "bridges", "bots"],
   "calls": { "v": 2, "udp": 7882, "tcp": 7881 },
   "third_party": { "refused": true, "list_version": "2026-12-15.1", "hosts": 289, "warnings": [] },
-  "bots": { "create": "everyone" },
+  "bots": { "create": "admins" },
   "xmpp": { "domain": "home.example", "groups": "groups.home.example", "ports": { "starttls": 5222, "direct_tls": 5223 }, "federates": false },
   "features": ["edit", "delete", "reactions", "replies", "read", "files", "shared_history", "ephemeral", "search", "calls", "bots"],
   "federation": { "key": "ed25519:9a3F…", "fingerprint": "3f1a:…", "url": "https://chat.home.example/v1",
@@ -341,7 +341,7 @@ Push wakes a device; it never carries message content. It goes only to a push di
 - Servers MUST refuse push endpoints that aren't `https://` or aren't on `push.hosts`, MUST refuse to list a vendor push service as a host, and MUST NOT send to loopback, link-local or private addresses unless the operator allows it (for a distributor on the home network; the reference server's `HCP_PUSH_HOSTS` and `HCP_PUSH_ALLOW_PRIVATE`).
 
 ### 6.8 Administration (Admin profile)
-- An account is an **admin** or not. The first account created on a server is an admin; the reference server can also make one from the command line (`hcpd -create-admin <username>`).
+- An account is an **admin** or not. A server SHOULD NOT make the first account that signs up an admin when others can reach it (anyone could be first); the reference server makes admins from the command line (`hcpd -create-admin <username>`), and makes the first sign-up an admin only on a loopback test setup.
 - `GET /admin/users` → `[{id, addr, display_name, kind?, admin, disabled, reach, created_at, last_seen, devices}]`: this server's people and bots (`kind: "bot"`). Bridged people and bridges' own users are not accounts to manage here: an admin sees them with their bridges (§10.1, `GET /admin/bridges`). People on other servers aren't listed either.
 - `POST /admin/users` `{username, password, display_name?, admin?, reach?}` → `201`. Works when registration is closed. `reach` (§6.10) defaults to `open`.
 - `PATCH /admin/users/{addr}` `{display_name?, admin?, disabled?, password?, reach?}`. Disabling revokes the account's tokens and push subscriptions. A server MUST refuse to remove or disable its last admin (`forbidden`). Lowering `reach` makes the account leave every conversation now outside it, with `member.removed`; the answer lists them in `left: [{id, title}]`. Raising it changes nothing retroactively. Only people have a reach (`bad_request` for bots and bridged users).
@@ -790,7 +790,7 @@ A bot is an account driven by a program, as on Discord. Examples: a weather look
   - `PATCH /bots/{addr}` `{display_name?, avatar?, about?, public?, reads?, reaches?}` → Bot. `avatar` is an image you or the bot uploaded, or `""` to remove it. A change to `display_name` or `reaches` recomputes its conversations' `security` and emits `conv.updated` where it changes.
   - `POST /bots/{addr}/token` → `{bot, token}` issues a new token; the old one stops working at once, and its connections close.
   - `DELETE /bots/{addr}` → `204` deletes the bot. It leaves every conversation (`member.removed`), its token, commands and webhooks go, and its messages stay under its name. Its username stays taken.
-- **Who can make bots** is discovery's `bots.create`, which is `everyone` (the default), `admins` or `off`. The admin sets it with `PATCH /admin/settings` `{bots}`. Existing bots keep working.
+- **Who can make bots** is discovery's `bots.create`, which is `everyone`, `admins` (the default: a bot's webhook is a public URL) or `off`. The admin sets it with `PATCH /admin/settings` `{bots}`. Existing bots keep working.
 - **Admin oversight.** `GET /admin/bots` lists every bot, deleted ones included. `PATCH /admin/bots/{addr}` `{disabled?, allow_refused?}` → Bot controls one:
   - `disabled: true` stops its token (its connections close). It stays in its conversations, silent, and can't be added anywhere until it is `false` again.
   - `allow_refused` approves a bot that reaches a refused host (below). Setting it back to `false` makes such a bot leave every conversation.

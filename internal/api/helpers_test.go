@@ -110,9 +110,10 @@ func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 		o(&cfg)
 	}
 	st := store.New(pool, cfg.Domain, cfg.GroupLimit)
-	if !cfg.AllowRegister {
-		st.Defaults.Registration = "closed"
+	if cfg.AllowRegister {
+		st.Defaults.Registration = "open"
 	}
+	st.Defaults.Bots = "everyone" // tests make bots as anyone; the server's default is admins
 	disk, err := media.NewDisk(cfg.DataDir)
 	if err != nil {
 		t.Fatal(err)
