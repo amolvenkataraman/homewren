@@ -22,8 +22,8 @@ nice -n 10 ./gradlew :app:lintDebug             # about a minute
 HCP_SHOTS_DIR=/tmp/shots nice -n 10 ./gradlew :app:testDebugUnitTest --tests '*ScreenshotsTest*'   # renders screens as PNGs
 ```
 
-The app needs Android 10 (API 29) or later: TLS 1.3 on every connection, and the TLS exporter the lock's own check
-reads (spec §5.4).
+The app needs Android 10 (API 29) or later: TLS 1.3 on every connection. The TLS exporter the lock's own check reads
+(spec §5.4) is Android 12 (API 31) and later; on Android 10 and 11 that check stays "not checked".
 
 The last line renders the screens on the computer, with no emulator or phone: Robolectric's native graphics draw the
 real composables at a Pixel 7's size, in dark and light, and some at 360 and 480 dp wide; a second set renders the

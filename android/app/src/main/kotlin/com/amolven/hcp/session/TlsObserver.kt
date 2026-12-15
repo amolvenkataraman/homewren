@@ -6,6 +6,7 @@ import java.security.MessageDigest
 import java.security.cert.Certificate
 import java.security.cert.X509Certificate
 import android.net.ssl.SSLSockets
+import android.os.Build
 import com.amolven.hcp.core.net.TlsStatement
 import javax.net.ssl.SSLSocket
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,10 +67,12 @@ object TlsObserver {
     }
 
     /**
-     * RFC 9266's channel binding for [socket] (base64url), or null where the phone can't give it: the exporter API
-     * (Android 10, the app's minimum) works for the platform's own TLS sockets only.
+     * RFC 9266's channel binding for [socket] (base64url), or null where the phone can't give it: the exporter
+     * (SSLSockets.exportKeyingMaterial) is Android 12 (API 31) and later, for the platform's own TLS sockets only. On
+     * Android 10 and 11 the check stays unchecked; the headers the network sent are dropped, so nobody can fill it in.
      */
     private fun exporter(socket: SSLSocket): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         return runCatching {
             if (!SSLSockets.isSupportedSocket(socket)) return null
             // The context is empty, not absent (RFC 9266).

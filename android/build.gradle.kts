@@ -24,8 +24,9 @@ subprojects {
         plugins.withId(id) {
             (extensions.getByName("android") as CommonExtension<*, *, *, *, *, *>).apply {
                 compileSdk = 36
-                // Android 10: TLS 1.3 on every connection, and the TLS exporter the TLS-binding check needs
-                // (SSLSockets.exportKeyingMaterial, spec §5.4). Also java.time and the Keystore AES key (26, 23).
+                // Android 10: TLS 1.3 on every connection. The TLS exporter the TLS-binding check reads
+                // (SSLSockets.exportKeyingMaterial, spec §5.4) is Android 12 (31); before, the check stays
+                // unchecked. Also java.time and the Keystore AES key (26, 23).
                 defaultConfig.minSdk = 29
                 compileOptions {
                     sourceCompatibility = JavaVersion.VERSION_17

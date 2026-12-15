@@ -125,7 +125,11 @@ class Notifier(private val context: Context) {
      */
     fun notSent(conv: String, title: String, text: String, txn: String) {
         if (!allowed()) return
-        manager.notify(idFor(conv), notSentNotification(conv, title, text, txn))
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED ||
+            Build.VERSION.SDK_INT < 33
+        ) {
+            manager.notify(idFor(conv), notSentNotification(conv, title, text, txn))
+        }
     }
 
     /** The "Not sent" notification itself (also drawn on the computer for review). */
