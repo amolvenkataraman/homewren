@@ -49,7 +49,14 @@ func run() error {
 		"serve plain HTTP without TLS. For local testing ONLY: anyone on the network can read and change the traffic")
 	createAdmin := flag.String("create-admin", "",
 		"create an admin account with this username, or make an existing account an admin, then exit. Reads a password from the first line of stdin (optional for an existing account)")
+	showVersion := flag.Bool("version", false, "print the version (release and build commit) and exit")
 	flag.Parse()
+	api.Version = buildVersion()
+	if *showVersion {
+		fmt.Println("hcpd", api.Version)
+		return nil
+	}
+	warnUnknownEnv()
 	// -create-admin serves nothing, so it needs no TLS settings.
 	cfg, err := config.FromEnv(*insecure || *createAdmin != "")
 	if err != nil {
@@ -255,10 +262,14 @@ func startXMPP(ctx context.Context, cfg config.Config, certs *tlscert.Loader, st
 	return nil
 }
 
-// connect retries for up to 30 seconds, so the server can start alongside the database.
+// connect retries for up to 30 seconds, so the server can start alongside
+// the database, saying so every few seconds.
 func connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	var lastErr error
 	for i := 0; i < 30; i++ {
+		if i > 0 && i%5 == 1 {
+			log.Printf("waiting for the database (%d s): %v", i, lastErr)
+		}
 		pcfg, err := pgxpool.ParseConfig(url)
 		if err != nil {
 			return nil, err

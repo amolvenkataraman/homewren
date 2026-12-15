@@ -27,8 +27,9 @@ import (
 	"hcpd/internal/thirdparty"
 )
 
-// Version is the server version in discovery.
-const Version = "0.1.0"
+// Version is the server version in discovery: the release, plus the build's
+// commit when known (cmd/hcpd sets it from -ldflags or the Go build info).
+var Version = "0.1.0"
 
 type Server struct {
 	cfg   config.Config
