@@ -42,8 +42,9 @@ import kotlin.random.Random
  * Follows the event stream (§8; web: sync.ts).
  *
  * Preferred: one WebSocket to `<api>/ws`. First frame `{"op":"auth"}`, then `{"op":"sync","after":lastSeq}`; the
- * server sends everything after that and then pushes new events. A ping every 25 s, and a missing pong means a dead
- * socket. On close: reconnect with backoff (1 s doubling to 30 s), resyncing from lastSeq. [kick] reconnects at once
+ * server sends everything after that and then pushes new events. A ping every 25 s while someone looks at the app
+ * (or is in a call), every 3 minutes when only the background service holds the socket (each ping wakes the phone's
+ * radio); a missing pong means a dead socket. Coming back to the front pings at once. On close: reconnect with backoff (1 s doubling to 30 s), resyncing from lastSeq. [kick] reconnects at once
  * (the network came back).
  *
  * Fallback: when the WebSocket fails to come up twice in a row, long-poll `/events` (after=lastSeq, timeout=30) and
@@ -62,6 +63,8 @@ class SyncEngine(
 ) {
     data class Timing(
         val pingMs: Long = 25_000,
+        /** With nobody looking ([setUiVisible] false): the radio wakes for this connection only this often. */
+        val backgroundPingMs: Long = 180_000,
         val pongTimeoutMs: Long = 10_000,
         val openTimeoutMs: Long = 10_000,
         val maxBackoffMs: Long = 30_000,
@@ -77,6 +80,21 @@ class SyncEngine(
     @Volatile private var live = false
     @Volatile private var authFailed = false
     private val kicks = Channel<Unit>(Channel.CONFLATED)
+    private val pingNow = Channel<Unit>(Channel.CONFLATED)
+
+    /** Whether someone is looking at the app (or in a call): the fast ping. False: the background one. */
+    @Volatile var uiVisible: Boolean = true
+        private set
+
+    /** The app came to the front (ping now, then every 25 s) or went to the background (every 3 minutes). */
+    fun setUiVisible(visible: Boolean) {
+        if (uiVisible == visible) return
+        uiVisible = visible
+        if (visible) pingNow.trySend(Unit)
+    }
+
+    /** The ping interval right now. */
+    val pingIntervalMs: Long get() = if (uiVisible) timing.pingMs else timing.backgroundPingMs
 
     val running: Boolean get() = loop?.isActive == true
 
@@ -197,7 +215,7 @@ class SyncEngine(
                 }
                 val pinger = launch {
                     while (isActive) {
-                        delay(timing.pingMs)
+                        withTimeoutOrNull(pingIntervalMs) { pingNow.receive() }
                         val sentAt = nowMillis()
                         ws.send(Frame.Text("""{"op":"ping"}"""))
                         delay(timing.pongTimeoutMs)
