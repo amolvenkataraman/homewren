@@ -19,6 +19,7 @@ import type { BridgeObj, Call, Conversation, Discovery, HcpEvent, EphemeralEvent
 import { displayAddr, type RequestInfo } from './reach'
 import { bridgeUserName, bridgeUserOf, isBridgedAddr, stripDomain } from './bridges'
 import { networkLabel } from './features'
+import { dropOutbox } from './outbox'
 import { applyPresenceEvent, applySnapshot, dndOn, emptyPresence, presenceOf, type Presence, type SelfPresence, type Status, type Who } from './presence'
 
 export interface Pending {
@@ -413,6 +414,7 @@ function matchPending(e: Entry, txn: string) {
   p.wake?.()
   if (p.previewUrl) URL.revokeObjectURL(p.previewUrl)
   e.pending = e.pending.filter((x) => x !== p)
+  dropOutbox(S.deviceId, txn)
 }
 
 export function addPending(p: Pending) {
@@ -428,6 +430,7 @@ export function updatePending(p: Pending, patch: Partial<Pending>) {
   changed()
 }
 export function removePending(p: Pending) {
+  dropOutbox(S.deviceId, p.txn)
   p.done = true
   p.wake?.()
   if (p.previewUrl) URL.revokeObjectURL(p.previewUrl)

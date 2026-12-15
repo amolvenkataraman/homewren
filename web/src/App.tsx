@@ -18,6 +18,8 @@ import { S, bootstrap, expireTyping, onSignal, resetStore, useStore } from './li
 import { startSync, stopSync } from './lib/sync'
 import { closeNotifications, dismissHint, enableNotifications, hintDismissed, onNotificationOpen, useNotify } from './lib/notify'
 import { hangUp } from './lib/call'
+import { resumeOutbox, unsentCount } from './lib/actions'
+import { clearOutbox } from './lib/outbox'
 import { ConfirmHost, Icon, Spinner, Toaster, ViewerHost, toast } from './components/ui'
 import { CallBar, IncomingCall, QuietCall } from './components/Call'
 import { PhoneCall } from './components/PhoneCall'
@@ -63,6 +65,8 @@ export default function App() {
   const wipe = useCallback((note: string) => {
     void hangUp(false)
     stopSync()
+    // Unsent texts belong to this device's session; they can't go out after it.
+    clearOutbox(getSession()?.deviceId || S.deviceId)
     clearSession()
     setServerWarnings([])
     // The last account's message notifications go with it.
@@ -77,6 +81,18 @@ export default function App() {
     setLoginNote(note)
     setPhase('login')
     if (location.hash) history.replaceState(null, '', location.pathname + location.search)
+  }, [])
+
+  // Leaving with sends still on their way: ask first. Texts would resume on
+  // the next load (outbox), but files and ephemeral messages would be lost.
+  useEffect(() => {
+    const onLeave = (e: BeforeUnloadEvent) => {
+      if (unsentCount() === 0) return
+      e.preventDefault()
+      e.returnValue = '' // older browsers need it set
+    }
+    window.addEventListener('beforeunload', onLeave)
+    return () => window.removeEventListener('beforeunload', onLeave)
   }, [])
 
   useEffect(() => {
@@ -116,6 +132,7 @@ export default function App() {
         if (pending.length) setGate({ server: s.origin, list: pending })
         await bootstrap(disc, s.deviceId)
         if (cancelled) return
+        resumeOutbox() // texts a reload or a closed tab interrupted, same txn
         setBootError('')
         startSync()
         setPhase('app')
