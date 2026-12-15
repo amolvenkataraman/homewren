@@ -6,7 +6,9 @@
 package limit
 
 import (
+	"log"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -244,4 +246,19 @@ func RetryAfter(d time.Duration) int {
 		n = 1
 	}
 	return n
+}
+
+// LogFailure logs a refused login in one stable line for fail2ban and the
+// like, never with the password:
+//
+//	login failed: ip=203.0.113.9 user="alice" via=http reason=wrong_password
+//
+// via is http or xmpp; reason is one of wrong_password, unknown_user,
+// disabled, backoff, rate_limited, busy. The username is quoted and cut to 64
+// bytes, so whatever was typed can't forge another line.
+func LogFailure(via, ip, user, reason string) {
+	if len(user) > 64 {
+		user = user[:64]
+	}
+	log.Printf("login failed: ip=%s user=%s via=%s reason=%s", ip, strconv.Quote(user), via, reason)
 }
