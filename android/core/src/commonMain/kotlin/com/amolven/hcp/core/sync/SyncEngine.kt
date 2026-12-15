@@ -50,7 +50,11 @@ import kotlin.random.Random
  * Fallback: when the WebSocket fails to come up twice in a row, long-poll `/events` (after=lastSeq, timeout=30) and
  * keep trying the WebSocket every minute. Long-poll clients get no typing or disappearing messages.
  *
- * Both paths feed [ChatStore.applyEvents], which skips anything at or below lastSeq, so overlap is harmless. Every
+ * Both paths feed [ChatStore.applyEvents], which skips anything at or below lastSeq, so overlap is harmless.
+ *
+ * `events.resync` (§8, §9): our lastSeq is past the server's latest event (it was restored from an older backup), so
+ * nothing would ever come. Both paths then rebuild from `GET /sync` ([ChatStore.bootstrap], which keeps sends on their
+ * way) and follow from its seq. Every
  * store call runs in [storeContext] (the store is single-threaded).
  */
 class SyncEngine(
@@ -252,6 +256,14 @@ class SyncEngine(
                             "call.offer", "call.roster", "call.speakers", "call.closed" ->
                                 callFrames?.let { f -> withContext(storeContext) { f(obj) } }
                             "error" -> {
+                                val errCode = (obj["error"] as? JsonObject)?.get("code")?.jsonPrimitive?.content
+                                if (errCode == RESYNC) {
+                                    // The server pushes nothing more until the next sync: rebuild, then sync from there.
+                                    resync()
+                                    val from = withContext(storeContext) { store.lastSeq }
+                                    ws.send(Frame.Text(buildJsonObject { put("op", "sync"); put("after", from) }.toString()))
+                                    continue
+                                }
                                 if (obj["call"] != null) {
                                     callFrames?.let { f -> withContext(storeContext) { f(obj) } }
                                     continue
@@ -306,6 +318,16 @@ class SyncEngine(
                     throw e
                 } catch (e: HcpException) {
                     if (e.signedOut) break // HcpApi already reported it
+                    if (e.code == RESYNC) {
+                        try {
+                            resync()
+                            continue
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Offline again: back off below, and the next page asks again.
+                        }
+                    }
                     if (!live) _state.value = ConnState.Offline
                     delay(wait)
                     wait = minOf(wait * 2, timing.maxBackoffMs)
@@ -318,8 +340,15 @@ class SyncEngine(
         }
     }
 
+    /** Rebuilds the store from `GET /sync` after `events.resync`; its seq is where to follow from. */
+    private suspend fun resync() {
+        val snapshot = api.sync(50)
+        withContext(storeContext) { store.bootstrap(snapshot) }
+    }
+
     private companion object {
         const val PLATFORM = "mobile"
+        const val RESYNC = "events.resync"
     }
 
     private fun stopPolling() {

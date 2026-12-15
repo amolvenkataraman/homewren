@@ -150,6 +150,40 @@ class ApiTest {
     }
 
     @Test
+    fun `events resync - a cursor past the server's rebuilds from sync and follows from its seq`() = runBlocking<Unit> {
+        val calls = mutableListOf<String>()
+        val http = client { req ->
+            val path = req.url.encodedPath
+            synchronized(calls) { calls += path + (req.url.parameters["after"]?.let { "?after=$it" } ?: "") }
+            when {
+                path.endsWith("/events") && req.url.parameters["after"] == "999999" ->
+                    respond("""{"error":{"code":"events.resync","message":"resync"}}""", HttpStatusCode.Conflict, json)
+                path.endsWith("/events") -> respond("""{"next":${r.snapshot.seq},"events":[]}""", HttpStatusCode.OK, json)
+                path.endsWith("/sync") -> respond(Hcp.json.encodeToString(com.amolven.hcp.core.api.SyncSnapshot.serializer(), r.snapshot), HttpStatusCode.OK, json)
+                else -> error(HttpStatusCode.NotFound, "not_found")
+            }
+        }
+        val (store, _) = withContext(storeThread) { recordedStore(r) }
+        withContext(storeThread) { store.applyEvents(emptyList(), next = 999_999) } // as before the server was restored
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        // No WebSocket in the mock engine: after two failed tries the engine long-polls.
+        val timing = com.amolven.hcp.core.sync.SyncEngine.Timing(openTimeoutMs = 200, maxBackoffMs = 200, socketRetryWhilePollingMs = 60_000)
+        val session = ChatSession(HcpApi(http, "https://h/v1", "tok"), store, scope, storeThread, {}, timing)
+        session.sync.start()
+        try {
+            withTimeout(10_000) {
+                while (withContext(storeThread) { store.lastSeq } != r.snapshot.seq) delay(50)
+            }
+        } finally {
+            session.sync.stop()
+        }
+        val seen = synchronized(calls) { calls.toList() }
+        assertTrue("/v1/events?after=999999" in seen, "asked from the stale cursor: $seen")
+        assertTrue(seen.indexOf("/v1/sync") > seen.indexOf("/v1/events?after=999999"), "then rebuilt from /sync: $seen")
+        assertEquals(r.snapshot.seq, withContext(storeThread) { store.lastSeq })
+    }
+
+    @Test
     fun `the WebSocket pings every 25 s on screen and every 3 minutes in the background`() {
         val (store, _) = recordedStore(r)
         val session = ChatSession(HcpApi(client { error(HttpStatusCode.NotFound, "not_found") }, "https://h/v1", "tok"), store, CoroutineScope(SupervisorJob()), storeThread, {})
