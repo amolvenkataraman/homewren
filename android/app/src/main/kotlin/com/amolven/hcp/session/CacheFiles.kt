@@ -7,7 +7,8 @@ import java.io.File
 /**
  * The last sync on disk (core's [Cache]): `chat/head.json` plus `chat/c_….json` per conversation. Each file is
  * written to a temporary name and renamed, so a crash never leaves half a file. Conversation files first, the head
- * (with the event position) last.
+ * (with the event position) last. `chat/outbox.json` holds the text sends still on their way ([Cache.Outbox]),
+ * written whenever they change.
  */
 class CacheFiles(context: Context) {
     private val dir = File(context.noBackupFilesDir, "chat")
@@ -25,12 +26,23 @@ class CacheFiles(context: Context) {
     fun writeHead(head: Cache.Head) {
         write("head.json", Cache.encodeHead(head))
         // Conversations we no longer have (left, removed) go.
-        val keep = head.convs.map(::fileFor).toSet() + "head.json"
+        val keep = head.convs.map(::fileFor).toSet() + "head.json" + OUTBOX
         dir.listFiles()?.filter { it.name !in keep && !it.name.endsWith(".tmp") }?.forEach { it.delete() }
+    }
+
+    /** The sends kept for [deviceId], or null. */
+    fun loadOutbox(deviceId: String): Cache.Outbox? = read(OUTBOX)?.let(Cache::decodeOutbox)?.takeIf { it.deviceId == deviceId }
+
+    fun writeOutbox(outbox: Cache.Outbox) {
+        if (outbox.sends.isEmpty()) File(dir, OUTBOX).delete() else write(OUTBOX, Cache.encodeOutbox(outbox))
     }
 
     fun clear() {
         dir.deleteRecursively()
+    }
+
+    private companion object {
+        const val OUTBOX = "outbox.json"
     }
 
     private fun fileFor(id: String) = id.filter { it.isLetterOrDigit() || it == '_' } + ".json"

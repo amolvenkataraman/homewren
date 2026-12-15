@@ -9,8 +9,9 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 
 /**
- * A message notification's Reply and Mark read. Reply sends with a fresh txn like any message (so a retry never
- * sends twice); the notification first shows the reply at once, then goes once the server has it.
+ * A message notification's Reply and Mark read, and "Not sent: tap to retry". Reply sends with a fresh txn like any
+ * message (so a retry never sends twice) and keeps it in the outbox; the notification first shows the reply at once,
+ * then goes once the server has it, or says "Not sent: tap to retry". Retry sends again with the same txn.
  */
 class NotificationActions : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -30,6 +31,11 @@ class NotificationActions : BroadcastReceiver() {
                             chat.replyFromNotification(conv, text)
                         }
                     }
+                    RETRY -> {
+                        val txn = intent.getStringExtra(EXTRA_TXN)
+                        val text = intent.getStringExtra(EXTRA_TEXT)
+                        if (txn != null && text != null) chat.replyFromNotification(conv, text, txn)
+                    }
                     MARK_READ -> chat.markReadFromNotification(conv, n)
                 }
             } finally {
@@ -41,11 +47,17 @@ class NotificationActions : BroadcastReceiver() {
     companion object {
         const val REPLY = "com.amolven.hcp.REPLY"
         const val MARK_READ = "com.amolven.hcp.MARK_READ"
+        const val RETRY = "com.amolven.hcp.RETRY"
+        private const val EXTRA_TXN = "txn"
+        private const val EXTRA_TEXT = "reply_text"
         const val KEY_TEXT = "text"
         private const val EXTRA_CONV = "conv"
         private const val EXTRA_N = "n"
 
         fun intent(context: Context, action: String, conv: String, n: Long): Intent =
             Intent(context, NotificationActions::class.java).setAction(action).putExtra(EXTRA_CONV, conv).putExtra(EXTRA_N, n)
+
+        fun retryIntent(context: Context, conv: String, txn: String, text: String): Intent =
+            Intent(context, NotificationActions::class.java).setAction(RETRY).putExtra(EXTRA_CONV, conv).putExtra(EXTRA_TXN, txn).putExtra(EXTRA_TEXT, text)
     }
 }

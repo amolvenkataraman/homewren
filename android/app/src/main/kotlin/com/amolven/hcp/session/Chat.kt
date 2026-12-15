@@ -47,7 +47,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -250,11 +249,23 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val written = HashMap<String, Long>()
 
+    // Text sends still on their way, kept on disk (Cache.Outbox) so they survive the app being killed.
+    /** The outbox file has been read for this session; until then it isn't overwritten. */
+    private var outboxLoaded = false
+    /** Kept sends not in the store yet: read from disk before the store was ready, or replies typed then. */
+    private var unplaced: List<Cache.PendingText> = emptyList()
+    private var outboxWritten: List<Cache.PendingText>? = null
+    /** Notification replies shown as "Not sent: tap to retry": txn to conversation. */
+    private val notSent = HashMap<String, String>()
+
     init {
         store.listener = this
         saved?.let(::start)
         @OptIn(FlowPreview::class)
         appScope.launch { store.version.debounce(2_000).collect { writeCache() } }
+        // The outbox goes to disk at once: a reply from a notification may be all the process does before it's killed.
+        appScope.launch { store.version.collect { writeOutbox(); checkNotSent() } }
+        appScope.launch { callManager.state.collect { updatePingRate() } }
         // Typing indicators end on their own after a few seconds without news (§6.8).
         appScope.launch {
             while (true) {
@@ -348,6 +359,10 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
         callManager.shutdown()
         notifier.cancelAll()
         written.clear()
+        outboxLoaded = false
+        unplaced = emptyList()
+        outboxWritten = null
+        notSent.clear()
         CoroutineScope(Dispatchers.IO).launch { cacheLock.withLock { cacheFiles.clear() } }
         runCatching { SingletonImageLoader.get(context).run { memoryCache?.clear(); diskCache?.clear() } }
         sessions.clear()
@@ -390,10 +405,12 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
             }
         }
         sc.launch {
-            val cached = cacheLock.withLock { cacheFiles.load(s.deviceId) }
+            val (cached, outbox) = cacheLock.withLock { cacheFiles.load(s.deviceId) to cacheFiles.loadOutbox(s.deviceId) }
             withContext(main) {
                 if (cached != null) Cache.restore(store, cached.first, cached.second)
                 else store.setIdentity(s.user, s.deviceId, s.discovery)
+                unplaced = (unplaced + outbox?.sends.orEmpty()).distinctBy { it.txn }
+                outboxLoaded = true
             }
             // The server's current discovery document: test mode, limits, domain.
             launch {
@@ -402,6 +419,7 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
                 }
             }
             if (ensureReady(cs)) {
+                withContext(main) { placeOutbox(cs) }
                 withContext(main) { updateConnection() }
                 withContext(main) { callManager.evaluate() }
                 runCatching { cs.refreshMe() }
@@ -443,6 +461,7 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
 
     private fun updateConnection() {
         val cs = session ?: return
+        updatePingRate()
         val want = holders.isNotEmpty() && store.ready
         if (want && !cs.sync.running) {
             cs.sync.start()
@@ -451,6 +470,16 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
             cs.sync.stop()
             unregisterNetwork()
         }
+    }
+
+    /**
+     * Battery: the WebSocket pings every 25 s while the app is on screen or a call is ringing or on, and every 3
+     * minutes when only the background service holds it (SyncEngine.Timing). hcpd and the proxy keep an idle socket
+     * open far longer than that.
+     */
+    private fun updatePingRate() {
+        val fast = "ui" in holders || callManager.state.value.phase != com.amolven.hcp.calls.CallManager.Phase.Idle
+        session?.sync?.setUiVisible(fast)
     }
 
     /** Reconnects at once when the phone gets a network back (Wi-Fi to mobile, airplane mode off). */
@@ -490,6 +519,37 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
         }
     }
 
+    /** Sends kept from before (or typed before the store was ready) go back into the store and out again. */
+    private fun placeOutbox(cs: ChatSession) {
+        if (unplaced.isEmpty() || !store.ready) return
+        cs.resume(unplaced)
+        unplaced = emptyList()
+        writeOutbox()
+    }
+
+    private fun writeOutbox() {
+        if (!outboxLoaded) return
+        val s = saved ?: return
+        val sends = (Cache.pendingTexts(store) + unplaced).distinctBy { it.txn }
+        if (sends == outboxWritten) return
+        outboxWritten = sends
+        val outbox = Cache.Outbox(deviceId = s.deviceId, sends = sends)
+        CoroutineScope(Dispatchers.IO).launch {
+            cacheLock.withLock { if (saved?.deviceId == outbox.deviceId) runCatching { cacheFiles.writeOutbox(outbox) } }
+        }
+    }
+
+    /** A notification reply shown as not sent went after all (retried in the background): its notification goes. */
+    private fun checkNotSent() {
+        if (notSent.isEmpty()) return
+        val gone = notSent.filter { (txn, conv) -> store.pending(conv, txn) == null && unplaced.none { it.txn == txn } }
+        for ((txn, conv) in gone) {
+            notSent.remove(txn)
+            tracker.clear(conv)
+        }
+        if (gone.isNotEmpty()) flushNotifications()
+    }
+
     // ---------------------------------------------------------------- what the screens and notifications need
 
     /** The chat on screen (null when none, or the app is in the background): its notifications are not shown. */
@@ -520,19 +580,59 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
         return null
     }
 
-    /** Inline reply from a notification: sent with a fresh txn like any message. True once the server has it. */
-    suspend fun replyFromNotification(conv: String, text: String): Boolean {
-        val cs = awaitReady() ?: return false
-        val job: Job = withContext(main) { cs.send(conv, text) } ?: return false
-        withTimeoutOrNull(9_000) { job.join() }
-        return withContext(main) {
-            val sent = store.entry(conv)?.pending?.isEmpty() == true
+    /**
+     * Inline reply from a notification, or its "Not sent: tap to retry" ([txn] then is the first try's): sent with
+     * that txn like any message, kept in the outbox until the server has it. True once it has; otherwise the
+     * notification says "Not sent: tap to retry" while the send keeps retrying in the background (or stays failed,
+     * if the server refused it).
+     */
+    suspend fun replyFromNotification(conv: String, text: String, txn: String = com.amolven.hcp.core.text.Texts.newTxn()): Boolean {
+        val sent = deliver(conv, text, txn)
+        withContext(main) {
             if (sent) {
+                notSent.remove(txn)
                 tracker.clear(conv)
                 flushNotifications()
+            } else if (saved != null) {
+                notSent[txn] = conv
+                val title = tracker.thread(conv)?.title ?: store.entry(conv)?.let(store::title) ?: "Message"
+                notifier.notSent(conv, title, text, txn)
             }
-            sent
         }
+        return sent
+    }
+
+    private suspend fun deliver(conv: String, text: String, txn: String): Boolean {
+        val cs = awaitReady()
+        if (cs == null) {
+            // Not ready (no network at a cold start, say): keep it, it goes when the session is.
+            withContext(main) {
+                if (saved != null && outboxLoaded && unplaced.none { it.txn == txn }) {
+                    unplaced = unplaced + Cache.PendingText(txn, conv, text.trim(), null, com.amolven.hcp.core.text.now().toString())
+                    writeOutbox()
+                }
+            }
+            return false
+        }
+        val started = withContext(main) {
+            placeOutbox(cs)
+            val p = store.pending(conv, txn)
+            when {
+                p != null -> { cs.retry(conv, txn); true }
+                else -> cs.send(conv, text, txn = txn) != null
+            }
+        }
+        if (!started) return false
+        // Up to 9 s (a broadcast receiver has 10): done when the server has it, or it failed.
+        val done = withTimeoutOrNull(9_000) {
+            var p = withContext(main) { store.pending(conv, txn) }
+            while (p != null && p.status != com.amolven.hcp.core.state.Pending.Status.Failed) {
+                delay(200)
+                p = withContext(main) { store.pending(conv, txn) }
+            }
+            p == null
+        }
+        return done == true
     }
 
     /** "Mark read" on a notification: up to [n], or everything known. */
