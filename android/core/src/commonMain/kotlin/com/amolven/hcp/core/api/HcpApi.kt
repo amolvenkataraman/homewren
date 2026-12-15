@@ -298,6 +298,51 @@ class HcpApi(
 
     suspend fun deleteBridge(id: String) = exec(HttpMethod.Delete, "/me/bridges/${enc(id)}", null)
 
+    // ---- built-in bridges (§10.10) ----
+
+    /** The networks this server bridges itself, whether I may use each, and my bridge there. */
+    suspend fun builtinBridges(): List<BuiltinOffer> = call(HttpMethod.Get, "/me/bridges/builtin", null, ListSerializer(BuiltinOffer.serializer()))
+
+    /** Sets up my built-in bridge for [net] with my [account] there (no token: the server keeps it). */
+    suspend fun createBuiltinBridge(net: String, account: String, homeserver: String? = null): BuiltinAnswer =
+        call(HttpMethod.Post, "/me/bridges", buildJsonObject {
+            put("builtin", net)
+            put("account", account)
+            if (!homeserver.isNullOrBlank()) put("homeserver", homeserver.trim())
+        }, BuiltinAnswer.serializer())
+
+    /**
+     * Logs my built-in bridge in as a new device. [password] goes in this one request and is kept nowhere; a wrong one
+     * is `bridge.login`. Without [recovery] the answer's `warning` says the device is unverified.
+     */
+    suspend fun loginBridge(id: String, password: String, homeserver: String? = null, recovery: String? = null): BuiltinAnswer =
+        call(HttpMethod.Post, "/me/bridges/${enc(id)}/login", buildJsonObject {
+            put("password", password)
+            if (!homeserver.isNullOrBlank()) put("homeserver", homeserver.trim())
+            if (!recovery.isNullOrBlank()) put("recovery", recovery.trim())
+        }, BuiltinAnswer.serializer()) {
+            // The server waits for the network's login (up to a few minutes with key backup).
+            timeout { requestTimeoutMillis = 200_000; socketTimeoutMillis = 200_000 }
+        }
+
+    /** Signs my built-in bridge's device out and forgets its keys; its chats stay. */
+    suspend fun logoutBridge(id: String): BuiltinAnswer = call(HttpMethod.Post, "/me/bridges/${enc(id)}/logout", null, BuiltinAnswer.serializer())
+
+    /** Admin: every built-in network, who may use it, its worker and catch-up limits. */
+    suspend fun adminBuiltin(): List<BuiltinAdmin> = call(HttpMethod.Get, "/admin/bridges/builtin", null, ListSerializer(BuiltinAdmin.serializer()))
+
+    /** Admin: changes a built-in network; null fields stay as they are. */
+    suspend fun updateAdminBuiltin(
+        net: String,
+        mode: String? = null,
+        people: List<String>? = null,
+        catchupMaxAge: Int? = null,
+        catchupMaxEvents: Int? = null,
+    ): BuiltinAdmin = call(HttpMethod.Patch, "/admin/bridges/builtin/${enc(net)}", builtinPatch(mode, people, catchupMaxAge, catchupMaxEvents), BuiltinAdmin.serializer())
+
+    /** Admin: restarts a paused or stuck worker. */
+    suspend fun restartBuiltin(net: String): BuiltinAdmin = call(HttpMethod.Post, "/admin/bridges/builtin/${enc(net)}/restart", null, BuiltinAdmin.serializer())
+
     // ---- administration (§6.8) ----
 
     /** Every bridge on the server (Admin › Bridges). */
@@ -405,6 +450,15 @@ class HcpApi(
     companion object {
         /** One path segment: an address's `/`, `:`, `@`, `+` and `*` percent-encoded too (§3.2). */
         fun enc(part: String): String = Bridges.addrSegment(part)
+
+        /** `PATCH /admin/bridges/builtin/{net}`'s body: only the fields given. */
+        fun builtinPatch(mode: String? = null, people: List<String>? = null, catchupMaxAge: Int? = null, catchupMaxEvents: Int? = null): JsonObject =
+            JsonObject(buildMap {
+                if (mode != null) put("mode", JsonPrimitive(mode))
+                if (people != null) put("people", kotlinx.serialization.json.JsonArray(people.map(::JsonPrimitive)))
+                if (catchupMaxAge != null) put("catchup_max_age", JsonPrimitive(catchupMaxAge))
+                if (catchupMaxEvents != null) put("catchup_max_events", JsonPrimitive(catchupMaxEvents))
+            })
 
         suspend fun failure(response: HttpResponse): HcpException {
             val text = runCatching { response.bodyAsText() }.getOrDefault("")

@@ -55,6 +55,8 @@ data class Bridge(
     val level: String? = null,
     /** Whether the bridge program is connected right now (§6.12: its user is online while it is). */
     val connected: Boolean = false,
+    /** Set for a bridge the server runs itself (§10.10, Builtin.kt). */
+    val builtin: BuiltinInfo? = null,
 )
 
 /** `POST /me/bridges` → `{bridge, token}`; a component answers `{bridge, secret}`. */
@@ -258,6 +260,7 @@ object Bridges {
      */
     fun running(b: Bridge, live: com.amolven.hcp.core.state.PresenceState?): Boolean = when {
         b.deleted || b.disabled || b.needsApproval -> false
+        b.builtin != null -> b.builtin.state == "running"
         live != null -> live != com.amolven.hcp.core.state.PresenceState.Offline
         else -> b.connected
     }

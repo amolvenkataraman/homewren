@@ -202,19 +202,65 @@ fun PeopleReachList(
     }
 }
 
-/** Admin › Bridges: every bridge on the server, whose it is, and whether it is running. */
+/** Admin › Bridges: the built-in bridges (§10.10), then every bridge on the server, whose it is, and whether it runs. */
 @Composable
 fun AdminBridgesPage(cs: ChatSession?, host: String) {
+    val scope = rememberCoroutineScope()
     var list by remember { mutableStateOf<List<com.amolven.hcp.core.api.Bridge>?>(null) }
+    var builtin by remember { mutableStateOf<List<com.amolven.hcp.core.api.BuiltinAdmin>>(emptyList()) }
+    var users by remember { mutableStateOf<List<AdminUser>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(cs) { if (cs != null) guarded(host, { error = it }) { list = cs.api.adminBridges() } }
-    AdminBridgesList(list, error)
+    var busy by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(cs) {
+        if (cs == null) return@LaunchedEffect
+        guarded(host, { error = it }) {
+            builtin = try {
+                cs.api.adminBuiltin()
+            } catch (e: com.amolven.hcp.core.api.HcpException) {
+                // A server without built-in bridges has no such endpoint.
+                if (e.status == 404 || e.status == 405) emptyList() else throw e
+            }
+            list = cs.api.adminBridges()
+            if (builtin.isNotEmpty()) users = cs.api.adminUsers()
+        }
+    }
+    /** Runs a change to [net] and puts the server's answer in place of its entry. */
+    fun change(net: String, block: suspend () -> com.amolven.hcp.core.api.BuiltinAdmin?) {
+        busy = net
+        scope.launch {
+            try {
+                guarded(host, { error = it }) {
+                    val e = block() ?: return@guarded
+                    builtin = builtin.map { if (it.net == e.net) e else it }
+                    list = cs?.api?.adminBridges() ?: list
+                }
+            } finally {
+                busy = null
+            }
+        }
+    }
+    val actions = BuiltinAdminActions(
+        mode = { net, m -> change(net) { cs?.api?.updateAdminBuiltin(net, mode = m.wire) } },
+        people = { net, addrs -> change(net) { cs?.api?.updateAdminBuiltin(net, people = addrs) } },
+        catchup = { net, seconds, events -> change(net) { cs?.api?.updateAdminBuiltin(net, catchupMaxAge = seconds, catchupMaxEvents = events) } },
+        restart = { net -> change(net) { cs?.api?.restartBuiltin(net) } },
+    )
+    AdminBridgesList(list, error, builtin = builtin, users = users, busy = busy, actions = actions)
 }
 
 @Composable
-fun AdminBridgesList(list: List<com.amolven.hcp.core.api.Bridge>?, error: String? = null) {
+fun AdminBridgesList(
+    list: List<com.amolven.hcp.core.api.Bridge>?,
+    error: String? = null,
+    builtin: List<com.amolven.hcp.core.api.BuiltinAdmin> = emptyList(),
+    users: List<AdminUser> = emptyList(),
+    busy: String? = null,
+    actions: BuiltinAdminActions = BuiltinAdminActions(),
+) {
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         error?.let { NBanner(it, modifier = Modifier.padding(horizontal = 16.dp), tone = NTone.Danger) }
+        AdminBuiltinSection(builtin, users, busy, actions)
+        if (builtin.isNotEmpty()) NSectionLabel("Every bridge", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp))
         NMeta("Each bridge belongs to one person and has an account of its own, named *network/owner.", modifier = Modifier.padding(horizontal = 16.dp))
         if (list == null && error == null) NMeta("Loading…", modifier = Modifier.padding(16.dp))
         if (list?.none { !it.deleted } == true) NMeta("No bridges on this server.", modifier = Modifier.padding(16.dp))
@@ -222,7 +268,11 @@ fun AdminBridgesList(list: List<com.amolven.hcp.core.api.Bridge>?, error: String
             val status = com.amolven.hcp.core.api.Bridges.status(b)
             NListRow(
                 b.name.ifBlank { com.amolven.hcp.core.api.Networks.label(b.net) },
-                meta = listOfNotNull(b.user.ifBlank { null }, b.owner?.let { "owner $it" }, status.takeIf { it != com.amolven.hcp.core.api.BridgeStatus.Active }?.label).joinToString(" · "),
+                meta = listOfNotNull(
+                    b.user.ifBlank { null }, b.owner?.let { "owner $it" },
+                    if (b.builtin != null) "built in" else null,
+                    status.takeIf { it != com.amolven.hcp.core.api.BridgeStatus.Active }?.label,
+                ).joinToString(" · "),
                 icon = NIcons.NetBridge,
                 trailing = { RunningLine(com.amolven.hcp.core.api.Bridges.running(b, null)) },
             )

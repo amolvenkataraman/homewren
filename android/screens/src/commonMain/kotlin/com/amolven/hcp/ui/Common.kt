@@ -71,7 +71,7 @@ fun PersonAvatar(
     network: String? = null,
     external: Int = 0,
     ring: androidx.compose.ui.graphics.Color = com.amolven.nilaya.ui.Nilaya.colors.bg,
-    /** Presence (§6.12): null draws nothing (groups, bots, bridged people, other servers). */
+    /** Presence (§6.12): null draws nothing (groups, bots, other servers, bridged people their bridge hasn't reported). */
     presence: PresenceState? = null,
 ) {
     val context = LocalPlatformContext.current

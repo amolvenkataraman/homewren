@@ -579,6 +579,11 @@ class ScreenshotsTest {
             presence()
             return
         }
+        // HCP_SHOTS_ONLY=builtin: just the built-in bridge renders (android-*.png).
+        if (System.getenv("HCP_SHOTS_ONLY") == "builtin") {
+            builtinBridges()
+            return
+        }
         chats()
         external()
         // The lock's sheets before the levels: the third-party explanation shows only until it has been read.
@@ -591,6 +596,123 @@ class ScreenshotsTest {
         minimisedCall()
         phones()
         presence()
+        builtinBridges()
+    }
+
+    /**
+     * Built-in bridges (§10.10): Settings › Bridges' Matrix card (the form, running, logged out with the login form,
+     * paused by the server, not turned on), Admin › Bridges' built-in section, and bridged Matrix people's presence:
+     * Charlie (matrix/charlie:example.org) online in green in the chat list and a portal's members; Dave on Matrix
+     * reported nothing, so he shows nothing.
+     */
+    private fun builtinBridges() {
+        val mx = { addr: String, name: String, remote: String ->
+            """{"addr":"$addr","display_name":"$name","role":"member","read_n":1,"avatar":null,"kind":"bridged","bridged":{"net":"matrix","remote":"$remote"}}"""
+        }
+        val portal = """"tier":"external","features":["edit","delete","reactions","replies","read","files"],"bridges":[{"id":"b_mx","net":"matrix","name":"Matrix"}],"""
+        fun direct(id: String, addr: String, at: String, text: String, other: String, extra: String = "") =
+            """{"id":"$id","type":"direct","title":null,"host":null,"federation":"off","history":"joined",$extra
+                "members":[${member("alice", "Alice", 1, true)},$other],"last_n":1,"created_at":"2026-12-01T10:00:00Z"}""" to "\"$id\":[${msg(id, 1, addr, at, text)}]"
+        val convs = listOf(
+            direct("c_bob", "bob", "18:40", "Can you pick up the kids at 5?", member("bob", "Bob", 1)),
+            direct("c_mx_charlie", "matrix/charlie:example.org", "18:12", "The slides are up, have a look", mx("matrix/charlie:example.org", "Charlie", "@charlie:example.org"), portal),
+            direct("c_mx_dave", "matrix/dave:example.org", "16:05", "Back on Monday", mx("matrix/dave:example.org", "Dave", "@dave:example.org"), portal),
+            direct(
+                "c_mxbridge", "*matrix/alice", "09:12", "Matrix is connected as @alice:alice.home.",
+                """{"addr":"*matrix/alice","display_name":"Matrix","role":"member","read_n":1,"avatar":null,"kind":"bot"}""", portal,
+            ),
+        )
+        val club = """{"id":"c_club","type":"group","title":"Book club","host":null,"federation":"off","history":"joined",$portal
+            "members":[${member("alice", "Alice", 2, true)},${mx("matrix/charlie:example.org", "Charlie", "@charlie:example.org")},${mx("matrix/dave:example.org", "Dave", "@dave:example.org")}],
+            "last_n":2,"created_at":"2026-12-01T10:00:00Z"}"""
+        val clubMsgs = listOf(msg("c_club", 1, "matrix/dave:example.org", "17:30", "Chapter 4 by Thursday?"), msg("c_club", 2, "matrix/charlie:example.org", "17:41", "Works for me"))
+        val data = snapshotOf(
+            """{"seq":40,"conversations":[${(convs.map { it.first } + club).joinToString(",")}],
+               "messages":{${convs.joinToString(",") { it.second }},"c_club":[${clubMsgs.joinToString(",")}]}}""",
+        )
+        val chat = chat(home, homeMedia, data = data)
+        chat.store.applyPresenceSnapshot(
+            com.amolven.hcp.core.state.PresenceSnapshot(
+                people = listOf(
+                    com.amolven.hcp.core.state.PresenceInfo("bob", "online"),
+                    com.amolven.hcp.core.state.PresenceInfo("matrix/charlie:example.org", "online"),
+                    com.amolven.hcp.core.state.PresenceInfo("*matrix/alice", "online"),
+                    com.amolven.hcp.core.state.PresenceInfo("*discord/alice", "online"),
+                ),
+                me = com.amolven.hcp.core.state.PresenceInfo("alice", "online", status = "auto"),
+            ),
+        )
+        val P = com.amolven.hcp.ui.PreviewBridges.Companion
+        val discord = P.PREVIEW_MINE.filter { it.net == "discord" }.map { it.copy(connected = true) }
+        fun access(b: com.amolven.hcp.core.api.Bridge?, available: Boolean = true, why: String? = null) =
+            com.amolven.hcp.ui.PreviewBridges(listOfNotNull(b) + discord, listOf(P.builtinOffer(b, available, why)))
+        val running = P.builtinBridge("running")
+        val loggedOut = P.builtinBridge("logged_out", device = null)
+        val paused = P.builtinBridge("paused", note = "The Matrix worker stopped after crashing 5 times in 10 minutes. An admin can restart it.")
+        val unverified = P.builtinBridge("running", verified = false)
+
+        val users = listOf(
+            com.amolven.hcp.core.api.AdminUser(addr = "alice", displayName = "Alice", admin = true, reach = "anyone"),
+            com.amolven.hcp.core.api.AdminUser(addr = "bob", displayName = "Bob", reach = "anyone"),
+            com.amolven.hcp.core.api.AdminUser(addr = "charlie", displayName = "Charlie", reach = "anyone"),
+            com.amolven.hcp.core.api.AdminUser(addr = "dave", displayName = "Dave", reach = "household"),
+        )
+        val chosen = com.amolven.hcp.core.api.BuiltinAdmin(
+            net = "matrix", name = "Matrix", federated = true, about = P.MATRIX_ABOUT, mode = "chosen",
+            people = listOf(com.amolven.hcp.core.api.BuiltinPerson("alice", "Alice"), com.amolven.hcp.core.api.BuiltinPerson("bob", "Bob")),
+            catchupMaxAge = 259_200, catchupMaxEvents = 1000,
+            worker = com.amolven.hcp.core.api.BuiltinWorker("paused", restarts = 5, note = "Crashed 5 times in 10 minutes", since = "2026-12-15T09:12:00Z"),
+            bridges = 2,
+        )
+        val everyone = chosen.copy(mode = "everyone", people = emptyList(), worker = com.amolven.hcp.core.api.BuiltinWorker("running", since = "2026-12-15T08:00:00Z", crypto = "goolm"), catchupMaxAge = 0)
+        val allBridges = listOf(running) + discord + com.amolven.hcp.core.api.Bridge(
+            "b_bob_mx", "matrix", "Matrix", owner = "bob", user = "*matrix/bob", federated = true,
+            builtin = com.amolven.hcp.core.api.BuiltinInfo("matrix", "@bob:example.org", state = "logged_out"),
+        )
+
+        for ((suffix, light) in listOf("dark" to false, "light" to true)) {
+            shot("android-bridges-builtin-empty-$suffix", light = light) { Insets { com.amolven.hcp.ui.BridgesScreen(access(null), onBack = {}) } }
+            shot("android-bridges-builtin-running-$suffix", light = light) { Insets { com.amolven.hcp.ui.BridgesScreen(access(running), onBack = {}, store = chat.store) } }
+            shot("android-bridges-builtin-loggedout-$suffix", light = light) { Insets { com.amolven.hcp.ui.BridgesScreen(access(loggedOut), onBack = {}) } }
+            shot("android-bridges-builtin-relogin-$suffix", light = light) {
+                Insets { com.amolven.hcp.ui.BridgesScreen(access(loggedOut), onBack = {}, initialBuiltinForm = "matrix") }
+            }
+            shot("android-bridges-builtin-paused-$suffix", light = light) { Insets { com.amolven.hcp.ui.BridgesScreen(access(paused), onBack = {}) } }
+            shot("android-admin-builtin-$suffix", light = light) {
+                Insets {
+                    Column(Modifier.fillMaxSize().background(Nilaya.colors.bg).verticalScroll(rememberScrollState())) {
+                        com.amolven.nilaya.ui.NAppBar("Bridges on this server", onBack = {})
+                        com.amolven.hcp.ui.AdminBridgesList(allBridges, builtin = listOf(chosen), users = users)
+                    }
+                }
+            }
+            // The same, scrolled to the end: the worker and catching up.
+            shot("android-admin-builtin-catchup-$suffix", light = light) {
+                Insets {
+                    Column(Modifier.fillMaxSize().background(Nilaya.colors.bg)) {
+                        com.amolven.nilaya.ui.NAppBar("Bridges on this server", onBack = {})
+                        Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.ScrollState(1500))) {
+                            com.amolven.hcp.ui.AdminBridgesList(allBridges, builtin = listOf(chosen), users = users)
+                        }
+                    }
+                }
+            }
+            shot("android-chat-list-bridged-$suffix", light = light) { App(chat) }
+            shot("android-members-bridged-$suffix", light = light) { Insets { InfoScreen(chat, nav(), "c_club") } }
+        }
+        // Once each: not turned on for Alice, an unverified device, and the admin's "everyone" with catching up off.
+        shot("android-bridges-builtin-unavailable-dark") {
+            Insets { com.amolven.hcp.ui.BridgesScreen(access(null, available = false, why = "An admin hasn't turned on the built-in Matrix bridge for you."), onBack = {}) }
+        }
+        shot("android-bridges-builtin-unverified-light", light = true) { Insets { com.amolven.hcp.ui.BridgesScreen(access(unverified), onBack = {}) } }
+        shot("android-admin-builtin-everyone-dark") {
+            Insets {
+                Column(Modifier.fillMaxSize().background(Nilaya.colors.bg).verticalScroll(rememberScrollState())) {
+                    com.amolven.nilaya.ui.NAppBar("Bridges on this server", onBack = {})
+                    com.amolven.hcp.ui.AdminBridgesList(allBridges, builtin = listOf(everyone), users = users)
+                }
+            }
+        }
     }
 
     /**

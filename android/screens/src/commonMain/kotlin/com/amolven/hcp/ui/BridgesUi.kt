@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,6 +44,10 @@ import com.amolven.hcp.core.api.BridgeHint
 import com.amolven.hcp.core.api.BridgeRow
 import com.amolven.hcp.core.api.BridgeStatus
 import com.amolven.hcp.core.api.Bridges
+import com.amolven.hcp.core.api.Builtin
+import com.amolven.hcp.core.api.BuiltinAnswer
+import com.amolven.hcp.core.api.BuiltinInfo
+import com.amolven.hcp.core.api.BuiltinOffer
 import com.amolven.hcp.core.api.HcpException
 import com.amolven.hcp.core.api.LookupBridge
 import com.amolven.hcp.core.api.LookupOption
@@ -98,6 +103,16 @@ interface BridgeAccess {
     suspend fun setPaused(id: String, paused: Boolean): Bridge
     suspend fun newToken(id: String): NewBridge
     suspend fun delete(id: String)
+
+    // Built-in bridges (§10.10). An older server has none.
+    /** `GET /me/bridges/builtin`. */
+    suspend fun builtins(): List<BuiltinOffer> = emptyList()
+    /** `POST /me/bridges {builtin, account, homeserver?}`: my bridge, logged out (or waiting for approval). */
+    suspend fun createBuiltin(net: String, account: String, homeserver: String?): Bridge = throw UnsupportedOperationException("No built-in bridges here.")
+    /** `POST /me/bridges/{id}/login`: the password goes in this one request. */
+    suspend fun login(id: String, password: String, homeserver: String?, recovery: String?): BuiltinAnswer = throw UnsupportedOperationException("No built-in bridges here.")
+    /** `POST /me/bridges/{id}/logout`. */
+    suspend fun logout(id: String): Bridge = throw UnsupportedOperationException("No built-in bridges here.")
 }
 
 /** [BridgeAccess] on the signed-in server; [session] is null when signed out. */
@@ -114,6 +129,15 @@ class ServerBridges(private val session: () -> ChatSession?) : BridgeAccess {
     override suspend fun setPaused(id: String, paused: Boolean) = s().api.updateBridge(id, disabled = paused)
     override suspend fun newToken(id: String) = s().api.rotateBridgeToken(id)
     override suspend fun delete(id: String) = s().api.deleteBridge(id)
+    override suspend fun builtins(): List<BuiltinOffer> = try {
+        s().api.builtinBridges()
+    } catch (e: HcpException) {
+        // A server without built-in bridges (older, or none built in) has no such endpoint.
+        if (e.status == 404 || e.status == 405) emptyList() else throw e
+    }
+    override suspend fun createBuiltin(net: String, account: String, homeserver: String?) = s().api.createBuiltinBridge(net, account, homeserver).bridge
+    override suspend fun login(id: String, password: String, homeserver: String?, recovery: String?) = s().api.loginBridge(id, password, homeserver, recovery)
+    override suspend fun logout(id: String) = s().api.logoutBridge(id).bridge
 }
 
 /**
@@ -358,6 +382,8 @@ fun BridgesScreen(
     onBack: () -> Unit,
     initialAdd: String? = null,
     initialToken: NewBridge? = null,
+    /** Opens the login form of the built-in bridge for this network (renders). */
+    initialBuiltinForm: String? = null,
     /** The store, for each bridge's live state (its user's presence) and the people in its direct chats. */
     store: com.amolven.hcp.core.state.ChatStore? = null,
     onOpenChat: (String) -> Unit = {},
@@ -371,16 +397,40 @@ fun BridgesScreen(
     var token by remember { mutableStateOf(initialToken) }
     var open by remember { mutableStateOf<Bridge?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // Built-in bridges: the networks offered, each card's notice, whose login form is open, which one is working.
+    var offers by remember { mutableStateOf<List<BuiltinOffer>>(emptyList()) }
+    val notices = remember { mutableStateMapOf<String, BuiltinNotice>() }
+    val forms = remember { mutableStateMapOf<String, Boolean>().apply { initialBuiltinForm?.let { put(it, true) } } }
+    var working by remember { mutableStateOf<String?>(null) }
 
     suspend fun load() {
         try {
             list = access?.bridges().orEmpty()
+            offers = access?.builtins().orEmpty()
             error = null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             error = e.userMessage("your server")
             if (list == null) list = emptyList()
+        }
+    }
+
+    /** Runs a built-in bridge's action for [net]: its errors go on its card, in the person's words. */
+    fun builtin(net: String, block: suspend () -> Unit) {
+        working = net
+        notices.remove(net)
+        scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notices[net] = BuiltinNotice(error = Builtin.loginError(e, Networks.label(net)))
+            } finally {
+                try { load() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                working = null
+            }
         }
     }
     LaunchedEffect(access) { load() }
@@ -429,22 +479,63 @@ fun BridgesScreen(
                 token?.let { t -> TokenOnce(t, access?.apiBase.orEmpty(), onDone = { token = null }) }
                 NMeta(
                     "A bridge connects one of your accounts on another network to this server, so you can chat with people there " +
-                        "from here: type matrix/…, discord/… or whatsapp/… in New chat. It runs as a separate program that you set up, " +
-                        "and it works only for you.",
+                        "from here: type matrix/…, discord/… or whatsapp/… in New chat. " +
+                        if (offers.isNotEmpty()) "Built-in ones run on this server; others run as a separate program that you set up. Each works only for you."
+                        else "It runs as a separate program that you set up, and it works only for you.",
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
-                SectionHeader("Your bridges")
+                // Built-in bridges (§10.10): set up here, with a password used once.
+                if (offers.isNotEmpty()) SectionHeader("Built in")
+                offers.forEach { o ->
+                    val net = o.net
+                    BuiltinBridgeCard(
+                        offer = o,
+                        busy = working == net,
+                        notice = notices[net],
+                        formOpen = forms[net] == true,
+                        onOpenForm = { forms[net] = it; if (it) notices.remove(net) },
+                        onConnect = { account, homeserver, password, recovery ->
+                            builtin(net) {
+                                val a = access ?: return@builtin
+                                val made = o.bridge ?: a.createBuiltin(net, account, homeserver.ifBlank { null })
+                                if (made.needsApproval) {
+                                    // It can't log in until an admin approves it; the password is dropped, asked again then.
+                                    notices[net] = BuiltinNotice(info = Builtin.approvalLine(made) + " Then log in here.")
+                                    return@builtin
+                                }
+                                forms[net] = true // stays open if the login fails
+                                val r = a.login(made.id, password, homeserver.ifBlank { null }, recovery.ifBlank { null })
+                                forms[net] = false
+                                r.warning?.let { notices[net] = BuiltinNotice(warning = Bridges.sentence(it)) }
+                            }
+                        },
+                        onLogin = { password, homeserver, recovery ->
+                            builtin(net) {
+                                val b = o.bridge ?: return@builtin
+                                val r = access?.login(b.id, password, homeserver.ifBlank { null }, recovery.ifBlank { null }) ?: return@builtin
+                                forms[net] = false
+                                r.warning?.let { notices[net] = BuiltinNotice(warning = Bridges.sentence(it)) }
+                            }
+                        },
+                        onLogout = { builtin(net) { o.bridge?.let { access?.logout(it.id) } } },
+                        onDelete = { builtin(net) { o.bridge?.let { access?.delete(it.id) }; forms.remove(net) } },
+                        onResume = { builtin(net) { o.bridge?.let { access?.setPaused(it.id, false) } } },
+                    )
+                }
+                SectionHeader(if (offers.isNotEmpty()) "Bridges you run" else "Your bridges")
                 val bridges = list
+                // Built-in bridges are on their cards above; the rest are listed here.
+                val external = bridges.orEmpty().filter { !it.deleted && !Builtin.isBuiltin(it) }
                 when {
                     bridges == null -> NMeta("Loading…", modifier = Modifier.padding(horizontal = 16.dp))
-                    bridges.isEmpty() -> NMeta("You have no bridges yet.", modifier = Modifier.padding(horizontal = 16.dp))
-                    else -> bridges.filter { !it.deleted }.forEach { b ->
+                    external.isEmpty() -> NMeta(if (offers.isNotEmpty()) "None yet." else "You have no bridges yet.", modifier = Modifier.padding(horizontal = 16.dp))
+                    else -> external.forEach { b ->
                         val live = remember(version, b.user) { store?.presenceOf(b.user) }
                         BridgeListRow(b, running = Bridges.running(b, live), onClick = { open = b })
                     }
                 }
                 NButton(
-                    "Add a bridge", onClick = { adding = true }, icon = NIcons.Plus, style = NButtonStyle.Secondary,
+                    if (offers.isNotEmpty() || external.isNotEmpty()) "Connect another bridge…" else "Add a bridge", onClick = { adding = true }, icon = NIcons.Plus, style = NButtonStyle.Secondary,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), enabled = access != null,
                 )
                 // Each bridge's people: the bridged person of every direct portal chat, each opening its chat.
@@ -460,7 +551,10 @@ fun BridgesScreen(
                         com.amolven.nilaya.ui.NListRow(
                             title = name,
                             meta = Bridges.addrLine(m.addr, store.discovery?.domain),
-                            leading = { PersonAvatar(name, m.avatarUrl, m.avatar, size = 40.dp, key = m.addr, network = b.net) },
+                            leading = {
+                                val shows = remember(version, m.addr) { store.presenceOf(m.addr, m.kind, m.network) }
+                                PersonAvatar(name, m.avatarUrl, m.avatar, size = 40.dp, key = m.addr, network = b.net, presence = shows)
+                            },
                             onClick = { onOpenChat(e.id) },
                         )
                     }
@@ -576,7 +670,7 @@ private fun BridgeDialog(b: Bridge, busy: Boolean, onDismiss: () -> Unit, onToke
                 if (b.relaysHousehold) NMeta("It also carries messages from people in your household you add to its group chats, labelled with their names.")
             }
             Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                NButton("New token", onClick = { confirm = "token" }, style = NButtonStyle.Text, icon = NIcons.Key, enabled = !busy)
+                if (Builtin.canReissueToken(b)) NButton("New token", onClick = { confirm = "token" }, style = NButtonStyle.Text, icon = NIcons.Key, enabled = !busy)
                 if (b.disabled) NButton("Resume", onClick = { onPause(false) }, style = NButtonStyle.Text, icon = NIcons.Refresh, enabled = !busy)
                 else NButton("Pause", onClick = { confirm = "pause" }, style = NButtonStyle.Text, icon = NIcons.Timer, enabled = !busy)
                 NButton("Delete", onClick = { confirm = "delete" }, style = NButtonStyle.Text, icon = NIcons.Trash, enabled = !busy)
@@ -739,7 +833,7 @@ private fun categoryShort(category: String): String = when (category) {
  * WhatsApp bridge waiting for an admin, and a paused Telegram bridge. `matrix/…` and `discord/…` look up; `signal/…`
  * has no bridge; opening `discord/999…` finds nobody, `matrix/slow…` never answers.
  */
-class PreviewBridges(private val mine: List<Bridge> = PREVIEW_MINE) : BridgeAccess {
+class PreviewBridges(private val mine: List<Bridge> = PREVIEW_MINE, private val offers: List<BuiltinOffer> = emptyList()) : BridgeAccess {
     override val apiBase = "https://chat.alice.home/v1"
     override suspend fun bridges() = mine
     override suspend fun lookup(target: String): LookupOption {
@@ -764,8 +858,30 @@ class PreviewBridges(private val mine: List<Bridge> = PREVIEW_MINE) : BridgeAcce
     override suspend fun setPaused(id: String, paused: Boolean) = mine.first { it.id == id }.copy(disabled = paused)
     override suspend fun newToken(id: String) = PREVIEW_TOKEN
     override suspend fun delete(id: String) = Unit
+    override suspend fun builtins() = offers
+    override suspend fun createBuiltin(net: String, account: String, homeserver: String?) = builtinBridge("logged_out", device = null).copy(builtin = BuiltinInfo("matrix", account))
+    override suspend fun login(id: String, password: String, homeserver: String?, recovery: String?): BuiltinAnswer =
+        throw HcpException(400, "bridge.login", "Matrix didn't accept that password for @alice:alice.home.")
+    override suspend fun logout(id: String) = builtinBridge("logged_out", device = null)
 
     companion object {
+        /** What the server says about its built-in Matrix bridge. */
+        const val MATRIX_ABOUT = "Your own Matrix account, run by this server: its rooms and direct chats appear in HCP, end-to-end encrypted rooms included."
+
+        /** Alice's built-in Matrix bridge in [state], on her own homeserver. */
+        fun builtinBridge(state: String, device: String? = "HCPBRIDGE7Q", verified: Boolean = true, note: String? = null, disabled: Boolean = false) = Bridge(
+            "b_mx", "matrix", "Matrix", owner = "alice", user = "*matrix/alice", federated = true,
+            reaches = listOf(ReachedHost("alice.home"), ReachedHost("matrix.alice.home")), connected = state == "running", disabled = disabled,
+            builtin = BuiltinInfo(
+                module = "matrix", account = "@alice:alice.home", server = device?.let { "https://matrix.alice.home" }, device = device,
+                state = state, note = note, verified = verified && device != null,
+            ),
+        )
+
+        /** `GET /me/bridges/builtin` with [bridge] (null: not set up yet). */
+        fun builtinOffer(bridge: Bridge?, available: Boolean = true, why: String? = null) =
+            BuiltinOffer("matrix", "Matrix", federated = true, about = MATRIX_ABOUT, available = available, why = why, bridge = bridge)
+
         private val discordHosts = listOf("discord.com", "gateway.discord.gg", "cdn.discordapp.com", "media.discordapp.net")
             .map { ReachedHost(it, "platforms", "refuse", "compromised") }
         val PREVIEW_MINE = listOf(

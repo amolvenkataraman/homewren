@@ -153,7 +153,9 @@ fun AccountScreen(chat: Chat, nav: Nav, start: String = "main") {
     var page by rememberSaveable { mutableStateOf(start) }
     var renaming by remember { mutableStateOf(false) }
     var lockSheet by remember { mutableStateOf(false) }
-    androidx.activity.compose.BackHandler(enabled = page != start) { page = if (page == "adminBridges") "reach" else "main" }
+    // Admin › Bridges opens from Settings or from People's reach; back returns where it came from.
+    var bridgesFrom by rememberSaveable { mutableStateOf("reach") }
+    androidx.activity.compose.BackHandler(enabled = page != start) { page = if (page == "adminBridges") bridgesFrom else "main" }
     val c = Nilaya.colors
     val report = rememberSecurity(chat)
 
@@ -165,7 +167,7 @@ fun AccountScreen(chat: Chat, nav: Nav, start: String = "main") {
                     "who" -> "Who can message me"; "requests" -> "Message requests"; "reach" -> "People's reach"; "adminBridges" -> "Bridges on this server"
                     else -> "Settings"
                 },
-                onBack = { if (page != start) page = if (page == "adminBridges") "reach" else "main" else nav.pop() },
+                onBack = { if (page != start) page = if (page == "adminBridges") bridgesFrom else "main" else nav.pop() },
             )
             Column(
                 modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
@@ -222,7 +224,7 @@ fun AccountScreen(chat: Chat, nav: Nav, start: String = "main") {
                     // Reach, contact rules and requests (spec §6.10): ReachSettings.kt.
                     "who" -> WhoCanMessagePage(cs, host)
                     "requests" -> RequestsPage(chat, host, onOpen = { nav.openChat(it) })
-                    "reach" -> PeopleReachPage(cs, host, onBridges = { page = "adminBridges" })
+                    "reach" -> PeopleReachPage(cs, host, onBridges = { bridgesFrom = "reach"; page = "adminBridges" })
                     "adminBridges" -> AdminBridgesPage(cs, host)
                     "about" -> Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         NFactRow("App") { NText("Chat ${appVersion(context)}") }
@@ -305,6 +307,10 @@ fun AccountScreen(chat: Chat, nav: Nav, start: String = "main") {
                         NListRow("Bridges", meta = "Chat with people on Matrix, Discord, WhatsApp…", icon = NIcons.NetBridge, trailing = { NChevron() }, onClick = { nav.push(Route.Bridges) })
                         if (me?.admin == true) {
                             NListRow("People's reach", meta = "Who each account can talk to", icon = NIcons.People, trailing = { NChevron() }, onClick = { page = "reach" })
+                            NListRow(
+                                "Bridges on this server", meta = "Built-in bridges and everyone's bridges", icon = NIcons.Server, trailing = { NChevron() },
+                                onClick = { bridgesFrom = "main"; page = "adminBridges" },
+                            )
                         }
                         NListRow("Devices", meta = devices?.let { "${it.size} signed in" } ?: "Your phones and computers", icon = NIcons.Devices, trailing = { NChevron() }, onClick = { page = "devices" })
                         NListRow("Password", meta = "Other devices may need to sign in again", icon = NIcons.Key, trailing = { NChevron() }, onClick = { passwords = true })

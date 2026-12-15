@@ -59,7 +59,12 @@ typing `net/…` in New chat (`matrix/bob:matrix.org`, `discord/<user or channel
 bridge for that network, with hints for the networks you have; Settings › Bridges (`screens/BridgesUi.kt`) lists, adds
 and manages them, and shows a new bridge's token once with the command that runs it. The rules (parsing, the lookup
 row, errors, locks, path encoding) are in core's `api/Bridges.kt`, the same as the web's `lib/bridges.ts`, and
-`PreviewBridges` fakes the server for the renders. Reduce motion (the system's "Remove
+`PreviewBridges` fakes the server for the renders. Built-in bridges (§10.10, the server runs them: Matrix) get a card
+at the top of Settings › Bridges (`screens/BuiltinBridgesUi.kt`): the Matrix ID, password (used once, never kept, the
+field emptied as it is sent) and an optional recovery key, then the bridge's state in a sentence, Log in again, Log out
+and Delete; no token. Admins turn each network off, on for everyone or on for chosen people, restart a paused worker and
+set catching up in Settings › Bridges on this server (`app/ui/AdminBuiltin.kt`); the words are core's `api/Builtin.kt`.
+Bridged people (`matrix/bob:example.org`) show presence when their bridge reports it, and nothing otherwise. Reduce motion (the system's "Remove
 animations") stills the skeletons; the renders of the loading list use that, since an endless pulse never idles.
 Chats with other networks carry the chosen chat marks, none with a hue of its own: your bubbles take a toned-down
 teal (`bubbleOutMuted`) whenever the chat's lock is platform, middleman or compromised; a neutral network badge

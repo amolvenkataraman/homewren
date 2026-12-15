@@ -101,6 +101,42 @@ class PresenceTest {
     }
 
     @Test
+    fun `bridged people show what their bridge reported, and nothing when unknown`() {
+        assertTrue(Presence.bridgedPerson("matrix/bob:example.org"))
+        assertTrue(Presence.bridgedPerson("discord/80351110224678912", kind = "bridged"))
+        assertTrue(Presence.bridgedPerson("matrix/bob:example.org@home.example", domain = domain))
+        assertFalse(Presence.bridgedPerson("*matrix/alice", domain = domain), "a bridge's own user is not a bridged person")
+        assertFalse(Presence.bridgedPerson("bob"))
+        assertFalse(Presence.bridgedPerson(null))
+        val s = store()
+        assertNull(s.presenceOf("matrix/bob:example.org", kind = "bridged"), "nothing before the server has said")
+        s.applyEphemeral(
+            event(
+                """{"type":"presence.snapshot","data":{"people":[{"addr":"bob","state":"online"},
+                   {"addr":"matrix/bob:example.org","state":"online"},{"addr":"discord/42@home.example","state":"idle"}],
+                   "me":{"addr":"alice","state":"online","status":"auto"}}}""",
+            ),
+        )
+        // Known: the usual shapes, whichever form of the address arrives, with or without the network's code as `network`.
+        assertEquals(PresenceState.Online, s.presenceOf("matrix/bob:example.org", kind = "bridged"))
+        assertEquals(PresenceState.Online, s.presenceOf("matrix/bob:example.org@home.example", kind = "bridged", network = "matrix"))
+        assertEquals(PresenceState.Away, s.presenceOf("discord/42", kind = "bridged"))
+        // Unknown is nothing, not offline (a person here who isn't listed is offline).
+        assertNull(s.presenceOf("matrix/carol:example.org", kind = "bridged"))
+        assertEquals(PresenceState.Offline, s.presenceOf("erin"))
+        // Events: dnd and mobile as for anyone; offline (or the bridge's report expiring) goes back to nothing.
+        s.applyEphemeral(event("""{"type":"presence","data":{"addr":"matrix/carol:example.org","state":"online","mobile":true}}"""))
+        assertEquals(PresenceState.Mobile, s.presenceOf("matrix/carol:example.org", kind = "bridged"))
+        s.applyEphemeral(event("""{"type":"presence","data":{"addr":"matrix/bob:example.org","state":"dnd"}}"""))
+        assertEquals(PresenceState.Dnd, s.presenceOf("matrix/bob:example.org", kind = "bridged"))
+        s.applyEphemeral(event("""{"type":"presence","data":{"addr":"matrix/bob:example.org","state":"offline"}}"""))
+        assertNull(s.presenceOf("matrix/bob:example.org", kind = "bridged"))
+        // A new snapshot without them: unknown again.
+        s.applyEphemeral(event("""{"type":"presence.snapshot","data":{"people":[]}}"""))
+        assertNull(s.presenceOf("matrix/carol:example.org", kind = "bridged"))
+    }
+
+    @Test
     fun `people lists hold people and bots only`() {
         assertTrue(Bridges.inPeopleLists("bob", "person"))
         assertTrue(Bridges.inPeopleLists("helper", "bot"))

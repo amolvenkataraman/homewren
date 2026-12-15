@@ -50,7 +50,10 @@ data class PushPayload(
     }
 }
 
-/** What an avatar's indicator shows. People without presence (bots, bridged people, other servers) get none. */
+/**
+ * What an avatar's indicator shows. People without presence (bots, other servers) get none, and so do bridged people
+ * whose bridge hasn't reported them.
+ */
 enum class PresenceState(val label: String) {
     Online("online"),
     Mobile("online on phone"),
@@ -107,8 +110,9 @@ object Presence {
 
     /**
      * Whether [addr] has presence at all: people on this server (`kind` person, no `network`, a bare address or one on
-     * our [domain]), and your own bridges' users (`*discord/alice` is online while the bridge runs). Bots, bridged
-     * people (`net/id`), other people's bridge users and people on other servers have none: show nothing, not offline.
+     * our [domain]), and your own bridges' users (`*discord/alice` is online while the bridge runs). Bots, other
+     * people's bridge users and people on other servers have none: show nothing, not offline. Bridged people
+     * (`net/id`) are [bridgedPerson]: they show only what their bridge reports.
      */
     fun has(addr: String?, kind: String? = "person", network: String? = null, me: String?, domain: String?): Boolean {
         val a = addr?.trim().orEmpty()
@@ -122,6 +126,17 @@ object Presence {
         if (a.contains(':')) return false // xmpp:…, hcp:…
         if ('@' in a) return domain != null && a.substringAfterLast('@').equals(domain.trim(), ignoreCase = true)
         return true
+    }
+
+    /**
+     * Whether [addr] is a bridged person (`matrix/bob:example.org`, `kind: bridged`, §10.3). They have presence only
+     * while their bridge reports it (§6.12): a known state shows with the usual shapes; unknown (never reported,
+     * expired, the bridge stopped, or offline, which the server doesn't tell apart) shows nothing, not offline.
+     */
+    fun bridgedPerson(addr: String?, kind: String? = null, domain: String? = null): Boolean {
+        val a = addr?.trim().orEmpty()
+        if (a.isEmpty() || Bridges.bridgeUserOf(a, domain) != null) return false
+        return kind == "bridged" || Bridges.isBridgedAddr(a)
     }
 
     /** "Bob, away": the avatar's spoken name. */
