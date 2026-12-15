@@ -27,6 +27,7 @@ import (
 
 	"hcpd/internal/herr"
 	"hcpd/internal/media"
+	"hcpd/internal/safe"
 	"hcpd/internal/store"
 	"hcpd/internal/thirdparty"
 )
@@ -224,7 +225,7 @@ func (f *Service) EnsureLoop(domain string) {
 	ctx, cancel := context.WithCancel(f.ctx)
 	f.loops[domain] = cancel
 	go func() {
-		f.loop(ctx, domain)
+		safe.Loop(ctx, "federation loop "+domain, func(ctx context.Context) { f.loop(ctx, domain) })
 		f.mu.Lock()
 		delete(f.loops, domain)
 		f.mu.Unlock()

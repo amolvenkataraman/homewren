@@ -18,6 +18,7 @@ import (
 	"hcpd/internal/fed"
 	"hcpd/internal/herr"
 	"hcpd/internal/ids"
+	"hcpd/internal/safe"
 	"hcpd/internal/store"
 )
 
@@ -144,8 +145,16 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 	var wg sync.WaitGroup
 	var hcp, xmpp LookupOption
 	wg.Add(2)
-	go func() { defer wg.Done(); hcp = s.lookupHCP(ctx, ref, me, reach, paired) }()
-	go func() { defer wg.Done(); xmpp = s.lookupXMPP(ctx, ref, reach, paired) }()
+	go func() {
+		defer wg.Done()
+		defer safe.Recover("HCP lookup")
+		hcp = s.lookupHCP(ctx, ref, me, reach, paired)
+	}()
+	go func() {
+		defer wg.Done()
+		defer safe.Recover("XMPP lookup")
+		xmpp = s.lookupXMPP(ctx, ref, reach, paired)
+	}()
 	wg.Wait()
 	out.Options = append(out.Options, hcp)
 	if xmpp.Network != "" {
@@ -396,6 +405,7 @@ func (s *Server) forwardLeave(host, convID, addr string) {
 	lp, _, _ := strings.Cut(addr, "@")
 	body, _ := json.Marshal(fedActionReq{ID: writeID(), As: lp, Op: "remove_member", Addr: s.qualify(addr)})
 	go func() {
+		defer safe.Recover("federated member removal")
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		res, err := s.fed.Forward(ctx, host, "POST", "/fed/conversations/"+convID+"/actions", body, nil)

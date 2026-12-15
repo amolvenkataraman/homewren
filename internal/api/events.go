@@ -15,6 +15,7 @@ import (
 
 	"hcpd/internal/auth"
 	"hcpd/internal/herr"
+	"hcpd/internal/safe"
 	"hcpd/internal/store"
 )
 
@@ -181,6 +182,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	ops := make(chan clientOp)
 	go func() {
 		defer close(ops)
+		defer safe.Recover("WebSocket reader")
 		for {
 			_, b, err := c.Read(ctx)
 			if err != nil {

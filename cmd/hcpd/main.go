@@ -30,6 +30,7 @@ import (
 	"hcpd/internal/ids"
 	"hcpd/internal/media"
 	"hcpd/internal/push"
+	"hcpd/internal/safe"
 	"hcpd/internal/sfu"
 	"hcpd/internal/store"
 	"hcpd/internal/thirdparty"
@@ -118,7 +119,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	go collectGarbage(ctx, st, disk)
+	go safe.Loop(ctx, "media gc", func(ctx context.Context) { collectGarbage(ctx, st, disk) })
 
 	events := hub.New()
 	apiSrv := api.New(cfg, st, events, disk)
@@ -157,7 +158,10 @@ func run() error {
 		}
 		defer m.Close()
 		apiSrv.EnableCalls(m)
-		go apiSrv.RunCalls(ctx)
+		go func() {
+			defer safe.Recover("calls")
+			apiSrv.RunCalls(ctx)
+		}()
 		log.Printf("calls: on, media in this process at %s", strings.Join(m.Candidates(), ", "))
 	}
 	if cfg.Federation != "off" {
