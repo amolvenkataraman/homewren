@@ -207,6 +207,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 
 	// Presence (spec §6.12): a connected socket is a device. A person's
 	// counts as active until it says otherwise; a bridge's makes it running.
+	budget := newWSBudget() // wsrate.go
 	wp := &wsPresence{}
 	if id, ok := s.presenceIdent(p); ok {
 		wp.ident, wp.person = id, id.Owner == ""
@@ -275,6 +276,17 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		case op, ok := <-ops:
 			if !ok {
 				return
+			}
+			if ok, warn, closeIt := budget.op(op.Op, time.Now()); !ok {
+				if closeIt {
+					c.Close(websocket.StatusPolicyViolation, "too many ops")
+					return
+				}
+				if warn {
+					err = wc.send(ctx, map[string]any{"op": "error", "error": map[string]any{
+						"code": herr.RateLimited, "message": "too many WebSocket ops; slow down", "retry_after": 1}})
+				}
+				break
 			}
 			switch op.Op {
 			case "sync":
