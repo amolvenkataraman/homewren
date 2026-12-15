@@ -14,6 +14,7 @@ import {
   emptyPresence,
   fmtUntil,
   hasPresence,
+  isBridgedPerson,
   isListablePerson,
   mayNotify,
   myShown,
@@ -106,7 +107,7 @@ test('my own avatar: what I chose wins; invisible is a hollow ring with its own 
   assert.equal(myShown(me('auto', 'offline')).state, 'online')
 })
 
-test('who has presence: people on this server and my own bridges only', () => {
+test('who has presence: people on this server and my own bridges are always known', () => {
   const has = (addr: string, extra: { kind?: string; network?: string } = {}) => hasPresence({ addr, ...extra }, ME, D)
   assert.equal(has('bob'), true)
   assert.equal(has('bob@home.example'), true)
@@ -123,6 +124,27 @@ test('who has presence: people on this server and my own bridges only', () => {
   assert.equal(presenceOf(m, { addr: 'helper', kind: 'bot' }, ME, D), null)
   assert.deepEqual(presenceOf(m, { addr: '*discord/alice' }, ME, D), { state: 'online' })
   assert.deepEqual(presenceOf(m, { addr: '*matrix/alice' }, ME, D), { state: 'offline' })
+})
+
+test('bridged people: shown only while their bridge reports a state, never offline', () => {
+  assert.equal(isBridgedPerson({ addr: 'matrix/bob:example.org' }, D), true)
+  assert.equal(isBridgedPerson({ addr: 'matrix/bob:example.org@home.example' }, D), true)
+  assert.equal(isBridgedPerson({ addr: 'odd', kind: 'bridged' }, D), true)
+  assert.equal(isBridgedPerson({ addr: '*matrix/alice' }, D), false) // a bridge's own user
+  assert.equal(isBridgedPerson({ addr: 'bob' }, D), false)
+  assert.equal(isBridgedPerson({ addr: 'xmpp:carol@jabber.example' }, D), false)
+  // Unknown: nothing, before and after a snapshot.
+  assert.equal(presenceOf(emptyPresence(), { addr: 'matrix/bob:example.org', kind: 'bridged' }, ME, D), null)
+  let m = applySnapshot(emptyPresence(), { people: [{ addr: 'matrix/bob:example.org', state: 'online' }, { addr: 'discord/123', state: 'idle' }] }, D)
+  assert.deepEqual(presenceOf(m, { addr: 'matrix/bob:example.org', kind: 'bridged' }, ME, D), { state: 'online' })
+  assert.deepEqual(presenceOf(m, { addr: 'Matrix/Bob:example.org@home.example' }, ME, D), { state: 'online' })
+  assert.deepEqual(presenceOf(m, { addr: 'discord/123' }, ME, D), { state: 'idle' })
+  assert.equal(presenceOf(m, { addr: 'matrix/charlie:example.org', kind: 'bridged' }, ME, D), null)
+  // Events: mobile only with online; offline (or expired) means unknown again, not offline.
+  m = applyPresenceEvent(m, { addr: 'matrix/dave:example.org', state: 'online', mobile: true }, ME, D)
+  assert.deepEqual(presenceOf(m, { addr: 'matrix/dave:example.org' }, ME, D), { state: 'online', mobile: true })
+  m = applyPresenceEvent(m, { addr: 'matrix/bob:example.org', state: 'offline' }, ME, D)
+  assert.equal(presenceOf(m, { addr: 'matrix/bob:example.org', kind: 'bridged' }, ME, D), null)
 })
 
 test('labels: name plus state, just the name without presence', () => {

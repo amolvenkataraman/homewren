@@ -5,7 +5,8 @@
 //    grid (not the networks' logos), and a generic one for the rest.
 //  - NetBadge: a neutral disc carrying a glyph or a count, ringed in the
 //    surface behind it. No hue: the disc is white in light, slate in dark.
-//  - MarkedAvatar: an Avatar with a badge at its lower right corner.
+//  - MarkedAvatar: an Avatar with a badge at its lower right corner (its
+//    upper right when a bridged person's presence takes the lower right).
 // Badges are decorative (aria-hidden); the same fact is always in text next
 // to them: the subtitle, the list preview's prefix, the member's line, the
 // name over their messages, or the send button's name.
@@ -58,8 +59,13 @@ const BADGE = {
   lg: { disc: 'size-6 -bottom-0.5 -right-0.5', glyph: 'size-[15px]', count: 'text-xs' },
   // The send button's upper right corner.
   send: { disc: 'size-[18px] -right-1 -top-1', glyph: 'size-[11px]', count: 'text-[9px]' },
+  // An avatar's upper right, a little smaller, when presence has the lower right.
+  smTop: { disc: 'size-[15px] -top-[3px] -right-[3px]', glyph: 'size-[9px]', count: 'text-[8px]' },
+  mdTop: { disc: 'size-[18px] -top-[3px] -right-[3px]', glyph: 'size-[11px]', count: 'text-[9px]' },
+  lgTop: { disc: 'size-[21px] -top-0.5 -right-0.5', glyph: 'size-[13px]', count: 'text-[10px]' },
 } as const
 export type BadgeSize = keyof typeof BADGE
+const TOP = { sm: 'smTop', md: 'mdTop', lg: 'lgTop' } as const
 
 /** A badge's tooltip: "On XMPP", "2 people on other networks". */
 export function badgeTitle(mark: NonNullable<AvatarMark>): string {
@@ -161,9 +167,11 @@ export function PresenceShape({ p, className = 'size-3.5' }: { p: ShownPresence;
 }
 
 /**
- * An avatar with the network badge (or the group's count) at its corner, or
- * else the presence indicator; a plain avatar with neither. People on other
- * networks never have presence, so the two never meet.
+ * An avatar with the network badge (or the group's count) at its corner,
+ * the presence indicator, or both; a plain avatar with neither. Bridged
+ * people are the only ones with both (their bridge reports presence, §6.12):
+ * presence keeps the lower right, where it is for everyone, and the network
+ * badge moves up to the upper right.
  */
 export function MarkedAvatar({
   name,
@@ -187,7 +195,8 @@ export function MarkedAvatar({
   return (
     <span className="relative inline-flex shrink-0">
       <Avatar name={name} seed={seed} url={url} size={size} />
-      {mark ? <NetBadge mark={mark} size={size} ring={ring} /> : presence && <PresenceDot p={presence} size={size} surface={surface} />}
+      {mark && <NetBadge mark={mark} size={presence ? TOP[size] : size} ring={ring} />}
+      {presence && <PresenceDot p={presence} size={size} surface={surface} />}
     </span>
   )
 }

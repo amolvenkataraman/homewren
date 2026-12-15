@@ -267,6 +267,71 @@ export interface BridgeObj {
   connected?: boolean
   /** Not in the spec's object (yet): the lock a new portal starts with. */
   level?: string
+  /** Only for a built-in bridge (§10.10): its account and state. */
+  builtin?: BuiltinState
+}
+
+/** A built-in bridge's account and state (§10.10). */
+export interface BuiltinState {
+  module: string
+  /** The account on the network: "@alice:example.org". */
+  account: string | null
+  /** The client API URL the account uses. */
+  server: string | null
+  /** The bridge's device on the network; null when logged out. */
+  device: string | null
+  state: 'off' | 'paused' | 'pending' | 'logged_out' | 'starting' | 'running' | 'error'
+  /** Why, in a sentence, when it isn't running. */
+  note?: string
+  verified: boolean
+}
+
+/** GET /me/bridges/builtin: a network the server builds in, for me (§10.10). */
+export interface BuiltinOffer {
+  net: string
+  name: string
+  federated: boolean
+  about: string
+  /** The admin turned it on for me. */
+  available: boolean
+  /** Why not, in a sentence. */
+  why?: string
+  bridge: BridgeObj | null
+}
+
+/** The worker that runs a built-in network for everyone (§10.10). */
+export interface BuiltinWorker {
+  state: 'idle' | 'starting' | 'running' | 'paused'
+  restarts: number
+  note?: string
+  since: string
+  crypto?: string
+}
+
+/** GET /admin/bridges/builtin: one built-in network, as the admin sets it (§10.10). */
+export interface BuiltinNet {
+  net: string
+  name: string
+  federated: boolean
+  about: string
+  mode: 'off' | 'everyone' | 'chosen'
+  people: { addr: string; display_name: string }[]
+  /** Seconds; 0 turns catching up off. */
+  catchup_max_age: number
+  /** Messages per chat; 0 turns catching up off. */
+  catchup_max_events: number
+  worker: BuiltinWorker | null
+  /** How many people have set it up. */
+  bridges: number
+  /** Why this server can't run it, in a sentence. */
+  unavailable?: string
+}
+
+/** POST /me/bridges/{id}/login. */
+export interface BuiltinLogin {
+  bridge: BridgeObj
+  /** Such as: the device is unverified. */
+  warning?: string
 }
 
 /** POST /me/bridges, POST /admin/bridges, POST …/token. */

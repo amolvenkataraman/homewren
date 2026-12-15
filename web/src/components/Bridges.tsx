@@ -6,6 +6,9 @@
 //   - BridgedTarget: the one row for a typed `net/…`, which opens the chat
 //     through my bridge, with progress and the error in place;
 //   - MyBridges: Settings › Bridges (list, add, token once, pause, delete);
+//   - BuiltinCard: a network the server builds in (Matrix, §10.10): sign the
+//     person's own account in with its password (used once, never stored),
+//     its state, log out, delete;
 //   - BridgeForm and TokenOnce, shared with the admin's tab (Agents.tsx).
 // Values from the server are rendered as React text only.
 
@@ -13,7 +16,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { ApiError, api, getSession } from '../lib/api'
 import { openBridged } from '../lib/actions'
 import { S, avatarOf, loadMyBridges, presenceFor, useStore } from '../lib/store'
-import { bridgePeople, bridgeRunningText } from '../lib/presence'
+import { bridgePeople, bridgeRunningText, stateText } from '../lib/presence'
 import {
   NO_BRIDGES,
   STATUS_TEXT,
@@ -33,6 +36,7 @@ import {
   readmeFor,
   refusedHosts,
   runCommand,
+  sentence,
   type BridgeStatus,
 } from '../lib/bridges'
 import { networkLabel } from '../lib/features'
@@ -40,7 +44,21 @@ import { glyphFor } from '../lib/marks'
 import { type LookupResult } from '../lib/reach'
 import { LEVEL_TEXT, type ConvLevel } from '../lib/security'
 import { levelOf, match } from '../lib/thirdparty'
-import type { AdminUser, BridgeCreated, BridgeObj, ReachedHost } from '../lib/types'
+import {
+  accountHosts,
+  approvalText,
+  builtinBadge,
+  builtinStateText,
+  canLogIn,
+  homeserverProblem,
+  isBuiltin,
+  loginErrorText,
+  matrixId,
+  signedIn,
+  verifiedText,
+  type BuiltinTone,
+} from '../lib/builtin'
+import type { AdminUser, BridgeCreated, BridgeObj, BuiltinLogin, BuiltinOffer, ReachedHost } from '../lib/types'
 import { MarkedAvatar, NetGlyph, RING } from './Marks'
 import { LevelChip } from './ThirdParty'
 import { Icon, Spinner, confirmAction, showError, toast } from './ui'
@@ -579,9 +597,12 @@ function BridgePeopleList({ b, onOpenChat }: { b: BridgeObj; onOpenChat?: (id: s
                 disabled={!onOpenChat}
                 className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-1 text-left enabled:hover:bg-raised"
               >
-                <MarkedAvatar name={p.name} seed={p.addr} url={p.avatar_url || avatarOf(p.addr)} size="sm" mark={null} ring={RING.panel} />
+                <MarkedAvatar name={p.name} seed={p.addr} url={p.avatar_url || avatarOf(p.addr)} size="sm" mark={null} ring={RING.panel} presence={presenceFor({ addr: p.addr, kind: 'bridged' })} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm">{p.name}</span>
+                  <span className="block truncate text-sm">
+                    {p.name}
+                    {presenceFor({ addr: p.addr, kind: 'bridged' }) && <span className="sr-only">, {stateText(presenceFor({ addr: p.addr, kind: 'bridged' })!).toLowerCase()}</span>}
+                  </span>
                   <span className="block truncate text-xs text-muted">{p.remote}</span>
                 </span>
                 <Icon name="chevronRight" className="size-4 shrink-0 text-muted" />
@@ -594,6 +615,387 @@ function BridgePeopleList({ b, onOpenChat }: { b: BridgeObj; onOpenChat?: (id: s
   )
 }
 
+// ---------------------------------------------------------------------------
+// Built-in bridges (§10.10): the server runs them; the person signs in here.
+
+/** GET /me/bridges/builtin: one card per network the server builds in. Nothing on a server without any. */
+function BuiltinBridges({ onOpenChat }: { onOpenChat?: (id: string) => void }) {
+  useStore()
+  const [offers, setOffers] = useState<BuiltinOffer[] | null>(null)
+  const load = async () => {
+    try {
+      setOffers((await api<BuiltinOffer[]>('GET', '/me/bridges/builtin')) || [])
+    } catch {
+      // An older server has none (404): say nothing.
+      setOffers([])
+    }
+  }
+  useEffect(() => {
+    void load()
+  }, [])
+  // Keep the cards in step with GET /me/bridges (deleted elsewhere, state changes).
+  const sig = (S.bridges || [])
+    .filter(isBuiltin)
+    .map((b) => `${b.id}:${b.builtin?.state}:${b.builtin?.device}:${b.needs_approval}:${b.deleted}`)
+    .join(',')
+  useEffect(() => {
+    if (offers) void load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig])
+  if (!offers?.length) return null
+  const refresh = async () => {
+    await Promise.all([load(), loadMyBridges()])
+  }
+  return (
+    <div className="space-y-3">
+      {offers.map((o) => (
+        <BuiltinCard key={o.net} offer={o} onChanged={refresh} onOpenChat={onOpenChat} />
+      ))}
+    </div>
+  )
+}
+
+const TONE: Record<BuiltinTone, string> = {
+  ok: 'bg-raised text-fg',
+  busy: 'bg-raised text-fg',
+  wait: 'bg-[#fde3bf] text-[#8a3c00] dark:bg-[#f59e0b]/20 dark:text-[#fdb05a]',
+  off: 'bg-raised text-muted',
+  bad: 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200',
+}
+
+/** Connected / Logged out / …: a dot (filled only while connected) and words. */
+function BuiltinBadge({ state }: { state: NonNullable<BridgeObj['builtin']>['state'] }) {
+  const b = builtinBadge(state)
+  return (
+    <span className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs font-medium ${TONE[b.tone]}`}>
+      {b.tone === 'busy' ? (
+        <Spinner className="size-3" />
+      ) : (
+        <span aria-hidden="true" className={`size-2 rounded-full ${b.tone === 'ok' ? 'bg-pres-online' : 'border-[1.5px] border-current'}`} />
+      )}
+      {b.text}
+    </span>
+  )
+}
+
+/** One built-in network: set it up, or the bridge's account and state with what I can do. */
+function BuiltinCard({ offer, onChanged, onOpenChat }: { offer: BuiltinOffer; onChanged: () => Promise<void>; onOpenChat?: (id: string) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [flash, setFlash] = useState<{ text: string; tone: 'warn' | 'info' } | null>(null)
+  const [busy, setBusy] = useState('')
+  const b = offer.bridge && !offer.bridge.deleted ? offer.bridge : null
+  const st = b?.builtin
+  const l = offer.name || label(offer.net)
+  const showForm = offer.available && (!b || (editing && !!st && canLogIn(st.state) && !b.needs_approval))
+
+  async function run(what: string, fn: () => Promise<void>) {
+    setBusy(what)
+    try {
+      await fn()
+      await onChanged()
+    } catch (err) {
+      showError(err)
+    } finally {
+      setBusy('')
+    }
+  }
+  const logout = () =>
+    run('logout', async () => {
+      if (
+        !(await confirmAction({
+          title: `Log out of ${l}?`,
+          body: `The bridge signs its ${l} session out and forgets its encryption keys. Your chats stay here; nothing new arrives until you log in again.`,
+          action: 'Log out',
+          danger: true,
+        }))
+      )
+        return
+      await api<{ bridge: BridgeObj }>('POST', `/me/bridges/${enc(b!.id)}/logout`)
+      setFlash(null)
+      toast(`Logged out of ${l}.`, 'info')
+    })
+  const remove = () =>
+    run('delete', async () => {
+      if (
+        !(await confirmAction({
+          title: `Delete your ${l} bridge?`,
+          body: `It logs out of ${l} and forgets everything it kept, keys included. People from ${l} leave your chats with them; messages already sent stay. You can connect again later.`,
+          action: 'Delete bridge',
+          danger: true,
+        }))
+      )
+        return
+      await api('DELETE', `/me/bridges/${enc(b!.id)}`)
+      setFlash(null)
+      setEditing(false)
+      toast(`Your ${l} bridge was deleted.`, 'info')
+    })
+
+  const ver = st ? verifiedText(st, l) : null
+  return (
+    <section className="rounded-xl border border-line px-3 py-3" aria-label={`${l} (built in)`}>
+      <div className="flex items-center gap-3">
+        <NetTile net={offer.net} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">{l} (built in)</span>
+          <span className="block truncate text-xs text-muted">{st?.account || 'Runs on this server: nothing to install.'}</span>
+        </span>
+        {st && <BuiltinBadge state={b!.needs_approval ? 'pending' : st.state} />}
+      </div>
+
+      {!offer.available && !b && <p className="mt-2.5 rounded-lg bg-raised px-3 py-2 text-sm text-muted">{sentence(offer.why) || `An admin hasn’t turned on the built-in ${l} bridge for you.`}</p>}
+
+      {b && st && (
+        <>
+          <p className="mt-2.5 text-sm">{b.needs_approval ? approvalText(b, l) : builtinStateText(st, l)}</p>
+          {!offer.available && offer.why && st.state !== 'off' && <p className="mt-1 text-xs text-muted">{sentence(offer.why)}</p>}
+          {b.needs_approval && S.me?.admin && <p className="mt-1 text-xs text-muted">You’re an admin: approve it in Administration › Bridges.</p>}
+          {ver && (
+            <p className={`mt-2 flex items-start gap-1.5 text-xs ${ver.verified ? 'text-fg' : 'text-[#8a3c00] dark:text-[#fdb05a]'}`}>
+              <Icon name={ver.verified ? 'check' : 'alert'} className="mt-px size-3.5 shrink-0" />
+              <span>{ver.text}</span>
+            </p>
+          )}
+          {flash && (
+            <p role="status" className={`mt-2 rounded-lg px-3 py-2 text-xs ${flash.tone === 'warn' ? 'bg-[#fde3bf] text-[#5c2900] dark:bg-[#f59e0b]/20 dark:text-[#fdb05a]' : 'bg-raised'}`}>
+              {flash.text}
+            </p>
+          )}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <LevelChip level={bridgeLevel(b)} />
+            <Hosts reaches={b.reaches || []} />
+          </div>
+          {st.state === 'running' && <BridgePeopleList b={b} onOpenChat={onOpenChat} />}
+        </>
+      )}
+
+      {showForm && (
+        <BuiltinLoginForm
+          offer={offer}
+          bridge={b}
+          onCreated={() => setEditing(true)}
+          onCancel={b ? () => setEditing(false) : undefined}
+          onDone={async (out) => {
+            setEditing(false)
+            setFlash(out.message ? { text: out.message, tone: out.warn ? 'warn' : 'info' } : null)
+            await onChanged()
+          }}
+        />
+      )}
+
+      {b && st && !showForm && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {busy ? (
+            <Spinner className="size-4" />
+          ) : (
+            <>
+              {offer.available && canLogIn(st.state) && !b.needs_approval && (
+                <button type="button" className={`min-h-10 text-sm ${signedIn(st) ? 'btn-secondary' : 'btn-primary'}`} onClick={() => setEditing(true)}>
+                  {signedIn(st) ? 'Log in again' : 'Log in'}
+                </button>
+              )}
+              {signedIn(st) && (
+                <button type="button" className="btn-secondary min-h-10 text-sm" onClick={logout}>
+                  Log out
+                </button>
+              )}
+              <button type="button" className="btn-secondary min-h-10 text-sm text-red-600 dark:text-red-400" onClick={remove}>
+                Delete
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** The hosts an account reaches that Chat refuses outright (it would see everything): checked before sending. */
+function blockedHosts(hosts: string[]): string[] {
+  return hosts.filter((h) => {
+    const e = match(h)
+    return !!e && e.action === 'refuse' && levelOf(e.category) === 'compromised'
+  })
+}
+
+/**
+ * Connect (create, then log in) or log in again. The password and recovery
+ * key leave this form's state as soon as it is sent: the server uses them
+ * for that one request and keeps neither.
+ */
+function BuiltinLoginForm({
+  offer,
+  bridge,
+  onCreated,
+  onDone,
+  onCancel,
+}: {
+  offer: BuiltinOffer
+  bridge: BridgeObj | null
+  onCreated: () => void
+  onDone: (out: { message?: string; warn?: boolean }) => Promise<void>
+  onCancel?: () => void
+}) {
+  const l = offer.name || label(offer.net)
+  const [account, setAccount] = useState('')
+  const [homeserver, setHomeserver] = useState('')
+  const [advanced, setAdvanced] = useState(false)
+  const [password, setPassword] = useState('')
+  const [recovery, setRecovery] = useState('')
+  const [phase, setPhase] = useState<'' | 'create' | 'login'>('')
+  const [error, setError] = useState('')
+  // The bridge this form created, when its login then failed: the next try only logs in.
+  const [made, setMade] = useState<BridgeObj | null>(null)
+  const target = bridge || made
+  const id = target?.builtin?.account || matrixId(account)
+  const hsProblem = homeserverProblem(homeserver)
+  const ids = `bi-${offer.net}`
+  // A refused host (matrix.org) is allowed once an admin approves (§10.1): say so before they type a
+  // password for nothing. An admin approves their own by setting it up, after confirming.
+  const refusedNow = target ? [] : accountHosts(id, homeserver).filter((h) => match(h)?.action === 'refuse' && !blockedHosts([h]).length)
+  const waits = refusedNow.length > 0 && !S.me?.admin
+  const valid = !!id && (!!password || waits) && !hsProblem && !phase
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (!valid) return
+    const blocked = blockedHosts(accountHosts(id, homeserver))
+    if (blocked.length) {
+      setError(`${blocked.join(', ')} ${blocked.length === 1 ? 'is' : 'are'} on Chat’s refused list: a bridge there would show that company everything. Use an account on another ${l} server.`)
+      return
+    }
+    const approve = refusedNow.length > 0 && !!S.me?.admin
+    if (
+      approve &&
+      !(await confirmAction({
+        title: `Approve a bridge to ${refusedNow.join(', ')}?`,
+        body: `${refusedNow.length === 1 ? 'That host is' : 'Those hosts are'} on the list Chat refuses. Bridges are the one exception, once an admin approves them; you’re an admin, so setting it up approves it.`,
+        action: 'Approve and connect',
+        danger: true,
+      }))
+    )
+      return
+    // Out of state at once: the password lives only in this request.
+    const pw = password
+    const rk = recovery.trim()
+    setPassword('')
+    setRecovery('')
+    setError('')
+    const hs = homeserver.trim()
+    let b = target
+    try {
+      if (!b) {
+        setPhase('create')
+        const out = await api<BridgeCreated>('POST', '/me/bridges', { body: { builtin: offer.net, account: id, ...(hs ? { homeserver: hs } : {}), ...(approve ? { allow_refused: true } : {}) } })
+        b = out.bridge
+        setMade(b)
+        onCreated()
+        if (b.needs_approval) {
+          // The card says why; logging in waits for the admin.
+          toast(`Your ${l} bridge is set up. An admin must approve it before you can log in.`, 'info')
+          await onDone({})
+          return
+        }
+      }
+      setPhase('login')
+      const out = await api<BuiltinLogin>('POST', `/me/bridges/${enc(b.id)}/login`, { body: { password: pw, ...(hs ? { homeserver: hs } : {}), ...(rk ? { recovery: rk } : {}) } })
+      toast(`Connected to ${l}.`, 'info')
+      await onDone(out.warning ? { message: sentence(out.warning), warn: true } : {})
+    } catch (err) {
+      setError(loginErrorText(err instanceof ApiError ? err : { code: 'network', message: (err as Error).message }, l))
+    } finally {
+      setPhase('')
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="mt-3 space-y-3 border-t border-line pt-3" aria-label={target ? `Log in to ${l}` : `Connect ${l}`} autoComplete="off">
+      {target ? (
+        <p className="text-sm">
+          Log in as <span className="font-medium">{id}</span>
+          {bridge?.builtin?.device ? ': this replaces the bridge’s current session.' : '.'}
+        </p>
+      ) : (
+        <label className="block text-sm">
+          <span className="label">{l} ID</span>
+          <input
+            className="field"
+            value={account}
+            onChange={(e) => setAccount(e.target.value)}
+            placeholder="@alice:example.org"
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby={`${ids}-id`}
+            aria-invalid={account.trim() !== '' && !matrixId(account)}
+          />
+          <span id={`${ids}-id`} className="mt-1 block text-xs text-muted">
+            {account.trim() && !matrixId(account) ? 'A Matrix ID looks like @name:server.' : 'Your own account, on your Matrix server.'}
+          </span>
+        </label>
+      )}
+      {refusedNow.length > 0 && (
+        <p className="rounded-lg bg-[#fde3bf] px-3 py-2 text-xs text-[#5c2900] dark:bg-[#f59e0b]/20 dark:text-[#fdb05a]">
+          {refusedNow.join(', ')} {refusedNow.length === 1 ? 'is' : 'are'} on the list Chat refuses: that company sees who you talk to.{' '}
+          {waits ? 'You can set the bridge up now and log in once an admin approves it.' : 'You’re an admin: connecting approves it.'}
+        </p>
+      )}
+      <div>
+        <button type="button" className="btn-ghost -ml-2 min-h-9 text-sm" aria-expanded={advanced} onClick={() => setAdvanced((a) => !a)}>
+          <Icon name={advanced ? 'chevronDown' : 'chevronRight'} className="size-4" /> Homeserver address (optional)
+        </button>
+        {advanced && (
+          <label className="mt-1 block text-sm">
+            <span className="sr-only">Homeserver address</span>
+            <input className="field" value={homeserver} onChange={(e) => setHomeserver(e.target.value)} placeholder="https://matrix.example.org" autoCapitalize="none" spellCheck={false} inputMode="url" aria-describedby={`${ids}-hs`} />
+            <span id={`${ids}-hs`} className={`mt-1 block text-xs ${hsProblem ? 'text-red-600 dark:text-red-400' : 'text-muted'}`}>
+              {hsProblem || 'Only if your server isn’t found from your ID. The bridge connects only there.'}
+            </span>
+          </label>
+        )}
+      </div>
+      {!waits && (
+        <>
+          <label className="block text-sm">
+            <span className="label">Password</span>
+            <input className="field" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" aria-describedby={`${ids}-pw`} />
+            <span id={`${ids}-pw`} className="mt-1 block text-xs text-muted">
+              Used once, to sign this server in to {l} as a new session. It isn’t stored anywhere; Chat keeps only that session’s key, sealed on this server.
+            </span>
+          </label>
+          <label className="block text-sm">
+            <span className="label">Recovery key or passphrase (optional)</span>
+            <input className="field" type="password" value={recovery} onChange={(e) => setRecovery(e.target.value)} autoComplete="off" spellCheck={false} aria-describedby={`${ids}-rk`} />
+            <span id={`${ids}-rk`} className="mt-1 block text-xs text-muted">
+              Verifies the session with your other {l} apps, so they share the keys to your encrypted chats. Also used once and not stored.
+            </span>
+          </label>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-100">
+          {error}
+        </p>
+      )}
+      {phase && (
+        <p role="status" className="flex items-center gap-2 text-sm text-muted">
+          <Spinner className="size-4" /> {phase === 'create' ? `Setting up your ${l} bridge…` : `Logging in to ${l}… This can take a minute.`}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        {onCancel && (
+          <button type="button" className="btn-secondary" onClick={onCancel} disabled={!!phase}>
+            Cancel
+          </button>
+        )}
+        <button type="submit" className="btn-primary" disabled={!valid}>
+          {target ? 'Log in' : waits ? 'Set up and ask an admin' : 'Connect'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
 export function MyBridges({ onOpenChat }: { onOpenChat?: (id: string) => void } = {}) {
   useStore()
   const [adding, setAdding] = useState(false)
@@ -602,7 +1004,8 @@ export function MyBridges({ onOpenChat }: { onOpenChat?: (id: string) => void } 
   useEffect(() => {
     void loadMyBridges()
   }, [])
-  const list = (S.bridges || []).filter((b) => !b.deleted)
+  // Built-in bridges have their own card (BuiltinBridges); these are programs run with a token.
+  const list = (S.bridges || []).filter((b) => !b.deleted && !isBuiltin(b))
 
   async function run(b: BridgeObj, fn: () => Promise<void>) {
     setBusy(b.id)
@@ -645,16 +1048,19 @@ export function MyBridges({ onOpenChat }: { onOpenChat?: (id: string) => void } 
   return (
     <div>
       <p className="mb-3 text-sm text-muted">
-        A bridge connects your own account on another network to Chat. It is a program you run with its token, and it acts only for you. Then type <span className="font-medium text-fg">matrix/…</span>,{' '}
+        A bridge connects your own account on another network to Chat, and it acts only for you. Then type <span className="font-medium text-fg">matrix/…</span>,{' '}
         <span className="font-medium text-fg">discord/…</span> and so on in New chat.
       </p>
+      <BuiltinBridges onOpenChat={onOpenChat} />
       {fresh && <TokenOnce bridge={fresh.bridge} token={fresh.token} secret={fresh.secret} onDone={() => setFresh(null)} />}
+      <h4 className="mb-1 mt-4 text-sm font-medium">Bridges you run yourself</h4>
+      <p className="mb-2 text-xs text-muted">A program you run with its token, on this server’s machine or another one.</p>
       {!S.bridges ? (
         <div className="flex justify-center py-4 text-muted">
           <Spinner />
         </div>
       ) : list.length === 0 ? (
-        !adding && <p className="mb-3 rounded-xl bg-raised px-3 py-3 text-sm text-muted">No bridges yet.</p>
+        !adding && <p className="mb-3 rounded-xl bg-raised px-3 py-3 text-sm text-muted">None yet.</p>
       ) : (
         <ul className="mb-3 divide-y divide-line rounded-xl border border-line">
           {list.map((b) => {
@@ -718,7 +1124,7 @@ export function MyBridges({ onOpenChat }: { onOpenChat?: (id: string) => void } 
         />
       ) : (
         <button type="button" className="btn-secondary" onClick={() => setAdding(true)}>
-          <Icon name="plus" className="size-4" /> Add bridge
+          <Icon name="plus" className="size-4" /> Connect another bridge…
         </button>
       )}
     </div>

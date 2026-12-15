@@ -7,9 +7,10 @@
 //
 // The server sends a snapshot when a socket starts watching (any presence
 // op) and then one event per change. People on this server who aren't listed
-// are offline. Everyone else (bots, bridged people, other people's bridges,
-// people on other servers) has no presence at all: apps show nothing for
-// them, never "offline".
+// are offline. Bridged people (`matrix/bob:example.org`) show a state only
+// while their bridge reports one: unlisted, they show nothing, not offline.
+// Everyone else (bots, other people's bridges, people on other servers) has
+// no presence at all: apps show nothing for them, never "offline".
 
 import type { BridgeObj, Conversation, Member, User } from './types'
 
@@ -117,9 +118,11 @@ export interface Who {
 }
 
 /**
- * Does this person have presence I can see? People on this server (no
- * `kind`, no remote `network`, not a bridged address), and my own bridges'
- * users (`*net/<me>`). Everyone else shows nothing.
+ * Is this person's presence always known to me, so that not being listed
+ * means offline? People on this server (no `kind`, no remote `network`, not
+ * a bridged address), and my own bridges' users (`*net/<me>`). Bridged
+ * people are known only while reported (isBridgedPerson); everyone else
+ * shows nothing.
  */
 export function hasPresence(w: Who, myAddr: string | null | undefined, domain?: string | null): boolean {
   const addr = presenceKey(w.addr, domain)
@@ -133,8 +136,23 @@ export function hasPresence(w: Who, myAddr: string | null | undefined, domain?: 
   return true
 }
 
-/** A person's presence as shown: null when they have none; offline when not listed. */
+/**
+ * A person on another network that a bridge brings in (`net/id`, §10.3), not
+ * a bridge's own user (`*net/owner`). Their bridge may report their presence.
+ */
+export function isBridgedPerson(w: Who, domain?: string | null): boolean {
+  const addr = presenceKey(w.addr, domain)
+  if (addr.startsWith('*')) return false
+  return w.kind === 'bridged' || BRIDGED_RE.test(addr)
+}
+
+/**
+ * A person's presence as shown: null when they have none; offline when not
+ * listed. A bridged person shows only what their bridge reported (§6.12),
+ * and nothing (not offline) when it reported nothing.
+ */
 export function presenceOf(model: PresenceModel, w: Who, myAddr: string | null | undefined, domain?: string | null): Presence | null {
+  if (isBridgedPerson(w, domain)) return model.people.get(presenceKey(w.addr, domain)) || null
   if (!hasPresence(w, myAddr, domain)) return null
   const key = presenceKey(w.addr, domain)
   if (myAddr && key === presenceKey(myAddr, domain)) return model.me ? myShown(model.me) : null

@@ -612,7 +612,7 @@ function mineChanged() {
 // ---------------------------------------------------------------------------
 // Presence (§6.12)
 
-/** Someone's presence as shown, or null when they have none (bots, bridged people, other servers). */
+/** Someone's presence as shown, or null when they have none (bots, other servers, bridged people nobody reported). */
 export function presenceFor(w: Who | null | undefined): Presence | null {
   if (!w) return null
   return presenceOf(S.presence, w, S.me?.addr, S.disc?.domain)
