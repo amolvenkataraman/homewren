@@ -51,6 +51,7 @@ object Networks {
     private val names = mapOf(
         "hcp" to "HCP", "xmpp" to "XMPP", "matrix" to "Matrix", "whatsapp" to "WhatsApp", "signal" to "Signal",
         "telegram" to "Telegram", "sms" to "SMS", "irc" to "IRC", "discord" to "Discord", "slack" to "Slack", "email" to "Email",
+        "tel" to "Phone",
     )
 
     /** A network's display name: "XMPP", "WhatsApp"; a bridge's own name for others. */

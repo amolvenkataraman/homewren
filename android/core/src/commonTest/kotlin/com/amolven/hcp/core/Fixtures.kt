@@ -63,6 +63,7 @@ class Recording : ChatListener, StoreEffects {
     override fun refreshList() { log += "refreshList" }
     override fun fetchQuote(id: String) { log += "quote $id" }
     override fun loadRequests() { log += "requests" }
+    override fun loadLines() { log += "lines" }
 }
 
 /** A store bootstrapped from the recording's snapshot, as Asha on her first device. */

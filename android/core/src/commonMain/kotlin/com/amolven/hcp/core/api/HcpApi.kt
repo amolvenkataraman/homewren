@@ -356,9 +356,48 @@ class HcpApi(
 
     // ---- calls (§6.9, Calls profile) ----
 
-    /** Starts a call in [conv], or joins the one in progress there (its kind wins). */
-    suspend fun startCall(conv: String, kind: String): CallJoin =
-        call(HttpMethod.Post, "/conversations/${enc(conv)}/call", buildJsonObject { put("kind", kind) }, CallJoin.serializer())
+    /**
+     * Starts a call in [conv], or joins the one in progress there (its kind wins). [line]: which of my lines a call
+     * through a bridge uses (§10.11); without one the server takes the chat's last.
+     */
+    suspend fun startCall(conv: String, kind: String, line: String? = null): CallJoin =
+        call(HttpMethod.Post, "/conversations/${enc(conv)}/call", buildJsonObject {
+            put("kind", kind)
+            if (line != null) put("line", line)
+        }, CallJoin.serializer())
+
+    // ---- calls through a bridge (§10.11) ----
+
+    /** The lines I may call from. An older server has none. */
+    suspend fun myLines(): List<Line> = call(HttpMethod.Get, "/me/lines", null, ListSerializer(Line.serializer()))
+
+    /** Passes a call on: `now`, or `ask` first with the caller on hold. */
+    suspend fun transferCall(id: String, to: String, mode: String): Call =
+        call(HttpMethod.Post, "/calls/${enc(id)}/transfer", buildJsonObject { put("to", to); put("mode", mode) }, Call.serializer())
+
+    suspend fun completeTransfer(id: String) = exec(HttpMethod.Post, "/calls/${enc(id)}/transfer/complete", null)
+
+    /** Takes the caller back. */
+    suspend fun cancelTransfer(id: String) = exec(HttpMethod.Delete, "/calls/${enc(id)}/transfer", null)
+
+    /** Who used my line and how much, never whom they called. */
+    suspend fun bridgeUsage(id: String, days: Int = 30, admin: Boolean = false): List<LineUse> =
+        call(HttpMethod.Get, "/${if (admin) "admin" else "me"}/bridges/${enc(id)}/usage?days=$days", null, ListSerializer(LineUse.serializer()))
+
+    /** My own use of the lines I'm allowed on. */
+    suspend fun myUsage(days: Int = 30): List<LineUse> = call(HttpMethod.Get, "/me/lines/usage?days=$days", null, ListSerializer(LineUse.serializer()))
+
+    /** Admin: whether a bridge may carry calls. */
+    suspend fun allowCalls(id: String, on: Boolean): Bridge =
+        call(HttpMethod.Patch, "/admin/bridges/${enc(id)}", buildJsonObject { put("allow_calls", on) }, Bridge.serializer())
+
+    /** Admin: lets [addr] make calls from a line, with an optional daily limit. */
+    suspend fun allowOnLine(bridge: String, line: String, addr: String, minutesPerDay: Int?) =
+        exec(HttpMethod.Put, "/admin/bridges/${enc(bridge)}/lines/${enc(line)}/people/${enc(addr)}", buildJsonObject { if (minutesPerDay != null) put("minutes_per_day", minutesPerDay) })
+
+    /** The line's owner, or an admin, stops someone calling from it. */
+    suspend fun removeFromLine(bridge: String, line: String, addr: String, admin: Boolean) =
+        exec(HttpMethod.Delete, "/${if (admin) "admin" else "me"}/bridges/${enc(bridge)}/lines/${enc(line)}/people/${enc(addr)}", null)
 
     /** The call in progress in [conv], or null when there is none (`200 null`). */
     suspend fun currentCall(conv: String): Call? =

@@ -245,7 +245,28 @@ fun AdminBridgesPage(cs: ChatSession?, host: String) {
         catchup = { net, seconds, events -> change(net) { cs?.api?.updateAdminBuiltin(net, catchupMaxAge = seconds, catchupMaxEvents = events) } },
         restart = { net -> change(net) { cs?.api?.restartBuiltin(net) } },
     )
-    AdminBridgesList(list, error, builtin = builtin, users = users, busy = busy, actions = actions)
+    val api = cs?.api
+    AdminBridgesList(
+        list, error, builtin = builtin, users = users, busy = busy, actions = actions,
+        onAllowCalls = { b, on ->
+            scope.launch {
+                guarded(host, { error = it }) {
+                    api?.allowCalls(b.id, on)
+                    list = api?.adminBridges() ?: list
+                }
+            }
+        },
+        lineActions = if (api == null) null else { b ->
+            LineActions(
+                remove = { l, addr -> api.removeFromLine(b.id, l.id, addr, admin = true) },
+                usage = { api.bridgeUsage(b.id, admin = true) },
+                add = { l, addr, limit -> api.allowOnLine(b.id, l.id, addr, limit) },
+                people = { api.adminUsers() },
+            )
+        },
+        name = cs?.store?.let { it::personName } ?: { it },
+        onChanged = { list = api?.adminBridges() ?: list },
+    )
 }
 
 @Composable
@@ -256,6 +277,10 @@ fun AdminBridgesList(
     users: List<AdminUser> = emptyList(),
     busy: String? = null,
     actions: BuiltinAdminActions = BuiltinAdminActions(),
+    onAllowCalls: (com.amolven.hcp.core.api.Bridge, Boolean) -> Unit = { _, _ -> },
+    lineActions: ((com.amolven.hcp.core.api.Bridge) -> LineActions)? = null,
+    name: (String) -> String = { it },
+    onChanged: suspend () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         error?.let { NBanner(it, modifier = Modifier.padding(horizontal = 16.dp), tone = NTone.Danger) }
@@ -276,6 +301,13 @@ fun AdminBridgesList(
                 icon = NIcons.NetBridge,
                 trailing = { RunningLine(com.amolven.hcp.core.api.Bridges.running(b, null)) },
             )
+            // Calls through a bridge (§10.11): only an admin turns them on and lets people use a line.
+            if (b.builtin == null && (b.lines.isNotEmpty() || b.allowCalls || b.net == com.amolven.hcp.core.api.Phone.TEL)) {
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.amolven.nilaya.ui.NSwitchRow("Carries calls", b.allowCalls, { onAllowCalls(b, it) }, meta = "It can ring people here and join the calls it carries")
+                    lineActions?.let { LinePeople(b, name, it(b), onChanged) }
+                }
+            }
         }
     }
 }

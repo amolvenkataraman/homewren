@@ -216,6 +216,8 @@ data class Conversation(
     val bridges: List<ConvBridge> = emptyList(),
     /** The conversation's lock, computed by the server (five levels, net/ConvLock.kt); null on older servers. */
     val security: ConvSecurity? = null,
+    /** A chat that carries calls and their log, no messages (§10.11). */
+    @SerialName("calls_only") val callsOnly: Boolean = false,
 ) {
     val isGroup: Boolean get() = type == "group"
     val isDirect: Boolean get() = type == "direct"
@@ -256,6 +258,7 @@ data class FileRef(
     val thumb: String? = null,
 ) {
     val isImage: Boolean get() = mime?.startsWith("image/") == true
+    val isAudio: Boolean get() = mime?.startsWith("audio/") == true
 }
 
 @Serializable
@@ -279,7 +282,16 @@ data class Call(
     /** Members who declined (§6.9). */
     val declined: List<String> = emptyList(),
     @SerialName("end_reason") val endReason: String? = null,
+    // Only in a call through a bridge (§10.11, Phone.kt):
+    val line: CallLine? = null,
+    val remote: CallRemote? = null,
+    val transfer: CallTransfer? = null,
+    @SerialName("transferred_from") val transferredFrom: CallTransferredFrom? = null,
 ) {
+    /** A call a bridge carries: the far side's state is the server's to say, never who is in the media session. */
+    val bridged: Boolean get() = remote != null
+    /** The caller is leaving a message: no longer ringing, but it can still be picked up. */
+    val voicemail: Boolean get() = remote?.state == "voicemail"
     val video: Boolean get() = kind == "video"
     val ringing: Boolean get() = state == "ringing"
     val ended: Boolean get() = state == "ended"
@@ -315,6 +327,10 @@ data class Message(
     val txn: String? = null,
     /** On `hcp.call` messages: the call it records. */
     val call: Call? = null,
+    /** A message left when this call wasn't answered (§6.5). */
+    val voicemail: Voicemail? = null,
+    /** Only on our own: a bridge couldn't deliver it, and why (may be empty, §10.4). */
+    val undelivered: String? = null,
 ) {
     val ephemeral: Boolean get() = !persist
     val isCall: Boolean get() = type == TYPE_CALL

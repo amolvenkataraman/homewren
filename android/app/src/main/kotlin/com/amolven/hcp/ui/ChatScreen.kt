@@ -97,10 +97,11 @@ import kotlinx.datetime.toLocalDateTime
 
 /** Starts a call (asking for the microphone and camera first) and opens the call screen. */
 class CallStarter(private val chat: Chat, private val context: Context, private val ask: (Boolean, (CallGrants) -> Unit) -> Unit) {
-    fun start(conv: String, kind: String) {
+    /** [line]: which line a call through a bridge goes over; null takes the one used last in that chat (§10.11). */
+    fun start(conv: String, kind: String, line: String? = null) {
         val video = kind == "video"
         ask(video) { g ->
-            chat.callManager.start(conv, if (video && !g.camera) "audio" else kind)
+            chat.callManager.start(conv, if (video && !g.camera) "audio" else kind, line)
             context.startActivity(CallActivity.intent(context))
         }
     }
@@ -140,6 +141,19 @@ fun CallButtons(chat: Chat, conv: String, starter: CallStarter) {
     val e = store.entry(conv) ?: return
     if (!chat.callManager.available() || store.others(e).isEmpty() || !e.info.has(Feature.Calls)) return
     val busy = chat.callManager.state.collectAsState().value.active
+    // Through a bridge (§10.11): voice only, and with several lines a choice of which one.
+    val net = e.info.bridges.firstOrNull()?.net
+    if (net != null) {
+        val lines = store.lines.filter { it.net == net }
+        if (e.info.callsOnly && lines.isEmpty()) return
+        var choosing by remember { mutableStateOf(false) }
+        NIconButton(NIcons.Phone, "Call", onClick = { if (lines.size > 1) choosing = true else starter.start(conv, "audio") }, enabled = !busy)
+        if (choosing) LinePicker(lines, store::personName, onDismiss = { choosing = false }) { l ->
+            choosing = false
+            starter.start(conv, "audio", l.id)
+        }
+        return
+    }
     NIconButton(NIcons.Phone, "Voice call", onClick = { starter.start(conv, "audio") }, enabled = !busy)
     NIconButton(NIcons.Video, "Video call", onClick = { starter.start(conv, "video") }, enabled = !busy)
 }
@@ -161,10 +175,12 @@ private fun JoinCallBar(chat: Chat, conv: String, starter: CallStarter) {
     ) {
         NIcon(if (call.video) NIcons.Video else NIcons.Phone, tint = c.accent)
         NText(
-            (if (call.video) "Video call" else "Voice call") + if (who > 0) " · $who in the call" else " · ringing",
+            if (call.voicemail) "Leaving a voicemail…"
+            else if (call.bridged) "Phone call" + if (call.ringing) " · ringing" else ""
+            else (if (call.video) "Video call" else "Voice call") + if (who > 0) " · $who in the call" else " · ringing",
             modifier = Modifier.weight(1f), maxLines = 1,
         )
-        NButton("Join", onClick = { starter.join(call) }, enabled = !cs.active)
+        NButton(if (call.voicemail) "Pick up" else "Join", onClick = { starter.join(call) }, enabled = !cs.active)
     }
 }
 
@@ -447,7 +463,7 @@ private fun ChatScreenBody(chat: Chat, nav: Nav, conv: String, jumpTo: String?, 
         }
         LocalCallBar.current()
         StatusBanners(chat)
-        FeatureNotice(entry, chat::warningsAcknowledged, chat::acknowledgeWarnings, readMoreOpen = noticeOpen, own = store.discovery?.features)
+        if (!entry.info.callsOnly) FeatureNotice(entry, chat::warningsAcknowledged, chat::acknowledgeWarnings, readMoreOpen = noticeOpen, own = store.discovery?.features)
         JoinCallBar(chat, conv, starter)
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             val bubbleMax = bubbleMax(maxWidth)
@@ -476,7 +492,7 @@ private fun ChatScreenBody(chat: Chat, nav: Nav, conv: String, jumpTo: String?, 
                         }
                     }
                 }
-                item(key = "top") { HistoryTop(entry.hasMore, entry.loadingOlder, rows.isEmpty(), ephemeral && canEphemeral) }
+                item(key = "top") { HistoryTop(entry.hasMore, entry.loadingOlder, rows.isEmpty(), ephemeral && canEphemeral, entry.info.callsOnly) }
             }
             // Jump to latest (§4.4): when scrolled up more than a screen, a 40 dp button with the unread count.
             val farUp by remember { derivedStateOf { listState.firstVisibleItemIndex > listState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1) } }
@@ -488,6 +504,9 @@ private fun ChatScreenBody(chat: Chat, nav: Nav, conv: String, jumpTo: String?, 
         }
         if (!entry.info.members.any { store.isMe(it.addr) } && entry.info.members.isNotEmpty()) {
             NMeta("You're not a member of this conversation any more.", modifier = Modifier.windowInsetsPadding(bottom).padding(16.dp))
+        } else if (entry.info.callsOnly) {
+            val net = entry.info.bridges.firstOrNull()?.net
+            CallsOnlyBar(remember(version) { store.lines.firstOrNull { !it.own && it.net == net } }, store::personName, Modifier.windowInsetsPadding(bottom))
         } else {
             Composer(
                 text = text,
@@ -600,7 +619,7 @@ private fun messageItem(
         myReactions = m.reactions.filterValues { who -> who.any(store::isMe) }.keys,
         time = at?.let { Times.time(it, zone, use24 = use24) }.orEmpty(),
         group = e.isGroup,
-        callLine = if (m.isCall) Calls.line(m, store::isMe) else null,
+        callLine = if (m.isCall) Calls.line(m, store::isMe, store::personName) else null,
         canCallBack = m.isCall && canCall && !m.deleted && e.info.has(Feature.Calls),
         canReact = e.info.has(Feature.Reactions),
         nameTag = if (e.isGroup && e.info.external) member?.let { e.info.memberNetwork(it) }?.let { Networks.label(it) } else null,
@@ -610,12 +629,13 @@ private fun messageItem(
 
 /** The top of the history: loading, the beginning, or (for an empty chat) a hint. */
 @Composable
-private fun HistoryTop(hasMore: Boolean, loading: Boolean, empty: Boolean, ephemeral: Boolean) {
+private fun HistoryTop(hasMore: Boolean, loading: Boolean, empty: Boolean, ephemeral: Boolean, callsOnly: Boolean = false) {
     Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
         when {
             loading || hasMore -> NMeta("Loading earlier messages…")
             empty -> NMeta(
                 if (ephemeral) "Disappearing messages aren't saved anywhere: they show only on devices that are connected now."
+                else if (callsOnly) "No calls yet."
                 else "No messages yet. Say hello.",
             )
             else -> NMeta("This is the beginning of the conversation.")

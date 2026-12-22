@@ -256,7 +256,10 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                     } else {
                         item.quote?.let { q -> QuoteBlock(q, onOut, onClick = { m.replyTo?.let(handler::jump) }) }
                         images.forEach { f -> InlineImage(m, f, RoundedCornerShape(16.dp), handler) }
-                        others.forEach { f -> FileRow(f, fg, onOut, onClick = { handler.openFile(f) }) }
+                        others.forEach { f ->
+                            if (f.isAudio && f.url != null) VoiceMessageRow(f, m.voicemail?.seconds, voicemail = m.voicemail != null, fg = fg, onOut = onOut)
+                            else FileRow(f, fg, onOut, onClick = { handler.openFile(f) })
+                        }
                         if (text != null) {
                             BasicText(
                                 annotated(text, if (onOut) c.onBubbleOut else c.accent),
@@ -271,6 +274,13 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                     }
                 }
                 if (reactions.isNotEmpty()) Reactions(m, reactions, item, mine, handler)
+            }
+        }
+        // A bridge couldn't deliver it (§10.4): said on every such message, not only the last of a run.
+        m.undelivered?.takeIf { mine && !m.deleted }?.let { why ->
+            Row(modifier = Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp).widthIn(max = maxWidth), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                NIcon(NIcons.Alert, tint = c.danger, size = 16.dp)
+                NText("Not delivered" + if (why.isBlank()) "" else ": $why", style = Nilaya.type.meta, color = c.danger)
             }
         }
         MetaLine(item, eph, Modifier.padding(start = if (showAvatarSlot) 44.dp else 4.dp, end = 4.dp))

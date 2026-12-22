@@ -589,6 +589,11 @@ class ScreenshotsTest {
             prodfix()
             return
         }
+        // HCP_SHOTS_ONLY=phone: just calls and texts through a phone bridge (android-phone-*.png).
+        if (System.getenv("HCP_SHOTS_ONLY") == "phone") {
+            phoneLines()
+            return
+        }
         chats()
         external()
         // The lock's sheets before the levels: the third-party explanation shows only until it has been read.
@@ -602,6 +607,114 @@ class ScreenshotsTest {
         phones()
         presence()
         builtinBridges()
+        phoneLines()
+    }
+
+    /**
+     * Phone numbers through a bridge (§10.11): the dial pad, a chat with voicemail, a text that failed and a call log,
+     * a calls-only chat, calls in progress with keypad and transfer, a call passed on, and who may use a line.
+     */
+    private fun phoneLines() {
+        val tel = """"tier":"external","features":["files","calls"],"bridges":[{"id":"b_tel","net":"tel","name":"Phone"}],
+            "security":{"level":"compromised","parties":[{"kind":"bridge","name":"Phone company","host":"sip.example.com","level":"compromised","why":"The phone company can hear calls and read texts."}]},"""
+        fun out(n: String, read: Int) =
+            """{"addr":"tel/$n","display_name":"${com.amolven.hcp.core.api.Phone.pretty(n)}","role":"member","read_n":$read,"avatar":null,"kind":"bridged","bridged":{"net":"tel","remote":"$n"}}"""
+        fun conv(id: String, n: String, last: Int, extra: String = "") =
+            """{"id":"$id","type":"direct","title":null,"host":null,"federation":"off","history":"joined",$tel$extra
+                "members":[${member("alice", "Alice", last, true)},${out(n, last)}],"last_n":$last,"created_at":"2026-12-01T10:00:00Z"}"""
+        fun row(n: Int, from: String, at: String, type: String, rest: String) =
+            """{"id":"m_t$n","conv":"c_tel","n":$n,"from":{"addr":"$from","device":"d_x"},"ts":{"recv":"2026-12-14T$at:00Z"},"type":"$type",$rest,
+                "reply_to":null,"persist":true,"origin":null,"edited":false,"deleted":false,"reactions":{}}"""
+        val num = "+14155550123"
+        val line = """"line":{"id":"b_tel/us","label":"+1 415 555 0100"}"""
+        val rows = listOf(
+            row(1, "tel/$num", "17:02", "msg.text", """"body":{"text":"Are you still coming on Friday?"}"""),
+            row(2, "alice", "17:05", "msg.text", """"body":{"text":"Yes, around six"},"undelivered":"It’s a landline: it can’t get texts."""" + ""),
+            row(3, "tel/$num", "17:20", "hcp.call", """"call":{"id":"k_1","conv":"c_tel","kind":"audio","by":"tel/$num","state":"ended","started_at":"2026-12-14T17:20:00Z",
+                "ended_at":"2026-12-14T17:20:50Z","end_reason":"missed",$line,"remote":{"addr":"tel/$num","state":"voicemail"}}"""),
+            row(4, "tel/$num", "17:21", "msg.file", """"voicemail":{"call":"k_1","seconds":14},"files":[{"id":"f_1","name":"voicemail.wav","size":224044,"mime":"audio/wav","url":"https://chat.alice.home/v1/media/f_1"}]"""),
+            row(5, "alice", "17:30", "hcp.call", """"call":{"id":"k_2","conv":"c_tel","kind":"audio","by":"alice","state":"ended","started_at":"2026-12-14T17:30:00Z","answered_at":"2026-12-14T17:30:09Z",
+                "ended_at":"2026-12-14T17:34:21Z",$line,"remote":{"addr":"tel/$num","state":"answered"},"transfer":{"to":"bob","call":"k_3","mode":"ask","state":"done"}}"""),
+        )
+        val chat = chat(home, homeMedia, data = snapshotOf(
+            """{"seq":40,"conversations":[${conv("c_tel", num, 5)},${conv("c_only", "+16045550142", 0, "\"calls_only\":true,")}],"messages":{"c_tel":[${rows.joinToString(",")}],"c_only":[]}}""",
+        ))
+        val bob = com.amolven.hcp.core.api.LinePerson("bob", 60)
+        val own = com.amolven.hcp.core.api.Line("b_tel/us", "tel", "+1 415 555 0100", "alice", own = true, available = true, people = listOf(bob))
+        val shared = com.amolven.hcp.core.api.Line("b_bob/ca", "tel", "Home", "bob", own = false, available = true, minutesPerDay = 60, minutesLeft = 12)
+        chat.store.learnNames(listOf(User(addr = "bob", displayName = "Bob")))
+        chat.store.setLines(listOf(own, shared))
+        val name = chat.store::personName
+        val usage = listOf(
+            com.amolven.hcp.core.api.LineUse("2026-12-13", "us", "bob", 4, 1510, 0.13, "USD"),
+            com.amolven.hcp.core.api.LineUse("2026-12-14", "us", "alice", 9, 5400, 0.45, "USD"),
+        )
+        val bridge = com.amolven.hcp.core.api.Bridge(
+            "b_tel", "tel", "Phone", owner = "alice", user = "*tel/alice", allowCalls = true,
+            lines = listOf(com.amolven.hcp.core.api.BridgeLine("us", "+1 415 555 0100", listOf(bob))),
+        )
+        val users = listOf(
+            com.amolven.hcp.core.api.AdminUser(addr = "alice", displayName = "Alice", admin = true),
+            com.amolven.hcp.core.api.AdminUser(addr = "bob", displayName = "Bob"),
+            com.amolven.hcp.core.api.AdminUser(addr = "charlie", displayName = "Charlie"),
+        )
+        val actions = com.amolven.hcp.ui.LineActions(remove = { _, _ -> }, usage = { usage }, add = { _, _, _ -> }, people = { users })
+
+        @Composable
+        fun InCall(status: String, note: String? = null, talking: Boolean = false, moving: Boolean = false, keypad: Boolean = false, live: Boolean = true) = OneToOneLayout(
+            name = "+1 415 555 0123", status = status, warning = null, lock = { LockPill(LockState.NotSecure) },
+            avatar = { PersonAvatar("+1 415 555 0123", null, null, size = 128.dp, key = "tel/$num") },
+            remoteVideo = null, selfVideo = null, controlsVisible = true, onTap = {}, micOn = true, camOn = false,
+            audio = AudioRoute(NIcons.Phone, "Phone", ""), onMinimize = {}, onMic = {}, onCamera = {}, onFlip = {}, onAudio = {}, onHangUp = {},
+            phone = com.amolven.hcp.calls.PhoneControls(
+                "+1 415 555 0100", note, if (talking) ({}) else null, if (moving) ({}) else null, if (live && !moving) ({}) else null, keypad, if (keypad) "12#" else "",
+            ),
+        )
+        for ((suffix, light) in listOf("dark" to false, "light" to true)) {
+            shot("android-phone-list-$suffix", light = light) { App(chat) }
+            shot("android-phone-chat-$suffix", light = light) { App(chat, "c_tel") }
+            shot("android-phone-calls-only-$suffix", light = light) { App(chat, "c_only") }
+            shot("android-phone-dialpad-$suffix", light = light) { Insets { com.amolven.hcp.ui.DialPadScreen(chat, nav(), onCall = { _, _ -> }, initial = "4155550123") } }
+            shot("android-phone-911-$suffix", light = light) { Insets { com.amolven.hcp.ui.DialPadScreen(chat, nav(), onCall = { _, _ -> }, initial = "911") } }
+            shot("android-phone-line-$suffix", light = light) {
+                Insets {
+                    Column(Modifier.fillMaxSize().background(Nilaya.colors.bg).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        com.amolven.hcp.ui.LinePeople(bridge, name, actions) {}
+                        com.amolven.hcp.ui.LineUsage(bridge.lines, name, { usage }, initiallyOpen = true)
+                        com.amolven.hcp.ui.SharedLines(listOf(shared), name) { usage }
+                    }
+                }
+            }
+            shot("android-phone-admin-$suffix", light = light) {
+                Insets {
+                    Column(Modifier.fillMaxSize().background(Nilaya.colors.bg).verticalScroll(rememberScrollState())) {
+                        com.amolven.nilaya.ui.NAppBar("Bridges on this server", onBack = {})
+                        com.amolven.hcp.ui.AdminBridgesList(listOf(bridge), users = users, lineActions = { actions }, name = name)
+                    }
+                }
+            }
+        }
+        shot("android-phone-dialpad-small", device = s22, width = 320) { Insets { com.amolven.hcp.ui.DialPadScreen(chat, nav(), onCall = { _, _ -> }, initial = "4155550123") } }
+        shot("android-phone-newchat", waitMs = 700) { Insets { PeopleScreen(chat, nav(), null, bridges = com.amolven.hcp.ui.PreviewBridges(listOf(bridge)), initialQuery = "415 555 0123") } }
+        shot("android-phone-newchat-911", waitMs = 700) { Insets { PeopleScreen(chat, nav(), null, bridges = com.amolven.hcp.ui.PreviewBridges(listOf(bridge)), initialQuery = "911") } }
+        shot("android-phone-add-bridge") { Insets { com.amolven.hcp.ui.BridgesScreen(com.amolven.hcp.ui.PreviewBridges(emptyList()), onBack = {}, initialAdd = "tel") } }
+        shot("android-phone-call-ringing", call = true) { InCall("Ringing…", live = false) }
+        shot("android-phone-call", call = true) { InCall("4:12") }
+        shot("android-phone-call-keypad", call = true) { InCall("4:12", keypad = true) }
+        shot("android-phone-call-keypad-small", device = s22, call = true, width = 320) { InCall("4:12", keypad = true) }
+        shot("android-phone-call-keypad-asking", call = true, width = 360) { InCall("4:12", "You’re talking to Bob. The caller is on hold.", talking = true, moving = true, keypad = true) }
+        shot("android-phone-call-asking", call = true) { InCall("4:12", "You’re talking to Bob. The caller is on hold.", talking = true, moving = true) }
+        shot("android-phone-call-transfer", call = true) {
+            InCall("4:12")
+            SheetOverlay(onDismiss = {}) { com.amolven.hcp.calls.TransferChoices(listOf("bob"), name) { _, _ -> } }
+        }
+        shot("android-phone-incoming", call = true) {
+            IncomingLayout(
+                name = "+1 415 555 0123", subtitle = "Phone call · Transferred by Bob",
+                avatar = { PersonAvatar("+1 415 555 0123", null, null, size = 128.dp, key = "tel/$num") }, video = false,
+                lock = { LockPill(LockState.NotSecure) }, onAnswer = {}, onDecline = {},
+            )
+        }
     }
 
     /**

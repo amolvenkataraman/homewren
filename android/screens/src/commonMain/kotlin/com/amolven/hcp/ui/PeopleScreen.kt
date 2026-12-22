@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.amolven.hcp.core.api.Phone
 import com.amolven.nilaya.ui.NTone
 import com.amolven.nilaya.ui.NText
 import com.amolven.nilaya.ui.NSectionLabel
@@ -97,12 +98,17 @@ fun PeopleScreen(
     // An address on another domain: ask the server how it can be reached (the protocol picker), for a new chat and
     // for adding someone to a group alike.
     // `net/…`: the person's own bridge for that network (§10.5), which needs no protocol picker.
-    val bridged = if (bridges != null) Bridges.parseBridged(query) else null
-    val target = Bridges.bridgedTarget(query)
-    val remote = if (lookup != null && bridged == null) otherDomain(query, chat.host) else null
-    var attempt by remember { mutableStateOf(0) }
     // My bridges: the hints under the field, and whether I may add people to a portal (§10.6).
     var mine by remember { mutableStateOf<List<Bridge>?>(null) }
+    // A phone number (when I have a line or a phone bridge) is `tel/+…` typed the usual way.
+    val tel = bridges != null && (remember(version) { store.lines.any { it.net == Phone.TEL } } || mine.orEmpty().any { it.net == Phone.TEL && !it.deleted })
+    val number = if (tel) Phone.parse(query) else null
+    val emergency = bridges != null && Phone.isEmergency(query.trim().let { if (it.startsWith("tel/", ignoreCase = true)) it.drop(4) else it })
+    val asked = if (number != null) "${Phone.TEL}/$number" else query
+    val bridged = if (bridges != null && !emergency) Bridges.parseBridged(asked) else null
+    val target = if (emergency) null else Bridges.bridgedTarget(asked)
+    val remote = if (lookup != null && bridged == null) otherDomain(query, chat.host) else null
+    var attempt by remember { mutableStateOf(0) }
     LaunchedEffect(bridges) {
         mine = try {
             bridges?.bridges()
@@ -241,10 +247,14 @@ fun PeopleScreen(
                 }
             }
             NSearchField(
-                query, if (addTo != null) "Find people on this server" else "Name, address or network/…",
+                query, if (addTo != null) "Find people on this server" else if (tel) "Name, address or phone number" else "Name, address or network/…",
                 Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), onValueChange = { query = it }, focusRequester = focus,
             )
             error?.let { NBanner(it, modifier = Modifier.padding(horizontal = 16.dp), tone = NTone.Danger) }
+            if (emergency) {
+                NBanner(Phone.EMERGENCY_TEXT, modifier = Modifier.padding(horizontal = 16.dp), tone = NTone.Danger)
+                return@Column
+            }
             when (portalAdd) {
                 PortalAdd.NotOwner -> NBanner("Only the person who owns this $portalLabel chat can add people to it.", modifier = Modifier.padding(horizontal = 16.dp))
                 PortalAdd.NoRelay -> NBanner(

@@ -211,6 +211,7 @@ fun Composer(
             }
             val sendLabel = when {
                 editing -> "Save"
+                network == com.amolven.hcp.core.api.Phone.TEL -> "Send as a text message"
                 networkLabel != null -> "Send over $networkLabel"
                 else -> "Send"
             }

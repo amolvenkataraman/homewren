@@ -351,6 +351,11 @@ class CallMedia(
         return null
     }
 
+    /** Dial-pad keys, to the bridge that carries this call (§10.11). */
+    fun sendKeys(digits: String) {
+        if (!closed) sync.sendCall(op("call.dtmf") { put("digits", digits) })
+    }
+
     // ---------------------------------------------------------------- WebRTC plumbing
 
     private fun op(name: String, more: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): JsonObject = buildJsonObject {

@@ -105,7 +105,7 @@ private fun SignedIn(chat: Chat, openConv: MutableState<String?>) {
         val bottom = if (top is Route.ChatRoute) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
         val callBar: @Composable () -> Unit = remember(chat) { { CallBar(chat) } }
         Box(modifier = Modifier.weight(1f).then(bottom)) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalCallBar provides callBar) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalCallBar provides callBar, LocalVoicePlayer provides chat.voicePlayer) {
         when (val r = top) {
             Route.Conversations -> ConversationsScreen(chat, nav)
             is Route.ChatRoute -> ChatScreen(chat, nav, r.conv, r.jumpTo)
@@ -120,6 +120,10 @@ private fun SignedIn(chat: Chat, openConv: MutableState<String?>) {
             Route.Account -> AccountScreen(chat, nav)
             Route.Requests -> AccountScreen(chat, nav, start = "requests")
             Route.LockLevels -> LockLevelsScreen(nav)
+            Route.DialPad -> {
+                val starter = rememberCallStarter(chat)
+                DialPadScreen(chat, nav, onCall = { conv, line -> nav.openChat(conv); starter.start(conv, "audio", line) })
+            }
             Route.Bridges -> BridgesScreen(chat.bridgeAccess, onBack = { nav.pop() }, store = chat.store, onOpenChat = { nav.openChat(it) })
         }
         }
@@ -175,7 +179,7 @@ private fun CallBar(chat: Chat) {
     val title = chat.store.entry(s.conv)?.let(chat.store::title) ?: "Call"
     val status = when (s.phase) {
         CallManager.Phase.Connecting -> "Connecting…"
-        CallManager.Phase.Outgoing -> "Ringing…"
+        CallManager.Phase.Outgoing -> s.call?.takeIf { it.bridged }?.let(com.amolven.hcp.core.api.Phone::remoteText) ?: "Ringing…"
         else -> Calls.clock(now - s.since)
     }
     val rv by chat.callManager.roomVersion.collectAsState()

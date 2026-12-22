@@ -129,7 +129,7 @@ fun InfoScreen(chat: ChatHost, nav: Nav, conv: String, onCall: ((String) -> Unit
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     QuickTile(NIcons.Phone, "Call", enabled = onCall != null && calls, modifier = Modifier.weight(1f)) { onCall?.invoke("audio") }
-                    QuickTile(NIcons.Video, "Video", enabled = onCall != null && calls, modifier = Modifier.weight(1f)) { onCall?.invoke("video") }
+                    if (entry.info.bridges.isEmpty()) QuickTile(NIcons.Video, "Video", enabled = onCall != null && calls, modifier = Modifier.weight(1f)) { onCall?.invoke("video") }
                     QuickTile(NIcons.Search, "Search", modifier = Modifier.weight(1f)) { nav.push(Route.Search) }
                     if (canAdd) QuickTile(NIcons.PersonAdd, "Add", modifier = Modifier.weight(1f)) { nav.push(Route.AddMember(conv)) }
                 }

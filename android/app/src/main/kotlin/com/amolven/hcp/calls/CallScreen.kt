@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import com.amolven.hcp.core.api.Phone
+import com.amolven.hcp.ui.DialKeys
 import com.amolven.hcp.ui.SecurityLockPill
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -131,9 +133,9 @@ fun CallScreen(chat: Chat, activity: CallActivity, answer: MutableState<Boolean?
                             name, words, avatar = { PersonAvatar(name, null, null, size = 128.dp) },
                             onCallAgain = if (m.available()) { {
                                 val kind = s.outcomeKind
-                                ask(kind == "video") { g -> m.start(conv, if (kind == "video" && !g.camera) "audio" else kind) }
+                                ask(kind == "video") { g -> m.start(conv, if (kind == "video" && !g.camera) "audio" else kind, s.outcomeLine) }
                             } } else null,
-                            onMessage = {
+                            onMessage = if (chat.store.entry(conv)?.info?.callsOnly == true) null else { {
                                 m.clearOutcome()
                                 activity.startActivity(
                                     android.content.Intent(activity, com.amolven.hcp.MainActivity::class.java)
@@ -141,7 +143,7 @@ fun CallScreen(chat: Chat, activity: CallActivity, answer: MutableState<Boolean?
                                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
                                 )
                                 activity.finish()
-                            },
+                            } },
                             onClose = close,
                         )
                     }
@@ -173,14 +175,15 @@ private fun Incoming(chat: Chat, s: CallManager.State, onDecline: () -> Unit, on
     var replying by remember(call.id) { mutableStateOf(false) }
     IncomingLayout(
         name = caller.name,
-        subtitle = (if (call.video) "Video call" else "Voice call") + (caller.title?.let { " · $it" } ?: ""),
+        subtitle = (if (call.video) "Video call" else if (call.bridged) "Phone call" else "Voice call") +
+            ((caller.title ?: chat.callManager.ringer.via(chat, call))?.let { " · $it" } ?: ""),
         video = call.video,
         tint = com.amolven.nilaya.ui.NAvatarColors.of(caller.name),
         avatar = { PersonAvatar(caller.name, caller.avatarUrl, caller.avatarId, size = 120.dp) },
         lock = { SecurityLockPill(chat) },
         onDecline = onDecline,
         onAnswer = onAnswer,
-        onReply = if (chat.session != null) { { replying = true } } else null,
+        onReply = if (chat.session != null && chat.store.entry(call.conv)?.info?.callsOnly != true) { { replying = true } } else null,
     )
     if (replying) {
         QuickReplies(
@@ -268,7 +271,7 @@ internal fun IncomingLayout(
             Spacer(Modifier.height(72.dp))
             avatar()
             NText(name, style = Nilaya.type.display.copy(textAlign = TextAlign.Center), color = White, maxLines = 2, modifier = Modifier.padding(top = 20.dp))
-            NText(subtitle, style = Nilaya.type.bodyLarge, color = Dim, modifier = Modifier.padding(top = 6.dp))
+            NText(subtitle, style = Nilaya.type.bodyLarge.copy(textAlign = TextAlign.Center), color = Dim, modifier = Modifier.padding(top = 6.dp))
             Spacer(Modifier.weight(1f))
             if (video) {
                 Row(
@@ -398,7 +401,7 @@ private fun InCall(chat: Chat, s: CallManager.State, activity: CallActivity) {
     val title = e?.let(store::title) ?: "Call"
     val status = when (s.phase) {
         CallManager.Phase.Connecting -> "Connecting…"
-        CallManager.Phase.Outgoing -> "Ringing…"
+        CallManager.Phase.Outgoing -> s.call?.takeIf { it.bridged }?.let(Phone::remoteText) ?: "Ringing…"
         else -> Calls.clock(now - s.since)
     }
     val list = remember(rv, s) { tiles(chat, s.conv) }
@@ -427,7 +430,15 @@ private fun InCall(chat: Chat, s: CallManager.State, activity: CallActivity) {
         val otherVideo = other?.let { videoOf(it) }
         val myVideo = me?.let { videoOf(it) }
         val member = other?.addr?.let { a -> e?.let { store.memberOf(it, a) } }
-        val name = member?.displayName?.ifBlank { null } ?: other?.label ?: title
+        // Through a bridge the other device in the session is the bridge (or, while asking, the person who may take
+        // the call): the call is with the chat's person all along.
+        val bridged = s.call?.takeIf { it.bridged }
+        val person = if (bridged != null) e?.let(store::avatarMember) else member
+        val name = if (bridged != null) title else member?.displayName?.ifBlank { null } ?: other?.label ?: title
+        var keypad by remember { mutableStateOf(false) }
+        var passing by remember { mutableStateOf(false) }
+        var trouble by remember { mutableStateOf<String?>(null) }
+        val targets = Phone.transferTargets(bridged, store.lines)
         var controls by remember { mutableStateOf(true) }
         LaunchedEffect(controls, otherVideo != null) {
             if (controls && otherVideo != null) {
@@ -436,9 +447,20 @@ private fun InCall(chat: Chat, s: CallManager.State, activity: CallActivity) {
             }
         }
         OneToOneLayout(
-            name = name, status = status, warning = s.warning,
+            name = name, status = status, warning = trouble ?: s.warning,
             lock = { SecurityLockPill(chat) },
-            avatar = { PersonAvatar(name, member?.avatarUrl, member?.avatar, size = 128.dp, key = member?.addr ?: name) },
+            avatar = { PersonAvatar(name, person?.avatarUrl, person?.avatar, size = 128.dp, key = person?.addr ?: name) },
+            phone = bridged?.let { c ->
+                PhoneControls(
+                    line = c.line?.label,
+                    note = c.transferredFrom?.takeIf { it.state == "asking" }?.let { t -> store.personName(t.by).let { "You’re talking to $it. The caller is on hold until $it hands the call over." } }
+                        ?: Phone.transferText(c, store::personName).ifEmpty { null },
+                    onHandOver = if (c.transfer?.state == "talking") { { m.completeTransfer { trouble = it } } } else null,
+                    onTakeBack = if (Phone.transferring(c)) { { m.cancelTransfer { trouble = it } } } else null,
+                    onTransfer = if (targets.isNotEmpty() && s.phase == CallManager.Phase.Live) { { passing = true } } else null,
+                    keypad = keypad, keys = s.keys, onKeypad = { keypad = !keypad }, onKey = { m.pressKey(it) },
+                )
+            },
             remoteVideo = if (otherVideo != null) ({ VideoView(chat, otherVideo, false, Modifier.fillMaxSize()) }) else null,
             selfVideo = if (myVideo != null) ({ VideoView(chat, myVideo, me.p.mirror, Modifier.fillMaxSize()) }) else null,
             controlsVisible = controls, onTap = { controls = !controls },
@@ -447,6 +469,13 @@ private fun InCall(chat: Chat, s: CallManager.State, activity: CallActivity) {
             onMic = { m.toggleMic() }, onCamera = { m.toggleCamera() }, onFlip = { m.switchCamera() },
             onAudio = { audioSheet = true }, onHangUp = { m.hangUp() },
         )
+        if (passing) SheetOverlay(onDismiss = { passing = false }) {
+            TransferChoices(targets, store::personName) { to, mode ->
+                passing = false
+                trouble = null
+                m.transfer(to, mode) { trouble = it }
+            }
+        }
     }
 
     if (audioSheet) {
@@ -469,6 +498,109 @@ private fun InCall(chat: Chat, s: CallManager.State, activity: CallActivity) {
                 m.endForEveryone()
             }
         }
+    }
+}
+
+/** What a call through a bridge has besides a voice call's controls (§10.11): a keypad, and passing the call on. */
+internal data class PhoneControls(
+    /** The line it goes over, as its owner named it. */
+    val line: String?,
+    /** What a transfer is doing: "Ringing Bob. The caller is on hold." */
+    val note: String? = null,
+    val onHandOver: (() -> Unit)? = null,
+    val onTakeBack: (() -> Unit)? = null,
+    /** Null when there's nobody to pass the call to. */
+    val onTransfer: (() -> Unit)? = null,
+    val keypad: Boolean = false,
+    val keys: String = "",
+    val onKeypad: () -> Unit = {},
+    val onKey: (String) -> Unit = {},
+)
+
+/** A transfer under way, with Hand over (once they agreed) and Take back. */
+@Composable
+private fun TransferNote(text: String, p: PhoneControls) {
+    Column(
+        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp).clip(RoundedCornerShape(20.dp)).background(Color(0x1FFFFFFF)).padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        NText(text, style = Nilaya.type.body.copy(textAlign = TextAlign.Center), color = White)
+        if (p.onHandOver != null || p.onTakeBack != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            p.onTakeBack?.let { NotePill("Take back", TileBg, it) }
+            p.onHandOver?.let { NotePill("Hand over", Green, it) }
+        }
+    }
+}
+
+@Composable
+private fun NotePill(label: String, fill: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.height(48.dp).clip(CircleShape).background(fill).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) { NText(label, style = Nilaya.type.button, color = White, maxLines = 1) }
+}
+
+/** A phone call's controls in two rows: Keypad and Transfer, then route · Mute · End. */
+@Composable
+private fun PhoneRows(p: PhoneControls, audio: AudioRoute, micOn: Boolean, onAudio: () -> Unit, onMic: () -> Unit, onHangUp: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp).clip(RoundedCornerShape(32.dp))
+            .background(Color(0x0FFFFFFF)).padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            RoundButton(Glyph.Icon(NIcons.Keypad), "Keypad", TileBg, onClick = p.onKeypad)
+            p.onTransfer?.let { RoundButton(Glyph.Icon(NIcons.Transfer), "Transfer", TileBg, onClick = it) }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            RoundButton(Glyph.Icon(audio.icon), audio.name, TileBg, selected = audio.icon == NIcons.Speaker, onClick = onAudio)
+            RoundButton(Glyph.Icon(if (micOn) NIcons.Mic else NIcons.MicOff), if (micOn) "Mute" else "Unmute", TileBg, selected = !micOn, onClick = onMic)
+            RoundButton(Glyph.HangUp, "End", Red, onClick = onHangUp)
+        }
+    }
+}
+
+/**
+ * The call with its keypad open. End, Mute and Hide stay at the bottom whatever the phone's size; the rest scrolls above
+ * them when it doesn't fit.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.KeypadCall(
+    name: String,
+    status: String,
+    warning: String?,
+    p: PhoneControls,
+    micOn: Boolean,
+    onMic: () -> Unit,
+    onHangUp: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        NText(name, style = Nilaya.type.heading.copy(textAlign = TextAlign.Center), color = White, maxLines = 2, modifier = Modifier.padding(horizontal = 24.dp))
+        NText(status, style = Nilaya.type.body, color = Dim, modifier = Modifier.padding(top = 2.dp))
+        warning?.let { NText(it, style = Nilaya.type.meta, color = Amber, modifier = Modifier.padding(top = 4.dp, start = 24.dp, end = 24.dp)) }
+        p.note?.let { TransferNote(it, p) }
+        NText(p.keys, style = Nilaya.type.heading, color = White, maxLines = 1, modifier = Modifier.padding(vertical = 8.dp).height(32.dp))
+        DialKeys(p.onKey, onDark = true, modifier = Modifier.padding(bottom = 12.dp))
+    }
+    Row(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+        RoundButton(Glyph.Icon(NIcons.Keypad), "Hide keypad", TileBg, selected = true, onClick = p.onKeypad)
+        RoundButton(Glyph.Icon(if (micOn) NIcons.Mic else NIcons.MicOff), if (micOn) "Mute" else "Unmute", TileBg, selected = !micOn, onClick = onMic)
+        RoundButton(Glyph.HangUp, "End", Red, onClick = onHangUp)
+    }
+}
+
+/** Who to pass the call to, and how: ask first (the caller waits on hold) or at once. */
+@Composable
+internal fun TransferChoices(people: List<String>, name: (String) -> String, onPick: (to: String, mode: String) -> Unit) {
+    NText("Transfer the call", style = Nilaya.type.title, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+    people.forEach { a ->
+        NActionRow(NIcons.Phone, "Ask ${name(a)} first", "You talk to them while the caller is on hold") { onPick(a, "ask") }
+        NActionRow(NIcons.Transfer, "Transfer to ${name(a)} now", "If they don’t take it, the call comes back to you") { onPick(a, "now") }
     }
 }
 
@@ -504,6 +636,7 @@ internal fun OneToOneLayout(
     onFlip: () -> Unit,
     onAudio: () -> Unit,
     onHangUp: () -> Unit,
+    phone: PhoneControls? = null,
 ) {
     if (remoteVideo == null) {
         Box(Modifier.fillMaxSize().background(CallBg)) {
@@ -519,16 +652,27 @@ internal fun OneToOneLayout(
                     Spacer(Modifier.weight(1f))
                     lock()
                 }
-                Spacer(Modifier.height(72.dp))
-                avatar()
+                if (phone?.keypad == true) {
+                    KeypadCall(name, status, warning, phone, micOn, onMic, onHangUp)
+                    return@Column
+                }
+                run {
+                    Spacer(Modifier.height(if (phone != null) 40.dp else 72.dp))
+                    avatar()
+                }
                 NText(name, style = Nilaya.type.display.copy(textAlign = TextAlign.Center), color = White, maxLines = 2, modifier = Modifier.padding(top = 20.dp, start = 24.dp, end = 24.dp))
                 NText(status, style = Nilaya.type.bodyLarge, color = Dim, modifier = Modifier.padding(top = 6.dp))
                 Row(modifier = Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     NIcon(audio.icon, tint = Dim, size = 14.dp)
-                    NText(audio.name, style = Nilaya.type.meta, color = Dim, maxLines = 1)
+                    NText(audio.name + (phone?.line?.let { " · from $it" } ?: ""), style = Nilaya.type.meta, color = Dim, maxLines = 1)
                 }
                 warning?.let { NText(it, style = Nilaya.type.meta, color = Amber, modifier = Modifier.padding(top = 8.dp, start = 24.dp, end = 24.dp)) }
+                phone?.note?.let { TransferNote(it, phone) }
                 Spacer(Modifier.weight(1f))
+                if (phone != null) {
+                    PhoneRows(phone, audio, micOn, onAudio, onMic, onHangUp)
+                    return@Column
+                }
                 // One row of controls in a soft container (§4.7 ca-voice): route · Video · Mute · End.
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp).clip(RoundedCornerShape(32.dp))
