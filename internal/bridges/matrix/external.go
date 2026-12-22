@@ -10,7 +10,6 @@ package matrix
 import (
 	"bufio"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,7 +30,7 @@ import (
 type ExternalConfig struct {
 	HCPURL      string // the HCP server, without /v1
 	Token       string // the bridge token
-	DB          *sql.DB
+	DB          *DB
 	Sealer      *bridgehost.Sealer
 	AccountFile string
 	TestMode    bool
@@ -62,17 +61,16 @@ func RunExternal(ctx context.Context, cfg ExternalConfig) error {
 	for _, r := range self.Reaches {
 		scope.Hosts = append(scope.Hosts, r.Host)
 	}
-	cr, err := NewCrypto(ctx, cfg.DB)
-	if err != nil {
-		return err
-	}
 	tr := bridgehost.NewTransport(&bridgehost.Dialer{AllowLoopback: cfg.TestMode})
-	st, err := OpenStore(ctx, cfg.DB, self.ID, hcp.Bare(self.Owner))
+	if err := cfg.DB.CreateAccount(ctx, self.ID); err != nil {
+		return err
+	}
+	st, err := OpenStore(ctx, cfg.DB.Main, self.ID, hcp.Bare(self.Owner))
 	if err != nil {
 		return err
 	}
-	g := New(Config{BridgeID: self.ID, Crypto: cr, HTTPClient: bridgehost.ScopedClient(tr, scope, 2*time.Minute),
-		TestMode: cfg.TestMode, Log: cfg.Log}, h, st, cfg.DB)
+	g := New(Config{BridgeID: self.ID, HTTPClient: bridgehost.ScopedClient(tr, scope, 2*time.Minute),
+		TestMode: cfg.TestMode, Log: cfg.Log}, h, st)
 	if _, err := g.Hello(ctx); err != nil {
 		return err
 	}
@@ -106,6 +104,12 @@ func RunExternal(ctx context.Context, cfg ExternalConfig) error {
 			return err
 		}
 	}
+	cr, err := cfg.DB.CryptoFor(ctx, self.ID, ea.DeviceID)
+	if err != nil {
+		return err
+	}
+	defer cr.Close()
+	g.cfg.Crypto = cr
 	if err := g.Start(ctx, Creds{AccessToken: string(tok), PickleKey: pk}); err != nil {
 		return err
 	}
@@ -135,14 +139,20 @@ func externalLogin(ctx context.Context, cfg ExternalConfig, g *Gateway, bridgeID
 	if err != nil {
 		return err
 	}
-	if err := ForgetCrypto(ctx, cfg.DB, bridgeID); err != nil {
+	// The keys of the device used until now stay until the new one works.
+	keep := ""
+	if sa := g.st.Account(); sa != nil {
+		keep = sa.DeviceID
+	}
+	cr, err := cfg.DB.SpareCrypto(ctx, bridgeID, keep)
+	if err != nil {
 		return err
 	}
-	if err := g.st.SaveAccount(ctx, &Account{UserID: res.UserID, DeviceID: res.DeviceID, Homeserver: res.Homeserver, Created: time.Now().UnixMilli()}); err != nil {
-		return err
-	}
+	defer cr.Close()
+	g.cfg.Crypto = cr
 	pk := NewPickleKey()
-	if err := g.Start(ctx, Creds{AccessToken: res.AccessToken, PickleKey: pk}); err != nil {
+	acct := &Account{UserID: res.UserID, DeviceID: res.DeviceID, Homeserver: res.Homeserver, Created: time.Now().UnixMilli()}
+	if err := g.StartAs(ctx, acct, Creds{AccessToken: res.AccessToken, PickleKey: pk}); err != nil {
 		return err
 	}
 	g.Close()
@@ -150,6 +160,9 @@ func externalLogin(ctx context.Context, cfg ExternalConfig, g *Gateway, bridgeID
 		Token: cfg.Sealer.Seal(bridgeID, "access_token", []byte(res.AccessToken)), Pickle: cfg.Sealer.Seal(bridgeID, "pickle_key", pk)}
 	b, _ := json.MarshalIndent(ea, "", "  ")
 	if err := os.WriteFile(cfg.AccountFile, b, 0o600); err != nil {
+		return err
+	}
+	if err := g.st.SaveAccount(ctx, acct); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "Logged in as %s (new device %s).\n", res.UserID, res.DeviceID)

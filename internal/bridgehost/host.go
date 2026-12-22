@@ -43,12 +43,15 @@ type Source interface {
 
 // Config configures a Host.
 type Config struct {
-	Net         string
-	Exe         string   // hcpd's own binary (os.Executable)
-	Args        []string // default: bridge-worker <net>
-	Env         []string // extra environment (tests)
-	Socket      string   // hcpd's private API socket
-	DB          func(ctx context.Context) (DBAccess, error)
+	Net    string
+	Exe    string   // hcpd's own binary (os.Executable)
+	Args   []string // default: bridge-worker <net>
+	Env    []string // extra environment (tests)
+	Socket string   // hcpd's private API socket
+	DB     func(ctx context.Context) (DBAccess, error)
+	// AccountDB prepares one bridge's own part of the worker's database
+	// before the worker starts it or logs it in (PrepareAccount).
+	AccountDB   func(ctx context.Context, acc DBAccess, bridgeID string) error
 	TestMode    bool
 	SyncTimeout time.Duration
 	MemLimit    string // GOMEMLIMIT for the worker (default 512MiB)
@@ -88,7 +91,10 @@ type Host struct {
 	kick    chan struct{}
 	restart chan struct{}
 
+	mint sync.Mutex // one bridge token is minted at a time: a new one ends the last
+
 	mu       sync.Mutex
+	acc      DBAccess // the current worker's
 	st       Status
 	conn     *Conn
 	running  map[string]Want   // bridges started in the current worker
@@ -199,12 +205,16 @@ func (h *Host) Run(ctx context.Context) {
 		paused := h.st.State == WorkerPaused
 		h.mu.Unlock()
 		if !need || paused {
+			wait := time.Minute
+			if err != nil {
+				wait = 5 * time.Second // the database is away for a moment: look again soon
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-h.kick:
 			case <-h.restart:
-			case <-time.After(time.Minute):
+			case <-time.After(wait):
 			}
 			continue
 		}
@@ -341,6 +351,7 @@ func (h *Host) runOnce(ctx context.Context) (clean bool) {
 		h.mu.Lock()
 		h.st.Crypto, h.st.PID = m.Crypto, cmd.Process.Pid
 		h.conn = conn
+		h.acc = acc
 		h.running = map[string]Want{}
 		h.tokens = map[string]string{}
 		h.procDone = done
@@ -455,7 +466,18 @@ func (h *Host) handle(m *Msg) {
 		h.mu.Lock()
 		ch := h.pending[m.ID]
 		delete(h.pending, m.ID)
+		again := m.Bridge != "" && (!m.OK || ch == nil)
+		if again {
+			// A login, logout or forget that failed, or whose caller stopped
+			// waiting, may have stopped the bridge: what runs is no longer
+			// known, so start it again if hcpd still wants it. The worker
+			// ignores a start it doesn't need.
+			delete(h.running, m.Bridge)
+		}
 		h.mu.Unlock()
+		if again {
+			h.Kick()
+		}
 		if ch != nil {
 			ch <- m
 		}
@@ -505,14 +527,13 @@ func (h *Host) reconcile(ctx context.Context, conn *Conn) {
 		h.mu.Unlock()
 	}
 	for _, w := range start {
-		h.mu.Lock()
-		tok := h.tokens[w.Bridge]
-		h.mu.Unlock()
-		if tok == "" {
-			if tok, err = h.src.Token(ctx, w.Bridge); err != nil {
-				h.log.Warn("minting a bridge token failed", "bridge", w.Bridge, "err", err)
-				continue
-			}
+		tok, err := h.prepare(ctx, w.Bridge)
+		if err != nil {
+			h.log.Warn("starting a built-in bridge failed; trying again", "bridge", w.Bridge, "err", err)
+			h.mu.Lock()
+			h.states[w.Bridge] = [2]string{"error", "hcpd couldn't start this bridge and keeps trying. An admin can see why in its log."}
+			h.mu.Unlock()
+			continue // the next round tries again
 		}
 		sc := w.Scope
 		cu := w.Catchup
@@ -521,9 +542,40 @@ func (h *Host) reconcile(ctx context.Context, conn *Conn) {
 		}
 		h.mu.Lock()
 		h.running[w.Bridge] = w
-		h.tokens[w.Bridge] = tok
+		h.states[w.Bridge] = [2]string{"", ""}
 		h.mu.Unlock()
 	}
+}
+
+// prepare readies a bridge's database schemas and returns its token,
+// minting one unless the current worker has one already.
+func (h *Host) prepare(ctx context.Context, bridge string) (string, error) {
+	h.mu.Lock()
+	acc := h.acc
+	h.mu.Unlock()
+	if h.cfg.AccountDB != nil {
+		if err := h.cfg.AccountDB(ctx, acc, bridge); err != nil {
+			return "", err
+		}
+	}
+	h.mint.Lock()
+	defer h.mint.Unlock()
+	h.mu.Lock()
+	tok, gen := h.tokens[bridge], h.gen
+	h.mu.Unlock()
+	if tok != "" {
+		return tok, nil
+	}
+	tok, err := h.src.Token(ctx, bridge)
+	if err != nil {
+		return "", fmt.Errorf("minting a bridge token: %w", err)
+	}
+	h.mu.Lock()
+	if h.gen == gen {
+		h.tokens[bridge] = tok
+	}
+	h.mu.Unlock()
+	return tok, nil
 }
 
 // ErrWorkerDown is a call the worker couldn't answer.
@@ -567,7 +619,9 @@ func (h *Host) Call(ctx context.Context, m *Msg) (*Msg, error) {
 	h.pending[m.ID] = ch
 	h.mu.Unlock()
 	if m.Type == "login" && m.Token == "" {
-		tok, err := h.src.Token(ctx, m.Bridge)
+		// The token of the bridge as it runs now, if it does: a new one
+		// would end its feed.
+		tok, err := h.prepare(ctx, m.Bridge)
 		if err != nil {
 			h.mu.Lock()
 			delete(h.pending, m.ID)
@@ -575,9 +629,6 @@ func (h *Host) Call(ctx context.Context, m *Msg) (*Msg, error) {
 			return nil, err
 		}
 		m.Token = tok
-		h.mu.Lock()
-		h.tokens[m.Bridge] = tok
-		h.mu.Unlock()
 	}
 	if err := conn.Send(m); err != nil {
 		return nil, ErrWorkerDown

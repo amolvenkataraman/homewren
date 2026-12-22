@@ -346,7 +346,8 @@ func TestBuiltinMatrix(t *testing.T) {
 	// Delete: everything the bridge kept is gone.
 	alice.must("DELETE", "/v1/me/bridges/"+aliceBridge.ID, nil, nil)
 	var n int
-	if err := b.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM bridge_matrix.accounts WHERE bridge_id=$1) + (SELECT count(*) FROM bridge_matrix.crypto_account WHERE account_id=$1)`, aliceBridge.ID).Scan(&n); err != nil {
+	schemas := bridgehost.AccountSchemas("bridge_matrix", aliceBridge.ID)
+	if err := b.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM bridge_matrix.accounts WHERE bridge_id=$1) + (SELECT count(*) FROM pg_tables WHERE schemaname = ANY($2))`, aliceBridge.ID, schemas[:]).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
@@ -405,5 +406,122 @@ func TestBuiltinCatchupSettings(t *testing.T) {
 	}
 	if _, err := b.admin.call("PATCH", "/v1/admin/bridges/builtin/matrix", map[string]any{"catchup_max_age": 31 * 86400}, nil); err == nil || err.Code != "bad_request" {
 		t.Fatalf("31 days: %+v", err)
+	}
+}
+
+// matrixSays sends a message from Charlie and waits for it in HCP.
+func (b *builtinEnv) matrixSays(c *client, charlie *mautrix.Client, room id.RoomID, conv, text string) {
+	b.t.Helper()
+	if _, err := charlie.SendText(b.t.Context(), room, text); err != nil {
+		b.t.Fatal(err)
+	}
+	waitText(c, conv, text)
+}
+
+// A wrong password on a new login costs nothing: the working device stays
+// logged in and running (review 2026-12-21, finding 5). A right one
+// replaces it.
+func TestBuiltinLoginAgain(t *testing.T) {
+	b := newBuiltinEnv(t, 0)
+	alice := b.admin
+	b.hs.AddUser("@alice:home.example", "alice-matrix-pw")
+	b.setMode("everyone")
+	br := b.connect(alice, "@alice:home.example", "alice-matrix-pw")
+	charlie := b.hs.Client(t, "@charlie:home.example")
+	room, err := charlie.CreateRoom(t.Context(), &mautrix.ReqCreateRoom{Name: "Garden", Invite: []id.UserID{"@alice:home.example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := portalWith(alice, "Garden")
+	if _, err := alice.call("POST", "/v1/me/bridges/"+br.ID+"/login", map[string]any{"password": "wrong"}, nil); err == nil || err.Code != "bridge.login" {
+		t.Fatalf("wrong password: %+v", err)
+	}
+	m := alice.myBuiltin().Bridge
+	if m.Builtin.Device == nil || *m.Builtin.Device != *br.Builtin.Device {
+		t.Fatalf("a wrong password cost the working device: %+v", m.Builtin)
+	}
+	b.matrixSays(alice, charlie, room.RoomID, conv, "still here")
+
+	alice.must("POST", "/v1/me/bridges/"+br.ID+"/login", map[string]any{"password": "alice-matrix-pw"}, nil)
+	m = alice.myBuiltin().Bridge
+	if m.Builtin.Device == nil || *m.Builtin.Device == *br.Builtin.Device {
+		t.Fatalf("no new device after a new login: %+v", m.Builtin)
+	}
+	b.matrixSays(alice, charlie, room.RoomID, conv, "on the new device")
+	soon(t, "the old device logged out", func() bool { return b.hs.Devices("@alice:home.example") == 1 })
+}
+
+// A logout the homeserver doesn't confirm leaves the bridge as it was, and
+// really running, not just shown so (finding 6).
+func TestBuiltinLogoutFails(t *testing.T) {
+	b := newBuiltinEnv(t, 0)
+	alice := b.admin
+	b.hs.AddUser("@alice:home.example", "alice-matrix-pw")
+	b.setMode("everyone")
+	br := b.connect(alice, "@alice:home.example", "alice-matrix-pw")
+	charlie := b.hs.Client(t, "@charlie:home.example")
+	room, err := charlie.CreateRoom(t.Context(), &mautrix.ReqCreateRoom{Name: "Garden", Invite: []id.UserID{"@alice:home.example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := portalWith(alice, "Garden")
+	b.hs.SetDown(true)
+	if _, err := alice.call("POST", "/v1/me/bridges/"+br.ID+"/logout", nil, nil); err == nil {
+		t.Fatal("a logout the homeserver never saw was reported as done")
+	}
+	b.hs.SetDown(false)
+	if m := alice.myBuiltin().Bridge; m.Builtin.Device == nil {
+		t.Fatalf("after a failed logout %+v", m.Builtin)
+	}
+	b.matrixSays(alice, charlie, room.RoomID, conv, "after the failed logout")
+}
+
+// Built-in bridges that can't start don't stop hcpd; admins see why, others
+// only that they can't (finding 11).
+func TestBuiltinSetupError(t *testing.T) {
+	e := newEnv(t)
+	if err := os.WriteFile(api.BridgesKeyFile(e.cfg.DataDir), []byte("not a key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.api.StartBuiltin(t.Context(), api.BuiltinOptions{DSN: e.cfg.DatabaseURL}); err == nil {
+		t.Fatal("started with a damaged key file")
+	}
+	alice, bob := e.user("alice"), e.user("bob")
+	if m := bob.myBuiltin(); m.Available || m.Why == "" || strings.Contains(m.Why, bridgehost.KeyFileName) {
+		t.Fatalf("bob sees %+v", m)
+	}
+	var nets []struct {
+		Why string `json:"unavailable"`
+	}
+	alice.must("GET", "/v1/admin/bridges/builtin", nil, &nets)
+	if len(nets) != 1 || !strings.Contains(nets[0].Why, bridgehost.KeyFileName) {
+		t.Fatalf("the admin sees %+v", nets)
+	}
+}
+
+// A database hiccup while reading the saved login isn't "log in again"
+// (finding 13).
+func TestBuiltinSecretsBlip(t *testing.T) {
+	b := newBuiltinEnv(t, 0)
+	alice := b.admin
+	b.hs.AddUser("@alice:home.example", "alice-matrix-pw")
+	b.setMode("everyone")
+	b.connect(alice, "@alice:home.example", "alice-matrix-pw")
+	if _, err := b.pool.Exec(t.Context(), `ALTER TABLE bridge_builtin RENAME COLUMN secrets TO secrets_away`); err != nil {
+		t.Fatal(err)
+	}
+	b.api.KickBuiltin()
+	time.Sleep(500 * time.Millisecond)
+	if _, err := b.pool.Exec(t.Context(), `ALTER TABLE bridge_builtin RENAME COLUMN secrets_away TO secrets`); err != nil {
+		t.Fatal(err)
+	}
+	m := alice.myBuiltin().Bridge.Builtin
+	if m.State != "running" || m.Note != nil {
+		t.Fatalf("after a database hiccup %+v", m)
+	}
+	b.api.KickBuiltin()
+	time.Sleep(200 * time.Millisecond)
+	if m := alice.myBuiltin().Bridge.Builtin; m.State != "running" {
+		t.Fatalf("later %+v", m)
 	}
 }

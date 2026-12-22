@@ -620,6 +620,13 @@ func (h *HCPD) reactLocked(m *fmsg, addr, key string, on bool) {
 	}
 }
 
+// PutMedia stores a file, as an uploading person would, and returns its id.
+func (h *HCPD) PutMedia(data []byte, mime string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.storeMedia(data, mime)
+}
+
 func (h *HCPD) storeMedia(data []byte, mime string) string {
 	sum := sha256.Sum256(data)
 	id := "sha256:" + hex.EncodeToString(sum[:])

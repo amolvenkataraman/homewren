@@ -104,7 +104,8 @@ func (g *Gateway) pageBack(ctx context.Context, a *account, p *Portal, room id.R
 			return nil, nil, err
 		}
 		var page []*event.Event
-		for _, evt := range resp.Chunk { // newest first
+		more := len(resp.Chunk) > 0
+		for _, evt := range cleanEvents(resp.Chunk) { // newest first
 			if evt.Timestamp < p.Created {
 				return flatten(append(pages, page)), nil, nil
 			}
@@ -123,7 +124,7 @@ func (g *Gateway) pageBack(ctx context.Context, a *account, p *Portal, room id.R
 			total++
 		}
 		pages = append(pages, page)
-		if resp.End == "" || len(resp.Chunk) == 0 {
+		if resp.End == "" || resp.End == from || !more {
 			return flatten(pages), nil, nil
 		}
 		from = resp.End
@@ -159,9 +160,11 @@ func (g *Gateway) noteGap(ctx context.Context, p *Portal, gp gap) error {
 		text = "Some Matrix messages from " + fmtTime(gp.from) + " to " + fmtTime(gp.to) + " weren't brought over (catch-up limit)."
 	}
 	mu := g.roomLock(p.RoomID)
-	mu.Lock()
-	err := g.postNotice(ctx, p, text, key)
-	mu.Unlock()
+	err := func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		return g.postNotice(ctx, p, text, key)
+	}()
 	if err != nil && !transient(err) {
 		title := p.Title
 		if title == "" {

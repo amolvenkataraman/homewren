@@ -26,6 +26,8 @@ var Known = []string{
 	"HCP_LIVEKIT_API_KEY", "HCP_LIVEKIT_API_SECRET", "HCP_LIVEKIT_API_URL", "HCP_LIVEKIT_URL",
 	// hcpd bridge matrix (an external run of the built-in Matrix bridge): its token.
 	"HCP_BRIDGE_TOKEN",
+	// hcpd bridge-import matrix: the external gateway's crypto database URL.
+	"HCP_IMPORT_CRYPTO_DB",
 }
 
 // UnknownEnv returns the HCP_* variables in the environment that hcpd

@@ -29,6 +29,17 @@ import (
 // ErrOutOfScope is a request to a host outside the account's scope.
 var ErrOutOfScope = errors.New("host outside this bridge's reaches")
 
+// ErrNotHTTPS is a request, or a redirect, that would leave https.
+var ErrNotHTTPS = errors.New("a bridge connects over https only")
+
+func loopbackHost(h string) bool {
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(h)
+	return err == nil && ip.Unmap().IsLoopback()
+}
+
 // Dialer is the worker's one way out: it resolves names itself and never
 // connects to loopback, link-local (cloud metadata) or unspecified
 // addresses, unless loopback is allowed (hcpd in test mode).
@@ -93,6 +104,27 @@ func (d *Dialer) allowed(ip netip.Addr) bool {
 	return true // private addresses: the owner's own homeserver at home
 }
 
+// CheckHost reports whether a host's addresses are all ones a bridge may not
+// reach. A name that doesn't resolve now is no error: it may later.
+func (d *Dialer) CheckHost(ctx context.Context, host string) error {
+	r := d.Resolver
+	if r == nil {
+		r = net.DefaultResolver
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ips, err := r.LookupNetIP(ctx, "ip", strings.Trim(host, "[]"))
+	if err != nil || len(ips) == 0 {
+		return nil
+	}
+	for _, ip := range ips {
+		if d.allowed(ip.Unmap()) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s resolves to %s, which a bridge may not reach", host, ips[0].Unmap())
+}
+
 // NewTransport is the worker's shared connection pool.
 func NewTransport(d *Dialer) *http.Transport {
 	return &http.Transport{
@@ -134,7 +166,7 @@ func ScopedClient(base http.RoundTripper, scope Scope, timeout time.Duration) *h
 			if len(via) >= 5 {
 				return errors.New("too many redirects")
 			}
-			return nil // each hop is a new RoundTrip, checked there
+			return nil // each hop is a new RoundTrip, checked there (host and https)
 		},
 	}
 }
@@ -169,6 +201,12 @@ func (s *scoped) RoundTrip(r *http.Request) (*http.Response, error) {
 	host := r.URL.Hostname()
 	if !s.scope.InScope(host) {
 		return nil, fmt.Errorf("%w: %s", ErrOutOfScope, host)
+	}
+	// Redirects come through here too: a homeserver can't send the account's
+	// token or messages over the network in the clear. http:// is only for a
+	// loopback homeserver, which the dialer reaches in test mode only.
+	if r.URL.Scheme != "https" && !(r.URL.Scheme == "http" && loopbackHost(host)) {
+		return nil, fmt.Errorf("%w: %s://%s", ErrNotHTTPS, r.URL.Scheme, host)
 	}
 	if err := thirdparty.Check(host, "connect to"); err != nil && !s.refusedOK(host) {
 		return nil, err

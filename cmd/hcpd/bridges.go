@@ -12,11 +12,10 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"log"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -86,28 +85,49 @@ func memoryGuard(limit uint64) {
 	}
 }
 
-// bridgeImport moves an external hcp-matrix gateway's bridge into hcpd.
-// Stop the gateway first. It reads DATABASE_URL and HCP_DATA_DIR like
-// hcpd, and never contacts Matrix.
+const importUsage = `usage: hcpd bridge-import matrix -bridge b_… -state FILE -secret-key-file FILE [-crypto-db-file FILE] [-homeserver URL]
+       hcpd bridge-import matrix -undo -bridge b_… -state FILE
+The gateway's crypto database URL is read from HCP_IMPORT_CRYPTO_DB, or from
+the file -crypto-db-file names: never give it as an argument, where every
+user of this machine could read the password. See docs/11-MATRIX-CUTOVER.md.`
+
+// bridgeImport moves an external hcp-matrix gateway's bridge into hcpd, or
+// takes that back (docs/11-MATRIX-CUTOVER.md). The gateway must be stopped.
+// It reads DATABASE_URL and HCP_DATA_DIR like hcpd, and never contacts Matrix.
 func bridgeImport(args []string) error {
 	fs := flag.NewFlagSet("bridge-import", flag.ExitOnError)
 	bridgeID := fs.String("bridge", "", "the HCP bridge id (b_…) the gateway ran as")
-	stateFile := fs.String("state", "", "the gateway's state file (hcp-matrix-state.json)")
-	keyFile := fs.String("secret-key-file", "", "the gateway's secret key file")
-	cryptoDB := fs.String("crypto-db", "", "the gateway's crypto database URL (HCPM_CRYPTO_DB)")
+	stateFile := fs.String("state", "", "the gateway's state file (HCPM_STORE, hcp-matrix-state.json)")
+	keyFile := fs.String("secret-key-file", "", "the gateway's secret key file (HCPM_SECRET_KEY_FILE)")
+	cryptoFile := fs.String("crypto-db-file", "", "a file holding the gateway's crypto database URL (HCPM_CRYPTO_DB); default: the HCP_IMPORT_CRYPTO_DB environment variable")
+	homeserver := fs.String("homeserver", "", "the homeserver's https address, if the gateway used another one")
+	undo := fs.Bool("undo", false, "take an import back, while the built-in bridge hasn't run")
+	insecure := fs.Bool("insecure-plaintext-for-testing", false, "allow an http:// homeserver on this machine (testing only; hcpd must run in test mode too)")
+	fs.Usage = func() { fmt.Fprintln(os.Stderr, importUsage); fs.PrintDefaults() }
 	if len(args) == 0 || args[0] != "matrix" {
-		return errors.New("usage: hcpd bridge-import matrix -bridge b_… -state FILE -secret-key-file FILE -crypto-db URL")
+		return errors.New(importUsage)
 	}
 	_ = fs.Parse(args[1:])
-	if *bridgeID == "" || *stateFile == "" || *keyFile == "" || *cryptoDB == "" {
-		fs.Usage()
-		return errors.New("all four flags are required")
+	if *bridgeID == "" || *stateFile == "" || (!*undo && *keyFile == "") {
+		return errors.New(importUsage)
+	}
+	cryptoDB := os.Getenv("HCP_IMPORT_CRYPTO_DB")
+	if *cryptoFile != "" {
+		b, err := os.ReadFile(*cryptoFile)
+		if err != nil {
+			return err
+		}
+		cryptoDB = strings.TrimSpace(string(b))
+	}
+	if cryptoDB == "" && !*undo {
+		return errors.New("the gateway's crypto database URL is missing: set HCP_IMPORT_CRYPTO_DB or give -crypto-db-file")
 	}
 	cfg, err := config.FromEnv(true)
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	pool, err := connect(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -130,42 +150,89 @@ func bridgeImport(args []string) error {
 	if b.Component != nil {
 		return errors.New("that bridge is an XMPP component")
 	}
-	key, err := os.ReadFile(*keyFile)
+	// Off until the person switches it on: then the import can be checked,
+	// and undone, before anything runs.
+	modes, err := st.BuiltinModes(ctx)
 	if err != nil {
 		return err
 	}
-	src, err := sql.Open("pgx", *cryptoDB)
+	if store.BuiltinModeOf(modes, matrix.Net).Allowed(b.OwnerID) {
+		return fmt.Errorf("the built-in Matrix bridge is on for %s: turn it off for them first (Settings › Bridges › Built-in bridges, as an admin), so that hcpd doesn't run the bridge while this command works on it", *b.Owner)
+	}
+	// hcpd's own tables and the worker's, in one transaction, as hcpd's user.
+	var path string
+	if err := pool.QueryRow(ctx, `SHOW search_path`).Scan(&path); err != nil {
+		return err
+	}
+	ownDSN, err := bridgehost.OwnerDSN(cfg.DatabaseURL, "bridge_matrix")
 	if err != nil {
 		return err
 	}
-	defer src.Close()
-	acc, err := bridgehost.PrepareDB(ctx, pool, cfg.DatabaseURL, "bridge_matrix")
-	if err != nil {
-		return err
-	}
-	dst, err := sql.Open("pgx", acc.DSN)
+	dst, err := matrix.OpenDB(ownDSN)
 	if err != nil {
 		return err
 	}
 	defer dst.Close()
-	res, err := matrix.Import(ctx, matrix.ImportSource{StateFile: *stateFile, SecretKey: string(key), CryptoDB: src}, dst, b.ID, *b.Owner)
+	inHCPD := func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `SELECT set_config('search_path', $1, true)`, path)
+		return err
+	}
+	if *undo {
+		err := matrix.Undo(ctx, *stateFile, dst, b.ID, func(ctx context.Context, tx *sql.Tx) error {
+			if err := inHCPD(ctx, tx); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `DELETE FROM bridge_builtin WHERE bridge_id=$1`, b.ID)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("The import of bridge %s is undone, and the gateway's state file is back at %s.\nRestart hcpd (it may still think the bridge is built in), then start the gateway.\n", b.ID, *stateFile)
+		return nil
+	}
+	if b.Builtin != nil {
+		return fmt.Errorf("bridge %s is a built-in bridge already: nothing was imported. If an import made it one, undo that first (-undo)", b.ID)
+	}
+	key, err := os.ReadFile(*keyFile)
 	if err != nil {
 		return err
 	}
+	src, err := sql.Open("pgx", cryptoDB)
+	if err != nil {
+		return errors.New("the gateway's crypto database URL can't be read")
+	}
+	defer src.Close()
 	sealer, err := bridgehost.LoadSealer(api.BridgesKeyFile(cfg.DataDir))
 	if err != nil {
 		return err
 	}
-	sealed := map[string]string{
-		"access_token": sealer.Seal(b.ID, "access_token", []byte(res.AccessToken)),
-		"pickle_key":   sealer.Seal(b.ID, "pickle_key", res.PickleKey),
-	}
-	res.AccessToken = ""
-	if _, err := pool.Exec(ctx, `INSERT INTO bridge_builtin (bridge_id, module, account) VALUES ($1, 'matrix', $2) ON CONFLICT (bridge_id) DO NOTHING`, b.ID, res.Account.UserID); err != nil {
+	acc, err := bridgehost.PrepareDB(ctx, pool, cfg.DatabaseURL, "bridge_matrix")
+	if err != nil {
 		return err
 	}
-	if err := st.SetBuiltinAccount(ctx, b.ID, &store.BuiltinAccount{Account: res.Account.UserID, Server: res.Account.Homeserver,
-		Device: res.Account.DeviceID, Secrets: sealed}); err != nil {
+	if err := bridgehost.PrepareAccount(ctx, pool, acc, "bridge_matrix", b.ID); err != nil {
+		return err
+	}
+	scope := bridgehost.Scope{AllowRefused: b.AllowRefused}
+	for _, r := range b.Reaches {
+		scope.Hosts = append(scope.Hosts, r.Host)
+	}
+	res, err := matrix.Import(ctx, matrix.ImportSource{StateFile: *stateFile, SecretKey: string(key), CryptoDB: src,
+		Homeserver: *homeserver, Scope: scope, TestMode: *insecure}, dst, b.ID, *b.Owner,
+		func(ctx context.Context, tx *sql.Tx, im *matrix.Imported) error {
+			if err := inHCPD(ctx, tx); err != nil {
+				return err
+			}
+			sealed, _ := json.Marshal(map[string]string{
+				"access_token": sealer.Seal(b.ID, "access_token", []byte(im.AccessToken)),
+				"pickle_key":   sealer.Seal(b.ID, "pickle_key", im.PickleKey),
+			})
+			_, err := tx.ExecContext(ctx, `INSERT INTO bridge_builtin (bridge_id, module, account, server, device, secrets) VALUES ($1, 'matrix', $2, $3, $4, $5)`,
+				b.ID, im.Account.UserID, im.Account.Homeserver, im.Account.DeviceID, string(sealed))
+			return err
+		})
+	if err != nil {
 		return err
 	}
 	fmt.Printf("Moved bridge %s (%s, device %s) into hcpd: %d portals, %d links, %d bridged people; crypto rows %v; Olm identity %s.\n",
@@ -173,7 +240,9 @@ func bridgeImport(args []string) error {
 	if acc.Restricted {
 		fmt.Println("The worker's database role is", acc.Role)
 	}
-	fmt.Println("Turn the built-in Matrix bridge on for its owner (Admin › Bridges › Built-in bridges, or PATCH /v1/admin/bridges/builtin/matrix), then restart hcpd or wait a minute.")
+	fmt.Println(`The gateway can't start any more: its state file moved to ` + *stateFile + `.moved-to-hcpd.
+To go back now: hcpd bridge-import matrix -undo -bridge ` + b.ID + ` -state ` + *stateFile + `
+To go on: start hcpd (restart it if it is running), then turn the built-in Matrix bridge on for ` + *b.Owner + ` (Settings › Bridges › Built-in bridges, as an admin). From then on it can't be undone.`)
 	return nil
 }
 
@@ -194,21 +263,22 @@ func bridgeExternal(args []string) error {
 	fs := flag.NewFlagSet("bridge", flag.ExitOnError)
 	hcpURL := fs.String("hcp-url", "", "the HCP server's address, such as https://hcp.example.org")
 	dataDir := fs.String("data", "./hcp-matrix-data", "where the bridge keeps its key file and account")
-	dbURL := fs.String("db", os.Getenv("DATABASE_URL"), "the bridge's own Postgres database (DATABASE_URL)")
 	user := fs.String("user", "", "login: your Matrix ID")
 	hs := fs.String("homeserver", "", "login: your homeserver's client API (discovered when empty)")
 	insecure := fs.Bool("insecure-plaintext-for-testing", false, "allow http:// for the HCP server and a loopback homeserver (testing only)")
 	_ = fs.Parse(args)
-	token := os.Getenv("HCP_BRIDGE_TOKEN")
-	if *hcpURL == "" || token == "" || *dbURL == "" {
-		return errors.New("-hcp-url, HCP_BRIDGE_TOKEN and -db (or DATABASE_URL) are required")
+	// The token and the database URL (its password) come from the
+	// environment only: arguments are readable by every user of the machine.
+	token, dbURL := os.Getenv("HCP_BRIDGE_TOKEN"), os.Getenv("DATABASE_URL")
+	if *hcpURL == "" || token == "" || dbURL == "" {
+		return errors.New("-hcp-url, and HCP_BRIDGE_TOKEN and DATABASE_URL (the bridge's own Postgres database) in the environment, are required")
 	}
 	if !strings.HasPrefix(*hcpURL, "https://") && !*insecure {
 		return errors.New("the HCP server's address must start with https://")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	db, err := externalDB(ctx, *dbURL)
+	db, err := externalDB(ctx, dbURL)
 	if err != nil {
 		return err
 	}
@@ -225,39 +295,33 @@ func bridgeExternal(args []string) error {
 }
 
 // externalDB opens the external bridge's own database and applies its
-// schema (the same SQL as hcpd's migration) once.
-func externalDB(ctx context.Context, dsn string) (*sql.DB, error) {
+// schema (the same SQL as hcpd's migrations) once.
+func externalDB(ctx context.Context, dsn string) (*matrix.DB, error) {
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		return nil, err
 	}
+	defer conn.Close(ctx)
 	var has bool
 	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='bridge_matrix' AND table_name='bridges')`).Scan(&has); err != nil {
-		conn.Close(ctx)
 		return nil, err
 	}
-	if !has {
-		f, err := migrations.FS.Open("0018_bridge_matrix.sql")
-		if err != nil {
-			conn.Close(ctx)
-			return nil, err
-		}
-		sqlText, err := io.ReadAll(f)
-		f.Close()
-		if err != nil {
-			conn.Close(ctx)
-			return nil, err
-		}
-		if _, err := conn.Exec(ctx, string(sqlText)); err != nil {
-			conn.Close(ctx)
-			return nil, err
-		}
-		log.Print("created the bridge_matrix schema")
+	files := []string{"0018_bridge_matrix.sql", "0019_bridge_matrix_accounts.sql"}
+	if has {
+		files = files[1:] // safe to repeat
 	}
-	conn.Close(ctx)
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
+	for _, f := range files {
+		raw, err := migrations.FS.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := conn.Exec(ctx, string(raw)); err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
 	}
-	return sql.Open("pgx", dsn+sep+"search_path=bridge_matrix")
+	own, err := bridgehost.OwnerDSN(dsn, "bridge_matrix")
+	if err != nil {
+		return nil, err
+	}
+	return matrix.OpenDB(own)
 }

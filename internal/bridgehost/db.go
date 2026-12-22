@@ -85,36 +85,13 @@ func PrepareDB(ctx context.Context, pool *pgxpool.Pool, dsn, schema string) (DBA
 		if !super {
 			stmts = append(stmts, `GRANT `+qrole+` TO current_user`) // so hcpd keeps rights over the schema
 		}
-		stmts = append(stmts, `ALTER SCHEMA `+qschema+` OWNER TO `+qrole)
 		for _, s := range stmts {
 			if _, err := tx.Exec(ctx, s); err != nil {
 				return err
 			}
 		}
-		rows, err := tx.Query(ctx, `SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-			WHERE n.nspname = $1 AND c.relkind IN ('r','S','v','p') AND pg_get_userbyid(c.relowner) <> $2`, schema, role)
-		if err != nil {
+		if err := ownSchema(ctx, tx, schema, role); err != nil {
 			return err
-		}
-		type rel struct{ name, kind string }
-		rels, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (rel, error) {
-			var x rel
-			return x, r.Scan(&x.name, &x.kind)
-		})
-		if err != nil {
-			return err
-		}
-		for _, r := range rels {
-			kw := "TABLE"
-			switch r.kind {
-			case "S":
-				kw = "SEQUENCE"
-			case "v":
-				kw = "VIEW"
-			}
-			if _, err := tx.Exec(ctx, `ALTER `+kw+` `+qschema+`.`+pgx.Identifier{r.name}.Sanitize()+` OWNER TO `+qrole); err != nil {
-				return err
-			}
 		}
 		return tx.Commit(ctx)
 	}()
@@ -154,6 +131,10 @@ func roleName(db, schema string) string {
 	}
 	return r
 }
+
+// OwnerDSN is dsn (hcpd's own user) with schema as the search path, for the
+// commands that work on a worker's schema themselves.
+func OwnerDSN(dsn, schema string) (string, error) { return withParams(dsn, "", "", schema) }
 
 // withParams returns dsn with another user (if user != "") and the schema
 // first on the search path.

@@ -75,7 +75,8 @@ type BuiltinOptions struct {
 // builtinState is the server's side of the built-in bridges.
 type builtinState struct {
 	on     bool
-	why    string // when not on
+	why    string // when not on, for everyone
+	detail string // when not on because starting failed: why, for admins
 	sealer *bridgehost.Sealer
 	hosts  map[string]*bridgehost.Host
 	srv    *http.Server
@@ -91,8 +92,15 @@ func BridgesSocket(dataDir string) string { return filepath.Join(dataDir, "run",
 
 // StartBuiltin starts the built-in bridges' host: the private socket and a
 // supervisor per network. Without a data directory built-in bridges stay
-// unavailable.
-func (s *Server) StartBuiltin(ctx context.Context, opt BuiltinOptions) error {
+// unavailable. An error leaves them unavailable too, with the reason shown
+// to admins; the server runs on without them.
+func (s *Server) StartBuiltin(ctx context.Context, opt BuiltinOptions) (err error) {
+	defer func() {
+		if err != nil {
+			s.builtin.why = "This server's built-in bridges couldn't start. An admin can see why in Settings › Bridges."
+			s.builtin.detail = "Built-in bridges couldn't start, so none run (everything else does). Fix this and restart hcpd: " + err.Error()
+		}
+	}()
 	b := &s.builtin
 	b.log = opt.Log
 	if b.log == nil {
@@ -130,6 +138,9 @@ func (s *Server) StartBuiltin(ctx context.Context, opt BuiltinOptions) error {
 			Net: n.Net, Exe: opt.Exe, Args: opt.Args, Env: opt.Env, Socket: sock,
 			DB: func(ctx context.Context) (bridgehost.DBAccess, error) {
 				return bridgehost.PrepareDB(ctx, s.st.Pool, opt.DSN, schema)
+			},
+			AccountDB: func(ctx context.Context, acc bridgehost.DBAccess, bridgeID string) error {
+				return bridgehost.PrepareAccount(ctx, s.st.Pool, acc, schema, bridgeID)
 			},
 			TestMode: s.cfg.Insecure, SyncTimeout: opt.SyncTimeout, Log: b.log,
 			CrashMax: opt.CrashMax, BackoffMin: opt.BackoffMin, BackoffMax: opt.BackoffMax,
@@ -178,6 +189,12 @@ func (src builtinSource) Wants(ctx context.Context, net string) ([]bridgehost.Wa
 			Catchup: bridgehost.Catchup{MaxAgeSeconds: m.CatchupMaxAge, MaxEvents: m.CatchupMaxEvents}}
 		if b.Builtin.Device != nil && b.Builtin.Server != nil {
 			acct, err := s.openAccount(ctx, b)
+			var bad *badSecretError
+			if err != nil && !errors.As(err, &bad) {
+				// The database didn't answer: nothing is known about any
+				// bridge now. What runs keeps running, and the host asks again.
+				return nil, fmt.Errorf("reading bridge %s's saved login: %w", b.ID, err)
+			}
 			if err != nil {
 				s.builtin.log.Warn("a built-in bridge's secrets don't open", "bridge", b.ID, "err", err)
 				_ = s.st.SetBuiltinNote(ctx, b.ID, "Its saved login doesn't open with this server's bridges key. Log in again.")
@@ -228,6 +245,14 @@ const (
 	secretPickle = "pickle_key"
 )
 
+// badSecretError: a saved secret is there but doesn't open with bridges.key.
+type badSecretError struct{ err error }
+
+func (e *badSecretError) Error() string { return e.err.Error() }
+func (e *badSecretError) Unwrap() error { return e.err }
+
+// openAccount unseals a bridge's account. A badSecretError means only a new
+// login helps; any other error is the database's and may pass.
 func (s *Server) openAccount(ctx context.Context, b *store.Bridge) (*bridgehost.Account, error) {
 	sec, err := s.st.BuiltinSecrets(ctx, b.ID)
 	if err != nil {
@@ -235,11 +260,11 @@ func (s *Server) openAccount(ctx context.Context, b *store.Bridge) (*bridgehost.
 	}
 	tok, err := s.builtin.sealer.Open(b.ID, secretToken, sec[secretToken])
 	if err != nil {
-		return nil, err
+		return nil, &badSecretError{err}
 	}
 	pk, err := s.builtin.sealer.Open(b.ID, secretPickle, sec[secretPickle])
 	if err != nil {
-		return nil, err
+		return nil, &badSecretError{err}
 	}
 	return &bridgehost.Account{UserID: *b.Builtin.Account, DeviceID: *b.Builtin.Device, Homeserver: *b.Builtin.Server,
 		AccessToken: string(tok), PickleKey: pk, Verified: b.Builtin.Verified}, nil
@@ -268,6 +293,9 @@ func (s *Server) builtinAdminView(ctx context.Context, n *builtinNet, modes map[
 	m := store.BuiltinModeOf(modes, n.Net)
 	v := builtinAdminView{builtinNet: *n, Mode: m.Mode, People: []builtinPerson{}, Why: s.builtin.why,
 		CatchupMaxAge: m.CatchupMaxAge, CatchupMaxEvents: m.CatchupMaxEvents}
+	if s.builtin.detail != "" {
+		v.Why = s.builtin.detail
+	}
 	if len(m.People) > 0 {
 		us, err := s.st.UsersByID(ctx, m.People)
 		if err != nil {
@@ -625,10 +653,15 @@ func (s *Server) builtinLogin(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, e)
 		return
 	}
-	// A new login replaces the old device: log that one out first.
+	// A new login replaces the old device, which runs on until the new one
+	// is logged in and saved: a wrong password costs nothing.
+	var old *bridgehost.Account
 	if b.Builtin.Device != nil {
-		if err := s.builtinLogoutDevice(ctx, b, h); err != nil {
-			s.builtin.log.Info("logging the old device out before a new login failed", "bridge", b.ID, "err", err)
+		var err error
+		var bad *badSecretError
+		if old, err = s.openAccount(ctx, b); err != nil && !errors.As(err, &bad) {
+			herr.Write(w, err)
+			return
 		}
 	}
 	pickle := make([]byte, 32)
@@ -639,7 +672,7 @@ func (s *Server) builtinLogin(w http.ResponseWriter, r *http.Request) {
 	var res *bridgehost.Msg
 	for try := 0; ; try++ {
 		sc := scopeOf(b)
-		m, err := h.Call(ctx, &bridgehost.Msg{Type: "login", Bridge: b.ID, Owner: *b.Owner, Scope: &sc,
+		m, err := h.Call(ctx, &bridgehost.Msg{Type: "login", Bridge: b.ID, Owner: *b.Owner, Scope: &sc, Account: old,
 			Login: &bridgehost.Login{User: user, Homeserver: req.Homeserver, Password: req.Password, Recovery: req.Recovery, PickleKey: pickle}})
 		if err == nil && !m.OK && m.Error != nil && m.Error.Code == "bridge.reaches" && len(m.Hosts) > 0 && try == 0 {
 			// Discovery named another host: it joins the bridge's reaches
@@ -684,12 +717,17 @@ func (s *Server) builtinLogin(w http.ResponseWriter, r *http.Request) {
 		secretToken:  s.builtin.sealer.Seal(b.ID, secretToken, []byte(a.AccessToken)),
 		secretPickle: s.builtin.sealer.Seal(b.ID, secretPickle, pickle),
 	}
-	a.AccessToken = ""
 	if err := s.st.SetBuiltinAccount(ctx, b.ID, &store.BuiltinAccount{Account: a.UserID, Server: a.Homeserver, Device: a.DeviceID, Secrets: sealed, Verified: a.Verified}); err != nil {
+		// The old device is still the bridge's: take the new one back.
+		s.replaceDevice(b, h, a)
 		herr.Write(w, err)
 		return
 	}
+	a.AccessToken = ""
 	s.kickBuiltin()
+	if old != nil && old.DeviceID != a.DeviceID {
+		s.replaceDevice(b, h, old)
+	}
 	out := map[string]any{"bridge": s.st.Live(s.st.BridgeByID(b.ID))}
 	switch {
 	case req.Recovery != "" && !a.Verified:
@@ -727,14 +765,31 @@ func (s *Server) addReaches(ctx context.Context, b *store.Bridge, hosts []string
 	return s.st.SetBuiltinReaches(ctx, b.ID, cur, approve)
 }
 
+// replaceDevice logs a device the bridge no longer uses out, best effort:
+// the worker forgets its keys either way.
+func (s *Server) replaceDevice(b *store.Bridge, h *bridgehost.Host, a *bridgehost.Account) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	sc := scopeOf(b)
+	res, err := h.Call(ctx, &bridgehost.Msg{Type: "logout", Bridge: b.ID, Account: a, Scope: &sc, Force: true})
+	if err := callErr(res, err); err != nil {
+		s.builtin.log.Warn("logging a replaced Matrix device out failed; its owner can remove it in another Matrix app", "bridge", b.ID, "device", a.DeviceID, "err", err)
+	}
+}
+
 // builtinLogoutDevice logs the bridge's device out of the network and
 // forgets its secrets.
 func (s *Server) builtinLogoutDevice(ctx context.Context, b *store.Bridge, h *bridgehost.Host) error {
 	m := &bridgehost.Msg{Type: "logout", Bridge: b.ID}
 	if b.Builtin.Device != nil {
-		if acct, err := s.openAccount(ctx, b); err == nil {
+		acct, err := s.openAccount(ctx, b)
+		var bad *badSecretError
+		switch {
+		case err == nil:
 			sc := scopeOf(b)
 			m.Account, m.Scope = acct, &sc
+		case !errors.As(err, &bad):
+			return err // the database: try again, or the device would stay logged in unseen
 		}
 	}
 	res, err := h.Call(ctx, m)
@@ -780,12 +835,16 @@ func (s *Server) builtinTeardown(ctx context.Context, b *store.Bridge) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	m := &bridgehost.Msg{Type: "forget", Bridge: b.ID}
 	if b.Builtin.Device != nil {
-		if err := s.builtinLogoutDevice(ctx, b, h); err != nil {
-			s.builtin.log.Warn("logging a deleted bridge's device out failed", "bridge", b.ID, "err", err)
+		if acct, err := s.openAccount(ctx, b); err == nil {
+			sc := scopeOf(b)
+			m.Account, m.Scope = acct, &sc
+		} else {
+			s.builtin.log.Warn("a deleted bridge's device can't be logged out", "bridge", b.ID, "err", err)
 		}
 	}
-	res, err := h.Call(ctx, &bridgehost.Msg{Type: "forget", Bridge: b.ID})
+	res, err := h.Call(ctx, m)
 	if err := callErr(res, err); err != nil {
 		s.builtin.log.Warn("the worker couldn't forget a deleted bridge's state", "bridge", b.ID, "err", err)
 	}

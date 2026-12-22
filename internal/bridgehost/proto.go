@@ -29,9 +29,9 @@ import (
 //	hello  {api_socket, db_dsn, test_mode, sync_timeout_ms}   first, once
 //	start  {bridge, token, owner, scope, catchup, account?}   run (or update) a person's bridge
 //	stop   {bridge}                                          stop it (state kept)
-//	login  {id, bridge, token, owner, scope, login}           log in a new device; answers result
-//	logout {id, bridge}                                      log the device out of the network
-//	forget {id, bridge}                                      delete the bridge's state
+//	login  {id, bridge, token, owner, scope, login, account?}  log in a new device beside account (the one in use, which keeps running); answers result
+//	logout {id, bridge, scope, account, force?}               log a device out of the network and forget it; force: even if the network can't be reached
+//	forget {id, bridge, scope?, account?}                     log account out if possible, and delete the bridge's state
 //	ping   {id}
 //
 // worker → hcpd:
@@ -57,6 +57,7 @@ type Msg struct {
 	Account *Account `json:"account,omitempty"`
 	Login   *Login   `json:"login,omitempty"`
 	Catchup *Catchup `json:"catchup,omitempty"`
+	Force   bool     `json:"force,omitempty"`
 
 	// ready
 	Version string `json:"version,omitempty"`

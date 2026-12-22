@@ -145,7 +145,7 @@ func TestHCPDOutageHoldsEvents(t *testing.T) {
 		}
 	}
 	var saved string
-	if err := e.db.QueryRowContext(e.ctx, `SELECT next_batch FROM accounts`).Scan(&saved); err != nil {
+	if err := e.db.Main.QueryRowContext(e.ctx, `SELECT next_batch FROM accounts`).Scan(&saved); err != nil {
 		t.Fatal(err)
 	}
 	if saved != before || e.gw.account().since != before {
@@ -189,7 +189,7 @@ func TestLateRoomKey(t *testing.T) {
 	})
 	e.pump()
 	var saved string
-	if err := e.db.QueryRowContext(e.ctx, `SELECT next_batch FROM accounts`).Scan(&saved); err != nil {
+	if err := e.db.Main.QueryRowContext(e.ctx, `SELECT next_batch FROM accounts`).Scan(&saved); err != nil {
 		t.Fatal(err)
 	}
 	if saved == e.gw.account().since {

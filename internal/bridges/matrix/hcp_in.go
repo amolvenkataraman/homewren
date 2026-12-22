@@ -5,6 +5,9 @@ package matrix
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -187,6 +190,18 @@ func (g *Gateway) hcpNew(ctx context.Context, p *Portal, ev hcp.Event) error {
 		return err
 	}
 	known := kl != nil
+	// A message whose further files are still going out (below): the link
+	// holds what went already.
+	var ids []string
+	if known {
+		part, err := g.st.Marked(ctx, markPart, m.ID)
+		if err != nil {
+			return err
+		}
+		if part {
+			known, ids = false, append([]string{kl.EventID}, kl.Extra...)
+		}
+	}
 	switch {
 	case known, m.Deleted:
 		return nil
@@ -249,11 +264,32 @@ func (g *Gateway) hcpNew(ctx context.Context, p *Portal, ev hcp.Event) error {
 		return format.ToMatrix(text, spans, g.mentionOut)
 	}
 	body, html, mentions := render(text, spans)
-	var contents []*event.MessageEventContent
+	link := func() *Link {
+		return &Link{EventID: ids[0], Extra: ids[1:], RoomID: p.RoomID, ConvID: p.ConvID,
+			MsgID: m.ID, N: m.N, Sender: a.cli.UserID.String(), Label: label, FromHCP: true}
+	}
+	// notAll handles a failure on the way: a transient one is retried from
+	// where it stopped; a permanent one ends the message, and its sender
+	// hears whether part of it arrived.
+	notAll := func(err error) error {
+		if transient(err) || len(ids) == 0 {
+			return g.sendFailed(ctx, m.ID, err)
+		}
+		if _, err := g.st.Unmark(ctx, markPart, m.ID); err != nil {
+			return err
+		}
+		g.st.NoteLink(link())
+		g.status(ctx, m.ID, "failed", fmt.Sprintf("Only %d of %d files reached Matrix; it refused the next one: %v", len(ids), len(m.Files), err))
+		return nil
+	}
+	contents := make([]*event.MessageEventContent, len(ids), len(m.Files)+1) // what went already isn't needed
 	for i, f := range m.Files {
+		if i < len(ids) {
+			continue
+		}
 		c, err := g.fileContent(ctx, p, a, f)
 		if err != nil {
-			return g.sendFailed(ctx, m.ID, err)
+			return notAll(err)
 		}
 		// A caption (MSC2530): body is the caption, filename the name. A
 		// labelled file carries the name as (or before) its caption.
@@ -282,8 +318,10 @@ func (g *Gateway) hcpNew(ctx context.Context, p *Portal, ev hcp.Event) error {
 		}
 		contents = append(contents, c)
 	}
-	var ids []string
 	for i, c := range contents {
+		if i < len(ids) {
+			continue
+		}
 		if i == 0 {
 			c.RelatesTo = reply
 		}
@@ -293,19 +331,29 @@ func (g *Gateway) hcpNew(ctx context.Context, p *Portal, ev hcp.Event) error {
 		}
 		resp, err := a.cli.SendMessageEvent(ctx, id.RoomID(p.RoomID), event.EventMessage, c, mautrix.ReqSendEvent{TransactionID: txn})
 		if err != nil {
-			if len(ids) == 0 {
-				return g.sendFailed(ctx, m.ID, err)
-			}
-			g.log.Warn("sending a further file failed", "msg", m.ID, "err", err)
-			break
+			return notAll(err)
 		}
 		ids = append(ids, resp.EventID.String())
+		if len(contents) > 1 {
+			// Kept at once: the homeserver remembers a transaction only for
+			// a while, and a retry must not send this file again.
+			if err := g.st.MarkNow(ctx, markPart, m.ID); err != nil {
+				return err
+			}
+			if err := g.st.PutLink(ctx, link()); err != nil {
+				return err
+			}
+		}
+	}
+	if len(contents) > 1 {
+		if _, err := g.st.Unmark(ctx, markPart, m.ID); err != nil {
+			return err
+		}
 	}
 	// Saved with the batch's feed position (PollHCP): a crash before that
 	// replays this message with the same txn, which the homeserver answers
 	// with the same event.
-	g.st.NoteLink(&Link{EventID: ids[0], Extra: ids[1:], RoomID: p.RoomID, ConvID: p.ConvID,
-		MsgID: m.ID, N: m.N, Sender: a.cli.UserID.String(), Label: label, FromHCP: true})
+	g.st.NoteLink(link())
 	g.status(ctx, m.ID, "sent", "", ids[0])
 	return nil
 }
@@ -367,7 +415,9 @@ func (g *Gateway) fileContent(ctx context.Context, p *Portal, a *account, f hcp.
 // prepareEncrypted makes sure, before anything is sent into an encrypted
 // room, that the account's state store knows the room is encrypted (so the
 // send is never plaintext) and knows its members (so the room key reaches
-// every device). The /sync that would teach it both may not have run yet.
+// every device). The /sync that would teach it both may not have run yet,
+// and a store moved from an external gateway may know only some members. A
+// room key made for a list that wasn't complete isn't used again.
 func (g *Gateway) prepareEncrypted(ctx context.Context, p *Portal, a *account) error {
 	if !p.Encrypted || a.cli.Crypto == nil || a.cli.StateStore == nil {
 		return nil
@@ -380,11 +430,40 @@ func (g *Gateway) prepareEncrypted(ctx context.Context, p *Portal, a *account) e
 			return err
 		}
 	}
-	if members, err := a.cli.StateStore.GetRoomJoinedOrInvitedMembers(ctx, room); err == nil && len(members) > 1 {
-		return nil
+	if done, err := a.cli.StateStore.HasFetchedMembers(ctx, room); err != nil || done {
+		return err // complete, and kept so by /sync
 	}
-	_, err := a.cli.JoinedMembers(ctx, room) // also fills the state store
-	return err
+	if err := a.helper.Machine().CryptoStore.RemoveOutboundGroupSession(ctx, room); err != nil {
+		return err
+	}
+	return g.fetchMembers(ctx, a, room)
+}
+
+// fetchMembers fetches a room's whole member list into the state store.
+func (g *Gateway) fetchMembers(ctx context.Context, a *account, room id.RoomID) error {
+	var resp struct {
+		Chunk []*event.Event `json:"chunk"`
+	}
+	if _, err := a.cli.MakeRequest(ctx, http.MethodGet, a.cli.BuildClientURL("v3", "rooms", room, "members"), nil, &resp); err != nil {
+		return fmt.Errorf("fetching the room's members: %w", err)
+	}
+	var members []*event.Event
+	self := false
+	for _, evt := range cleanEvents(resp.Chunk) {
+		if evt.Type.Type != event.StateMember.Type || evt.StateKey == nil {
+			continue
+		}
+		evt.Type.Class = event.StateEventType
+		if err := evt.Content.ParseRaw(evt.Type); err != nil && !errors.Is(err, event.ErrContentAlreadyParsed) {
+			return fmt.Errorf("the homeserver's member list can't be read: %w", errRetry)
+		}
+		self = self || *evt.StateKey == a.cli.UserID.String() && evt.Content.AsMember().Membership == event.MembershipJoin
+		members = append(members, evt)
+	}
+	if !self {
+		return fmt.Errorf("the homeserver's member list leaves out this account: %w", errRetry)
+	}
+	return a.cli.StateStore.ReplaceCachedMembers(ctx, room, members)
 }
 
 // ensureJoined makes sure the owner's account is in the room.

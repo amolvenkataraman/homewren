@@ -17,30 +17,45 @@ import (
 	"maunium.net/go/mautrix/sqlstatestore"
 )
 
-// Crypto is end-to-end encryption for every account in the worker: mautrix-
-// go's Olm machine with goolm, its pure Go Olm and Megolm (no cgo; see
-// third_party/mautrix/HCP-PATCHES.md). Each account is one device with its
-// own Olm account, keyed in the crypto store by its HCP bridge id and
-// pickled with its own key. The crypto and room-state stores are tables in
-// the bridge_matrix schema that mautrix creates and upgrades itself (the
-// documented exception to "numbered SQL only").
+// Crypto is one account's end-to-end encryption: mautrix-go's Olm machine
+// with goolm, its pure Go Olm and Megolm (no cgo; see
+// third_party/mautrix/HCP-PATCHES.md). The account is one device with its
+// own Olm account, pickled with its own key. The crypto and room-state
+// stores are tables in the account's own schema (db.go) that mautrix creates
+// and upgrades itself (the documented exception to "numbered SQL only").
 type Crypto struct {
 	DB    *dbutil.Database
 	State *sqlstatestore.SQLStateStore
+	close func() error
 }
 
-// NewCrypto prepares the shared stores on the worker's database (whose
-// search_path is the bridge_matrix schema) and upgrades their tables once.
-// Built in, encryption is always on: a build without goolm fails here.
+// Close closes the account's connections.
+func (c *Crypto) Close() {
+	if c != nil && c.close != nil {
+		_ = c.close()
+	}
+}
+
+// NewCrypto prepares an account's stores on db, whose search_path is the
+// account's schema, and creates or upgrades their tables. Built in,
+// encryption is always on: a build without goolm fails here.
 func NewCrypto(ctx context.Context, db *sql.DB) (*Crypto, error) {
 	if olm.Driver != "goolm" {
 		return nil, fmt.Errorf("no Olm implementation (driver %q): the built-in Matrix bridge needs goolm", olm.Driver)
+	}
+	// dbutil asks information_schema whether its version tables exist
+	// without naming a schema, so another account's (or a homeserver's)
+	// tables in the same database would hide that ours are missing: make
+	// them first (review 2026-12-21, finding 14).
+	for _, t := range []string{"mx_version", "crypto_version"} {
+		if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+t+` (version INTEGER, compat INTEGER)`); err != nil {
+			return nil, err
+		}
 	}
 	d, err := dbutil.NewWithDB(db, "postgres")
 	if err != nil {
 		return nil, err
 	}
-	d.Owner = "hcpd-matrix"
 	st := sqlstatestore.NewSQLStateStore(d, dbutil.ZeroLogger(zerolog.Nop()), false)
 	if err := st.Upgrade(ctx); err != nil {
 		return nil, fmt.Errorf("room state store: %w", err)
@@ -68,26 +83,6 @@ func (c *Crypto) Attach(ctx context.Context, cli *mautrix.Client, accountID stri
 	}
 	cli.Crypto = helper
 	return helper, nil
-}
-
-// Identity returns an account's stored Olm identity key, read with its
-// pickle key: how the importer checks that a moved account opens with the
-// key it was given, without logging in.
-func (c *Crypto) Identity(ctx context.Context, accountID string, pickleKey []byte) (deviceID, identityKey string, err error) {
-	cs := crypto.NewSQLCryptoStore(c.DB, dbutil.ZeroLogger(zerolog.Nop()), accountID, "", pickleKey)
-	acc, err := cs.GetAccount(ctx)
-	if err != nil {
-		return "", "", err
-	}
-	if acc == nil {
-		return "", "", errors.New("no Olm account stored")
-	}
-	var dev string
-	err = c.DB.QueryRow(ctx, `SELECT device_id FROM crypto_account WHERE account_id=$1`, accountID).Scan(&dev)
-	if err != nil {
-		return "", "", err
-	}
-	return dev, acc.IdentityKey().String(), nil
 }
 
 // SetUpRecovery creates cross-signing keys and secret storage for the

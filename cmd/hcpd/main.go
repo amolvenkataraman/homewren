@@ -179,7 +179,9 @@ func run() error {
 		}
 	}
 	if err := startBuiltinBridges(ctx, cfg, apiSrv); err != nil { // bridges.go
-		return err
+		// Everything else works without them: go on, and admins see the
+		// reason in Settings › Bridges.
+		log.Printf("ERROR: built-in bridges are off: %v", err)
 	}
 
 	// Request contexts end with the drain deadline at the latest (BaseContext);

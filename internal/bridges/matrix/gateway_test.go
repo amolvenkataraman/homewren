@@ -5,7 +5,6 @@ package matrix
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"strings"
@@ -35,9 +34,9 @@ const (
 )
 
 type env struct {
-	t     *testing.T
+	t     testing.TB
 	ctx   context.Context
-	db    *sql.DB
+	db    *DB
 	cr    *Crypto
 	hs    *fakes.Homeserver
 	h     *fakes.HCPD
@@ -51,13 +50,13 @@ var testScope = bridgehost.Scope{Hosts: []string{"127.0.0.1", "localhost"}}
 
 func (e *env) newGateway() *Gateway {
 	e.t.Helper()
-	st, err := OpenStore(e.ctx, e.db, bridgeID, "alice")
+	st, err := OpenStore(e.ctx, e.db.Main, bridgeID, "alice")
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	tr := bridgehost.NewTransport(&bridgehost.Dialer{AllowLoopback: true})
 	gw := New(Config{BridgeID: bridgeID, Crypto: e.cr, HTTPClient: bridgehost.ScopedClient(tr, testScope, time.Minute), TestMode: true},
-		hcp.New(e.h.API, e.h.Token, &http.Client{}), st, e.db)
+		hcp.New(e.h.API, e.h.Token, &http.Client{}), st)
 	e.t.Cleanup(gw.Close)
 	if err := gw.LoadRefused(e.ctx); err != nil {
 		e.t.Fatal(err)
@@ -72,9 +71,12 @@ func (e *env) newGateway() *Gateway {
 // login records an account for the gateway and starts it.
 func (e *env) login(res *LoginResult) {
 	e.t.Helper()
-	if err := ForgetCrypto(e.ctx, e.db, bridgeID); err != nil {
+	cr, err := e.db.SpareCrypto(e.ctx, bridgeID, "")
+	if err != nil {
 		e.t.Fatal(err)
 	}
+	e.t.Cleanup(cr.Close)
+	e.cr, e.gw.cfg.Crypto = cr, cr
 	if err := e.st.SaveAccount(e.ctx, &Account{UserID: res.UserID, DeviceID: res.DeviceID, Homeserver: res.Homeserver, Created: time.Now().UnixMilli()}); err != nil {
 		e.t.Fatal(err)
 	}
@@ -95,19 +97,15 @@ func (e *env) restart() {
 	}
 }
 
-func setup(t *testing.T) *env {
+func setup(t testing.TB) *env {
 	t.Helper()
 	ctx := t.Context()
 	db := testDB(t)
-	cr, err := NewCrypto(ctx, db)
-	if err != nil {
-		t.Fatal(err)
-	}
 	hs := fakes.NewHomeserver(t, "home.example")
 	h := fakes.NewHCPD(t, "alice")
 	h.AddPerson("alice", "Alice")
 	h.AddPerson("bob", "Bob")
-	e := &env{t: t, ctx: ctx, db: db, cr: cr, hs: hs, h: h}
+	e := &env{t: t, ctx: ctx, db: db, hs: hs, h: h}
 	gw := e.newGateway()
 	res, err := gw.Register(ctx, hs.Server.URL, hs.RegToken)
 	if err != nil {
@@ -610,7 +608,7 @@ func TestReplaysDontDuplicate(t *testing.T) {
 
 	// Forget both feed positions, as after losing the store's last writes.
 	for _, q := range []string{`UPDATE accounts SET next_batch=''`, `UPDATE bridges SET cursor=1`, `DELETE FROM marks`} {
-		if _, err := e.db.ExecContext(e.ctx, q); err != nil {
+		if _, err := e.db.Main.ExecContext(e.ctx, q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1012,7 +1010,7 @@ func TestOwnerCommands(t *testing.T) {
 	}
 	// Replaying the feed doesn't run a command twice.
 	before := len(e.h.Messages(chat))
-	if _, err := e.db.ExecContext(e.ctx, `UPDATE bridges SET cursor=1`); err != nil {
+	if _, err := e.db.Main.ExecContext(e.ctx, `UPDATE bridges SET cursor=1`); err != nil {
 		t.Fatal(err)
 	}
 	e.restart()

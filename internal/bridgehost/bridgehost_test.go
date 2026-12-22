@@ -121,6 +121,17 @@ func TestScopedClient(t *testing.T) {
 // Refused hosts: a middleman host (matrix.org) only with approval; a
 // compromised one never. The dialer resolves names itself, so a refused
 // name can't hide behind an address.
+// A redirect can't take a request, with the account's token, off https
+// (review 2026-12-21, finding 15).
+func TestNoRedirectToHTTP(t *testing.T) {
+	srv := httptest.NewServer(http.RedirectHandler("http://home.example/x", http.StatusFound))
+	defer srv.Close()
+	cli := ScopedClient(NewTransport(&Dialer{AllowLoopback: true}), Scope{Hosts: []string{"127.0.0.1", "home.example"}}, 5*time.Second)
+	if _, err := cli.Get(srv.URL); !errors.Is(err, ErrNotHTTPS) {
+		t.Fatalf("followed a redirect to http://: %v", err)
+	}
+}
+
 func TestScopeRefused(t *testing.T) {
 	never := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 		return nil, errors.New("no DNS in tests")
@@ -148,7 +159,7 @@ func TestScopeRefused(t *testing.T) {
 	// Link-local (cloud metadata) and unspecified addresses are never dialled.
 	for _, ip := range []string{"169.254.169.254", "0.0.0.0", "[fe80::1]"} {
 		host := strings.Trim(ip, "[]")
-		if err := call(Scope{Hosts: []string{host}}, "http://"+ip+"/"); err == nil || !strings.Contains(err.Error(), "may not reach") {
+		if err := call(Scope{Hosts: []string{host}}, "https://"+ip+"/"); err == nil || !strings.Contains(err.Error(), "may not reach") {
 			t.Fatalf("%s: %v", ip, err)
 		}
 	}

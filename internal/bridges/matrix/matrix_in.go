@@ -239,9 +239,11 @@ func (g *Gateway) onInvites(ctx context.Context, a *account, resp *mautrix.RespS
 		if !ok {
 			continue
 		}
-		g.mu.Lock()
-		err := g.onInvite(ctx, a, room, inv)
-		g.mu.Unlock()
+		err := func() error {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			return g.guard("an invitation", func() error { return g.onInvite(ctx, a, room, inv) })
+		}()
 		if err != nil {
 			if transient(err) {
 				return err
@@ -505,13 +507,18 @@ func (g *Gateway) onMessage(ctx context.Context, a *account, p *Portal, evt *eve
 // differs (a file that failed to copy the first time, or an event first
 // posted as undecryptable), hcpd answers conflict.txn (§10.4) and the
 // message already stored for that event is the answer; a placeholder for
-// an undecryptable event becomes the real message by an edit.
+// an undecryptable event becomes the real message by an edit. An edit can't
+// add a file: a file that was undecryptable is posted as a new message, and
+// the placeholder says so.
 func (g *Gateway) sendIn(ctx context.Context, p *Portal, who string, req hcp.SendRequest) (*hcp.Message, error) {
 	m, err := g.hcp.Send(ctx, p.ConvID, who, req)
 	if hcp.IsCode(err, "conflict.txn") && req.Origin != nil {
 		old, err := g.hcp.MessageByRemoteID(ctx, p.ConvID, req.Origin.RemoteID)
 		if err != nil {
 			return nil, err
+		}
+		if old.Body != nil && (old.Body.Text == undecryptable || old.Body.Text == fileFollows) && len(req.Files) > 0 {
+			return g.lateFile(ctx, p, who, req, old)
 		}
 		if old.Body != nil && old.Body.Text == undecryptable && req.Body != nil && req.Body.Text != undecryptable && len(req.Files) == 0 {
 			if err := g.st.MarkNow(ctx, markEcho, "edit:"+old.ID); err != nil {
@@ -523,6 +530,29 @@ func (g *Gateway) sendIn(ctx context.Context, p *Portal, who string, req hcp.Sen
 		}
 		return old, nil
 	}
+	return m, err
+}
+
+// fileFollows replaces the placeholder of a file whose key came late.
+const fileFollows = "[An encrypted file from Matrix. Its key arrived late, so the file is posted below as a new message.]"
+
+// lateFile posts a file whose room key arrived after its placeholder. Its
+// txn and remote ID come from the event ID too, so a replay changes nothing.
+func (g *Gateway) lateFile(ctx context.Context, p *Portal, who string, req hcp.SendRequest, placeholder *hcp.Message) (*hcp.Message, error) {
+	org := *req.Origin
+	org.RemoteID += "/file"
+	req.Origin, req.Txn = &org, req.Txn+"/file"
+	m, err := g.hcp.Send(ctx, p.ConvID, who, req)
+	if hcp.IsCode(err, "conflict.txn") {
+		m, err = g.hcp.MessageByRemoteID(ctx, p.ConvID, org.RemoteID)
+	}
+	if err != nil || placeholder.Body.Text == fileFollows {
+		return m, err
+	}
+	if err := g.st.MarkNow(ctx, markEcho, "edit:"+placeholder.ID); err != nil {
+		return nil, err
+	}
+	_, err = g.hcp.Edit(ctx, placeholder.ID, who, hcp.Body{Text: fileFollows})
 	return m, err
 }
 

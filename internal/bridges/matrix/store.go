@@ -3,7 +3,7 @@
 package matrix
 
 // The bridge's own state, in hcpd's Postgres, schema bridge_matrix (spec
-// §10.10; migrations/0017_builtin_bridges.sql). Every row is keyed by the
+// §10.10; migrations/0018_bridge_matrix.sql). Every row is keyed by the
 // HCP bridge id, so each person's account, portals and message links are
 // their own, and the worker reaches these tables only (never hcpd's).
 //
@@ -108,11 +108,14 @@ const (
 	markCmd    = "cmd"    // an owner's command answered
 	markInvite = "invite" // an invitation the owner's rules refused (kept)
 	markEcho   = "echo"   // a change made in hcpd, to skip when it comes back
+	markPart   = "part"   // an HCP message with some of its files sent
+	markRan    = "ran"    // the bridge has run as this device here (kept)
 )
 
 // Store is one bridge's state.
 type Store struct {
 	db     *sql.DB
+	tx     *sql.Tx // an import: everything goes into this transaction
 	bridge string
 
 	mu       sync.Mutex
@@ -132,9 +135,22 @@ type Store struct {
 	pMsg   map[string]string
 }
 
+// q is where single statements go.
+func (s *Store) q() querier {
+	if s.tx != nil {
+		return s.tx
+	}
+	return s.db
+}
+
 // OpenStore loads a bridge's state.
 func OpenStore(ctx context.Context, db *sql.DB, bridgeID, owner string) (*Store, error) {
-	s := &Store{db: db, bridge: bridgeID, portals: map[string]*Portal{}, convRoom: map[string]string{},
+	return loadStore(ctx, &Store{db: db}, bridgeID, owner)
+}
+
+func loadStore(ctx context.Context, from *Store, bridgeID, owner string) (*Store, error) {
+	db := from.q()
+	s := &Store{db: from.db, tx: from.tx, bridge: bridgeID, portals: map[string]*Portal{}, convRoom: map[string]string{},
 		ghosts: map[string]*Ghost{}, ghostBy: map[string]string{}}
 	s.resetPending()
 	err := db.QueryRowContext(ctx, `SELECT cursor, started, bridge_device, owner_dm FROM bridges WHERE bridge_id=$1`, bridgeID).
@@ -222,7 +238,7 @@ func (s *Store) Account() *Account {
 
 // SaveAccount stores the account (replacing one stored before).
 func (s *Store) SaveAccount(ctx context.Context, a *Account) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO accounts (bridge_id, user_id, device_id, homeserver, next_batch, problem, created)
+	if _, err := s.q().ExecContext(ctx, `INSERT INTO accounts (bridge_id, user_id, device_id, homeserver, next_batch, problem, created)
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7)
 		ON CONFLICT (bridge_id) DO UPDATE SET user_id=$2, device_id=$3, homeserver=$4, next_batch=$5, problem=NULLIF($6, ''), created=$7`,
 		s.bridge, a.UserID, a.DeviceID, a.Homeserver, a.NextBatch, a.Problem, a.Created); err != nil {
@@ -237,7 +253,7 @@ func (s *Store) SaveAccount(ctx context.Context, a *Account) error {
 
 // DeleteAccount forgets the account (after logging out).
 func (s *Store) DeleteAccount(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM accounts WHERE bridge_id=$1`, s.bridge); err != nil {
+	if _, err := s.q().ExecContext(ctx, `DELETE FROM accounts WHERE bridge_id=$1`, s.bridge); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -255,7 +271,7 @@ func (s *Store) SetProblem(ctx context.Context, deviceID, problem string) error 
 	}
 	s.acct.Problem = problem
 	s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, `UPDATE accounts SET problem=NULLIF($2, '') WHERE bridge_id=$1 AND device_id=$3`, s.bridge, problem, deviceID)
+	_, err := s.q().ExecContext(ctx, `UPDATE accounts SET problem=NULLIF($2, '') WHERE bridge_id=$1 AND device_id=$3`, s.bridge, problem, deviceID)
 	return err
 }
 
@@ -284,7 +300,7 @@ func (s *Store) SetBridgeDevice(ctx context.Context, dev string) error {
 	if same {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE bridges SET bridge_device=$2 WHERE bridge_id=$1`, s.bridge, dev)
+	_, err := s.q().ExecContext(ctx, `UPDATE bridges SET bridge_device=$2 WHERE bridge_id=$1`, s.bridge, dev)
 	return err
 }
 
@@ -300,7 +316,7 @@ func (s *Store) SetOwnerDM(ctx context.Context, conv string) error {
 	s.mu.Lock()
 	s.ownerDM = conv
 	s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, `UPDATE bridges SET owner_dm=$2 WHERE bridge_id=$1`, s.bridge, conv)
+	_, err := s.q().ExecContext(ctx, `UPDATE bridges SET owner_dm=$2 WHERE bridge_id=$1`, s.bridge, conv)
 	return err
 }
 
@@ -449,7 +465,7 @@ func (s *Store) SavePortal(ctx context.Context, p *Portal) error {
 	if p.ReportedEncrypted != nil {
 		rep = sql.NullBool{Bool: *p.ReportedEncrypted, Valid: true}
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO portals (bridge_id, room_id, conv_id, direct, encrypted, title, servers, reported_encrypted, members, created, request)
+	if _, err := s.q().ExecContext(ctx, `INSERT INTO portals (bridge_id, room_id, conv_id, direct, encrypted, title, servers, reported_encrypted, members, created, request)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (bridge_id, room_id) DO UPDATE SET conv_id=$3, direct=$4, encrypted=$5, title=$6, servers=$7,
 			reported_encrypted=$8, members=$9, created=$10, request=$11`,
@@ -489,7 +505,7 @@ func (s *Store) GhostByAddr(addr string) *Ghost {
 
 // SaveGhost stores a bridged user.
 func (s *Store) SaveGhost(ctx context.Context, g *Ghost) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO ghosts (bridge_id, user_id, addr, display_name) VALUES ($1, $2, $3, $4)
+	if _, err := s.q().ExecContext(ctx, `INSERT INTO ghosts (bridge_id, user_id, addr, display_name) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (bridge_id, user_id) DO UPDATE SET addr=$3, display_name=$4`, s.bridge, g.UserID, g.Addr, g.DisplayName); err != nil {
 		return err
 	}
@@ -515,7 +531,7 @@ func (s *Store) Note(kind, key string) {
 
 // MarkNow marks key as done at once.
 func (s *Store) MarkNow(ctx context.Context, kind, key string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO marks (bridge_id, kind, key) VALUES ($1, $2, $3) ON CONFLICT (bridge_id, kind, key) DO UPDATE SET at=now()`,
+	_, err := s.q().ExecContext(ctx, `INSERT INTO marks (bridge_id, kind, key) VALUES ($1, $2, $3) ON CONFLICT (bridge_id, kind, key) DO UPDATE SET at=now()`,
 		s.bridge, kind, key)
 	return err
 }
@@ -529,7 +545,7 @@ func (s *Store) Marked(ctx context.Context, kind, key string) (bool, error) {
 		return true, nil
 	}
 	var one int
-	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM marks WHERE bridge_id=$1 AND kind=$2 AND key=$3`, s.bridge, kind, key).Scan(&one)
+	err := s.q().QueryRowContext(ctx, `SELECT 1 FROM marks WHERE bridge_id=$1 AND kind=$2 AND key=$3`, s.bridge, kind, key).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -543,7 +559,7 @@ func (s *Store) Unmark(ctx context.Context, kind, key string) (bool, error) {
 	p := s.pMarks[k]
 	delete(s.pMarks, k)
 	s.mu.Unlock()
-	res, err := s.db.ExecContext(ctx, `DELETE FROM marks WHERE bridge_id=$1 AND kind=$2 AND key=$3`, s.bridge, kind, key)
+	res, err := s.q().ExecContext(ctx, `DELETE FROM marks WHERE bridge_id=$1 AND kind=$2 AND key=$3`, s.bridge, kind, key)
 	if err != nil {
 		return p, err
 	}
@@ -562,7 +578,7 @@ func (s *Store) Seen(ctx context.Context, ev string) (bool, error) {
 		return true, nil
 	}
 	var one int
-	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM marks WHERE bridge_id=$1 AND kind='event' AND key=$2
+	err := s.q().QueryRowContext(ctx, `SELECT 1 FROM marks WHERE bridge_id=$1 AND kind='event' AND key=$2
 		UNION ALL SELECT 1 FROM links WHERE bridge_id=$1 AND event_id=$2
 		UNION ALL SELECT 1 FROM link_events WHERE bridge_id=$1 AND event_id=$2
 		UNION ALL SELECT 1 FROM reactions WHERE bridge_id=$1 AND event_id=$2 LIMIT 1`, s.bridge, ev).Scan(&one)
@@ -624,6 +640,9 @@ func (s *Store) NoteLink(l *Link) {
 
 // PutLink records a link at once.
 func (s *Store) PutLink(ctx context.Context, l *Link) error {
+	if s.tx != nil {
+		return putLink(ctx, s.tx, s.bridge, l)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -657,7 +676,7 @@ func (s *Store) LinkByEvent(ctx context.Context, ev string) (*Link, error) {
 		return l, nil
 	}
 	s.mu.Unlock()
-	return scanLink(s.db.QueryRowContext(ctx, `SELECT `+linkCols+` FROM links WHERE bridge_id=$1 AND event_id=$2`, s.bridge, ev))
+	return scanLink(s.q().QueryRowContext(ctx, `SELECT `+linkCols+` FROM links WHERE bridge_id=$1 AND event_id=$2`, s.bridge, ev))
 }
 
 // LinkByMsg finds a link by HCP message ID.
@@ -669,7 +688,7 @@ func (s *Store) LinkByMsg(ctx context.Context, msg string) (*Link, error) {
 		return l, nil
 	}
 	s.mu.Unlock()
-	return scanLink(s.db.QueryRowContext(ctx, `SELECT `+linkCols+` FROM links WHERE bridge_id=$1 AND msg_id=$2 ORDER BY at LIMIT 1`, s.bridge, msg))
+	return scanLink(s.q().QueryRowContext(ctx, `SELECT `+linkCols+` FROM links WHERE bridge_id=$1 AND msg_id=$2 ORDER BY at LIMIT 1`, s.bridge, msg))
 }
 
 // LatestLinkUpTo returns the link in conv with the highest n ≤ n.
@@ -682,7 +701,7 @@ func (s *Store) LatestLinkUpTo(ctx context.Context, conv string, n int64) (*Link
 		}
 	}
 	s.mu.Unlock()
-	l, err := scanLink(s.db.QueryRowContext(ctx, `SELECT `+linkCols+` FROM links WHERE bridge_id=$1 AND conv_id=$2 AND n > 0 AND n <= $3
+	l, err := scanLink(s.q().QueryRowContext(ctx, `SELECT `+linkCols+` FROM links WHERE bridge_id=$1 AND conv_id=$2 AND n > 0 AND n <= $3
 		ORDER BY n DESC LIMIT 1`, s.bridge, conv, n))
 	if err != nil {
 		return nil, err
@@ -710,25 +729,25 @@ func scanReaction(row *sql.Row) (*Reaction, error) {
 
 // Reaction finds a reaction by its event ID.
 func (s *Store) Reaction(ctx context.Context, ev string) (*Reaction, error) {
-	return scanReaction(s.db.QueryRowContext(ctx, `SELECT `+reactCols+` FROM reactions WHERE bridge_id=$1 AND event_id=$2`, s.bridge, ev))
+	return scanReaction(s.q().QueryRowContext(ctx, `SELECT `+reactCols+` FROM reactions WHERE bridge_id=$1 AND event_id=$2`, s.bridge, ev))
 }
 
 // ReactionFor finds the reaction event of (message, key, addr).
 func (s *Store) ReactionFor(ctx context.Context, msg, key, addr string) (*Reaction, error) {
-	return scanReaction(s.db.QueryRowContext(ctx, `SELECT `+reactCols+` FROM reactions WHERE bridge_id=$1 AND msg_id=$2 AND key=$3 AND addr=$4`,
+	return scanReaction(s.q().QueryRowContext(ctx, `SELECT `+reactCols+` FROM reactions WHERE bridge_id=$1 AND msg_id=$2 AND key=$3 AND addr=$4`,
 		s.bridge, msg, key, addr))
 }
 
 // PutReaction records a reaction.
 func (s *Store) PutReaction(ctx context.Context, r *Reaction) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO reactions (bridge_id, `+reactCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7)
+	_, err := s.q().ExecContext(ctx, `INSERT INTO reactions (bridge_id, `+reactCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (bridge_id, event_id) DO NOTHING`, s.bridge, r.EventID, r.RoomID, r.MsgID, r.Key, r.Addr, r.Sender)
 	return err
 }
 
 // DeleteReaction forgets a reaction.
 func (s *Store) DeleteReaction(ctx context.Context, ev string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM reactions WHERE bridge_id=$1 AND event_id=$2`, s.bridge, ev)
+	_, err := s.q().ExecContext(ctx, `DELETE FROM reactions WHERE bridge_id=$1 AND event_id=$2`, s.bridge, ev)
 	return err
 }
 
@@ -741,7 +760,7 @@ func (s *Store) Prune(ctx context.Context) error {
 		sql  string
 		args []any
 	}{
-		{`DELETE FROM marks WHERE bridge_id=$1 AND kind <> 'invite' AND at < now() - $2::interval`, []any{s.bridge, interval(markKeep)}},
+		{`DELETE FROM marks WHERE bridge_id=$1 AND kind NOT IN ('invite', 'ran', 'part') AND at < now() - $2::interval`, []any{s.bridge, interval(markKeep)}},
 		{`DELETE FROM marks WHERE bridge_id=$1 AND kind = 'echo' AND at < now() - interval '1 day'`, []any{s.bridge}},
 		{`DELETE FROM links WHERE bridge_id=$1 AND at < now() - $2::interval`, []any{s.bridge, interval(linkKeep)}},
 		{`DELETE FROM links WHERE bridge_id=$1 AND event_id IN (SELECT event_id FROM links WHERE bridge_id=$1 ORDER BY at DESC OFFSET $2)`, []any{s.bridge, linkCap}},
@@ -749,7 +768,7 @@ func (s *Store) Prune(ctx context.Context) error {
 		{`DELETE FROM reactions WHERE bridge_id=$1 AND at < now() - $2::interval`, []any{s.bridge, interval(linkKeep)}},
 	}
 	for _, x := range q {
-		if _, err := s.db.ExecContext(ctx, x.sql, x.args...); err != nil {
+		if _, err := s.q().ExecContext(ctx, x.sql, x.args...); err != nil {
 			return err
 		}
 	}
@@ -757,65 +776,3 @@ func (s *Store) Prune(ctx context.Context) error {
 }
 
 func interval(d time.Duration) string { return d.String() }
-
-// ForgetBridge removes everything a bridge stored: its rows here and its
-// crypto store rows (account_id is the bridge id).
-func ForgetBridge(ctx context.Context, db *sql.DB, bridgeID string) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, t := range []string{"marks", "reactions", "link_events", "links", "ghosts", "portals", "accounts", "bridges"} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE bridge_id=$1`, bridgeID); err != nil {
-			return err
-		}
-	}
-	if err := forgetCrypto(ctx, tx, bridgeID); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// ForgetCrypto deletes a bridge's Olm account and sessions (before a new
-// device logs in: the store keeps one device per bridge).
-func ForgetCrypto(ctx context.Context, db *sql.DB, bridgeID string) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := forgetCrypto(ctx, tx, bridgeID); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func forgetCrypto(ctx context.Context, tx *sql.Tx, bridgeID string) error {
-	var tables []string
-	rows, err := tx.QueryContext(ctx, `SELECT c.table_name FROM information_schema.columns c
-		WHERE c.table_schema = current_schema() AND c.column_name = 'account_id' AND c.table_name LIKE 'crypto\_%' ORDER BY 1`)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var t string
-		if err := rows.Scan(&t); err != nil {
-			rows.Close()
-			return err
-		}
-		tables = append(tables, t)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	// crypto_account last: other tables refer to it.
-	sort.SliceStable(tables, func(i, j int) bool { return tables[j] == "crypto_account" && tables[i] != "crypto_account" })
-	for _, t := range tables {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE account_id=$1`, bridgeID); err != nil {
-			return err
-		}
-	}
-	return nil
-}

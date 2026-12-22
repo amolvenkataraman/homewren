@@ -9,3 +9,6 @@ func (s *Server) BuiltinWorkerPID(net string) int {
 	}
 	return 0
 }
+
+// KickBuiltin asks the hosts to compare what runs with what should.
+func (s *Server) KickBuiltin() { s.kickBuiltin() }

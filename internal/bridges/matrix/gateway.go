@@ -27,6 +27,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -59,7 +60,7 @@ var Features = []string{"edit", "delete", "reactions", "replies", "read", "files
 type Config struct {
 	BridgeID    string        // the HCP bridge (the crypto store's account id)
 	DeviceName  string        // shown in the person's Matrix device list
-	Crypto      *Crypto       // end-to-end encryption; required
+	Crypto      *Crypto       // the account's end-to-end encryption; required to Start
 	HTTPClient  *http.Client  // for Matrix requests: scoped to this person's hosts (bridgehost.Scope)
 	SyncTimeout time.Duration // long-poll time for /sync and /events
 	TestMode    bool          // hcpd runs in test mode: an http:// loopback homeserver is allowed
@@ -75,6 +76,8 @@ type Config struct {
 	NoCatchup     bool
 	// OnState hears the account's state changes (the worker tells hcpd).
 	OnState func(state, note string)
+
+	testStep func(loop string) // tests: runs before each step of a loop
 }
 
 // Account states reported to hcpd (spec §10.10).
@@ -94,6 +97,14 @@ func (g *Gateway) notifyState(state string) {
 	g.cfg.OnState(state, note)
 }
 
+// notifyFault tells the owner that their bridge met an internal error and
+// is retrying more slowly (clean.go).
+func (g *Gateway) notifyFault() {
+	if g.cfg.OnState != nil {
+		g.cfg.OnState(StateError, "The bridge met an internal error handling what Matrix sent, and keeps retrying. An admin can see the error in hcpd's log.")
+	}
+}
+
 // Creds are an account's secrets, which hcpd keeps sealed (spec §10.10)
 // and hands to the worker: never stored by the bridge itself.
 type Creds struct {
@@ -106,7 +117,6 @@ type Gateway struct {
 	cfg Config
 	hcp *hcp.Client
 	st  *Store
-	db  *sql.DB
 	log *slog.Logger
 
 	mu       sync.Mutex // creating portals, commands, logging in and out
@@ -132,7 +142,7 @@ type account struct {
 }
 
 // New makes a Gateway over a bridge's store. Call Hello, then Start.
-func New(cfg Config, h *hcp.Client, st *Store, db *sql.DB) *Gateway {
+func New(cfg Config, h *hcp.Client, st *Store) *Gateway {
 	if cfg.DeviceName == "" {
 		cfg.DeviceName = "HCP (built in)"
 	}
@@ -151,7 +161,7 @@ func New(cfg Config, h *hcp.Client, st *Store, db *sql.DB) *Gateway {
 	if cfg.CatchupMaxAge == 0 {
 		cfg.CatchupMaxAge = 72 * time.Hour
 	}
-	return &Gateway{cfg: cfg, hcp: h, st: st, db: db, log: cfg.Log, botChats: map[string]bool{}}
+	return &Gateway{cfg: cfg, hcp: h, st: st, log: cfg.Log, botChats: map[string]bool{}}
 }
 
 // roomLock returns the lock for work in one portal.
@@ -304,6 +314,7 @@ func (g *Gateway) newClient(hsURL string, userID id.UserID, token string) (*maut
 	cli.Client = g.cfg.HTTPClient
 	cli.ExternalClient = g.cfg.HTTPClient // never mautrix's http.DefaultClient fallback
 	cli.UserAgent = "hcpd-matrix/0.1"
+	cli.ResponseSizeLimit = maxAnswer
 	return cli, nil
 }
 
@@ -459,6 +470,11 @@ func (g *Gateway) Start(ctx context.Context, c Creds) error {
 	if sa == nil {
 		return errNoAccount
 	}
+	return g.StartAs(ctx, sa, c)
+}
+
+// StartAs is Start for an account that isn't stored (a login in progress).
+func (g *Gateway) StartAs(ctx context.Context, sa *Account, c Creds) error {
 	if g.cfg.Crypto == nil {
 		return errors.New("no end-to-end encryption: the built-in Matrix bridge refuses to run without it")
 	}
@@ -591,6 +607,10 @@ func (g *Gateway) SyncOnce(ctx context.Context, timeout time.Duration) error {
 		}
 		return err
 	}
+	if resp == nil {
+		return errors.New("the homeserver sent an empty /sync answer")
+	}
+	cleanSync(resp)
 	run := &syncRun{}
 	rctx := context.WithValue(ctx, runKey{}, run)
 	if err := g.fillGaps(rctx, a, resp); err != nil {
@@ -628,7 +648,7 @@ func (g *Gateway) process(ctx context.Context, a *account, resp *mautrix.RespSyn
 	err := a.syncer.ProcessResponse(ctx, resp, since)
 	resp.Rooms = rooms
 	if err != nil {
-		return err
+		return &panicError{"mautrix's sync handling", err} // the only error it returns is a panic's
 	}
 	ctx = context.WithValue(ctx, mautrix.SyncTokenContextKey, since)
 	var wg sync.WaitGroup
@@ -664,23 +684,30 @@ func (g *Gateway) process(ctx context.Context, a *account, resp *mautrix.RespSyn
 // mautrix's own ProcessResponse does.
 func (g *Gateway) dispatch(ctx context.Context, a *account, roomID id.RoomID, evs []*event.Event, source event.Source) {
 	for _, evt := range evs {
-		evt.RoomID = roomID
-		switch {
-		case evt.StateKey != nil:
-			evt.Type.Class = event.StateEventType
-		case source&event.SourceEphemeral != 0:
-			evt.Type.Class = event.EphemeralEventType
-		default:
-			evt.Type.Class = event.MessageEventType
+		if g.guard("a Matrix event ("+evt.Type.Type+")", func() error { g.dispatchOne(ctx, a, roomID, evt, source); return nil }) != nil {
+			a.keys.done(evt.ID) // it can't be bridged: skip it, and don't hold the position for it
+			_ = g.markHandled(evt.ID)
 		}
-		if err := evt.Content.ParseRaw(evt.Type); err != nil && !errors.Is(err, event.ErrContentAlreadyParsed) {
-			if !a.syncer.ParseErrorHandler(evt, err) {
-				continue
-			}
-		}
-		evt.Mautrix.EventSource = source
-		a.syncer.Dispatch(ctx, evt)
 	}
+}
+
+func (g *Gateway) dispatchOne(ctx context.Context, a *account, roomID id.RoomID, evt *event.Event, source event.Source) {
+	evt.RoomID = roomID
+	switch {
+	case evt.StateKey != nil:
+		evt.Type.Class = event.StateEventType
+	case source&event.SourceEphemeral != 0:
+		evt.Type.Class = event.EphemeralEventType
+	default:
+		evt.Type.Class = event.MessageEventType
+	}
+	if err := evt.Content.ParseRaw(evt.Type); err != nil && !errors.Is(err, event.ErrContentAlreadyParsed) {
+		if !a.syncer.ParseErrorHandler(evt, err) {
+			return
+		}
+	}
+	evt.Mautrix.EventSource = source
+	a.syncer.Dispatch(ctx, evt)
 }
 
 // feedBatch is how many feed events are relayed at once.
@@ -761,7 +788,7 @@ func (g *Gateway) PollHCP(ctx context.Context, timeout int) error {
 				}
 			}()
 			for _, ev := range evs {
-				if err := g.handleHCP(ctx, ev); err != nil {
+				if err := g.guard("relaying an HCP event ("+ev.Type+")", func() error { return g.handleHCP(ctx, ev) }); err != nil {
 					if transient(err) {
 						emu.Lock()
 						if firstErr == nil {
@@ -771,6 +798,12 @@ func (g *Gateway) PollHCP(ctx context.Context, timeout int) error {
 						return
 					}
 					g.log.Warn("relaying an HCP event failed", "seq", ev.Seq, "type", ev.Type, "err", err)
+					if pe := (*panicError)(nil); ev.Type == "msg.new" && errors.As(err, &pe) {
+						var m hcp.Message
+						if json.Unmarshal(ev.Data, &m) == nil && m.ID != "" {
+							g.status(ctx, m.ID, "failed", "The bridge met an internal error sending this to Matrix.")
+						}
+					}
 				}
 			}
 		}()
@@ -798,10 +831,22 @@ func (g *Gateway) Run(ctx context.Context) error {
 	loop := func(name string, step func() error) {
 		defer wg.Done()
 		backoff := time.Second
+		fault := false
 		for ctx.Err() == nil {
-			if err := step(); err != nil {
+			err := g.guard("the "+name+" loop", func() error {
+				if g.cfg.testStep != nil {
+					g.cfg.testStep(name)
+				}
+				return step()
+			})
+			if err != nil {
 				if ctx.Err() != nil {
 					return
+				}
+				var pe *panicError
+				if errors.As(err, &pe) && !fault {
+					fault = true
+					g.notifyFault()
 				}
 				if errors.Is(err, errNoAccount) {
 					select {
@@ -820,6 +865,10 @@ func (g *Gateway) Run(ctx context.Context) error {
 				backoff = min(backoff*2, 5*time.Minute)
 				continue
 			}
+			if fault {
+				fault = false
+				g.notifyState(StateRunning)
+			}
 			backoff = time.Second
 		}
 	}
@@ -831,7 +880,7 @@ func (g *Gateway) Run(ctx context.Context) error {
 		t := time.NewTicker(6 * time.Hour)
 		defer t.Stop()
 		for {
-			if err := g.st.Prune(ctx); err != nil && ctx.Err() == nil {
+			if err := g.guard("pruning", func() error { return g.st.Prune(ctx) }); err != nil && ctx.Err() == nil {
 				g.log.Warn("pruning old links", "err", err)
 			}
 			select {
@@ -851,13 +900,16 @@ func (g *Gateway) Run(ctx context.Context) error {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				g.refreshPresence(ctx)
+				_ = g.guard("presence", func() error { g.refreshPresence(ctx); return nil })
 			}
 		}
 	}()
 	wg.Wait()
 	return ctx.Err()
 }
+
+// errRetry marks a failure that may go away on retry.
+var errRetry = errors.New("trying again later")
 
 // transient reports whether an error may go away on retry.
 func transient(err error) bool {
@@ -876,7 +928,7 @@ func transient(err error) bool {
 	if errors.As(err, &ne) {
 		return true
 	}
-	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, sql.ErrConnDone)
+	return errors.Is(err, errRetry) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, sql.ErrConnDone)
 }
 
 func shortHash(parts ...string) string {

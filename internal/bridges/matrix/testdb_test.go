@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
-	"io"
 	"os"
 	"strings"
 	"testing"
@@ -18,8 +17,9 @@ import (
 )
 
 // testDB gives a test its own schema with the bridge's tables (migration
-// 0018, renamed), dropped afterwards. It needs DATABASE_URL.
-func testDB(t testing.TB) *sql.DB {
+// 0018, renamed) and account schemas for bridgeID, dropped afterwards. It
+// needs DATABASE_URL.
+func testDB(t testing.TB) *DB {
 	t.Helper()
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
@@ -28,12 +28,10 @@ func testDB(t testing.TB) *sql.DB {
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	schema := "bmt_" + hex.EncodeToString(b)
-	f, err := migrations.FS.Open("0018_bridge_matrix.sql")
+	raw, err := migrations.FS.ReadFile("0018_bridge_matrix.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := io.ReadAll(f)
-	f.Close()
 	ddl := strings.ReplaceAll(string(raw), "bridge_matrix", schema)
 	admin, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -43,17 +41,34 @@ func testDB(t testing.TB) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = admin.ExecContext(context.Background(), `DROP SCHEMA `+schema+` CASCADE`)
-		admin.Close()
+		defer admin.Close()
+		var drops []string
+		rows, err := admin.Query(`SELECT nspname FROM pg_namespace WHERE starts_with(nspname, $1)`, schema)
+		if err != nil {
+			return
+		}
+		for rows.Next() {
+			var s string
+			if rows.Scan(&s) == nil {
+				drops = append(drops, s)
+			}
+		}
+		rows.Close()
+		for _, s := range drops {
+			_, _ = admin.Exec(`DROP SCHEMA ` + s + ` CASCADE`)
+		}
 	})
 	sep := "?"
 	if strings.Contains(dsn, "?") {
 		sep = "&"
 	}
-	db, err := sql.Open("pgx", dsn+sep+"search_path="+schema)
+	db, err := OpenDB(dsn + sep + "search_path=" + schema)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	if err := db.CreateAccount(context.Background(), bridgeID); err != nil {
+		t.Fatal(err)
+	}
 	return db
 }

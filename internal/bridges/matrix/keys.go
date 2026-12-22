@@ -182,9 +182,11 @@ func (g *Gateway) onDecryptError(a *account) func(evt *event.Event, err error) {
 		defer cancel()
 		mu := g.roomLock(p.RoomID)
 		for try := 0; ; try++ {
-			mu.Lock()
-			err := g.postUndecryptable(ctx, a, p, evt)
-			mu.Unlock()
+			err := func() error {
+				mu.Lock()
+				defer mu.Unlock()
+				return g.postUndecryptable(ctx, a, p, evt)
+			}()
 			if err == nil || !transient(err) || try == 4 {
 				if err != nil {
 					g.log.Warn("posting the placeholder for an undecryptable Matrix message failed", "event", evt.ID, "err", err)
@@ -193,7 +195,9 @@ func (g *Gateway) onDecryptError(a *account) func(evt *event.Event, err error) {
 				}
 				if errors.Is(derr, cryptohelper.NoSessionFound) {
 					a.keys.gaveUp(evt.ID) // the key may still come: hold the position a while
-					go g.lateKey(a, evt)
+					go func() {
+						_ = g.guard("a late room key", func() error { g.lateKey(a, evt); return nil })
+					}()
 				} else {
 					a.keys.done(evt.ID) // it will never decrypt
 				}

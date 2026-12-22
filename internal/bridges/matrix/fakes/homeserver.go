@@ -42,6 +42,15 @@ type Homeserver struct {
 	HoldToDevice bool
 	held         []*item
 	offset       time.Duration // SetClock
+	// Mangle, if set, may replace the JSON answer to a client request
+	// before it is sent (what names it: sync, messages, members), as a
+	// broken or hostile homeserver would.
+	Mangle func(what, user string, body []byte) []byte
+	// FailSend, if set, may refuse PUT …/send: a status other than 0 is
+	// the answer, with M_FORBIDDEN (4xx) or M_UNKNOWN (5xx).
+	FailSend func(room, sender, txn string) int
+	// FailUpload is the same for media uploads.
+	FailUpload func(data []byte) int
 
 	mu       sync.Mutex
 	down     bool // answer every client request with 503 (SetDown)
@@ -169,6 +178,25 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// answer writes v, after Mangle.
+func (hs *Homeserver) answer(w http.ResponseWriter, what, user string, v any) {
+	if hs.Mangle == nil {
+		writeJSON(w, 200, v)
+		return
+	}
+	b, _ := json.Marshal(v)
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(hs.Mangle(what, user, b))
+}
+
+func refuse(w http.ResponseWriter, status int) {
+	code := "M_FORBIDDEN"
+	if status >= 500 {
+		code = "M_UNKNOWN"
+	}
+	mxErr(w, status, code, "the fake homeserver refuses this")
 }
 
 func mxErr(w http.ResponseWriter, status int, code, msg string) {
@@ -421,6 +449,12 @@ func (hs *Homeserver) send(w http.ResponseWriter, r *http.Request, s session) {
 		mxErr(w, 403, "M_FORBIDDEN", "not in room")
 		return
 	}
+	if hs.FailSend != nil {
+		if st := hs.FailSend(roomID, s.user, txn); st != 0 {
+			refuse(w, st)
+			return
+		}
+	}
 	it := hs.append(roomID, &fevent{Type: typ, Sender: s.user, Content: body}, token(r), txn)
 	hs.txns[key] = it.evt.EventID
 	if hs.OnSend != nil {
@@ -547,7 +581,7 @@ func (hs *Homeserver) members(w http.ResponseWriter, r *http.Request, s session)
 	for _, e := range rm.state["m.room.member"] {
 		chunk = append(chunk, e)
 	}
-	writeJSON(w, 200, map[string]any{"chunk": chunk})
+	hs.answer(w, "members", s.user, map[string]any{"chunk": chunk})
 }
 
 func (hs *Homeserver) receipt(w http.ResponseWriter, r *http.Request, s session) {
@@ -560,6 +594,27 @@ func (hs *Homeserver) receipt(w http.ResponseWriter, r *http.Request, s session)
 	close(hs.wake)
 	hs.wake = make(chan struct{})
 	writeJSON(w, 200, map[string]any{})
+}
+
+// ForgetTxns forgets which transactions were sent, as real homeservers do
+// after a while: a repeated send makes a second event.
+func (hs *Homeserver) ForgetTxns() {
+	hs.mu.Lock()
+	defer hs.mu.Unlock()
+	hs.txns = map[string]string{}
+}
+
+// Devices counts a user's logged in devices.
+func (hs *Homeserver) Devices(user string) int {
+	hs.mu.Lock()
+	defer hs.mu.Unlock()
+	n := 0
+	for _, s := range hs.sessions {
+		if s.user == user {
+			n++
+		}
+	}
+	return n
 }
 
 // SetDown makes the homeserver answer every authenticated request with 503,
@@ -629,6 +684,12 @@ func (hs *Homeserver) upload(w http.ResponseWriter, r *http.Request, s session) 
 	data, _ := io.ReadAll(r.Body)
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
+	if hs.FailUpload != nil {
+		if st := hs.FailUpload(data); st != 0 {
+			refuse(w, st)
+			return
+		}
+	}
 	hs.n++
 	mid := fmt.Sprintf("m%d", hs.n)
 	hs.media[mid] = mediaItem{data, r.Header.Get("Content-Type")}
@@ -734,7 +795,7 @@ func (hs *Homeserver) sync(w http.ResponseWriter, r *http.Request, s session) {
 		wake := hs.wake
 		hs.mu.Unlock()
 		if any || time.Now().After(deadline) {
-			writeJSON(w, 200, resp)
+			hs.answer(w, "sync", s.user, resp)
 			return
 		}
 		select {
@@ -914,7 +975,7 @@ func (hs *Homeserver) messages(w http.ResponseWriter, r *http.Request, s session
 	if end != "" {
 		out["end"] = end
 	}
-	writeJSON(w, 200, out)
+	hs.answer(w, "messages", s.user, out)
 }
 
 func nonNil(v []any) []any {
