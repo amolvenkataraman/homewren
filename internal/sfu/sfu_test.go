@@ -189,7 +189,7 @@ func (p *peer) signalLoop() {
 			p.tracks = f.Tracks
 			p.offers++
 			p.mu.Unlock()
-			if err := p.answerOffer(f.SDP); err != nil {
+			if err := p.answerOffer(f.SDP); err != nil && p.pc.SignalingState() != webrtc.SignalingStateClosed { // closed: the test is over
 				p.t.Errorf("%s answering: %v", p.who.Addr, err)
 			}
 		case "call.roster":
