@@ -18,6 +18,9 @@ type Me struct {
 	User
 	Admin bool   `json:"admin"`
 	Reach string `json:"reach"` // spec §6.10
+	// Voicemail: people may leave a message when this person doesn't answer
+	// a call (§6.9). Theirs to change with PATCH /me.
+	Voicemail bool `json:"voicemail"`
 }
 
 // AdminUser is one row of GET /admin/users.
@@ -86,8 +89,8 @@ func (s *Store) GetMe(ctx context.Context, userID string) (Me, error) {
 	var m Me
 	var kind string
 	var bridgeID, remote *string
-	err := s.Pool.QueryRow(ctx, `SELECT u.id, u.localpart, u.display_name, u.avatar, u.admin, u.kind, u.bridge_id, u.remote, u.reach FROM users u WHERE u.id=$1`, userID).
-		Scan(&m.ID, &m.Addr, &m.DisplayName, &m.Avatar, &m.Admin, &kind, &bridgeID, &remote, &m.Reach)
+	err := s.Pool.QueryRow(ctx, `SELECT u.id, u.localpart, u.display_name, u.avatar, u.admin, u.kind, u.bridge_id, u.remote, u.reach, u.voicemail FROM users u WHERE u.id=$1`, userID).
+		Scan(&m.ID, &m.Addr, &m.DisplayName, &m.Avatar, &m.Admin, &kind, &bridgeID, &remote, &m.Reach, &m.Voicemail)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return m, herr.NotFoundf("no such user")
 	}
@@ -100,9 +103,10 @@ func (s *Store) GetMe(ctx context.Context, userID string) (Me, error) {
 type ProfileUpdate struct {
 	DisplayName *string
 	Avatar      *string
+	Voicemail   *bool
 }
 
-// UpdateProfile changes the viewer's display name or avatar. An avatar must be
+// UpdateProfile changes the viewer's display name, avatar or voicemail switch. An avatar must be
 // an image the viewer uploaded.
 func (s *Store) UpdateProfile(ctx context.Context, userID string, u ProfileUpdate) (Me, error) {
 	if u.DisplayName != nil {
@@ -125,6 +129,11 @@ func (s *Store) UpdateProfile(ctx context.Context, userID string, u ProfileUpdat
 			av = u.Avatar
 		}
 		if _, err := s.Pool.Exec(ctx, `UPDATE users SET avatar=$2 WHERE id=$1`, userID, av); err != nil {
+			return Me{}, err
+		}
+	}
+	if u.Voicemail != nil {
+		if _, err := s.Pool.Exec(ctx, `UPDATE users SET voicemail=$2 WHERE id=$1`, userID, *u.Voicemail); err != nil {
 			return Me{}, err
 		}
 	}

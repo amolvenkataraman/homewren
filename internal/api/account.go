@@ -70,6 +70,12 @@ func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
 		}
 		u.Avatar = av
 	}
+	if v, ok := raw["voicemail"]; ok {
+		if err := json.Unmarshal(v, &u.Voicemail); err != nil || u.Voicemail == nil {
+			herr.Write(w, herr.BadRequestf("voicemail must be true or false"))
+			return
+		}
+	}
 	m, err := s.st.UpdateProfile(r.Context(), principal(r).User.ID, u)
 	if err != nil {
 		herr.Write(w, err)

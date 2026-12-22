@@ -114,12 +114,22 @@ func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID
 	}
 	var voicemail []byte
 	if in.Voicemail != nil {
-		var ok bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM calls WHERE id=$1 AND conv_id=$2)`, in.Voicemail.Call, convID).Scan(&ok); err != nil {
+		var ok, theirs, takes bool
+		if err := tx.QueryRow(ctx, `SELECT true, k.caller_id = $3 AND k.state = 'ended', `+takesVoicemail+`
+			FROM calls k JOIN conversations c ON c.id = k.conv_id WHERE k.id=$1 AND k.conv_id=$2`,
+			in.Voicemail.Call, convID, me.ID).Scan(&ok, &theirs, &takes); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return 0, 0, err
 		}
 		if !ok || !strings.HasPrefix(files[0].Mime, "audio/") {
 			return 0, 0, herr.BadRequestf("a voicemail is an audio file left for a call in this conversation")
+		}
+		if in.BridgeUser == "" { // a person, about a call here (§6.9); bridges answer for their own (§10.11)
+			if !theirs {
+				return 0, 0, herr.BadRequestf("a voicemail is left by the caller, after the call")
+			}
+			if !takes {
+				return 0, 0, herr.Forbiddenf("They don't take voicemail, or the call was answered.")
+			}
 		}
 		voicemail, _ = json.Marshal(in.Voicemail)
 	}

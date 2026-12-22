@@ -145,13 +145,21 @@ func lockCall(ctx context.Context, tx pgx.Tx, callID string) (*callRow, error) {
 	return k, err
 }
 
+// takesVoicemail says of call k in conversation c: it is an ordinary direct
+// call nobody answered, and the person called is someone here who lets
+// people leave a message.
+const takesVoicemail = `(k.bridge_id IS NULL AND k.answered_at IS NULL AND c.type = 'direct' AND c.shared_to IS NULL AND EXISTS (
+	SELECT 1 FROM members vm JOIN users vu ON vu.id = vm.user_id
+	WHERE vm.conv_id = k.conv_id AND vm.user_id <> k.caller_id AND vm.left_seq IS NULL AND vm.hold IS NULL
+	AND vu.kind = 'person' AND vu.domain IS NULL AND vu.disabled_at IS NULL AND vu.voicemail))`
+
 // loadCalls renders calls, with addresses in the form for each conversation.
 func (s *Store) loadCalls(ctx context.Context, q querier, callIDs []string) (map[string]*Call, error) {
 	rows, err := q.Query(ctx, `SELECT k.id, k.conv_id, k.kind, u.localpart, c.federation, k.state, k.started_at,
 		k.answered_at, k.ended_at, k.end_reason,
 		ARRAY(SELECT pu.localpart FROM unnest(k.participants) AS p(uid) JOIN users pu ON pu.id = p.uid ORDER BY pu.localpart),
 		ARRAY(SELECT du.localpart FROM unnest(k.declined) AS d(uid) JOIN users du ON du.id = d.uid ORDER BY du.localpart),
-		coalesce(ru.localpart, ''), coalesce(tu.localpart, ''), coalesce(fu.localpart, ''), `+bridgeCallCols+`
+		coalesce(ru.localpart, ''), coalesce(tu.localpart, ''), coalesce(fu.localpart, ''), `+takesVoicemail+`, `+bridgeCallCols+`
 		FROM calls k JOIN users u ON u.id = k.caller_id JOIN conversations c ON c.id = k.conv_id
 		LEFT JOIN users ru ON ru.id = k.remote_user LEFT JOIN users tu ON tu.id = k.xfer_to LEFT JOIN users fu ON fu.id = k.from_by
 		WHERE k.id = ANY($1)`, callIDs)
@@ -165,7 +173,7 @@ func (s *Store) loadCalls(ctx context.Context, q querier, callIDs []string) (map
 		var parts, declined []string
 		var br bridgeCall
 		if err := rows.Scan(append([]any{&c.ID, &c.Conv, &c.Kind, &by, &fed, &c.State, &c.StartedAt,
-			&c.AnsweredAt, &c.EndedAt, &c.EndReason, &parts, &declined, &remote, &to, &fromBy}, br.dest()...)...); err != nil {
+			&c.AnsweredAt, &c.EndedAt, &c.EndReason, &parts, &declined, &remote, &to, &fromBy, &c.TakesVoicemail}, br.dest()...)...); err != nil {
 			return nil, err
 		}
 		fillBridgeCall(c, &br, remote, to, fromBy)

@@ -176,6 +176,9 @@ type Call struct {
 	Participants []string   `json:"participants"` // members connected now, by address, once each
 	Declined     []string   `json:"declined"`     // members who declined, by address
 	EndReason    *string    `json:"end_reason"`   // hangup | declined | missed | failed
+	// TakesVoicemail: nobody answered (yet), and the person called lets the
+	// caller leave a message (spec §6.9, "Voicemail").
+	TakesVoicemail bool `json:"takes_voicemail,omitempty"`
 	// A call through a bridge (spec §10.11, bridge_calls.go).
 	Line     *CallLine     `json:"line,omitempty"`
 	Remote   *CallRemote   `json:"remote,omitempty"`
@@ -217,8 +220,8 @@ type SendInput struct {
 	BridgeUser string `json:"-"`
 	// Actions are buttons; only bots send them (spec §11.6), checked by the API.
 	Actions []Action `json:"actions"`
-	// Voicemail (bridges, in their portals): the unanswered call the
-	// message was left for.
+	// Voicemail: the unanswered call the message was left for. A bridge
+	// sends it in its portals; a person for their own call (takesVoicemail).
 	Voicemail *Voicemail `json:"voicemail"`
 	// Interaction is set on a bot's answer (spec §11.7). Not from JSON.
 	Interaction *InteractionRef `json:"-"`
