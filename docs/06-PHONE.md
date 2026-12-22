@@ -47,7 +47,7 @@ If polling Telnyx turns out not to work, the least exposure is one path (`/hook/
 After 25 s without an answer, or when the owner declines or is busy, the bridge answers, plays a greeting and records up to 3 minutes. The message is an audio message in the caller's chat. It waits on disk while hcpd is down. The bridge records nothing but voicemail.
 
 ### Recording a call
-Anyone in a call can record it (spec §6.9), a phone call too. hcpd does the recording; the bridge plays the person on the phone a short tone at the start and every 15 seconds. If it can't play the tone, the call isn't recorded. Many places require telling the other person, and some want more than a tone: say it as well.
+Anyone in a call can record it (spec §6.9), a phone call too. hcpd does the recording; the bridge plays the person on the phone a short tone at the start and every 15 seconds. If it can't play the tone, the call isn't recorded. With the setting "only the person who started the call", whoever answered an incoming call counts as that person. hcpd requires the bridge's confirmation that the tone was sent; it can't know that the person heard it. Many places require telling the other person, and some want more than a tone: say it as well.
 
 ### Privacy and safety
 - Red lock: the phone company sees and hears everything. Between home and the company, TLS and SRTP are required unless turned off for a line, loudly.

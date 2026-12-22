@@ -3,19 +3,21 @@
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
 ## 2026-12-22: recording calls (owner)
-The owner asked for "server side call recording with every client being given a ding notification + it being mentioned on screen". Spec §6.9 (Recording), §10.11; migration 0041; `internal/callrec`, `internal/sfu/recording.go`, `internal/api/recording.go`.
+The owner asked for "server side call recording with every client being given a ding notification + it being mentioned on screen". Spec §6.9 (Recording), §10.11; migrations 0041 and 0042; `internal/callrec`, `internal/sfu/recording.go`, `internal/api/recording.go`.
 
-**Nobody is recorded without being told, and hcpd is what makes that true.**
-- **Every device confirms, or nothing is recorded.** Telling clients isn't enough: an old app ignores the message, a broken socket never gets it. So an app says on joining that it knows the notice, and answers each recording after it sounded the tone and shows the mark. The media server lets sound through to the recorder only while every session has answered.
-- **The gate is for the whole room, not per person.** When someone joins, everyone's sound stops being recorded until the newcomer has confirmed, usually well under a second. Otherwise a person could be talking to people whose half of the conversation is recorded without knowing it. The file has silence there.
+**hcpd records nobody whose device hasn't confirmed that it told them.** That is what it can enforce, and all it can. It doesn't know that a person heard or saw it: the tab may be muted, the volume at zero, notifications off, or the app modified. And anyone in a call can record on their own device, which no server can see or stop.
+- **Every device confirms, or nothing is recorded.** Telling clients isn't enough: an old app ignores the message, a broken socket never gets it. So an app says on joining that it knows the notice, and answers each recording after the tone has sounded to its end, on the call's own output, and the mark shows. The media server lets sound through to the recorder only while every session has answered.
+- **The gate is for the whole room, not per person.** When someone joins, everyone's sound stops being recorded until the newcomer has confirmed, usually after about a second. Otherwise a person could be talking to people whose half of the conversation is recorded without knowing it. The file has silence there.
 - **A device that doesn't confirm ends the recording** (at once for an old app, after 10 seconds otherwise) instead of being kept out of the call: a call matters more than its recording.
 - **A lost socket doesn't close the gate.** That device was told, and its app keeps the mark while it is offline. When it comes back it is told again and must confirm again, since the app may have restarted.
 - **By phone, the bridge plays a tone,** again every 15 seconds, and confirms after the first one was sent. No confirmation, no recording. A transfer ends the recording, because the person who takes over wasn't told.
-- **No recording by default, no "record everything", no hidden mode.** Someone presses the button each time. An admin can only take the button away (`call_recording`: anyone in the call, the person who started it, or off).
+- **No recording by default, no "record everything", no hidden mode.** Someone presses the button each time. An admin can only take the button away (`call_recording`: anyone in the call, the person who started it, or off). On a phone line "the person who started it" is whoever answered here: the caller is outside and can't press anything, and otherwise nobody could record an incoming call.
+- **The call never waits for its recording.** Packets go into a bounded queue, and the recorder decodes, mixes and writes on its own. With a slow disk the queue waits; if it overflows, the file has a gap and the call doesn't. A recorder that breaks ends the recording: everyone is told, and what there is is kept.
+- **Starts are limited** (3 in a row, then one a minute per person), because each one sounds on every device.
 
 **Who gets the file.**
 - It is a message in the call's chat, sent as the person who started the recording: their upload, their quota, deleted by them or an owner like any message.
-- **In a group, only people who were in the call can play it.** They are the ones who were told and who chose to speak in front of each other. Other members see that there is a recording, so it is no secret, and the server doesn't give them the file. Whoever was in the call can still send it on, as they could tell others what was said.
+- **In a group, only people who were in the call can play it:** those with a confirmed session while it was recorded, as the media server saw it. Saying "I join" without connecting doesn't count. They are the ones who were told and who chose to speak in front of each other. Other members see that there is a recording, so it is no secret, and the server doesn't give them the file. Whoever was in the call can still send it on, as they could tell others what was said.
 - **"Recorded" stays on the call's entry** in the chat when the file is deleted.
 - Bridges never get the file: it is an `hcp.recording` message, not a picture or voicemail to pass on by text.
 
