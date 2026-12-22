@@ -304,7 +304,7 @@ fun AccountScreen(
                             ) {
                                 AccountStateDot(report.state, 40.dp)
                                 Column(modifier = Modifier.weight(1f)) {
-                                    NText(if (reach?.local == true) "Connected at home" else "Connected to $host", style = Nilaya.type.bodyLargeStrong, maxLines = 1)
+                                    NText(if (reach?.local == true) "Connected directly" else "Connected to $host", style = Nilaya.type.bodyLargeStrong, maxLines = 1)
                                     val providers = report.warnings.mapNotNull { it.provider ?: it.host }.distinct()
                                     NText(
                                         report.state.label + " · " + when {
@@ -328,7 +328,7 @@ fun AccountScreen(
                             "Works without internet",
                             meta = when {
                                 chat.saved?.routes.isNullOrEmpty() -> "Not set up on your server"
-                                reach?.local == true -> "Connected at home now"
+                                reach?.local == true -> "Connected directly now"
                                 else -> "Ready for when you're at home"
                             },
                             icon = NIcons.Home, trailing = { NChevron() }, onClick = { page = "local" },
@@ -500,7 +500,7 @@ private fun LocalAccessPage(chat: Chat) {
             )
         } else {
             NText(
-                "On your home Wi-Fi this phone talks straight to your server, so chats and calls inside your household go on when the internet is down. " +
+                "On your home Wi-Fi or your own VPN this phone talks straight to your server, so chats and calls inside your household go on when the internet is down. " +
                     "It switches by itself. People on other servers have to wait until the internet is back.",
                 style = Nilaya.type.body, color = c.muted,
             )
@@ -508,12 +508,12 @@ private fun LocalAccessPage(chat: Chat) {
             NCard(modifier = Modifier.fillMaxWidth(), padding = 4.dp) {
                 saved.routes.forEach { r ->
                     NListRow(
-                        r.shown, meta = if (r.pinned) "At home, with the server's own certificate" else "At home, with the public certificate",
+                        r.shown, meta = if (r.pinned) "Direct, with the server's own certificate" else "Direct, with the normal certificate",
                         icon = NIcons.Home, trailing = if (reach?.local == true && reach?.at == r.shown) ({ NTag("In use") }) else null,
                     )
                 }
-                if (saved.routes.none { it.url == saved.origin }) {
-                    NListRow(saved.host, meta = "Public address", icon = NIcons.Globe, trailing = if (reach?.local == false) ({ NTag("In use") }) else null)
+                if (saved.routes.none { it.pinned && it.url == saved.origin }) {
+                    NListRow(saved.host, meta = "By its name", icon = NIcons.Globe, trailing = if (reach?.local == false) ({ NTag("In use") }) else null)
                 }
             }
             val vpnBlocks by chat.vpnBlocks.collectAsState()

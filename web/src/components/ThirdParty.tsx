@@ -569,7 +569,7 @@ function Parties({ st }: { st: LockState }) {
         state={(st.server.loopback ? 'On this device (loopback, test mode)' : st.server.encrypted ? 'Encrypted (TLS)' : 'Not encrypted (test mode)') + tail('server')}
         bad={!st.server.encrypted}
       />
-      {st.local && <Party name="Connected at" host={st.local} state="At home, straight to your server" />}
+      {st.local && <Party name="Connected at" host={st.local} state="Directly, on your network or VPN" />}
       {via('proxy').length > 0 && <Party name="In front of it" host={via('proxy').join(', ')} state="A proxy" />}
       {st.media ? (
         <Party

@@ -353,7 +353,7 @@ compare; things to look at:
 Needs a server with local access on (docs/11-LOCAL-ACCESS.md) and a phone that opened the app since. None of this has
 been checked on a real phone yet.
 
-1. Unplug the router's internet cable, keep the Wi-Fi. Within some seconds the lock sheet says "Connected at home now".
+1. Unplug the router's internet cable, keep the Wi-Fi. Within some seconds the lock sheet says "Connected directly to" and the address.
    Send, receive, open a photo, make a call. Repeat with mobile data on: the app must stay on the Wi-Fi.
 2. Repeat with WireGuard on, routing only the VPN's addresses, then with a tunnel that carries everything: the app
    should say that the VPN is in the way instead of only "offline".

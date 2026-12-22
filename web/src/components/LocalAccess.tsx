@@ -41,7 +41,7 @@ export default function LocalAccess() {
       </p>
       {here && (
         <p className="flex items-center gap-2 rounded-xl bg-accent-soft px-3 py-2">
-          <Icon name="home" className="size-4 shrink-0" /> Connected at home now, straight to {hostOf(here.url)}.
+          <Icon name="home" className="size-4 shrink-0" /> Connected directly to {hostOf(here.url)}.
         </p>
       )}
       {named.length > 0 && (

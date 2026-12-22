@@ -159,5 +159,5 @@ Don't add `192.168.1.0/24` or `0.0.0.0/0`. When the internet at home is down, th
 
 1. Open the app at home, then Account › Works without internet. The addresses should be listed.
 2. Unplug the router's internet cable, not the Wi-Fi.
-3. Send a message between two phones and make a call. The lock sheet says "Connected at home now".
+3. Send a message between two phones and make a call. The lock sheet says "Connected directly to" and the address.
 4. Do it once more with the VPN on.

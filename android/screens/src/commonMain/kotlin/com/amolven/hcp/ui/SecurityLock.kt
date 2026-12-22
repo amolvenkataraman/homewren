@@ -150,7 +150,7 @@ fun SecurityContent(report: SecurityReport, refusalThirdParty: Boolean = true, r
             val media = report.parties.filter { it.role == "media" }
             if (media.isEmpty()) IconLine(NIcons.Phone, "Calls · off on this server", muted = true)
             media.forEach { PartyLine(NIcons.Phone, it) }
-            localAt?.let { IconLine(NIcons.Home, "Connected at home now, straight to $it", muted = true) }
+            localAt?.let { IconLine(NIcons.Home, "Connected directly to $it", muted = true) }
             report.tls?.let { TlsLine(it) }
         }
     }

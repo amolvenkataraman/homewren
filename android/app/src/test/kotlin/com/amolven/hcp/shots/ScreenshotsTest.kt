@@ -643,7 +643,7 @@ class ScreenshotsTest {
         shot("local-page-none", light = true) { Insets { AccountScreen(chat, nav(), start = "local") } }
         chat.showForReview(session(home, homeMedia))
         chat.showForReview(saved, conn = ConnState.Offline, vpnBlocks = true)
-        shot("local-vpn-blocks") { App(chat) }
+        shot("local-vpn-blocks", waitMs = 2600) { App(chat) }
         shot("local-page-vpn-blocks", light = true) { Insets { AccountScreen(chat, nav(), start = "local") } }
         chat.showForReview(session(home, homeMedia))
     }
