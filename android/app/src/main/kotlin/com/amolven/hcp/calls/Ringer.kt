@@ -183,26 +183,29 @@ class Ringer(private val context: Context) {
     }
 
     /**
-     * The tone for a recording that starts (or ends, once and lower), in the call's own audio so it comes out where
-     * the call does. False when the phone couldn't play it: then nobody was told (§6.9).
+     * The tone for a recording that starts, in the call's own audio so it comes out where the call does (earpiece,
+     * speaker or headset). Returns once it has sounded; false when the phone couldn't play it (§6.9).
      */
-    fun recordingTone(start: Boolean): Boolean {
+    suspend fun recordingTone(): Boolean {
         val t = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 85) }.getOrNull() ?: return false
-        val played = runCatching { t.startTone(if (start) ToneGenerator.TONE_PROP_PROMPT else ToneGenerator.TONE_PROP_NACK, 250) }.getOrDefault(false)
-        scope.launch {
-            delay(350)
-            if (start && played) {
-                runCatching { t.startTone(ToneGenerator.TONE_PROP_PROMPT, 250) }
-                delay(350)
-            }
+        try {
+            return Recordings.soundTone { runCatching { t.startTone(ToneGenerator.TONE_PROP_PROMPT, 250) }.getOrDefault(false) }
+        } finally {
             runCatching { t.release() }
         }
-        return played
+    }
+
+    /** The one for a recording that ends: once, and lower. */
+    fun recordingEndTone() {
+        val t = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 85) }.getOrNull() ?: return
+        scope.launch {
+            runCatching { t.startTone(ToneGenerator.TONE_PROP_NACK, 250) }
+            delay(350)
+            runCatching { t.release() }
+        }
     }
 
     companion object {
-        /** How long [recordingTone] sounds at the start. */
-        const val RECORDING_TONE_MS = 650L
         const val RING = "calls"
         const val ONGOING = "call_ongoing"
         const val INCOMING_ID = 2

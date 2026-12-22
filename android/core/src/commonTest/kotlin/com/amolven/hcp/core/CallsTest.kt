@@ -175,11 +175,27 @@ class CallsTest {
     }
 
     @Test
+    fun `the tone counts once both notes have sounded`() = kotlinx.coroutines.runBlocking {
+        val at = ArrayList<Long>()
+        val t0 = System.nanoTime()
+        val now = { (System.nanoTime() - t0) / 1_000_000 }
+        assertTrue(Recordings.soundTone { at.add(now()) })
+        assertEquals(2, at.size)
+        assertTrue(at[1] - at[0] >= Recordings.NOTE_MS, "the second note cuts off the first: $at")
+        assertTrue(now() - at[1] >= Recordings.NOTE_MS + Recordings.OUTPUT_MS, "confirmed before the end: $at, ${now()}")
+        var n = 0
+        assertFalse(Recordings.soundTone { ++n < 2 }) // the second didn't play
+        assertFalse(Recordings.soundTone { false })
+    }
+
+    @Test
     fun `who may record, and what everyone reads about it`() {
         val c = call(by = "bob", state = "active")
         assertTrue(Recordings.mayRecord("anyone", c, ::isMe))
         assertFalse(Recordings.mayRecord("starter", c, ::isMe))
         assertTrue(Recordings.mayRecord("starter", c.copy(by = "asha"), ::isMe))
+        // On a phone line the person who answered here counts as the starter.
+        assertTrue(Recordings.mayRecord("starter", c.copy(by = "phone_1", remote = com.amolven.hcp.core.api.CallRemote("phone_1", "answered")), ::isMe))
         assertFalse(Recordings.mayRecord("off", c, ::isMe))
         assertFalse(Recordings.mayRecord(null, c, ::isMe)) // an older server
         assertFalse(Recordings.mayRecord("anyone", c.copy(state = "ringing"), ::isMe))

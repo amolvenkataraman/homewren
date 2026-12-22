@@ -1,6 +1,7 @@
 package com.amolven.hcp.core.calls
 
 import com.amolven.hcp.core.api.Call
+import kotlinx.coroutines.delay
 
 /**
  * What a call recording says to people (§6.9, Recording). The web client's `recording.ts` has the same words.
@@ -12,9 +13,30 @@ object Recordings {
     /** The recording this device is showing. */
     data class Mark(val id: String, val by: String)
 
-    /** Whether to offer the button; the server decides again when it's pressed. */
+    /** How long one note of the tone takes, with the pause after it. */
+    const val NOTE_MS = 350L
+
+    /** From the phone's mixer to the ear, a Bluetooth headset's delay included. */
+    const val OUTPUT_MS = 300L
+
+    /**
+     * The tone when a recording starts: two notes. Returns once both have sounded, whether they did: false means
+     * nobody was told, so nothing is confirmed. [note] starts one and says whether the phone could.
+     */
+    suspend fun soundTone(note: () -> Boolean): Boolean {
+        if (!note()) return false
+        delay(NOTE_MS)
+        if (!note()) return false
+        delay(NOTE_MS + OUTPUT_MS)
+        return true
+    }
+
+    /**
+     * Whether to offer the button; the server decides again when it's pressed. On a phone line the starter is whoever
+     * answered here (only they can be in the call).
+     */
     fun mayRecord(policy: String?, call: Call?, isMe: (String) -> Boolean): Boolean =
-        call?.state == "active" && (policy == "anyone" || (policy == "starter" && isMe(call.by)))
+        call?.state == "active" && (policy == "anyone" || (policy == "starter" && (isMe(call.by) || call.bridged)))
 
     private fun who(addr: String, isMe: (String) -> Boolean, nameOf: (String) -> String) = if (isMe(addr)) "you" else nameOf(addr)
 

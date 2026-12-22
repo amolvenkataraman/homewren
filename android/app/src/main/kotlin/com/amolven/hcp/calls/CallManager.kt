@@ -477,7 +477,7 @@ class CallManager(private val context: Context, private val chat: Chat) {
             if (s.recording?.id != id) return
             telling?.cancel()
             set(s.copy(recording = null, recordingNote = Recordings.ended(text("reason"), text("who"), store::isMe, store::personName)))
-            ringer.recordingTone(start = false)
+            ringer.recordingEndTone()
             noteGone?.cancel()
             noteGone = main.launch {
                 delay(8_000)
@@ -490,8 +490,7 @@ class CallManager(private val context: Context, private val chat: Chat) {
         if (told == id) return m.confirmRecording(id)
         if (telling?.isActive == true) return
         telling = main.launch {
-            if (!ringer.recordingTone(start = true)) return@launch
-            delay(Ringer.RECORDING_TONE_MS)
+            if (!ringer.recordingTone()) return@launch
             told = id
             if (media === m && _state.value.recording?.id == id) m.confirmRecording(id)
         }
