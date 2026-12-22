@@ -60,3 +60,22 @@ test('a tone the browser cut short wasn’t heard', async () => {
   await settle()
   assert.equal(heard, false)
 })
+
+test('an unplugged speaker: the tone plays on the default output', async () => {
+  const proto = FakeContext.prototype
+  const real = proto.setSinkId
+  proto.setSinkId = async function (id: string) {
+    if (id === 'gone') throw new Error('NotFoundError')
+    this.sinkId = id
+  }
+  const c = FakeContext.last
+  c.state = 'running' // the test before left it suspended
+  let heard: boolean | undefined
+  void recordingTone('start', 'gone').then((h) => (heard = h))
+  await settle()
+  c.pass(c.currentTime + 2)
+  await settle()
+  proto.setSinkId = real
+  assert.equal(heard, true)
+  assert.equal(c.sinkId, '')
+})

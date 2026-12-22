@@ -48,3 +48,11 @@ export function endedText(reason: string | undefined, who: string, me: boolean):
   }
   return 'Recording stopped because of a problem'
 }
+
+const TITLE = '● Recording · '
+
+/** The tab's title while a call is recorded: the mark a tab in the background can still show. */
+export function markedTitle(title: string, on: boolean): string {
+  const plain = title.startsWith(TITLE) ? title.slice(TITLE.length) : title
+  return on ? TITLE + plain : plain
+}

@@ -60,7 +60,8 @@ type Sink = { setSinkId?: (id: string) => Promise<void> }
 async function output(c: AudioContext, sinkId: string): Promise<AudioNode> {
   const own = c as AudioContext & Sink
   if (own.setSinkId) {
-    await own.setSinkId(sinkId)
+    // A speaker that was unplugged: the call plays on the default one now.
+    await own.setSinkId(sinkId).catch(() => own.setSinkId!(''))
     return c.destination
   }
   if (!sinkId) return c.destination
@@ -69,7 +70,8 @@ async function output(c: AudioContext, sinkId: string): Promise<AudioNode> {
     via = { node: c.createMediaStreamDestination(), el: new Audio() }
     via.el.srcObject = via.node.stream
   }
-  await (via.el as HTMLAudioElement & Sink).setSinkId?.(sinkId)
+  const el = via.el as HTMLAudioElement & Sink
+  await el.setSinkId?.(sinkId).catch(() => el.setSinkId!(''))
   await via.el.play()
   return via.node
 }

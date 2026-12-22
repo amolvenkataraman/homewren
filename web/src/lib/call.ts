@@ -19,7 +19,7 @@
 import { api, getSession } from './api'
 import { S, changed, isMe, onCallEvent, onMyPresence, personName, quiet, serverNow } from './store'
 import { recordingTone, startRing, stopRing } from './ring'
-import { endedText, isStarter, mayRecord, type Recording, type RecordingFrame } from './recording'
+import { endedText, isStarter, mayRecord, type Recording, type RecordingFrame, markedTitle } from './recording'
 import { onCallSignal, sendCallOp } from './sync'
 import { failure, isBridged } from './phone'
 import { callTookOver, mayLeave, offerVoicemail, startVoicemail } from './voicemail'
@@ -166,19 +166,25 @@ let noteTimer: ReturnType<typeof setTimeout> | undefined
 let told = '' // the recording whose tone this person heard
 let telling = '' // the one whose tone sounds now
 
+/** The tab's title carries the mark too, for a call in a tab behind others. */
+const showTitle = () => {
+  document.title = markedTitle(document.title, !!C.recording)
+}
+
 /** Whether the mark for this recording is on the page, in a place that is shown (Recording.tsx). */
 const markShown = (id: string) =>
   [...document.querySelectorAll(`[data-recording="${CSS.escape(id)}"]`)].some((el) => (el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : el.getClientRects().length > 0))
 
 /**
  * The server records nothing until this device confirms, so confirming is a
- * promise: the tone sounded to its end and the mark is on
- * the page. Until it does, the server asks again every two seconds.
+ * promise: the tone sounded to its end and the mark is on the page and in
+ * the tab's title. Until it does, the server asks again every two seconds.
  */
 async function onRecording(m: Media, f: RecordingFrame) {
   if (f.state === 'off') {
     if (C.recording?.id !== f.id) return
     C.recording = null
+    showTitle()
     const who = f.who || ''
     C.recordingNote = endedText(f.reason, who ? personName(who) : '', !!who && isMe(who))
     clearTimeout(noteTimer)
@@ -192,6 +198,7 @@ async function onRecording(m: Media, f: RecordingFrame) {
   }
   if (C.recording?.id !== f.id) {
     C.recording = { id: f.id, by: f.by || '', since: f.since ? Date.parse(f.since) : Date.now() }
+    showTitle()
     C.recordingNote = ''
     emit()
   }
@@ -413,6 +420,7 @@ function reset() {
   }
   C.keys = ''
   C.recording = null
+  showTitle()
   C.recordingNote = ''
   C.minimized = false
   C.speaker = false
