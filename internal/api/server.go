@@ -56,9 +56,10 @@ type Server struct {
 
 	fed *fed.Service // nil: Federation profile off (federation.go)
 
-	bridgeLimit *bridgeLimiter // Bridges profile: each bridge's request budget (bridges.go)
-	botLimit    *bridgeLimiter // Bots profile: each bot's sends per conversation (bots.go)
-	openTimeout time.Duration  // Bridges profile: how long open-chat waits for a bridge (bridges_open.go)
+	bridgeLimit     *bridgeLimiter // Bridges profile: each bridge's request budget (bridges.go)
+	bridgeCallLimit *limiter       // incoming calls each bridge may start (bridge_calls.go)
+	botLimit        *bridgeLimiter // Bots profile: each bot's sends per conversation (bots.go)
+	openTimeout     time.Duration  // Bridges profile: how long open-chat waits for a bridge (bridges_open.go)
 
 	reach reachState // reach, contact rules, requests and lookup (reach.go)
 
@@ -76,7 +77,8 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 		burst = 10
 	}
 	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: newLimiter(burst, 6*time.Second), fails: limit.NewBackoff(), mux: http.NewServeMux(), closing: make(chan struct{}),
-		bridgeLimit: newBridgeLimiter(cfg.BridgeBurst, cfg.BridgeRate), botLimit: newBridgeLimiter(botBurst, botRate)}
+		bridgeLimit: newBridgeLimiter(cfg.BridgeBurst, cfg.BridgeRate), botLimit: newBridgeLimiter(botBurst, botRate),
+		bridgeCallLimit: newLimiter(bridgeCallBurst, bridgeCallRefill)}
 	s.setFeatures()  // spec §2.1 (federation.go)
 	s.loadPresence() // spec §6.12 (presence.go)
 	// A peer's features or trust changed: wake the members of the
@@ -193,6 +195,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	m.HandleFunc("POST /v1/bridge/conversations/{id}/import", a(s.bridgeOnly(s.bridgeImport)))
 	m.HandleFunc("GET /v1/bridge/messages", a(s.bridgeOnly(s.bridgeMessage)))
 	m.HandleFunc("POST /v1/bridge/messages/{id}/status", a(s.bridgeOnly(s.bridgeStatus)))
+	s.bridgeCallRoutes(a) // calls through a bridge (bridge_calls.go)
 	m.HandleFunc("POST /v1/bridge/opens/{id}", a(s.bridgeOnly(s.bridgeOpened)))
 	// Bots profile (spec §11, bots.go).
 	m.HandleFunc("POST /v1/bots", a(s.createBot))

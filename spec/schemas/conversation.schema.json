@@ -301,6 +301,10 @@
         },
         "additionalProperties": false
       }
+    },
+    "calls_only": {
+      "type": "boolean",
+      "description": "Calls and their log, no messages (§10.11)"
     }
   },
   "additionalProperties": false

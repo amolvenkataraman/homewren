@@ -71,10 +71,14 @@ type Bridge struct {
 	AllowRefused bool `json:"allow_refused"`
 	// NeedsApproval: it reaches a refused host and no admin approved it yet;
 	// its token gets bridge.pending.
-	NeedsApproval bool      `json:"needs_approval"`
-	Note          *string   `json:"note,omitempty"`
-	Deleted       bool      `json:"deleted,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
+	NeedsApproval bool `json:"needs_approval"`
+	// AllowCalls: an admin approved it for calls; Lines are what it calls
+	// from, and who else may (§10.11, bridge_calls.go).
+	AllowCalls bool         `json:"allow_calls"`
+	Lines      []BridgeLine `json:"lines"`
+	Note       *string      `json:"note,omitempty"`
+	Deleted    bool         `json:"deleted,omitempty"`
+	CreatedAt  time.Time    `json:"created_at"`
 	// Transport is how the bridge connects: "http" (a bridge token) or
 	// "xmpp-component" (XEP-0114, spec §14.13), with Component set.
 	Transport string           `json:"transport"`
@@ -154,6 +158,9 @@ type ConvBridge struct {
 	RelaysHousehold bool `json:"relays_household"`
 }
 
+// NetTel is the phone network, always a red lock (§10.7).
+const NetTel = "tel"
+
 // DefaultBridgeFeatures is what a bridge carries unless it says otherwise:
 // what most networks map (no ephemeral, shared history, calls or bots).
 var DefaultBridgeFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles}
@@ -222,7 +229,7 @@ func (s *Store) ActiveBridges() []*Bridge {
 
 const bridgeCols = `b.id, b.net, b.name, b.about, u.localpart, b.federated, b.reaches, b.features,
 	b.disabled_at IS NOT NULL, b.deleted_at IS NOT NULL, b.created_at, b.user_id, b.device_id,
-	coalesce(b.owner_id, ''), o.localpart, coalesce(o.disabled_at IS NOT NULL, false), b.allow_refused, b.relays_household, b.note`
+	coalesce(b.owner_id, ''), o.localpart, coalesce(o.disabled_at IS NOT NULL, false), b.allow_refused, b.relays_household, b.note, b.allow_calls, b.lines`
 
 const bridgeFrom = `FROM bridges b JOIN users u ON u.id = b.user_id LEFT JOIN users o ON o.id = b.owner_id`
 
@@ -230,10 +237,15 @@ func scanBridge(r pgx.Row) (*Bridge, error) {
 	b := &Bridge{}
 	var reaches []string
 	var feats []string
+	var lines []LineInput
 	if err := r.Scan(&b.ID, &b.Net, &b.Name, &b.About, &b.User, &b.Federated, &reaches, &feats,
 		&b.Disabled, &b.deleted, &b.CreatedAt, &b.UserID, &b.DeviceID,
-		&b.OwnerID, &b.Owner, &b.ownerOff, &b.AllowRefused, &b.RelaysHousehold, &b.Note); err != nil {
+		&b.OwnerID, &b.Owner, &b.ownerOff, &b.AllowRefused, &b.RelaysHousehold, &b.Note, &b.AllowCalls, &lines); err != nil {
 		return nil, err
+	}
+	b.Lines = make([]BridgeLine, len(lines))
+	for i, l := range lines {
+		b.Lines[i] = BridgeLine{ID: l.ID, Label: l.Label, People: []LinePerson{}}
 	}
 	b.CreatedAt = b.CreatedAt.UTC()
 	b.Deleted = b.deleted
@@ -275,6 +287,9 @@ func (s *Store) loadBridges(ctx context.Context, q querier) error {
 		return err
 	}
 	if err := s.decorateBridges(ctx, q, list); err != nil { // transport (components.go)
+		return err
+	}
+	if err := s.decorateLines(ctx, q, list); err != nil { // people on its lines (bridge_calls.go)
 		return err
 	}
 	if err := s.decorateBuiltin(ctx, q, list); err != nil { // built-in bridges (builtin.go)
@@ -344,6 +359,14 @@ func (b *Bridge) parties(servers []string, plain bool) []Party {
 	p := Party{Kind: "bridge", Name: b.Name, Level: LevelPlatform}
 	if len(b.Reaches) > 0 {
 		p.Host = b.Reaches[0].Host
+	}
+	if b.Net == NetTel { // whatever it says it reaches (§10.7)
+		p.Level = LevelCompromised
+		p.Why = "This is the ordinary phone network. The phone companies on both ends can listen to every call and read every text."
+		if len(b.Reaches) > 0 {
+			p.Why += " Calls and texts here go through " + b.Reaches[0].Host + "."
+		}
+		return []Party{p}
 	}
 	who := "a bridge its owner set up"
 	if b.Owner != nil {
@@ -433,7 +456,7 @@ const plainWhy = "This chat isn't end-to-end encrypted (or the bridge hasn't sai
 // NetOf is the network of a bridged person's address (<net>/<id>, bare or
 // qualified), "" for anything else.
 // netLabels name the networks people know, for messages.
-var netLabels = map[string]string{"matrix": "Matrix", "discord": "Discord", "whatsapp": "WhatsApp", "signal": "Signal", "telegram": "Telegram",
+var netLabels = map[string]string{NetTel: "Phone", "matrix": "Matrix", "discord": "Discord", "whatsapp": "WhatsApp", "signal": "Signal", "telegram": "Telegram",
 	"slack": "Slack", "irc": "IRC", "xmpp": "XMPP", "sms": "SMS", "instagram": "Instagram", "messenger": "Messenger", "imessage": "iMessage",
 	"zulip": "Zulip", "mastodon": "Mastodon", "teams": "Microsoft Teams", "googlechat": "Google Chat", "gchat": "Google Chat", "line": "LINE",
 	"wechat": "WeChat", "bluesky": "Bluesky", "linkedin": "LinkedIn", "twitter": "X", "mattermost": "Mattermost", "rocketchat": "Rocket.Chat",
@@ -521,6 +544,7 @@ type BridgeInput struct {
 	About        *string  `json:"about"`
 	Features     []string `json:"features"`
 	AllowRefused bool     `json:"allow_refused"`
+	AllowCalls   bool     `json:"allow_calls"` // admins only (§10.11), checked by the API
 	// Owner (POST /admin/bridges): the person it is set up for.
 	Owner string `json:"owner"`
 
@@ -540,6 +564,9 @@ type BridgeUpdate struct {
 	AllowRefused    *bool     `json:"allow_refused"`    // admins only
 	Owner           *string   `json:"owner"`            // admins only, for a bridge without one
 	RelaysHousehold *bool     `json:"relays_household"` // the bridge itself (PATCH /bridge)
+	AllowCalls      *bool     `json:"allow_calls"`      // admins only
+	// Lines is what the bridge itself declares (PATCH /bridge).
+	Lines *[]LineInput `json:"-"`
 }
 
 func cleanReaches(in []string) ([]string, error) {
@@ -669,9 +696,9 @@ func (s *Store) CreateBridge(ctx context.Context, owner User, in BridgeInput, to
 		if _, err := tx.Exec(ctx, `INSERT INTO devices (id, user_id, name, token_hash) VALUES ($1, $2, $3, $4)`, dev, uid, "bridge: "+name, tokenHash); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO bridges (id, net, name, about, federated, reaches, features, user_id, device_id, created_by, owner_id, allow_refused)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-			id, in.Net, name, about, *in.Federated, reaches, feats, uid, dev, owner.ID, o.ID, approve); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO bridges (id, net, name, about, federated, reaches, features, user_id, device_id, created_by, owner_id, allow_refused, allow_calls)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+			id, in.Net, name, about, *in.Federated, reaches, feats, uid, dev, owner.ID, o.ID, approve, in.AllowCalls); err != nil {
 			if isUnique(err, "bridges_owner_net") {
 				return herr.New(herr.ConflictUsername, "There is already a "+NetLabel(in.Net, nil)+" bridge for "+o.Addr+".")
 			}
@@ -715,6 +742,9 @@ func (s *Store) ListBridges(ctx context.Context) ([]*Bridge, error) {
 	if err := s.decorateBridges(ctx, s.Pool, list); err != nil { // transport (components.go)
 		return nil, err
 	}
+	if err := s.decorateLines(ctx, s.Pool, list); err != nil {
+		return nil, err
+	}
 	return list, s.decorateBuiltin(ctx, s.Pool, list) // built-in bridges (builtin.go)
 }
 
@@ -746,8 +776,8 @@ func (s *Store) UpdateBridge(ctx context.Context, id string, up BridgeUpdate, ad
 	if err != nil {
 		return nil, "", err
 	}
-	if !admin && (up.AllowRefused != nil || up.Owner != nil) {
-		return nil, "", herr.Forbiddenf("Only an admin approves a bridge's refused hosts or names its owner.")
+	if !admin && (up.AllowRefused != nil || up.Owner != nil || up.AllowCalls != nil) {
+		return nil, "", herr.Forbiddenf("Only an admin approves a bridge's refused hosts or calls, or names its owner.")
 	}
 	var name, about *string
 	var reaches, feats []string
@@ -779,7 +809,17 @@ func (s *Store) UpdateBridge(ctx context.Context, id string, up BridgeUpdate, ad
 			return nil, "", err
 		}
 	}
-	allow := up.AllowRefused
+	var lines []byte
+	if up.Lines != nil {
+		if lines, err = cleanLines(*up.Lines); err != nil {
+			return nil, "", err
+		}
+	}
+	allow, calls := up.AllowRefused, up.AllowCalls
+	if !admin && up.Reaches != nil && b.AllowCalls {
+		f := false
+		calls = &f
+	}
 	if !admin && up.Reaches != nil && b.AllowRefused {
 		f := false // a new list of hosts needs approval again (§10.1)
 		allow = &f
@@ -801,8 +841,9 @@ func (s *Store) UpdateBridge(ctx context.Context, id string, up BridgeUpdate, ad
 			about = CASE WHEN $3::text IS NULL THEN about WHEN $3 = '' THEN NULL ELSE $3 END,
 			reaches = COALESCE($4, reaches), features = CASE WHEN $6 THEN $5 ELSE features END,
 			disabled_at = CASE WHEN $7::bool IS NULL THEN disabled_at WHEN $7 THEN COALESCE(disabled_at, now()) ELSE NULL END,
-			allow_refused = COALESCE($8, allow_refused), relays_household = COALESCE($9, relays_household)
-			WHERE id=$1`, b.ID, name, about, reaches, feats, up.Features != nil, up.Disabled, allow, up.RelaysHousehold); err != nil {
+			allow_refused = COALESCE($8, allow_refused), relays_household = COALESCE($9, relays_household),
+			allow_calls = COALESCE($10, allow_calls), lines = COALESCE($11::jsonb, lines)
+			WHERE id=$1`, b.ID, name, about, reaches, feats, up.Features != nil, up.Disabled, allow, up.RelaysHousehold, calls, lines); err != nil {
 			return err
 		}
 		if name != nil {
@@ -1319,10 +1360,10 @@ func (s *Store) CreatePortal(ctx context.Context, b *Bridge, in PortalInput) (*C
 			k := pair[0] + "|" + pair[1]
 			directKey = &k
 			var existing string
-			var portal *string
-			err := tx.QueryRow(ctx, `SELECT id, bridge_id FROM conversations WHERE direct_key=$1 FOR NO KEY UPDATE`, k).Scan(&existing, &portal)
+			var portal, sharedTo *string
+			err := tx.QueryRow(ctx, `SELECT id, bridge_id, shared_to FROM conversations WHERE direct_key=$1 FOR NO KEY UPDATE`, k).Scan(&existing, &portal, &sharedTo)
 			if err == nil {
-				if portal != nil {
+				if pb := s.BridgeByID(deref(portal)); portal != nil && sharedTo == nil && pb != nil && !pb.deleted {
 					return herr.New(herr.ConflictTxn, "these two already have a direct portal with another remote_id")
 				}
 				// Adopt the existing direct conversation as the portal.
@@ -1330,7 +1371,10 @@ func (s *Store) CreatePortal(ctx context.Context, b *Bridge, in PortalInput) (*C
 				if err != nil {
 					return err
 				}
-				if _, err := tx.Exec(ctx, `UPDATE conversations SET bridge_id=$2, remote_id=$3 WHERE id=$1`, existing, b.ID, in.RemoteID); err != nil {
+				if _, err := tx.Exec(ctx, `UPDATE conversations SET bridge_id=$2, remote_id=$3, shared_to=NULL WHERE id=$1`, existing, b.ID, in.RemoteID); err != nil {
+					return err
+				}
+				if err := s.rejoin(ctx, tx, existing, other); err != nil { // it left with a bridge that was deleted
 					return err
 				}
 				convID = existing
@@ -1653,3 +1697,10 @@ func sameBool(a, b *bool) bool { return (a == nil) == (b == nil) && (a == nil ||
 // isMiddleman reports whether a reach's level is amber: the company sees
 // metadata but not messages.
 func isMiddleman(l *string) bool { return l != nil && *l == thirdparty.Middleman }
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}

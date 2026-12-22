@@ -12,6 +12,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -19,6 +20,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -817,7 +819,17 @@ func (s *Store) convTier(c *Conversation) {
 			plain = b.plainPortal(encrypted)
 		}
 		c.Tier = "external"
-		narrow(b.carries())
+		// Calls cross only in a direct chat whose person has a line to call
+		// from (§10.11), and that is all a calls-only chat has.
+		feats := slices.DeleteFunc(slices.Clone(b.carries()), func(f string) bool { return f == FeatCalls })
+		if c.sharedTo != "" {
+			c.CallsOnly = true
+			feats = []string{FeatDelete, FeatRead}
+		}
+		if person := cmp.Or(c.sharedTo, b.OwnerID); c.portal == id && c.Type == "direct" && len(s.linesOf(person, b.Net)) > 0 {
+			feats = append(feats, FeatCalls)
+		}
+		narrow(feats)
 		c.Bridges = append(c.Bridges, b.convBridge(servers, encrypted))
 		for _, p := range b.parties(servers, plain) {
 			c.Security.Parties = append(c.Security.Parties, p)
@@ -1026,8 +1038,8 @@ func (s *Store) convSnapshot(ctx context.Context, q querier, convID string) (*Co
 // (their own request).
 func (s *Store) convSnapshotFor(ctx context.Context, q querier, convID, viewerID string) (*Conversation, error) {
 	c := &Conversation{ID: convID}
-	err := q.QueryRow(ctx, `SELECT type, title, host, federation, history, last_n, created_at, federation_peers, coalesce(bridge_id, ''), bridge_servers, bridge_encrypted FROM conversations WHERE id=$1`, convID).
-		Scan(&c.Type, &c.Title, &c.Host, &c.Federation, &c.History, &c.LastN, &c.CreatedAt, &c.FederationPeers, &c.portal, &c.servers, &c.encrypted)
+	err := q.QueryRow(ctx, `SELECT type, title, host, federation, history, last_n, created_at, federation_peers, coalesce(bridge_id, ''), bridge_servers, bridge_encrypted, coalesce(shared_to, '') FROM conversations WHERE id=$1`, convID).
+		Scan(&c.Type, &c.Title, &c.Host, &c.Federation, &c.History, &c.LastN, &c.CreatedAt, &c.FederationPeers, &c.portal, &c.servers, &c.encrypted, &c.sharedTo)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, herr.NotFoundf("no such conversation")
 	}

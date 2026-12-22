@@ -31,6 +31,7 @@ type Media interface {
 	Answer(callID, device, sid, sdp string) error
 	Candidate(callID, device, sid string, c sfu.ICECandidate) error
 	Mute(callID, device, sid string, audio, video, screen bool) error
+	DTMF(callID, device, sid, digits string) error
 	Leave(callID, device, sid, reason string)
 	Detach(sig sfu.Signal)
 	Connected(callID string) []string
@@ -252,6 +253,8 @@ type callOpReq struct {
 	SID       string            `json:"sid"`
 	SDP       string            `json:"sdp"`
 	Candidate *sfu.ICECandidate `json:"candidate"`
+	Codec     string            `json:"codec"`  // a bridge's call.join
+	Digits    string            `json:"digits"` // call.dtmf
 	Audio     bool              `json:"audio"`
 	Video     bool              `json:"video"`
 	Screen    bool              `json:"screen"`
@@ -288,8 +291,10 @@ func (s *Server) callOp(ctx context.Context, wc *wsConn, p *auth.Principal, raw 
 	switch {
 	case s.media == nil:
 		return fail(herr.NotFoundf("calls are not enabled on this server"))
-	case p.Bridge != nil || p.Bot != nil:
-		return fail(herr.Forbiddenf("bridges and bots can't be in calls"))
+	case p.Bot != nil:
+		return fail(herr.Forbiddenf("bots can't be in calls"))
+	case p.Bridge != nil && (!s.st.BridgeByID(p.Bridge.ID).CallsOK() || op.Op == "call.dtmf"):
+		return fail(herr.Forbiddenf("bridges can't be in calls unless an admin allowed it (spec §10.11)"))
 	}
 	sink := s.sinkFor(ctx, wc)
 	if !sink.allow(time.Now()) {
@@ -298,9 +303,17 @@ func (s *Server) callOp(ctx context.Context, wc *wsConn, p *auth.Principal, raw 
 	var err error
 	switch op.Op {
 	case "call.join":
+		if p.Bridge != nil {
+			err = s.bridgeJoin(ctx, p, op, sink) // bridge_calls.go
+			break
+		}
 		var addr string
+		var bridged bool
+		if bridged, err = s.st.CallIsBridged(ctx, op.Call); err != nil {
+			break
+		}
 		if addr, err = s.st.CallMediaCheck(ctx, p.User, p.DeviceID, op.Call); err == nil {
-			err = s.media.Join(op.Call, sfu.Who{Device: p.DeviceID, User: p.User.ID, Addr: addr}, op.SID, sink)
+			err = s.media.Join(op.Call, sfu.Who{Device: p.DeviceID, User: p.User.ID, Addr: addr, Bridged: bridged}, op.SID, sink)
 		}
 	case "call.answer":
 		err = s.media.Answer(op.Call, p.DeviceID, op.SID, op.SDP)
@@ -312,6 +325,12 @@ func (s *Server) callOp(ctx context.Context, wc *wsConn, p *auth.Principal, raw 
 		}
 	case "call.mute":
 		err = s.media.Mute(op.Call, p.DeviceID, op.SID, op.Audio, op.Video, op.Screen)
+	case "call.dtmf":
+		if !dtmfRE.MatchString(op.Digits) {
+			err = herr.BadRequestf("digits are 1 to 32 of 0-9 * # A-D")
+		} else {
+			err = s.media.DTMF(op.Call, p.DeviceID, op.SID, op.Digits)
+		}
 	case "call.leave":
 		s.media.Leave(op.Call, p.DeviceID, op.SID, sfu.ReasonLeft)
 	default:

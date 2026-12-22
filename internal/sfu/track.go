@@ -257,6 +257,8 @@ func (d *downTrack) write(u *upTrack, pkt *rtp.Packet) {
 			gap := uint32(960) // 20 ms of 48 kHz audio
 			if d.kind == webrtc.RTPCodecTypeVideo {
 				gap = 3000 // a frame at 30 fps
+			} else if pkt.PayloadType != uint8(opusCodec.PayloadType) && d.p.who.Bridged {
+				gap = 160 // 20 ms at 8 kHz
 			}
 			d.seqOff = d.lastSeq + 1 - pkt.SequenceNumber
 			d.tsOff = d.lastTS + gap - pkt.Timestamp
@@ -270,7 +272,11 @@ func (d *downTrack) write(u *upTrack, pkt *rtp.Packet) {
 		d.lastSeq, d.lastTS = seq, ts
 	}
 	d.started = true
-	h := rtp.Header{Version: 2, Marker: pkt.Marker, PayloadType: d.pt, SequenceNumber: seq, Timestamp: ts, SSRC: d.ssrc}
+	pt := d.pt
+	if d.p.who.Bridged && d.kind == webrtc.RTPCodecTypeAudio {
+		pt = pkt.PayloadType // ours in every offer, so the same on both sides, whatever codec is in use
+	}
+	h := rtp.Header{Version: 2, Marker: pkt.Marker, PayloadType: pt, SequenceNumber: seq, Timestamp: ts, SSRC: d.ssrc}
 	if _, err := d.ws.WriteRTP(&h, pkt.Payload); err == nil {
 		d.packetsOut.Add(1)
 		d.bytesOut.Add(uint64(len(pkt.Payload) + 12))
@@ -327,7 +333,7 @@ func (d *downTrack) Bind(ctx webrtc.TrackLocalContext) (webrtc.RTPCodecParameter
 		want = webrtc.MimeTypeVP8
 	}
 	for _, c := range ctx.CodecParameters() {
-		if strings.EqualFold(c.MimeType, want) {
+		if strings.EqualFold(c.MimeType, want) || d.p.who.Bridged && d.kind == webrtc.RTPCodecTypeAudio {
 			d.mu.Lock()
 			d.bound, d.ssrc, d.pt, d.ws = true, uint32(ctx.SSRC()), uint8(c.PayloadType), ctx.WriteStream()
 			d.needKey = d.kind == webrtc.RTPCodecTypeVideo

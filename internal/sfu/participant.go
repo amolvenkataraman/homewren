@@ -43,6 +43,7 @@ type participant struct {
 	publishing [3]bool // what the client says it sends (call.mute)
 	stale      [3]bool // published, but nothing arrived for videoStale
 	slots      []*downTrack
+	codec      string // the audio codec offered, in a call through a bridge
 	connected  bool
 	closed     bool
 	candidates int
@@ -55,7 +56,11 @@ type participant struct {
 }
 
 func newParticipant(s *SFU, who Who, sid string, sig Signal) (*participant, error) {
-	pc, err := s.api.NewPeerConnection(webrtc.Configuration{
+	api := s.api
+	if who.Bridged {
+		api = s.bridged
+	}
+	pc, err := api.NewPeerConnection(webrtc.Configuration{
 		// No ICE servers, ever (spec §6.9): hcpd offers its own host candidates only.
 		BundlePolicy:  webrtc.BundlePolicyMaxBundle,
 		RTCPMuxPolicy: webrtc.RTCPMuxPolicyRequire,
@@ -76,6 +81,27 @@ func newParticipant(s *SFU, who Who, sid string, sig Signal) (*participant, erro
 	pc.OnTrack(p.onTrack)
 	pc.OnConnectionStateChange(p.onState)
 	return p, nil
+}
+
+// preferCodec offers only this audio codec from now on (calls through a
+// bridge). Packets are forwarded with the payload type they came with, so
+// a change needs no new tracks.
+func (p *participant) preferCodec(name string) {
+	c := []webrtc.RTPCodecParameters{Codecs[name]}
+	p.mu.Lock()
+	p.codec = name
+	txs := []*webrtc.RTPTransceiver{p.pubTx[0]}
+	for _, d := range p.slots {
+		if d.kind == webrtc.RTPCodecTypeAudio {
+			txs = append(txs, d.tx)
+		}
+	}
+	p.mu.Unlock()
+	for _, tx := range txs {
+		if err := tx.SetCodecPreferences(c); err != nil {
+			log.Printf("sfu: codec %s for %s: %v", name, p.who.Device, err)
+		}
+	}
 }
 
 // start sends the first offer.
@@ -360,6 +386,11 @@ func (p *participant) subscribe(u *upTrack) {
 		return
 	}
 	d.tx = tx
+	if p.codec != "" && d.kind == webrtc.RTPCodecTypeAudio {
+		if err := tx.SetCodecPreferences([]webrtc.RTPCodecParameters{Codecs[p.codec]}); err != nil {
+			log.Printf("sfu: codec %s for %s: %v", p.codec, p.who.Device, err)
+		}
+	}
 	p.slots = append(p.slots, d)
 	p.mu.Unlock()
 	d.setSource(u)

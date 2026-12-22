@@ -202,6 +202,26 @@
     "private": {
       "type": "boolean",
       "description": "A private bot answer, delivered only to the invoker and never stored (§11.7)"
+    },
+    "voicemail": {
+      "type": "object",
+      "description": "The one audio file is a message left when this call went unanswered (§6.5)",
+      "required": [
+        "call",
+        "seconds"
+      ],
+      "properties": {
+        "call": {
+          "type": "string",
+          "pattern": "^k_[0-9a-f]{32}$"
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        }
+      },
+      "additionalProperties": false
     }
   },
   "allOf": [
