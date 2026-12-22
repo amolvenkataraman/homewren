@@ -14,10 +14,11 @@ import { ThirdPartyError, normalizeHost, refused as refusedHost, type TpWarning 
 import { accept, clientWarnings, serverWarnings, setServerWarnings, unaccepted, warnings } from './lib/tpwarn'
 import { RefusedBlock, WarnGate, refusalOf } from './components/ThirdParty'
 import { testModeWaived } from './lib/security'
-import { S, bootstrap, expireTyping, onSignal, resetStore, useStore } from './lib/store'
-import { startSync, stopSync } from './lib/sync'
+import { S, bootstrap, changed, expireTyping, onSignal, resetStore, useStore } from './lib/store'
+import { reconnect, startSync, stopSync } from './lib/sync'
+import { findWay, onMoved, refreshAddresses } from './lib/routes'
 import { closeNotifications, dismissHint, enableNotifications, hintDismissed, onNotificationOpen, useNotify } from './lib/notify'
-import { hangUp } from './lib/call'
+import { C, hangUp } from './lib/call'
 import { resumeOutbox, unsentCount } from './lib/actions'
 import { clearOutbox } from './lib/outbox'
 import { dismissUpdate, onUpdateChange, updateAvailable } from './lib/update'
@@ -102,6 +103,13 @@ export default function App() {
       void hangUp(false)
       setRefused(err)
     })
+    onMoved(
+      () => {
+        changed() // pictures load from the new address
+        reconnect()
+      },
+      () => C.phase !== 'idle',
+    )
     onUnauthorized(() => wipe('Your session has ended. Please sign in again.'))
     return onSignal((s) => {
       if (s.kind === 'revoked') wipe('This device was signed out.')
@@ -121,14 +129,17 @@ export default function App() {
         try {
           disc = await discover(s.origin)
           saveSession({ ...s, disc, api: disc.api })
+          await refreshAddresses() // before narrowCsp, which has to name them
         } catch (err) {
           if (isThirdPartyRefusal(err)) throw err
-          if (!(err instanceof NetworkError)) console.warn('discovery', err)
+          // No internet: one of the server's local addresses, if this browser has one (spec §4.1).
+          if (err instanceof NetworkError) await findWay()
+          else console.warn('discovery', err)
         }
         // The server is known: let the browser enforce it too (guard.ts).
         narrowCsp()
         // Warnings about the server (its host, a proxy in front, its media server).
-        setServerWarnings(serverWarnings(s.origin, disc))
+        setServerWarnings(serverWarnings(getSession()?.origin || s.origin, disc))
         const pending = unaccepted(s.origin, warnings())
         if (pending.length) setGate({ server: s.origin, list: pending })
         await bootstrap(disc, s.deviceId)

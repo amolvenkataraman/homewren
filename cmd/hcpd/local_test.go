@@ -163,7 +163,9 @@ func TestRunsWithoutInternet(t *testing.T) {
 	if slowest > 2*time.Second {
 		t.Errorf("a local send took %v", slowest)
 	}
-	var e struct{ Error struct{ Code, Message string } }
+	var e struct {
+		Error struct{ Code, Message string }
+	}
 	st, took := call("POST", "/conversations", in.Token, map[string]any{"type": "direct", "members": []string{"charlie@away.invalid"}}, &e)
 	if st != 503 || e.Error.Code != "federation.unavailable" || took > 6*time.Second {
 		t.Errorf("a remote chat: %d %+v after %v", st, e.Error, took)

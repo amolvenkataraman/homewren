@@ -13,6 +13,7 @@ import { useWarnings } from '../lib/tpwarn'
 import { WarnDetails } from './ThirdParty'
 import WhoCanMessage from './ContactRules'
 import { MyBridges } from './Bridges'
+import LocalAccess from './LocalAccess'
 import { fmtListTime } from '../lib/text'
 import type { Device, User } from '../lib/types'
 import { Avatar, Icon, Modal, Spinner, confirmAction, showError, toast } from './ui'
@@ -50,6 +51,9 @@ export default function AccountDialog({
         </Section>
         <Section title="Bridges" id="settings-bridges">
           <MyBridges onOpenChat={onOpenChat} />
+        </Section>
+        <Section title="Works without internet" id="settings-local">
+          <LocalAccess />
         </Section>
         <ThirdParties />
         <Password />

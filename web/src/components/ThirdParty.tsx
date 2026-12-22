@@ -16,9 +16,10 @@
 //    appears only in the technical detail under "Read more".
 
 import { useId, useState, type ReactNode } from 'react'
-import { getSession, lastServer } from '../lib/api'
+import { currentRoute, getSession, lastServer } from '../lib/api'
 import { S, useStore } from '../lib/store'
-import { ThirdPartyError, decrypts, normalizeHost, providerName, refused, type TpWarning } from '../lib/thirdparty'
+import type { LocalAddress } from '../lib/addresses'
+import { ThirdPartyError, decrypts, hostWarning, normalizeHost, providerName, refused, type TpWarning } from '../lib/thirdparty'
 import { useWarnings } from '../lib/tpwarn'
 import { Icon, Modal, type IconName } from './ui'
 import { LEVEL_TEXT, accountLevel, connectionSecure, effectiveLevel, pageSecure, platformLabel, testModeWaived, type ConvLevel, type SecurityParty } from '../lib/security'
@@ -361,10 +362,24 @@ export interface LockState {
   /** This page itself came over plain http from a non-loopback host: anyone on the network could change the app. */
   pageInsecure: boolean
   warnings: TpWarning[]
+  /** Connected at this local address now (spec §4.1). */
+  local?: string
+  /** There, and nobody compared its certificate: a browser can't tell who ends TLS. */
+  uncompared: boolean
 }
 
-export function lockState(warnings: TpWarning[]): LockState {
+/** The local address in use belongs to a company's VPN (Tailscale); a VPN of one's own is nobody else's. */
+function viaWarning(r: LocalAddress | null | undefined): TpWarning[] {
+  if (!r?.via) return []
+  const w = hostWarning('server', r.via)
+  return [w ? { ...w, host: new URL(r.url).hostname } : { about: 'server', host: new URL(r.url).hostname, listed: r.via, category: '', level: 'middleman', why: '' }]
+}
+
+export function lockState(about: TpWarning[]): LockState {
   const s = getSession()
+  const route = currentRoute() || s?.local?.routes.find((r) => r.kind === 'pinned' && r.url === s.origin)
+  const warnings = [...about, ...viaWarning(route)]
+  const uncompared = !!route && !s?.local?.accepted[route.url]?.compared
   const disc = S.disc || s?.disc || null
   const origin = s?.origin || ''
   const host = origin ? new URL(origin).host : ''
@@ -375,7 +390,8 @@ export function lockState(warnings: TpWarning[]): LockState {
   const media: LockState['media'] = disc?.profiles?.includes('calls') && host ? { host: new URL(origin).hostname, encrypted: true, refused: false } : null
   const mediaBad = !!media && (media.refused || !media.encrypted)
   const pageInsecure = typeof window !== 'undefined' && !pageSecure({ isSecureContext: window.isSecureContext, hostname: location.hostname })
-  const level: LockLevel = accountLevel({ encrypted, mediaBad, pageInsecure, warnings })
+  const base: LockLevel = accountLevel({ encrypted, mediaBad, pageInsecure, warnings })
+  const level: LockLevel = base === 'green' && uncompared ? 'amber' : base
   const gs = groupWarnings(warnings)
   const more = gs.length > 1 ? ` +${gs.length - 1}` : ''
   // Red only because a provider decrypts: name it ("Not secure · Cloudflare"); the open lock still says red.
@@ -389,8 +405,10 @@ export function lockState(warnings: TpWarning[]): LockState {
           : byProvider
             ? `Not secure · ${gs[0].provider}${more}`
             : 'Not secure'
-        : `Through ${gs[0].provider}${more}`
-  return { level, label, server: { host, encrypted, loopback }, media, client: location.host, pageInsecure, warnings }
+        : gs.length
+          ? `Through ${gs[0].provider}${more}`
+          : 'Certificate not compared'
+  return { level, label, server: { host, encrypted, loopback }, media, client: location.host, pageInsecure, warnings, local: route ? new URL(route.url).host : undefined, uncompared }
 }
 
 /**
@@ -486,8 +504,10 @@ function ConvLockSheet({ st, level, label, parties, onClose }: { st: LockState; 
   const fromAccount = level === ACCOUNT_LEVEL[st.level] && st.level !== 'green'
   return (
     <Modal open onClose={onClose} label="Conversation security">
-      <SheetHead level={level} title={level === 'middleman' ? 'Third party in the path' : label} onClose={onClose} />
-      {fromAccount && st.level === 'amber' ? (
+      <SheetHead level={level} title={level === 'middleman' && !(fromAccount && !st.warnings.length) ? 'Third party in the path' : label} onClose={onClose} />
+      {fromAccount && st.level === 'amber' && !st.warnings.length ? (
+        <Uncompared st={st} />
+      ) : fromAccount && st.level === 'amber' ? (
         <>
           <div className="mt-4">
             <ProviderRows list={st.warnings} />
@@ -524,6 +544,16 @@ function Party({ name, host, state, bad }: { name: string; host: string; state: 
   )
 }
 
+/** Amber at a local address whose certificate nobody compared (spec §4.1). */
+function Uncompared({ st }: { st: LockState }) {
+  return (
+    <p className="mt-3 text-sm">
+      You’re connected straight to <strong className="font-semibold">{st.local}</strong>, with the server’s own certificate. Nobody compared that certificate in this
+      browser, so Chat can’t say for sure that nothing sits in between. Compare it under Account, Works without internet: turn the address off and set it up again.
+    </p>
+  )
+}
+
 /** Every party in the path: the server, its media server, this app, and how each is reached. */
 function Parties({ st }: { st: LockState }) {
   const via = (about: TpWarning['about']) => groupWarnings(st.warnings.filter((w) => w.about === about)).map((g) => g.provider)
@@ -539,6 +569,7 @@ function Parties({ st }: { st: LockState }) {
         state={(st.server.loopback ? 'On this device (loopback, test mode)' : st.server.encrypted ? 'Encrypted (TLS)' : 'Not encrypted (test mode)') + tail('server')}
         bad={!st.server.encrypted}
       />
+      {st.local && <Party name="Connected at" host={st.local} state="At home, straight to your server" />}
       {via('proxy').length > 0 && <Party name="In front of it" host={via('proxy').join(', ')} state="A proxy" />}
       {st.media ? (
         <Party
@@ -589,7 +620,7 @@ function RedWhy({ st }: { st: LockState }) {
 }
 
 function LockSheet({ st, onClose }: { st: LockState; onClose: () => void }) {
-  const title = st.level === 'amber' ? 'Third party in the path' : st.label
+  const title = st.level === 'amber' && st.warnings.length ? 'Third party in the path' : st.label
   return (
     <Modal open onClose={onClose} label="Connection security">
       <SheetHead level={st.level} title={title} onClose={onClose} />
@@ -599,7 +630,8 @@ function LockSheet({ st, onClose }: { st: LockState; onClose: () => void }) {
         </p>
       )}
       {st.level === 'red' && <RedWhy st={st} />}
-      {st.level === 'amber' && (
+      {st.level === 'amber' && !st.warnings.length && <Uncompared st={st} />}
+      {st.level === 'amber' && st.warnings.length > 0 && (
         <>
           <div className="mt-4">
             <ProviderRows list={st.warnings} />
@@ -608,7 +640,7 @@ function LockSheet({ st, onClose }: { st: LockState; onClose: () => void }) {
         </>
       )}
       <ReadMore className="mt-3">
-        {st.level === 'amber' && (
+        {st.level === 'amber' && st.warnings.length > 0 && (
           <div className="mb-3">
             <AmberMore list={st.warnings} clientOnly={st.warnings.every((w) => w.about === 'client')} />
           </div>

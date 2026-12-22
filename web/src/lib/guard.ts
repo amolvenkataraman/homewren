@@ -54,9 +54,9 @@ function originOf(url: string): string {
   return httpOrigin(u) || u.origin
 }
 
-/** The signed-in server (its origin and API base). Empty to forget it. */
-export function trustServer(origin: string | null, api?: string | null) {
-  server = origin ? [...new Set([originOf(origin), ...(api ? [originOf(api)] : [])])] : []
+/** The signed-in server (its origin, API base and local addresses, spec §4.1). Empty to forget it. */
+export function trustServer(origin: string | null, api?: string | null, local: string[] = []) {
+  server = origin ? [...new Set([originOf(origin), ...(api ? [originOf(api)] : []), ...local.map(originOf)])] : []
   pending = []
 }
 /** A server the sign-in screen is about to contact (already checked against the list). */
@@ -72,8 +72,9 @@ export function isServerUrl(url: string): boolean {
     return false
   }
 }
+/** The server's origins this page can reach now: once the policy below is set, only those it names. */
 export function serverOrigins(): string[] {
-  return server
+  return cspApplied === 'none' ? server : server.filter((o) => named.includes(o))
 }
 
 /** Throw unless url may be contacted. Also used by the app before it connects. */
@@ -199,6 +200,7 @@ export function filterIce(config?: RTCConfiguration): RTCConfiguration | undefin
 // Content-Security-Policy
 
 let cspApplied: 'none' | 'exact' = 'none'
+let named: string[] = [] // the origins that policy names
 
 function sources(o: string): string[] {
   const u = new URL(o)
@@ -222,6 +224,7 @@ export function narrowCsp() {
   meta.dataset.hcp = 'exact'
   document.head.append(meta)
   cspApplied = 'exact'
+  named = [...server]
 }
 export function cspState() {
   return cspApplied

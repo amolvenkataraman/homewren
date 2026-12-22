@@ -9,6 +9,8 @@
 
 import type { ReactNode } from 'react'
 import type { Body, Message, Span } from './types'
+import { apiBase, getSession } from './api'
+import { fileUrl } from './addresses'
 import { isServerUrl } from './guard'
 import { refused } from './thirdparty'
 
@@ -33,7 +35,8 @@ export function safeHref(href: string | undefined | null): string | null {
 export function safeMediaUrl(url: string | undefined | null): string | null {
   if (!url) return null
   try {
-    const u = new URL(url)
+    // Connected at a local address, files come from there too (spec §4.1).
+    const u = new URL(fileUrl(url, getSession()?.api || '', apiBase()))
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return null
     if (!isServerUrl(u.href) || refused(u.hostname)) return null
     return u.href
