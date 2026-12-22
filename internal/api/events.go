@@ -112,7 +112,7 @@ func writeEvents(w http.ResponseWriter, after int64, evs []store.Event) {
 	if evs == nil {
 		evs = []store.Event{}
 	}
-	writeJSON(w, 200, map[string]any{"next": next, "events": evs})
+	writeJSON(w, 200, map[string]any{"next": next, "now": time.Now().UTC(), "events": evs})
 }
 
 // clientOp is a WebSocket frame from the client.
@@ -257,7 +257,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			if evs == nil {
 				evs = []store.Event{}
 			}
-			if err := wc.send(ctx, map[string]any{"op": "events", "next": next, "events": evs}); err != nil {
+			if err := wc.send(ctx, map[string]any{"op": "events", "next": next, "now": time.Now().UTC(), "events": evs}); err != nil {
 				return err
 			}
 			cursor = next

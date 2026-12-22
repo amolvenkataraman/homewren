@@ -10,8 +10,9 @@
 //     certificate, normally self-signed. Clients trust it only by its public
 //     key, learned over a connection they already trust or checked through the
 //     server's long-term key. The key never changes on its own: when the
-//     addresses change or the certificate nears its end, a new certificate is
-//     made for the same key, so pins keep working.
+//     certificate nears its end, a new one is made for the same key, so pins
+//     keep working. It names no address: anyone who connects can read a
+//     certificate.
 //   - public_cert: the reverse proxy's normal certificate, reached at a local
 //     IP address (HCP_LOCAL_PROXY).
 //
@@ -43,6 +44,7 @@ import (
 	"sync"
 	"time"
 
+	"hcpd/internal/thirdparty"
 	"hcpd/internal/tlsbind"
 	"hcpd/internal/tlscert"
 )
@@ -63,6 +65,9 @@ type Address struct {
 	// Via is the third-party list's entry for the company whose VPN the
 	// address belongs to ("ts.net"); empty for the LAN and a VPN of one's own.
 	Via string `json:"via,omitempty"`
+	// ViaUnknown: the address is in the range Tailscale and others use, and
+	// nothing here shows whose VPN it is.
+	ViaUnknown bool `json:"via_unknown,omitempty"`
 }
 
 // Config is what the operator set.
@@ -71,12 +76,16 @@ type Config struct {
 	URLs      []string // HCP_LOCAL_URLS: origins to hand out for it; empty = this machine's LAN and VPN addresses
 	Cert, Key string   // HCP_LOCAL_CERT, HCP_LOCAL_KEY: the operator's own files; empty = made in Dir
 	Proxy     []string // HCP_LOCAL_PROXY: ip:port where the public name's own proxy answers; "auto" = every LAN and VPN address
+	OwnVPN    bool     // HCP_LOCAL_VPN=own: 100.64.0.0/10 addresses are on a VPN of the operator's own
 	PublicURL string
 	Dir       string // where the made certificate and key are kept
 	// Interfaces lists this machine's addresses (tests replace it).
 	Interfaces func() []netip.Addr
-	// Via names the company behind a VPN address (tests replace it).
-	Via func(netip.Addr) string
+	// Via names the company behind a VPN address, and says whether one of this
+	// machine's interfaces has it (tests replace it).
+	Via func(netip.Addr) (company string, here bool)
+
+	now func() time.Time // tests
 }
 
 // Access is local access, configured.
@@ -88,6 +97,8 @@ type Access struct {
 	key     *ecdsa.PrivateKey
 	cert    *tls.Certificate // the made certificate
 	checked time.Time
+	ownPin  string // the operator's certificate's key, as last seen
+	refused sync.Once
 }
 
 const (
@@ -96,6 +107,10 @@ const (
 	recheck     = time.Minute
 )
 
+// released is a time this code can't be running before. A board without a
+// battery clock starts in the past until it reaches a time server.
+var released = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
 // New checks cfg and, when hcpd is to listen, loads or makes the certificate.
 func New(cfg Config) (*Access, error) {
 	if cfg.Interfaces == nil {
@@ -103,6 +118,9 @@ func New(cfg Config) (*Access, error) {
 	}
 	if cfg.Via == nil {
 		cfg.Via = Via
+	}
+	if cfg.now == nil {
+		cfg.now = time.Now
 	}
 	a := &Access{cfg: cfg}
 	if cfg.Listen == "" {
@@ -191,51 +209,37 @@ func writeFile(name string, b []byte, mode os.FileMode) error {
 	return os.Rename(tmp, name)
 }
 
-// refresh makes a new certificate, for the same key, when an address isn't
-// covered or the current one nears its end. The caller holds mu.
+// refresh makes a new certificate, for the same key, when there is none or
+// the current one nears its end. One that isn't valid yet stays: then the
+// clock is wrong, not the certificate. The caller holds mu.
 func (a *Access) refresh() error {
 	a.checked = time.Now()
-	hosts := a.hosts()
+	now := a.cfg.now()
 	if a.cert != nil {
 		leaf, err := leafOf(a.cert)
-		if err == nil && time.Until(leaf.NotAfter) > renewBefore && time.Now().After(leaf.NotBefore) && covers(leaf, hosts) {
+		named := err == nil && len(leaf.IPAddresses)+len(leaf.DNSNames) > 0 // made by an older version
+		if err == nil && !named && leaf.NotAfter.Sub(now) > renewBefore {
 			return nil
 		}
-		// Keep the names of the old one: a laptop server that moves between
-		// networks would otherwise make a new certificate (and new browser
-		// warnings) at every move.
-		if err == nil {
-			for _, ip := range leaf.IPAddresses {
-				hosts = append(hosts, ip.String())
-			}
-			hosts = append(hosts, leaf.DNSNames...)
+		if err == nil && now.Before(leaf.NotBefore) {
+			now = leaf.NotBefore.Add(24 * time.Hour)
 		}
+	}
+	if now.Before(released) {
+		now = released
 	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
 	if err != nil {
 		return err
 	}
-	now := time.Now()
+	// No names: everyone who can connect sees the certificate, and the
+	// addresses describe the inside of someone's home. Phones go by the key,
+	// and a browser asks the person either way.
 	t := &x509.Certificate{
 		SerialNumber: serial, Subject: pkix.Name{CommonName: "HCP local access"},
 		NotBefore: now.Add(-24 * time.Hour), NotAfter: now.Add(validity),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true, IsCA: false, // it can vouch for nothing but itself
-	}
-	seen := map[string]bool{}
-	for _, h := range hosts {
-		if len(seen) >= 40 {
-			break
-		}
-		if seen[h] {
-			continue
-		}
-		seen[h] = true
-		if ip := net.ParseIP(h); ip != nil {
-			t.IPAddresses = append(t.IPAddresses, ip)
-		} else {
-			t.DNSNames = append(t.DNSNames, h)
-		}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, t, t, a.key.Public(), a.key)
 	if err != nil {
@@ -258,23 +262,17 @@ func leafOf(c *tls.Certificate) (*x509.Certificate, error) {
 	return x509.ParseCertificate(c.Certificate[0])
 }
 
-func covers(leaf *x509.Certificate, hosts []string) bool {
-	for _, h := range hosts {
-		if leaf.VerifyHostname(h) != nil {
-			return false
-		}
-	}
-	return true
-}
-
-// current is the certificate in use, looking for changed addresses at most
-// once a minute.
+// current is the certificate in use, checked at most once a minute.
 func (a *Access) current() (*tls.Certificate, error) {
-	if a.loader != nil {
-		return a.loader.GetCertificate(nil)
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.loader != nil {
+		c, err := a.loader.GetCertificate(nil)
+		if err == nil {
+			a.noteKey(c)
+		}
+		return c, err
+	}
 	if time.Since(a.checked) > recheck {
 		if err := a.refresh(); err != nil {
 			log.Printf("local access: keeping the current certificate: %v", err)
@@ -284,6 +282,78 @@ func (a *Access) current() (*tls.Certificate, error) {
 		return nil, errors.New("local access: no certificate")
 	}
 	return a.cert, nil
+}
+
+// noteKey says when the operator's certificate came back from a renewal with
+// another key. The caller holds mu.
+func (a *Access) noteKey(c *tls.Certificate) {
+	leaf, err := leafOf(c)
+	if err != nil {
+		return
+	}
+	pin := tlsbind.SPKI(leaf)
+	if a.ownPin != "" && a.ownPin != pin {
+		log.Print("WARNING: HCP_LOCAL_CERT has a new key. The phone app checks the server's own key again and goes on; other apps may stay away from the local address until they have connected at the public one, and browsers must accept the certificate again. Renew with the same key to avoid this (certbot: --reuse-key)")
+	}
+	a.ownPin = pin
+}
+
+// Listener passes on only connections made to a local address people are
+// told about: the port is usually open on every interface, a public IPv6
+// address included, and nobody there needs to learn that this is an HCP
+// server. The rest are closed before TLS says anything.
+func (a *Access) Listener(ln net.Listener) net.Listener { return localOnly{ln, a} }
+
+type localOnly struct {
+	net.Listener
+	a *Access
+}
+
+func (l localOnly) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		ap, err := netip.ParseAddrPort(c.LocalAddr().String())
+		if err == nil && l.a.serves(ap.Addr()) {
+			return c, nil
+		}
+		c.Close()
+		l.a.refused.Do(func() {
+			log.Printf("local access: closing connections to %s, which isn't one of this server's local addresses. If it should be one, name it in HCP_LOCAL_URLS", c.LocalAddr())
+		})
+	}
+}
+
+// serves reports whether the local listener answers at ip.
+func (a *Access) serves(ip netip.Addr) bool {
+	ip = ip.Unmap().WithZone("")
+	if host, _, err := net.SplitHostPort(a.cfg.Listen); err == nil && host != "" {
+		if b, err := netip.ParseAddr(host); err != nil || !b.IsUnspecified() {
+			return true // bound to that address by the operator
+		}
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	mine, elsewhere := a.cfg.Interfaces(), false
+	for _, o := range a.origins() {
+		var h netip.Addr
+		u, err := url.Parse(o)
+		if err == nil {
+			h, err = netip.ParseAddr(u.Hostname())
+		}
+		if err == nil && h == ip {
+			return true
+		}
+		if err != nil || !slices.Contains(mine, h) {
+			elsewhere = true // a name, or the address of the machine around this container
+		}
+	}
+	// Then the connection arrives at an address nobody was told about; it
+	// still has to be a private one.
+	return elsewhere && (ip.IsPrivate() || ip.IsLinkLocalUnicast() || cgnat.Contains(ip))
 }
 
 // Listens reports whether hcpd serves local TLS itself.
@@ -327,20 +397,37 @@ func (a *Access) Addresses() []Address {
 	if a.Listens() {
 		if pins, sum := a.Pins(); len(pins) > 0 {
 			for _, u := range a.origins() {
-				via := ""
+				ad := Address{Kind: Pinned, URL: u, SPKI: pins, CertSHA256: sum}
 				if p, err := url.Parse(u); err == nil {
-					if ip, err := netip.ParseAddr(p.Hostname()); err == nil {
-						via = a.cfg.Via(ip)
-					}
+					ad.Via, ad.ViaUnknown = a.via(p.Hostname())
 				}
-				out = append(out, Address{Kind: Pinned, URL: u, SPKI: pins, CertSHA256: sum, Via: via})
+				out = append(out, ad)
 			}
 		}
 	}
 	for _, c := range a.proxies() {
-		out = append(out, Address{Kind: PublicCert, URL: withPort(a.cfg.PublicURL, c.Port()), Connect: c.String(), Via: a.cfg.Via(c.Addr())})
+		ad := Address{Kind: PublicCert, URL: withPort(a.cfg.PublicURL, c.Port()), Connect: c.String()}
+		ad.Via, ad.ViaUnknown = a.via(c.Addr().String())
+		out = append(out, ad)
 	}
 	return out
+}
+
+// via is whose VPN a host is on, as far as this machine can tell: a name on
+// the third-party list (box.tail1234.ts.net), or the interface with that
+// address. An address in the range Tailscale shares with others that is on no
+// interface here (hcpd in a container) is unknown, unless the operator said
+// that the VPN is their own.
+func (a *Access) via(host string) (company string, unknown bool) {
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		if e, ok := thirdparty.Warning(host); ok {
+			return e.Host, false
+		}
+		return "", false
+	}
+	company, here := a.cfg.Via(ip)
+	return company, company == "" && !here && !a.cfg.OwnVPN && cgnat.Contains(ip)
 }
 
 // origins of the local listener.
@@ -372,20 +459,6 @@ func origin(host, port string) string {
 		return "https://" + host
 	}
 	return "https://" + net.JoinHostPort(host, port)
-}
-
-// hosts the certificate must name.
-func (a *Access) hosts() []string {
-	var out []string
-	for _, o := range a.origins() {
-		if u, err := url.Parse(o); err == nil && u.Hostname() != "" && !slices.Contains(out, u.Hostname()) {
-			out = append(out, u.Hostname())
-		}
-	}
-	if len(out) == 0 {
-		out = append(out, "localhost") // no network yet: refreshed when there is one
-	}
-	return out
 }
 
 // proxies are where the public name's own proxy answers locally.
@@ -505,22 +578,19 @@ var cgnat = netip.MustParsePrefix("100.64.0.0/10") // Tailscale and similar VPNs
 // than too lenient.
 var vpnCompanies = map[string]string{"tailscale": "ts.net", "wt": "netbird.io", "zt": "zerotier.com"}
 
-// Via is the company behind the VPN interface ip is on, "" for none.
-func Via(ip netip.Addr) string {
+// Via is the company behind the VPN interface ip is on ("" for none), and
+// whether ip is on an interface of this machine at all.
+func Via(ip netip.Addr) (company string, here bool) {
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
-		host := companyOf(i.Name)
-		if host == "" {
-			continue
-		}
 		addrs, _ := i.Addrs()
 		for _, ad := range addrs {
 			if n, ok := ad.(*net.IPNet); ok && n.IP.Equal(ip.AsSlice()) {
-				return host
+				return companyOf(i.Name), true
 			}
 		}
 	}
-	return ""
+	return "", false
 }
 
 func companyOf(iface string) string {

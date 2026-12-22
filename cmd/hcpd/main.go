@@ -158,7 +158,7 @@ func run() error {
 		log.Printf("push: on, only to %s", cfg.PushHosts)
 	}
 	local, err := localaccess.New(localaccess.Config{Listen: cfg.LocalListen, URLs: cfg.LocalURLs, Cert: cfg.LocalCert, Key: cfg.LocalKey,
-		Proxy: cfg.LocalProxy, PublicURL: cfg.PublicURL, Dir: filepath.Join(cfg.DataDir, "local-tls")})
+		Proxy: cfg.LocalProxy, OwnVPN: cfg.LocalVPNOwn, PublicURL: cfg.PublicURL, Dir: filepath.Join(cfg.DataDir, "local-tls")})
 	if err != nil {
 		return err
 	}
@@ -229,10 +229,14 @@ func run() error {
 	if local.Listens() {
 		// The LAN and VPN side (spec §4.1): hcpd's own TLS, beside whatever
 		// serves the public address, so it works with the internet down.
-		localSrv = &http.Server{Addr: cfg.LocalListen, Handler: apiSrv.LocalHandler(), TLSConfig: local.TLSConfig(),
+		ln, err := net.Listen("tcp", cfg.LocalListen)
+		if err != nil {
+			return fmt.Errorf("HCP_LOCAL_LISTEN: %w", err)
+		}
+		localSrv = &http.Server{Handler: apiSrv.LocalHandler(), TLSConfig: local.TLSConfig(),
 			ReadHeaderTimeout: srv.ReadHeaderTimeout, IdleTimeout: srv.IdleTimeout, BaseContext: srv.BaseContext}
 		go func() {
-			if err := localSrv.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := localSrv.ServeTLS(local.Listener(ln), "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				errc <- fmt.Errorf("HCP_LOCAL_LISTEN: %w", err)
 			}
 		}()

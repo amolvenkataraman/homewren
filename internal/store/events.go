@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -162,6 +163,7 @@ func (s *Store) hydrate(ctx context.Context, q querier, viewerID string, evs []E
 // SyncResult is the body of GET /v1/sync.
 type SyncResult struct {
 	Seq           int64                 `json:"seq"`
+	Now           time.Time             `json:"now"` // the server's clock, which the times in here are by
 	Conversations []Conversation        `json:"conversations"`
 	Messages      map[string][]*Message `json:"messages"`
 	Calls         []*Call               `json:"calls"` // calls in progress (ringing or active), so a client loading mid-ring can ring
@@ -176,7 +178,7 @@ func (s *Store) Sync(ctx context.Context, viewerID string, perConv int) (*SyncRe
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	res := &SyncResult{Messages: map[string][]*Message{}}
+	res := &SyncResult{Now: time.Now().UTC(), Messages: map[string][]*Message{}}
 	if err := tx.QueryRow(ctx, `SELECT v FROM event_seq`).Scan(&res.Seq); err != nil {
 		return nil, err
 	}

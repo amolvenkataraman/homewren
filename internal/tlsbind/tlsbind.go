@@ -67,12 +67,26 @@ type Statement struct {
 	SPKI        []string `json:"spki"` // sha256/<base64> of the certificates' public keys
 	Time        int64    `json:"time"`
 	Sig         string   `json:"sig"`
+	// Nonce is the app's own (the nonce parameter), and NonceSig signs it
+	// together with the rest: made now, whatever either clock says.
+	Nonce    string `json:"nonce,omitempty"`
+	NonceSig string `json:"nonce_sig,omitempty"`
 }
 
 var b64 = base64.RawURLEncoding
 
-// Text is what the signature covers, one field per line.
-func (s Statement) Text() string {
+// ValidNonce reports whether a server signs n: 16 to 64 base64url characters.
+func ValidNonce(n string) bool {
+	return len(n) >= 16 && len(n) <= 64 && strings.Trim(n, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") == ""
+}
+
+// Text is what Sig covers, one field per line.
+func (s Statement) Text() string { return s.text("HCP-TLS-v1") }
+
+// NonceText is what NonceSig covers: the same fields and the nonce.
+func (s Statement) NonceText() string { return s.text("HCP-TLS-v2") + "\n" + s.Nonce }
+
+func (s Statement) text(kind string) string {
 	pins := append([]string(nil), s.SPKI...)
 	sort.Strings(pins)
 	join := func(v string) string {
@@ -81,18 +95,28 @@ func (s Statement) Text() string {
 		}
 		return v
 	}
-	return strings.Join([]string{"HCP-TLS-v1", strings.ToLower(s.Host), s.TLS, join(s.Binding), join(strings.Join(pins, ",")), strconv.FormatInt(s.Time, 10)}, "\n")
+	return strings.Join([]string{kind, strings.ToLower(s.Host), s.TLS, join(s.Binding), join(strings.Join(pins, ",")), strconv.FormatInt(s.Time, 10)}, "\n")
 }
 
-// Sign fills in Sig.
+// Sign fills in Sig, and NonceSig when there is a nonce.
 func (s *Statement) Sign(priv ed25519.PrivateKey) {
 	s.Sig = b64.EncodeToString(ed25519.Sign(priv, []byte(s.Text())))
+	if s.Nonce != "" {
+		s.NonceSig = b64.EncodeToString(ed25519.Sign(priv, []byte(s.NonceText())))
+	}
 }
 
 // Verify checks Sig against pub (the key the app pinned, never s.Key alone).
-func (s Statement) Verify(pub ed25519.PublicKey) bool {
-	sig, err := b64.DecodeString(s.Sig)
-	return err == nil && len(pub) == ed25519.PublicKeySize && ed25519.Verify(pub, []byte(s.Text()), sig)
+func (s Statement) Verify(pub ed25519.PublicKey) bool { return verify(pub, s.Text(), s.Sig) }
+
+// Answers reports whether the statement was signed for this very nonce.
+func (s Statement) Answers(pub ed25519.PublicKey, nonce string) bool {
+	return nonce != "" && s.Nonce == nonce && verify(pub, s.NonceText(), s.NonceSig)
+}
+
+func verify(pub ed25519.PublicKey, text, sig string) bool {
+	raw, err := b64.DecodeString(sig)
+	return err == nil && len(pub) == ed25519.PublicKeySize && ed25519.Verify(pub, []byte(text), raw)
 }
 
 // Binding is the RFC 9266 channel binding of a TLS 1.3 connection, or "".
@@ -127,8 +151,9 @@ const (
 	BadKey     Result = "key_changed" // the statement names another key than the pinned one (red until the person checks)
 )
 
-// MaxSkew is how far a statement's time may be from the app's clock: older
-// or newer, it was replayed (or the clock is badly off).
+// MaxSkew is how far a statement's time may be from the app's clock when
+// nothing better shows that it is fresh (an older server, which ignores the
+// nonce).
 const MaxSkew = 5 * time.Minute
 
 // Seen is the app's own side of the connection it asked on.
@@ -137,6 +162,7 @@ type Seen struct {
 	TLS     uint16    // the TLS version it negotiated (tls.VersionTLS13…); 0 for plain HTTP
 	Binding string    // its RFC 9266 channel binding, "" when it can't read it
 	SPKI    string    // the leaf certificate's pin as it saw it, "" when it can't
+	Nonce   string    // the nonce it sent, "" for none
 	Now     time.Time // its clock (zero: now)
 }
 
@@ -171,7 +197,14 @@ func Check(st Statement, pinned ed25519.PublicKey, seen Seen) Result {
 	if hostOnly(st.Host) == "" || hostOnly(st.Host) != hostOnly(seen.Host) {
 		return Terminated
 	}
-	if d := now.Sub(time.Unix(st.Time, 0)); d > MaxSkew || d < -MaxSkew {
+	if st.TLS == AtServer && seen.TLS == tls.VersionTLS13 && seen.Binding != "" && st.Binding == seen.Binding {
+		// The binding belongs to this one connection, so the statement can't
+		// be an old one. A server that lost its clock in a power cut stays
+		// reachable.
+		return EndToEnd
+	}
+	d := now.Sub(time.Unix(st.Time, 0))
+	if !st.Answers(pinned, seen.Nonce) && (d > MaxSkew || d < -MaxSkew) {
 		return Terminated
 	}
 	switch st.TLS {
@@ -183,10 +216,7 @@ func Check(st Statement, pinned ed25519.PublicKey, seen Seen) Result {
 		if seen.Binding == "" {
 			return Unchecked
 		}
-		if st.Binding == seen.Binding {
-			return EndToEnd
-		}
-		return Terminated
+		return Terminated // another session's binding
 	case AtProxy:
 		if seen.TLS == 0 || len(st.SPKI) == 0 {
 			return Terminated // a proxy statement names its key, and the app asked over TLS

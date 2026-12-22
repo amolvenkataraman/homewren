@@ -42,6 +42,7 @@ type Config struct {
 	LocalURLs           []string
 	LocalCert, LocalKey string
 	LocalProxy          []string
+	LocalVPNOwn         bool // HCP_LOCAL_VPN=own
 	Insecure            bool // plain HTTP; only from the -insecure-plaintext-for-testing flag, never from the environment
 
 	PushHosts        string // the operator's own UnifiedPush distributor(s), host or host:port, comma-separated; empty = Push profile off
@@ -278,6 +279,13 @@ func (c *Config) localFromEnv() error {
 			}
 			c.LocalURLs = append(c.LocalURLs, o)
 		}
+	}
+	switch v := strings.ToLower(strings.TrimSpace(os.Getenv("HCP_LOCAL_VPN"))); v {
+	case "":
+	case "own":
+		c.LocalVPNOwn = true
+	default:
+		return fmt.Errorf("HCP_LOCAL_VPN: %q: the only value is own (you run the VPN behind this server's 100.64.x to 100.127.x addresses yourself, no company does)", v)
 	}
 	for _, v := range splitList(os.Getenv("HCP_LOCAL_PROXY")) {
 		v = strings.ToLower(v)

@@ -52,6 +52,13 @@ func (s *Server) tlsBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	pub := id.Pub
 	st := tlsbind.Statement{V: 1, Key: fed.KeyString(pub), Fingerprint: fed.Fingerprint(pub), Host: strings.ToLower(r.Host), Time: time.Now().Unix(), SPKI: []string{}}
+	if n := r.URL.Query().Get("nonce"); n != "" {
+		if !tlsbind.ValidNonce(n) {
+			herr.Write(w, herr.BadRequestf("nonce must be 16 to 64 base64url characters"))
+			return
+		}
+		st.Nonce = n
+	}
 	switch {
 	case r.TLS != nil:
 		st.TLS, st.Binding = tlsbind.AtServer, tlsbind.Binding(r.TLS)

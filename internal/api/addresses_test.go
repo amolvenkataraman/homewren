@@ -140,6 +140,16 @@ func TestLocalAddresses(t *testing.T) {
 	if r := tlsbind.Check(st, key, seen); r != tlsbind.EndToEnd {
 		t.Fatalf("binding: %s", r)
 	}
+	// A nonce shows that the statement was made now, for a client that can't
+	// read its binding (a browser) and whatever the clocks say.
+	const nonce = "0123456789abcdefABCDEF"
+	doJSON(t, c, "GET", base+"/v1/tls-binding?nonce="+nonce, "", nil, &st)
+	if st.Nonce != nonce || !st.Answers(key, nonce) || !st.Verify(key) || st.Answers(key, nonce+"x") {
+		t.Fatalf("nonce: %+v", st)
+	}
+	if res := doJSON(t, c, "GET", base+"/v1/tls-binding?nonce=a%0Ab", "", nil, nil); res.StatusCode != 400 {
+		t.Fatalf("a bad nonce: %d", res.StatusCode)
+	}
 	if len(st.SPKI) != 1 || st.SPKI[0] != pin {
 		t.Fatalf("the statement doesn't sign the local certificate: %v", st.SPKI)
 	}

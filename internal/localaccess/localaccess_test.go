@@ -3,6 +3,7 @@
 package localaccess
 
 import (
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"hcpd/internal/tlsbind"
 )
 
 func ifaces(ips *[]string) func() []netip.Addr {
@@ -44,20 +47,16 @@ func TestKeyStaysWhenAddressesChange(t *testing.T) {
 	if p, s := b.Pins(); !slices.Equal(p, pin) || s != sum {
 		t.Fatal("a restart made another certificate")
 	}
+	// New addresses change nothing: the certificate names none, so nobody who
+	// connects learns them, and browsers don't have to accept it again.
 	ips = []string{"10.0.0.7", "100.64.0.3"}
 	b.checked = time.Time{}
-	p, s := b.Pins()
-	if !slices.Equal(p, pin) {
-		t.Fatal("the key changed with the address")
-	}
-	if s == sum {
-		t.Fatal("the certificate doesn't cover the new address")
+	if p, s := b.Pins(); !slices.Equal(p, pin) || s != sum {
+		t.Fatal("another certificate for another address")
 	}
 	leaf, _ := leafOf(b.cert)
-	for _, h := range []string{"192.168.1.10", "10.0.0.7", "100.64.0.3"} {
-		if leaf.VerifyHostname(h) != nil {
-			t.Errorf("certificate lacks %s", h)
-		}
+	if len(leaf.IPAddresses)+len(leaf.DNSNames)+len(leaf.EmailAddresses)+len(leaf.URIs) != 0 {
+		t.Errorf("the certificate tells anyone who connects: %v %v", leaf.IPAddresses, leaf.DNSNames)
 	}
 	if leaf.IsCA {
 		t.Error("the certificate must not be able to sign others")
@@ -70,6 +69,115 @@ func TestKeyStaysWhenAddressesChange(t *testing.T) {
 	if _, err := New(cfg); err == nil {
 		t.Fatal("a damaged key was accepted")
 	}
+}
+
+// A board without a battery clock starts in the past after a power cut. The
+// certificate then isn't valid yet by that clock: it stays, or every browser
+// would have to accept another one in the middle of the outage.
+func TestWrongClockKeepsCertificate(t *testing.T) {
+	ips := []string{"192.168.1.10"}
+	real := time.Now()
+	clock := real
+	cfg := Config{Listen: ":8443", Dir: t.TempDir(), Interfaces: ifaces(&ips), now: func() time.Time { return clock }}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, sum := a.Pins()
+	clock = time.Unix(3600, 0)
+	b, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, s := b.Pins(); !slices.Equal(p, pin) || s != sum {
+		t.Fatal("a clock in the past replaced the certificate")
+	}
+	// Made with such a clock, a certificate still isn't from 1970.
+	cfg.Dir = t.TempDir()
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, _ := leafOf(c.cert)
+	if leaf.NotAfter.Before(real.AddDate(1, 0, 0)) {
+		t.Fatalf("already expired or soon: %v", leaf.NotAfter)
+	}
+	// Near its end it is replaced, with the same key.
+	clock = leaf.NotAfter.Add(-24 * time.Hour)
+	c.checked = time.Time{}
+	was, sum := c.Pins()
+	next, _ := leafOf(c.cert)
+	if !next.NotAfter.After(leaf.NotAfter) || tlsbind.SPKI(leaf) != was[0] || sum == "" {
+		t.Fatal("not renewed")
+	}
+}
+
+// The listener is on every interface, but only the addresses people are told
+// about answer: not a public IPv6 address of the same machine.
+func TestServesOnlyLocalAddresses(t *testing.T) {
+	ips := []string{"192.168.1.10", "10.8.0.1"}
+	mk := func(listen string, urls ...string) *Access {
+		a, err := New(Config{Listen: listen, URLs: urls, Dir: t.TempDir(), Interfaces: ifaces(&ips)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	check := func(what string, a *Access, want map[string]bool) {
+		t.Helper()
+		for ip, ok := range want {
+			if a.serves(netip.MustParseAddr(ip)) != ok {
+				t.Errorf("%s: %s: want %v", what, ip, ok)
+			}
+		}
+	}
+	check("found by hcpd", mk(":8443"), map[string]bool{"192.168.1.10": true, "::ffff:10.8.0.1": true, "127.0.0.1": true, "2001:db8::5": false, "203.0.113.7": false, "172.17.0.1": false, "fd00::5": false})
+	check("named, and seen here", mk(":8443", "https://192.168.1.10:8443"), map[string]bool{"192.168.1.10": true, "10.8.0.1": false, "2001:db8::5": false})
+	// In a container the connection arrives at an address nobody was told about.
+	check("container", mk(":8443", "https://192.168.1.77:8443"), map[string]bool{"172.17.0.2": true, "fd00::2": true, "203.0.113.7": false, "2001:db8::5": false})
+	check("a name", mk(":8443", "https://hcp.lan:8443"), map[string]bool{"192.168.1.10": true, "2001:db8::5": false})
+	check("bound to one address", mk("203.0.113.7:8443"), map[string]bool{"203.0.113.7": true})
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	f := mk(":8443").Listener(fakeLocal{ln, []string{"2001:db8::5", "192.168.1.10"}, new(int)})
+	for range 2 {
+		c, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+	}
+	c, err := f.Accept()
+	if err != nil || !strings.HasPrefix(c.LocalAddr().String(), "192.168.1.10") {
+		t.Fatalf("accepted %v %v", c.LocalAddr(), err)
+	}
+}
+
+// fakeLocal pretends that connections arrived at other addresses.
+type fakeLocal struct {
+	net.Listener
+	at []string
+	n  *int
+}
+
+type fakeConn struct {
+	net.Conn
+	at net.Addr
+}
+
+func (c fakeConn) LocalAddr() net.Addr { return c.at }
+func (f fakeLocal) Accept() (net.Conn, error) {
+	c, err := f.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	at := net.TCPAddrFromAddrPort(netip.AddrPortFrom(netip.MustParseAddr(f.at[*f.n]), 8443))
+	*f.n++
+	return fakeConn{c, at}, nil
 }
 
 func TestAddresses(t *testing.T) {
@@ -109,21 +217,43 @@ func TestVPNCompanies(t *testing.T) {
 			t.Errorf("%s: %q, want %q", name, got, want)
 		}
 	}
-	ips := []string{"10.8.0.1", "100.100.1.2"}
-	a, err := New(Config{Listen: ":8443", Dir: t.TempDir(), Interfaces: ifaces(&ips), PublicURL: "https://chat.home.example", Proxy: []string{"auto"},
-		Via: func(ip netip.Addr) string {
-			if ip.String() == "100.100.1.2" {
-				return "ts.net"
-			}
-			return ""
-		}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, x := range a.Addresses() {
-		if (x.Via == "ts.net") != strings.Contains(x.URL+x.Connect, "100.100.1.2") {
-			t.Errorf("%+v", x)
+	ips := []string{"10.8.0.1", "100.100.1.2", "100.101.0.1"}
+	here := func(ip netip.Addr) (string, bool) {
+		switch ip.String() {
+		case "100.100.1.2":
+			return "ts.net", true
+		case "100.101.0.1":
+			return "", true // WireGuard of one's own, in the range Tailscale uses
 		}
+		return "", false
+	}
+	via := func(c Config) map[string]string {
+		c.Listen, c.Dir, c.Interfaces, c.Via = ":8443", t.TempDir(), ifaces(&ips), here
+		a, err := New(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, x := range a.Addresses() {
+			v := x.Via
+			if x.ViaUnknown {
+				v += "?"
+			}
+			out[strings.TrimSuffix(strings.TrimPrefix(x.URL+x.Connect, "https://"), ":8443")] = v
+		}
+		return out
+	}
+	if got := via(Config{}); got["10.8.0.1"] != "" || got["100.100.1.2"] != "ts.net" || got["100.101.0.1"] != "" || len(got) != 3 {
+		t.Errorf("found: %v", got)
+	}
+	// By name, or from inside a container, nothing here shows whose it is.
+	named := Config{URLs: []string{"https://box.tail1234.ts.net:8443", "https://100.110.0.9:8443", "https://192.168.1.10:8443"}}
+	if got := via(named); got["box.tail1234.ts.net"] != "ts.net" || got["100.110.0.9"] != "?" || got["192.168.1.10"] != "" {
+		t.Errorf("named: %v", got)
+	}
+	named.OwnVPN = true // the operator says it is their own
+	if got := via(named); got["box.tail1234.ts.net"] != "ts.net" || got["100.110.0.9"] != "" {
+		t.Errorf("own VPN: %v", got)
 	}
 }
 

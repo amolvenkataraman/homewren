@@ -100,8 +100,9 @@ func TestSEC2_TLSCheckFailsClosed(t *testing.T) {
 		"broken signature":         {broken, tls13},
 		"TLS 1.2 to server":        {server, tls12},
 		"another host":             {sign(Statement{Host: "evil.example", TLS: AtServer, Binding: "abc", Time: now.Unix()}), tls13},
-		"an old statement":         {sign(Statement{Host: "chat.home.example", TLS: AtServer, Binding: "abc", Time: now.Add(-time.Hour).Unix()}), tls13},
-		"from the future":          {sign(Statement{Host: "chat.home.example", TLS: AtServer, Binding: "abc", Time: now.Add(time.Hour).Unix()}), tls13},
+		"an old statement":         {sign(Statement{Host: "chat.home.example", TLS: AtServer, Binding: "of that connection", Time: now.Add(-time.Hour).Unix()}), tls13},
+		"an old proxy statement":   {sign(Statement{Host: "chat.home.example", TLS: AtProxy, SPKI: []string{"sha256/caddy="}, Time: now.Add(-time.Hour).Unix()}), tls13},
+		"from the future":          {sign(Statement{Host: "chat.home.example", TLS: AtProxy, SPKI: []string{"sha256/caddy="}, Time: now.Add(time.Hour).Unix()}), tls13},
 		"replayed none over TLS":   {sign(Statement{Host: "chat.home.example", TLS: None, Time: now.Unix()}), tls13},
 		"replayed none, old":       {sign(Statement{Host: "chat.home.example", TLS: None, Time: now.Add(-time.Hour).Unix()}), plain},
 		"server without a binding": {sign(Statement{Host: "chat.home.example", TLS: AtServer, Time: now.Unix()}), tls13},
@@ -125,5 +126,49 @@ func TestSEC2_TLSCheckFailsClosed(t *testing.T) {
 	forged.Sign(other)
 	if r := Check(forged, pub, tls13); r != BadKey {
 		t.Fatalf("another key: %s", r)
+	}
+}
+
+// The server's clock may be years off after a power cut, with no internet to
+// set it. A statement made for this connection or this nonce counts anyway;
+// anything that could be an old one doesn't.
+func TestWrongServerClock(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	const nonce, another = "abcdefghijklmnop_-01", "another_nonce_entirely"
+	signed := func(at, nonce string) Statement {
+		s := Statement{Host: "192.168.1.10:8443", TLS: at, SPKI: []string{"sha256/a="}, Time: 3600, Nonce: nonce}
+		if at == AtServer {
+			s.Binding = "mine"
+		}
+		s.Sign(priv)
+		return s
+	}
+	seen := func(binding, nonce string) Seen {
+		return Seen{Host: "192.168.1.10:8443", TLS: tls.VersionTLS13, Binding: binding, SPKI: "sha256/a=", Nonce: nonce}
+	}
+	swapped := signed(AtProxy, another)
+	swapped.Nonce = nonce
+	for name, c := range map[string]struct {
+		st   Statement
+		seen Seen
+		want Result
+	}{
+		"this connection's binding":    {signed(AtServer, ""), seen("mine", ""), EndToEnd},
+		"another connection's":         {signed(AtServer, nonce), seen("other", nonce), Terminated},
+		"binding unreadable, nonce":    {signed(AtServer, nonce), seen("", nonce), Unchecked},
+		"binding unreadable, no nonce": {signed(AtServer, ""), seen("", nonce), Terminated},
+		"proxy, nonce":                 {signed(AtProxy, nonce), seen("mine", nonce), ProxyPin},
+		"proxy, no nonce":              {signed(AtProxy, ""), seen("mine", nonce), Terminated},
+		"proxy, for another nonce":     {signed(AtProxy, another), seen("mine", nonce), Terminated},
+		"proxy, nonce swapped":         {swapped, seen("mine", nonce), Terminated},
+	} {
+		if got := Check(c.st, pub, c.seen); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+	for n, ok := range map[string]bool{nonce: true, "short": false, "abcdefghijklmnop\nserver": false, "": false} {
+		if ValidNonce(n) != ok {
+			t.Errorf("nonce %q", n)
+		}
 	}
 }
