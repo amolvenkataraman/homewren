@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"hcpd/internal/fed"
 	"hcpd/internal/herr"
+	"hcpd/internal/safe"
 	"hcpd/internal/sfu"
 	"hcpd/internal/store"
 )
@@ -30,10 +32,15 @@ const (
 )
 
 var ( // tests shorten them
-	linkGiveUp      = 30 * time.Second // without a working link: the people here are told the call failed
-	replicaAsk      = 10 * time.Second // how often to ask a host about a call nobody here is linked to
-	replicaHostGone = 90 * time.Second
+	linkGiveUp      = newWait(30 * time.Second) // without a working link: the people here are told the call failed
+	replicaAsk      = newWait(10 * time.Second) // how often to ask a host about a call nobody here is linked to
+	replicaHostGone = newWait(90 * time.Second)
 )
+
+type wait struct{ atomic.Int64 }
+
+func newWait(d time.Duration) *wait { w := &wait{}; w.Store(int64(d)); return w }
+func (w *wait) get() time.Duration  { return time.Duration(w.Load()) }
 
 // Linker is the media server's side of calls between servers (*sfu.SFU).
 type Linker interface {
@@ -233,6 +240,7 @@ func (s *Server) fedApplied(ctx context.Context, res *store.Applied) {
 
 // offerVoicemail tells the host of a call that the person called here takes voicemail.
 func (s *Server) offerVoicemail(callID, convID string) {
+	defer safe.Recover("call voicemail")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	u, host, ok, err := s.st.ReplicaTakesVoicemail(ctx, callID)
@@ -263,8 +271,12 @@ func (s *Server) askHost(ctx context.Context, host, convID string, req fedAction
 	if err := json.Unmarshal(res.Body, &out); err != nil || out.Call == nil {
 		return nil, fed.Unavailable(host + " gave a bad answer")
 	}
-	if err := s.fed.CatchUp(ctx, host, out.Seq); err != nil {
-		log.Printf("federation: catching up with %s: %v", host, err)
+	caught := s.fed.CatchUp(ctx, host, out.Seq)
+	if caught != nil {
+		log.Printf("federation: catching up with %s: %v", host, caught)
+	}
+	if _, _, err := s.st.CallHost(ctx, out.Call.ID); err == nil && caught == nil {
+		return out.Call, nil // the feed brought it, or something newer
 	}
 	if err := s.applyCall(ctx, host, convID, out.Call); err != nil {
 		return nil, err
@@ -353,6 +365,7 @@ func (s *Server) forwardCall(w http.ResponseWriter, r *http.Request, host, convI
 }
 
 func (s *Server) leftCall(host, convID, callID, as string) {
+	defer safe.Recover("call leave")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := s.askHost(ctx, host, convID, fedActionReq{As: as, Op: "call_leave", Call: callID}); err != nil {
@@ -368,8 +381,18 @@ func (s *Server) inCallHere(callID, userID string) bool {
 // keepLink links this server to a call's host while someone here is in the
 // call, again whenever the link breaks.
 func (s *Server) keepLink(callID string) {
+	defer safe.Recover("call link")
 	conv, host, err := s.st.CallHost(context.Background(), callID)
-	if err != nil || host == nil || s.fed == nil {
+	for i := 0; err != nil && herr.As(err) == nil && i < 20; i++ { // the database is away a moment
+		time.Sleep(500 * time.Millisecond)
+		conv, host, err = s.st.CallHost(context.Background(), callID)
+	}
+	if err != nil {
+		log.Printf("calls: whose call %s is: %v", callID, err)
+		s.media.CloseCall(callID, sfu.ReasonFailed)
+		return
+	}
+	if host == nil || s.fed == nil {
 		return
 	}
 	s.fedCalls.mu.Lock()
@@ -382,6 +405,14 @@ func (s *Server) keepLink(callID string) {
 	}
 	s.fedCalls.links[callID] = true
 	s.fedCalls.mu.Unlock()
+	kept := true
+	defer func() {
+		if kept { // a panic: the next to join tries again
+			s.fedCalls.mu.Lock()
+			delete(s.fedCalls.links, callID)
+			s.fedCalls.mu.Unlock()
+		}
+	}()
 	good, wait := time.Now(), 250*time.Millisecond
 	for {
 		// Checked under the lock, so whoever joins next either is seen here
@@ -389,6 +420,7 @@ func (s *Server) keepLink(callID string) {
 		s.fedCalls.mu.Lock()
 		if !s.inCallHere(callID, "") {
 			delete(s.fedCalls.links, callID)
+			kept = false
 			s.fedCalls.mu.Unlock()
 			return
 		}
@@ -401,7 +433,7 @@ func (s *Server) keepLink(callID string) {
 		}
 		e := herr.As(err)
 		over := e != nil && (e.Code == herr.NotFound || e.Code == store.CodeFedUnpaired)
-		if over || time.Since(good) > linkGiveUp {
+		if over || time.Since(good) > linkGiveUp.get() {
 			log.Printf("calls: no media link to %s for %s: %v", *host, callID, err)
 			left := map[string]bool{}
 			for _, w := range s.media.Sessions(callID) {
@@ -465,7 +497,10 @@ func (s *Server) linkTo(host, callID string) error {
 // checkReplica looks after the copy of a call hosted elsewhere. Its host
 // ends it, through the feed; but a host that is gone, or lost the call,
 // must not leave it ringing here for ever.
-func (s *Server) checkReplica(callID, convID, host string) {
+func (s *Server) checkReplica(ctx context.Context, callID, convID, host string) {
+	if c, err := s.st.CallByID(ctx, callID); err != nil || c.State == store.CallEnded {
+		return
+	}
 	now := time.Now()
 	s.fedCalls.mu.Lock()
 	if s.fedCalls.heard == nil {
@@ -479,7 +514,7 @@ func (s *Server) checkReplica(callID, convID, host string) {
 	if s.media.LinkUp(callID, host) {
 		h.ok = now
 	}
-	ask := now.Sub(h.ok) >= replicaAsk && now.Sub(h.asked) >= replicaAsk || s.fed == nil
+	ask := now.Sub(h.ok) >= replicaAsk.get() && now.Sub(h.asked) >= replicaAsk.get() || s.fed == nil
 	if ask {
 		h.asked = now
 	}
@@ -488,6 +523,7 @@ func (s *Server) checkReplica(callID, convID, host string) {
 		return
 	}
 	go func() {
+		defer safe.Recover("call copy")
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
 		var c store.Call
@@ -516,7 +552,7 @@ func (s *Server) checkReplica(callID, convID, host string) {
 		s.fedCalls.mu.Lock()
 		quiet := time.Since(h.ok)
 		s.fedCalls.mu.Unlock()
-		if e := herr.As(err); quiet < replicaHostGone && (e == nil || e.Code != herr.NotFound && e.Code != store.CodeFedUnpaired) {
+		if e := herr.As(err); quiet < replicaHostGone.get() && (e == nil || e.Code != herr.NotFound && e.Code != store.CodeFedUnpaired) {
 			return
 		}
 		applied, err := s.st.EndReplicaCall(ctx, host, convID, callID)

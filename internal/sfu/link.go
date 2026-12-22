@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/rtcp"
 	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
@@ -72,9 +73,15 @@ type link struct {
 	self *participant // owns the slots; never in the room
 	made time.Time
 
-	work sync.Mutex // held while people from the other end are applied
-	last []byte     // their latest frame, applied again while someone in it was unknown
-	miss bool
+	// Only the worker (listen) uses these.
+	last    []byte               // the latest frame, applied again while someone in it was unknown
+	miss    bool                 // someone in it was
+	unknown map[string]time.Time // addresses that weren't anyone, and when that was asked
+	wake    chan struct{}
+	inMu    sync.Mutex
+	next    []byte // the newest frame not applied yet: older ones don't matter
+	frames  int    // in the current window
+	since   time.Time
 
 	mu     sync.Mutex
 	dc     *webrtc.DataChannel
@@ -109,7 +116,7 @@ type linkFrame struct {
 // linkAPI is the engine of links: full ICE, UDP only, on the shared port.
 func (s *SFU) linkAPI(ips []net.IP, port int) (*webrtc.API, error) {
 	se := webrtc.SettingEngine{}
-	se.SetICEMulticastDNSMode(0)
+	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	se.SetICETimeouts(5*time.Second, 10*time.Second, 2*time.Second)
 	se.SetIncludeLoopbackCandidate(true)
 	se.DisableActiveTCP(true)
@@ -129,7 +136,7 @@ func (s *SFU) newLink(opt LinkOptions, host bool) (*link, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &link{opt: opt, host: host, pc: pc, self: &participant{pc: pc}, done: make(chan struct{}), made: time.Now(),
+	l := &link{opt: opt, host: host, pc: pc, self: &participant{pc: pc}, done: make(chan struct{}), wake: make(chan struct{}, 1), unknown: map[string]time.Time{}, made: time.Now(),
 		people: map[int]*participant{}, tracks: map[uint16]*upTrack{}, marks: map[*upTrack]uint16{}, nums: map[*participant]int{}}
 	for i := range linkAudio + linkVideo {
 		kind := webrtc.RTPCodecTypeAudio
@@ -142,9 +149,14 @@ func (s *SFU) newLink(opt LinkOptions, host bool) (*link, error) {
 			return nil, err
 		}
 		l.slots = append(l.slots, d)
+		go func(s *webrtc.RTPSender) { // keyframe and bitrate requests, and what repairs loss
+			defer safe.Recover("call link RTCP reader")
+			d.readRTCP(s)
+		}(d.tx.Sender())
 	}
 	pc.OnTrack(l.onTrack)
 	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+		defer safe.Recover("call link state")
 		if st == webrtc.PeerConnectionStateFailed || st == webrtc.PeerConnectionStateClosed {
 			l.close(ReasonFailed)
 		}
@@ -348,9 +360,13 @@ func (l *link) useChannel(dc *webrtc.DataChannel) {
 	l.dc = dc
 	l.mu.Unlock()
 	dc.OnMessage(func(m webrtc.DataChannelMessage) {
-		defer safe.Recover("call link")
-		l.heard(m.Data)
+		l.got(m.Data)
 	})
+	go func() {
+		defer l.close(ReasonFailed) // a link nobody listens to is no use
+		defer safe.Recover("call link")
+		l.listen()
+	}()
 	dc.OnOpen(func() {
 		defer safe.Recover("call link")
 		l.mu.Lock()
@@ -409,16 +425,6 @@ func (l *link) secondTick(now time.Time) {
 		if now.Sub(l.made) > linkSetup {
 			l.close(ReasonFailed)
 		}
-		return
-	}
-	l.work.Lock()
-	again := l.miss
-	l.work.Unlock()
-	if again {
-		go func() {
-			defer safe.Recover("call link")
-			l.heard(nil)
-		}()
 	}
 }
 
@@ -430,11 +436,12 @@ func (l *link) ours() []*participant {
 }
 
 // sync puts our people's tracks in the slots. A call's host sends nothing
-// until someone who may be in the call is at the other end.
+// until someone who may be in the call is connected to it at the other end,
+// and so shown as in it here: a server can't listen unseen.
 func (l *link) sync() {
 	var want []*upTrack
 	l.mu.Lock()
-	if l.open && !l.closed && (!l.host || len(l.people) > 0) {
+	if l.open && !l.closed && (!l.host || l.someoneThere()) {
 		for _, p := range l.ours() {
 			for _, u := range p.published() {
 				if !u.stopped.Load() {
@@ -493,6 +500,15 @@ func (l *link) sync() {
 	}
 }
 
+func (l *link) someoneThere() bool {
+	for _, p := range l.people {
+		if p.isConnected() {
+			return true
+		}
+	}
+	return false
+}
+
 func (l *link) markUsed(m uint16) bool {
 	for _, x := range l.marks {
 		if x == m {
@@ -544,21 +560,74 @@ func (l *link) tell() {
 
 // ---- what comes in ----
 
+// Frames arrive as fast as the other end likes; they are applied one at a
+// time, a few a second, and only the newest. Far more than any change of the
+// call needs ends the link.
+const (
+	linkFrameGap    = 100 * time.Millisecond
+	linkFrameWindow = 10 * time.Second
+	linkFrameMax    = 1000
+	linkAskAgain    = 2 * time.Second // about someone unknown
+)
+
+func (l *link) got(b []byte) {
+	now := time.Now()
+	l.inMu.Lock()
+	if now.Sub(l.since) > linkFrameWindow {
+		l.since, l.frames = now, 0
+	}
+	l.frames++
+	flood := l.frames > linkFrameMax
+	l.next = b
+	l.inMu.Unlock()
+	if flood {
+		log.Printf("sfu: %s floods the link of %s", l.opt.Peer, l.room.id)
+		l.close(ReasonFailed)
+		return
+	}
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (l *link) listen() {
+	again := time.NewTicker(linkAskAgain)
+	defer again.Stop()
+	for {
+		select {
+		case <-l.done:
+			return
+		case <-l.wake:
+			l.inMu.Lock()
+			b := l.next
+			l.next = nil
+			l.inMu.Unlock()
+			if b != nil {
+				l.heard(b)
+				time.Sleep(linkFrameGap)
+			}
+		case <-again.C:
+			if l.miss {
+				l.heard(nil)
+			}
+		}
+	}
+}
+
 // heard applies the other end's frame; nil applies the latest again.
 func (l *link) heard(b []byte) {
-	l.work.Lock()
-	defer l.work.Unlock()
 	if b == nil {
 		b = l.last
 	}
 	var f linkFrame
 	if len(b) > 64<<10 || json.Unmarshal(b, &f) != nil {
-		go l.close(ReasonFailed)
+		l.close(ReasonFailed)
 		return
 	}
 	switch f.Op {
 	case "bye":
-		go l.close(ReasonLeft)
+		l.close(ReasonLeft)
 		return
 	case "people":
 	default:
@@ -587,7 +656,18 @@ func (l *link) heard(b []byte) {
 			p = nil
 		}
 		if p == nil {
-			who, ok := l.opt.Resolve(e.Addr)
+			var who Who
+			ok := false
+			if asked := l.unknown[e.Addr]; time.Since(asked) >= linkAskAgain {
+				who, ok = l.opt.Resolve(e.Addr)
+				if len(l.unknown) > 4*maxLinkPeople {
+					clear(l.unknown)
+				}
+				l.unknown[e.Addr] = time.Now()
+			}
+			if ok {
+				delete(l.unknown, e.Addr)
+			}
 			if !ok {
 				l.miss = true
 				continue
@@ -686,12 +766,22 @@ func (l *link) add(e linkPerson, who Who) *participant {
 	p := &participant{room: r, who: who, sid: "link", link: l, publishing: [3]bool{e.Audio, e.Video, e.Screen}}
 	s := r.sfu
 	s.mu.Lock()
-	total := 0
+	total, theirs, from := 0, 0, 0
 	for _, o := range s.rooms {
-		total += len(o.list())
+		for _, x := range o.list() {
+			total++
+			if x.who.User == who.User {
+				theirs++
+			}
+			if x.who.Peer == who.Peer {
+				from++
+			}
+		}
 	}
+	// One server's people never take all the room there is.
+	full := total >= s.cfg.MaxSessions || theirs >= s.cfg.MaxPerUser || from >= max(1, s.cfg.MaxSessions/2)
 	r.mu.Lock()
-	if r.stopped || r.links[l.opt.Peer] != l || r.people[who.Device] != nil || len(r.people) >= s.cfg.MaxPerCall || total >= s.cfg.MaxSessions {
+	if r.stopped || r.links[l.opt.Peer] != l || r.people[who.Device] != nil || len(r.people) >= s.cfg.MaxPerCall || full {
 		r.mu.Unlock()
 		s.mu.Unlock()
 		return nil
@@ -786,7 +876,38 @@ func checkLinkSDP(text string, public bool) (string, error) {
 	if len(text) > maxLinkSDP || parsed.UnmarshalString(text) != nil || len(parsed.MediaDescriptions) > linkAudio+linkVideo+4 {
 		return "", ErrLink
 	}
-	return linkCandidates(text, public), nil
+	if strings.Contains(strings.ReplaceAll(text, "\r\n", ""), "\r") { // it ends a line for the parser, not for the filter
+		return "", ErrLink
+	}
+	text = linkCandidates(text, public)
+	// What counts is what the engine reads: nothing may be left that the
+	// filter took for something else.
+	parsed = sdp.SessionDescription{}
+	if parsed.UnmarshalString(text) != nil {
+		return "", ErrLink
+	}
+	all := slices.Clone(parsed.Attributes)
+	for _, m := range parsed.MediaDescriptions {
+		all = append(all, m.Attributes...)
+	}
+	n := 0
+	for _, a := range all {
+		if strings.EqualFold(strings.TrimSpace(a.Key), sdp.AttrKeyCandidate) {
+			if n++; n > maxLinkCands || !linkCandidate(a.Value, public) {
+				return "", ErrLink
+			}
+		}
+	}
+	return text, nil
+}
+
+func linkCandidate(c string, public bool) bool {
+	f := strings.Fields(c)
+	if len(f) < 8 || !strings.EqualFold(f[2], "udp") {
+		return false
+	}
+	ip, err := netip.ParseAddr(f[4])
+	return err == nil && !ip.IsUnspecified() && !ip.IsMulticast() && (!public || PublicIP(ip))
 }
 
 // linkCandidates keeps the candidates a link may use: UDP, to an IP
@@ -797,12 +918,7 @@ func linkCandidates(text string, public bool) string {
 	n := 0
 	for line := range strings.Lines(text) {
 		if c, ok := strings.CutPrefix(strings.TrimSpace(line), "a=candidate:"); ok {
-			f := strings.Fields(c)
-			if len(f) < 8 || !strings.EqualFold(f[2], "udp") || n >= maxLinkCands {
-				continue
-			}
-			ip, err := netip.ParseAddr(f[4])
-			if err != nil || ip.IsUnspecified() || ip.IsMulticast() || public && !PublicIP(ip) {
+			if n >= maxLinkCands || !linkCandidate(c, public) {
 				continue
 			}
 			n++

@@ -9,6 +9,8 @@ The owner asked for calls between HCP servers. Spec §12.11; migration 0043; `in
 - **The host owns the call**, as it owns messages. The others keep a copy and stop it themselves only when the host is gone.
 - **Every packet names its track.** Slots are reused, and packets overtake the message that says who is in a slot. Without the mark, one person's sound could be shown, or later recorded, as another's.
 - **Open-tier servers get public addresses only**, both ways: otherwise a stranger's offer could aim hcpd at the home network.
+- **A server can't listen unseen.** The host sends media only while someone at the other end shows as in the call; the list of people is taken a few times a second at most, and a flood ends the link. (Review finding, with a test.)
+- **mDNS is really off.** The setting meant to turn it off was the library's default, on, for every call since calls came: a lookup socket on the LAN, no traffic to anyone outside.
 - **No recording yet** when someone in the call is on another server: their server would have to confirm for every device there. It is refused, never silently done.
 
 ## 2026-12-22: recording calls (owner)

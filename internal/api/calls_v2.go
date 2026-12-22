@@ -123,7 +123,7 @@ func (s *Server) observeCall(ctx context.Context, callID string, t store.CallTim
 		return
 	}
 	if host != nil {
-		s.checkReplica(callID, conv, *host)
+		s.checkReplica(ctx, callID, conv, *host)
 		return // the host counts who is in it
 	}
 	res, err := s.st.ObserveCall(ctx, callID, s.media.Connected(callID), false, t)

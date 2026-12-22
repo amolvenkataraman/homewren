@@ -5,6 +5,8 @@ package sfu
 import (
 	"context"
 	"errors"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -205,5 +207,136 @@ func TestLinkOneEndReachable(t *testing.T) {
 			}
 			waitFor(t, "the link", 10*time.Second, func() bool { return a.LinkUp(call, "b") && b.LinkUp(call, "a") })
 		})
+	}
+}
+
+// say sends a raw frame to the other end, as a hostile server might.
+func (l *link) say(t *testing.T, text string) {
+	t.Helper()
+	if err := l.dc.SendText(text); err != nil {
+		t.Log(err)
+	}
+}
+
+// linkedPair is alice on the host a and bob on b, linked, neither sending yet.
+func linkedPair(t *testing.T, call string) (a, b *SFU, alice, bob *peer) {
+	t.Helper()
+	a, _ = newTestSFU(t, Config{})
+	b, _ = newTestSFU(t, Config{})
+	alice, bob = newPeer(t, a, call, "alice"), newPeer(t, b, call, "bob")
+	for _, p := range []*peer{alice, bob} {
+		if err := p.join(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkUp(t, call, a, b, "a", "b")
+	return
+}
+
+// Someone who comes late to the other server gets a picture: the request for
+// a keyframe, and for less, crosses the link.
+func TestLinkKeyframeAndBitrate(t *testing.T) {
+	const call = "k_key"
+	a, b, alice, _ := linkedPair(t, call)
+	alice.onAsk = true
+	alice.send(100)
+	defer alice.stop()
+	time.Sleep(2 * time.Second) // well past her only unasked keyframe
+	late := newPeer(t, b, call, "charlie")
+	if err := late.join(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the latecomer sees alice", 10*time.Second, func() bool { return hears(late, "alice", 20, 60) })
+
+	// Somebody there loses packets: alice's app is asked for less.
+	b.room(call).mu.Lock()
+	var up *upTrack
+	for _, p := range b.room(call).people {
+		if p.link != nil {
+			up = p.pub[1]
+		}
+	}
+	b.room(call).mu.Unlock()
+	for _, d := range *up.subs.Load() {
+		for range 8 {
+			d.onLoss(d.ssrc, 0.5)
+		}
+	}
+	waitFor(t, "less asked for", 5*time.Second, func() bool {
+		for _, u := range a.room(call).get("d_alice").published() {
+			if u.source == 1 && u.downFactor() < 0.9 {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// A server gets nothing while it says its person isn't connected.
+func TestLinkNoHiddenListener(t *testing.T) {
+	const call = "k_hidden"
+	a, b, alice, bob := linkedPair(t, call)
+	alice.send(30)
+	defer alice.stop()
+	waitFor(t, "bob hears alice", 10*time.Second, func() bool { return hears(bob, "alice", 20, 0) })
+	b.link(call, "a").say(t, `{"op":"people","people":[{"id":1,"addr":"bob","connected":false}]}`)
+	waitFor(t, "bob not connected", 5*time.Second, func() bool { return len(a.Connected(call)) == 1 })
+	time.Sleep(300 * time.Millisecond)
+	n := bob.received()["alice/mic"]
+	time.Sleep(time.Second)
+	if m := bob.received()["alice/mic"]; m > n+2 {
+		t.Errorf("%d packets to a server with nobody connected", m-n)
+	}
+}
+
+// Neither a flood of frames nor one person many times over takes the server down.
+func TestLinkFlood(t *testing.T) {
+	const call = "k_flood"
+	a, b, _, _ := linkedPair(t, call)
+	l := b.link(call, "a")
+	var many []string
+	for i := range 32 {
+		many = append(many, `{"id":`+strconv.Itoa(i+1)+`,"addr":"bob","connected":true}`)
+	}
+	l.say(t, `{"op":"people","people":[`+strings.Join(many, ",")+`]}`)
+	waitFor(t, "bob there", 5*time.Second, func() bool { return len(a.Sessions(call)) > 1 })
+	time.Sleep(300 * time.Millisecond)
+	if n := len(a.Sessions(call)); n > 1+4 {
+		t.Errorf("%d sessions in the call", n)
+	}
+	before := runtime.NumGoroutine()
+	for i := range 3 * linkFrameMax {
+		if l.dc.SendText(`{"op":"people","people":[{"id":1,"addr":"bob","connected":`+strconv.FormatBool(i%2 == 0)+`}]}`) != nil {
+			break
+		}
+	}
+	waitFor(t, "the link dropped", 10*time.Second, func() bool { return len(a.Links(call)) == 0 })
+	// The link's own go with it; none are left from the flood.
+	waitFor(t, "the goroutines gone", 10*time.Second, func() bool { return runtime.NumGoroutine() <= before })
+}
+
+func TestLinkSDPTricks(t *testing.T) {
+	const head = "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+	const cand = "a=candidate:1 1 udp 1 127.0.0.1 7882 typ host\r\n"
+	for _, text := range []string{
+		head + "c=IN IP4 0.0.0.0\r" + cand,
+		head + "c=IN IP4 0.0.0.0\n\r" + cand,
+		head + "c=IN IP4 0.0.0.0\r\r\n" + cand,
+	} {
+		if out, err := checkLinkSDP(text, true); err == nil && strings.Contains(out, "127.0.0.1") {
+			t.Errorf("let through: %q", out)
+		}
+	}
+	if out, err := checkLinkSDP(head+"c=IN IP4 0.0.0.0\r\n"+cand, true); err != nil || strings.Contains(out, "127.0.0.1") {
+		t.Errorf("an ordinary offer: %v %q", err, out)
+	}
+}
+
+// No name is ever asked for on the LAN, by a call or a link.
+func TestNoMDNS(t *testing.T) {
+	linkedPair(t, "k_mdns")
+	buf := make([]byte, 4<<20)
+	if strings.Contains(string(buf[:runtime.Stack(buf, true)]), "pion/mdns") {
+		t.Error("mDNS is running")
 	}
 }

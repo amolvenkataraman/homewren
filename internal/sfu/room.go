@@ -27,6 +27,9 @@ type room struct {
 	lastRec  *recording // the one that ended last: told to who was away then
 	ticks    int
 
+	presMu           sync.Mutex // one presence callback at a time (presence)
+	presOn, presMore bool
+
 	tap tap // the way to the recorder (recording.go); changed under mu
 }
 
@@ -207,9 +210,25 @@ func (r *room) rosterChanged() {
 
 // presence tells hcpd who's connected (from the participant's goroutine).
 func (r *room) presence() {
+	r.presMu.Lock()
+	defer r.presMu.Unlock()
+	if r.presOn {
+		r.presMore = true
+		return
+	}
+	r.presOn = true
 	go func() {
-		defer safe.Recover("call presence")
-		r.sfu.presence(r.id)
+		for {
+			safe.Run("call presence", func() { r.sfu.presence(r.id) })
+			r.presMu.Lock()
+			if !r.presMore {
+				r.presOn = false
+				r.presMu.Unlock()
+				return
+			}
+			r.presMore = false
+			r.presMu.Unlock()
+		}
 	}()
 }
 

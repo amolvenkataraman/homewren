@@ -1593,9 +1593,9 @@ func bodyJSON(b *Body) []byte {
 func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer string, m *Message, res *Applied, echo string) error {
 	var oldBody []byte
 	var oldFallback *string
-	var oldDeleted bool
-	err := tx.QueryRow(ctx, `SELECT body, fallback, deleted FROM messages WHERE id=$1 AND conv_id=$2`, m.ID, convID).
-		Scan(&oldBody, &oldFallback, &oldDeleted)
+	var oldDeleted, isCall bool
+	err := tx.QueryRow(ctx, `SELECT body, fallback, deleted, call_id IS NOT NULL FROM messages WHERE id=$1 AND conv_id=$2`, m.ID, convID).
+		Scan(&oldBody, &oldFallback, &oldDeleted, &isCall)
 	if err == nil {
 		switch {
 		case oldDeleted:
@@ -1614,6 +1614,8 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 			_, err = appendEvent(ctx, tx, &convID, nil, "msg.deleted", msgRef{ID: m.ID})
 			res.Changed = err == nil
 			return err
+		case isCall:
+			return nil // a call's log entry says what this server knows of the call
 		}
 		var ob *Body
 		if len(oldBody) > 0 && string(oldBody) != "null" {
@@ -1660,7 +1662,22 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 			return err
 		}
 		if err == nil {
-			callID, echo, notFor = &m.Call.ID, caller, in
+			// One entry per call, in our words: it may be in the name of one
+			// of our people, who can't be made to say anything else.
+			tag, err := tx.Exec(ctx, `UPDATE calls SET fed_logged=true WHERE id=$1 AND NOT fed_logged`, m.Call.ID)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return herr.Forbiddenf(peer + " logged " + m.Call.ID + " twice")
+			}
+			ours, err := s.loadCall(ctx, tx, m.Call.ID)
+			if err != nil {
+				return err
+			}
+			text := CallFallback(ours)
+			callID, echo, notFor = &ours.ID, caller, in
+			m.Body, m.Fallback, m.Files, m.Reactions = nil, &text, nil, nil
 		}
 	}
 	sender, err := s.fedSender(ctx, tx, convID, peer, m, echo)

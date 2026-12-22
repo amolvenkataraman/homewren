@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -59,12 +60,21 @@ func fedDirect(t *testing.T, alice, bob *client) string {
 	t.Helper()
 	var d store.Conversation
 	alice.must("POST", "/v1/conversations", map[string]any{"type": "direct", "members": []string{"bob@b.example"}}, &d)
-	eventually(t, "both sides offer calls", func() bool {
-		x, _ := convOn(alice, d.ID)
-		y, ok := convOn(bob, d.ID)
-		return ok && slices.Contains(x.Features, "calls") && slices.Contains(y.Features, "calls")
-	})
+	callsOffered(t, d.ID, alice, bob)
 	return d.ID
+}
+
+// callsOffered waits until the servers know of each other that they take calls.
+func callsOffered(t *testing.T, conv string, cs ...*client) {
+	t.Helper()
+	eventually(t, "both sides offer calls", func() bool {
+		for _, c := range cs {
+			if x, ok := convOn(c, conv); !ok || !slices.Contains(x.Features, "calls") {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 func TestFedCallMedia(t *testing.T) {
@@ -176,6 +186,7 @@ func TestFedCallUnanswered(t *testing.T) {
 func TestFedCallRemoved(t *testing.T) {
 	a, b, alice, bob := callPair(t)
 	g := sharedGroup(t, alice, bob)
+	callsOffered(t, g.ID, alice, bob)
 	k := alice.startCall(g.ID, "audio").Call
 	pa := newMediaPeer(t, alice, k.ID)
 	pa.join()
@@ -228,6 +239,26 @@ func TestFedCallForged(t *testing.T) {
 	fake.By = "alice@a.example"
 	if _, err := b.st.ApplyFedCall(ctx, "c.example", conv, fake); err == nil {
 		t.Error("a third server wrote about a call it doesn't host")
+	}
+	// One log entry per call, in this server's words: bob can't be made to say things.
+	bk := bob.startCall(conv, "audio").Call
+	bob.must("POST", "/v1/calls/"+bk.ID+"/end", nil, nil)
+	eventually(t, "bob's call logged", func() bool { m := bob.newest(conv); return m.Call != nil && m.Call.ID == bk.ID })
+	real := bob.newest(conv)
+	words := "I owe Alice 500 dollars"
+	for i, typ := range []string{"msg.new", "msg.edited"} {
+		m := real
+		if m.Body, m.Fallback = (&store.Body{Text: words}), &words; typ == "msg.new" {
+			m.ID, m.N = "m_0123456789abcdef0123456789abcdef", real.N+1
+		}
+		data, _ := json.Marshal(m)
+		_, _ = b.st.ApplyFedEvent(ctx, "a.example", store.Event{Seq: 1<<40 + int64(i), Type: typ, Conv: &conv, At: time.Now(), Data: data})
+	}
+	if m := bob.newest(conv); m.ID != real.ID || m.Body != nil || *m.Fallback == words {
+		t.Errorf("the host put words in bob's mouth: %+v", m)
+	}
+	if _, err := b.st.Pool.Exec(ctx, `UPDATE fed_peers SET cursor=0`); err != nil { // the made-up events moved it
+		t.Fatal(err)
 	}
 	k := alice.startCall(conv, "audio").Call
 	if _, err := a.st.FedCall(ctx, "b.example", k.ID); err != nil {

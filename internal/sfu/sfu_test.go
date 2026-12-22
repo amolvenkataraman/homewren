@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/sdp/v3"
@@ -80,6 +81,7 @@ type peer struct {
 	offers   int
 	got      map[string]*atomic.Int64 // mid -> packets
 	keyReq   atomic.Bool
+	onAsk    bool // keyframes only when asked, after the first
 	stopSend chan struct{}
 	sentA    atomic.Int64
 	notices  chan recordingFrame // call.recording frames, when it wants them
@@ -92,9 +94,9 @@ func newPeer(t *testing.T, s *SFU, call, name string, nets ...webrtc.NetworkType
 		nets = []webrtc.NetworkType{webrtc.NetworkTypeUDP4}
 	}
 	se := webrtc.SettingEngine{}
+	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	se.SetIncludeLoopbackCandidate(true)
 	se.SetNetworkTypes(nets)
-	se.SetICEMulticastDNSMode(0)
 	m := &webrtc.MediaEngine{}
 	if err := m.RegisterDefaultCodecs(); err != nil {
 		t.Fatal(err)
@@ -265,7 +267,7 @@ func (p *peer) send(level uint8) {
 				frames = 2
 			}
 			for f := 0; f < frames; f++ {
-				key := frame%30 == 0 || p.keyReq.Swap(false)
+				key := frame == 0 || !p.onAsk && frame%30 == 0 || p.keyReq.Swap(false)
 				for k := 0; k < 3; k++ {
 					payload := make([]byte, 1100)
 					payload[0] = 0x00 // X=0, N=0, S=0, PID=0

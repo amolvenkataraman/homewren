@@ -244,7 +244,7 @@ func (s *SFU) build(all []net.IP) error {
 	var candidates []string
 	se := webrtc.SettingEngine{}
 	se.SetLite(true)
-	se.SetICEMulticastDNSMode(0) // ice.MulticastDNSModeDisabled: no mDNS on the LAN either
+	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled) // no mDNS on the LAN either (0 would be the default, on)
 	se.SetICETimeouts(8*time.Second, 20*time.Second, 2*time.Second)
 	se.SetIncludeLoopbackCandidate(true) // only what announceIPs chose is ever offered
 	se.DisableActiveTCP(true)

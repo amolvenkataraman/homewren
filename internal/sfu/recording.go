@@ -162,6 +162,8 @@ func (s *SFU) AskRecording(ctx context.Context, callID string, in Recording) err
 			r.mu.Unlock()
 			return &RecordingRefused{RecServer, p.who.Addr}
 		}
+	}
+	for _, p := range r.people {
 		if !p.who.Notices {
 			r.mu.Unlock()
 			return &RecordingRefused{RecUnsupported, p.who.Addr}
