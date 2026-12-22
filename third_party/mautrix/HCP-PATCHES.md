@@ -21,3 +21,14 @@ fails with "unknown driver"; hcpd never does.
 helper waits for a late room key (3 s, then 22 s) became exported variables
 `InitialSessionWaitTimeout` and `ExtendedSessionWaitTimeout`, so hcpd's tests
 can shorten them. Their values are unchanged.
+
+## 4. A panic in a goroutine stays there
+
+mautrix starts goroutines of its own for key sharing, key requests and
+decryption. A panic in one would end hcpd's bridge worker, which serves every
+account. `hcp_recover.go` (new) adds `RecoverPanic`, deferred at the start of
+those goroutines in `crypto/sharing.go`, `crypto/decryptolm.go`,
+`crypto/keysharing.go`, `crypto/machine.go` and
+`crypto/cryptohelper/cryptohelper.go` (each marked "HCP patch 4"), and
+`OnPanic`, which hcpd sets to log it. When updating, look for new `go`
+statements.

@@ -352,6 +352,7 @@ func (helper *CryptoHelper) RequestSession(ctx context.Context, roomID id.RoomID
 }
 
 func (helper *CryptoHelper) waitForSession(ctx context.Context, evt *event.Event) {
+	defer mautrix.RecoverPanic("late room key") // HCP patch 4
 	log := zerolog.Ctx(ctx)
 	content := evt.Content.AsEncrypted()
 
@@ -373,12 +374,17 @@ func (helper *CryptoHelper) waitForSession(ctx context.Context, evt *event.Event
 }
 
 func (helper *CryptoHelper) waitLongerForSession(ctx context.Context, evt *event.Event) {
+	defer mautrix.RecoverPanic("late room key") // HCP patch 4
 	log := zerolog.Ctx(ctx)
 	content := evt.Content.AsEncrypted()
 	log.Debug().Int("wait_seconds", int(ExtendedSessionWaitTimeout.Seconds())).Msg("Couldn't find session, requesting keys and waiting longer...")
 
 	//lint:ignore SA1019 RequestSession will gracefully request from all devices if DeviceID is blank
-	go helper.RequestSession(context.TODO(), evt.RoomID, content.SenderKey, content.SessionID, evt.Sender, content.DeviceID)
+	go func() {
+		defer mautrix.RecoverPanic("room key request") // HCP patch 4
+		//lint:ignore SA1019 RequestSession will gracefully request from all devices if DeviceID is blank
+		helper.RequestSession(context.TODO(), evt.RoomID, content.SenderKey, content.SessionID, evt.Sender, content.DeviceID)
+	}()
 
 	if !helper.mach.WaitForSession(ctx, evt.RoomID, content.SenderKey, content.SessionID, ExtendedSessionWaitTimeout) {
 		log.Debug().Msg("Didn't get session, giving up")

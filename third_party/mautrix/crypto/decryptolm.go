@@ -195,7 +195,10 @@ func (mach *OlmMachine) tryDecryptOlmCiphertext(ctx context.Context, sender id.U
 			if mach.NeedsUnwedgeCallback != nil {
 				mach.NeedsUnwedgeCallback(ctx, sender, senderKey)
 			} else {
-				go mach.UnwedgeDevice(log.WithContext(mach.backgroundCtx), sender, senderKey)
+				go func() {
+					defer mautrix.RecoverPanic("Olm session unwedging") // HCP patch 4
+					mach.UnwedgeDevice(log.WithContext(mach.backgroundCtx), sender, senderKey)
+				}()
 			}
 		}
 	}()

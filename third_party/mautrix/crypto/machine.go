@@ -552,7 +552,10 @@ func (mach *OlmMachine) HandleToDeviceEvent(ctx context.Context, evt *event.Even
 		mach.HandleEncryptedEvent(ctx, evt)
 		return
 	case *event.RoomKeyRequestEventContent:
-		go mach.HandleRoomKeyRequest(ctx, evt.Sender, content)
+		go func() {
+			defer mautrix.RecoverPanic("room key request handling") // HCP patch 4
+			mach.HandleRoomKeyRequest(ctx, evt.Sender, content)
+		}()
 	case *event.BeeperRoomKeyAckEventContent:
 		mach.HandleBeeperRoomKeyAck(ctx, evt.Sender, content)
 	case *event.RoomKeyWithheldEventContent:
@@ -889,6 +892,7 @@ func (mach *OlmMachine) ShareKeys(ctx context.Context, currentOTKCount int) erro
 				Int("server_count", currentOTKCount).
 				Msg("Server has more one-time keys than the account can store, repairing")
 			go func() {
+				defer mautrix.RecoverPanic("one-time key repair") // HCP patch 4
 				err := mach.RepairOneTimeKeys(mach.backgroundCtx)
 				if err != nil {
 					log.Err(err).Msg("Failed to repair one-time keys")
