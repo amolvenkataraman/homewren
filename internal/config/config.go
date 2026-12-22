@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hcpd/internal/localaccess"
 )
 
 type Config struct {
@@ -33,7 +35,14 @@ type Config struct {
 	// publishes their public-key hashes in GET /tls-binding so apps can tell
 	// that proxy apart from a third party that decrypts (spec §5.4).
 	TLSProxyCerts []string
-	Insecure      bool // plain HTTP; only from the -insecure-plaintext-for-testing flag, never from the environment
+	// Local access (spec §4.1): hcpd's own TLS listener for the LAN and VPN,
+	// beside the public one, and the local IP addresses where the public
+	// name's proxy answers. See internal/localaccess.
+	LocalListen         string
+	LocalURLs           []string
+	LocalCert, LocalKey string
+	LocalProxy          []string
+	Insecure            bool // plain HTTP; only from the -insecure-plaintext-for-testing flag, never from the environment
 
 	PushHosts        string // the operator's own UnifiedPush distributor(s), host or host:port, comma-separated; empty = Push profile off
 	PushAllowPrivate bool   // allow push endpoints on private addresses (a self-hosted push service at home)
@@ -196,6 +205,9 @@ func FromEnv(insecure bool) (Config, error) {
 	}
 	c.PushSubject = env("HCP_PUSH_SUBJECT", c.PublicURL)
 	c.PushHosts = os.Getenv("HCP_PUSH_HOSTS")
+	if err := c.localFromEnv(); err != nil {
+		return c, err
+	}
 	if err := c.fedFromEnv(); err != nil {
 		return c, err
 	}
@@ -234,6 +246,60 @@ func FromEnv(insecure bool) (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// localFromEnv reads the local access settings (see Config.LocalListen).
+func (c *Config) localFromEnv() error {
+	c.LocalListen = strings.TrimSpace(os.Getenv("HCP_LOCAL_LISTEN"))
+	if strings.EqualFold(c.LocalListen, "off") {
+		c.LocalListen = ""
+	}
+	c.LocalCert, c.LocalKey = os.Getenv("HCP_LOCAL_CERT"), os.Getenv("HCP_LOCAL_KEY")
+	if (c.LocalCert == "") != (c.LocalKey == "") {
+		return fmt.Errorf("set both HCP_LOCAL_CERT and HCP_LOCAL_KEY, or neither (hcpd then makes its own)")
+	}
+	urls := splitList(os.Getenv("HCP_LOCAL_URLS"))
+	if c.LocalListen == "" {
+		if c.LocalCert != "" || len(urls) > 0 {
+			return fmt.Errorf("HCP_LOCAL_CERT and HCP_LOCAL_URLS need HCP_LOCAL_LISTEN (such as :8443)")
+		}
+	} else {
+		host, port, err := net.SplitHostPort(c.LocalListen)
+		if err != nil || port == "" || port == "0" {
+			return fmt.Errorf("HCP_LOCAL_LISTEN must be :port or address:port, such as :8443")
+		}
+		if h, p, err := net.SplitHostPort(c.Listen); err == nil && p == port && (h == host || h == "" || host == "" || h == "0.0.0.0" || host == "0.0.0.0" || h == "[::]" || host == "[::]") {
+			return fmt.Errorf("HCP_LOCAL_LISTEN and HCP_LISTEN are both on port %s: give one of them another port", port)
+		}
+		for _, u := range urls {
+			o, err := localaccess.ParseOrigin(u, port)
+			if err != nil {
+				return fmt.Errorf("HCP_LOCAL_URLS: %w", err)
+			}
+			c.LocalURLs = append(c.LocalURLs, o)
+		}
+	}
+	for _, v := range splitList(os.Getenv("HCP_LOCAL_PROXY")) {
+		v = strings.ToLower(v)
+		if v != "auto" {
+			ip, err := netip.ParseAddr(v)
+			if err != nil {
+				ap, err := netip.ParseAddrPort(v)
+				if err != nil || ap.Port() == 0 {
+					return fmt.Errorf("HCP_LOCAL_PROXY: %q must be an IP address, ip:port or auto", v)
+				}
+				ip = ap.Addr()
+			}
+			if ip.IsUnspecified() || ip.IsMulticast() || ip.Zone() != "" {
+				return fmt.Errorf("HCP_LOCAL_PROXY: %q isn't an address phones can connect to", v)
+			}
+		}
+		c.LocalProxy = append(c.LocalProxy, v)
+	}
+	if len(c.LocalProxy) > 0 && !strings.HasPrefix(c.PublicURL, "https://") {
+		return fmt.Errorf("HCP_LOCAL_PROXY needs HCP_PUBLIC_URL: it is where the public name's own proxy answers on your network")
+	}
+	return nil
 }
 
 // callsFromEnv reads the Calls profile settings (see Config.Calls).

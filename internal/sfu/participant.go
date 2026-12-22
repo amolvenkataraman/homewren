@@ -55,7 +55,7 @@ type participant struct {
 }
 
 func newParticipant(s *SFU, who Who, sid string, sig Signal) (*participant, error) {
-	pc, err := s.api.NewPeerConnection(webrtc.Configuration{
+	pc, err := s.engine().NewPeerConnection(webrtc.Configuration{
 		// No ICE servers, ever (spec §6.9): hcpd offers its own host candidates only.
 		BundlePolicy:  webrtc.BundlePolicyMaxBundle,
 		RTCPMuxPolicy: webrtc.RTCPMuxPolicyRequire,

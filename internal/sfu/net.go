@@ -5,6 +5,7 @@ package sfu
 import (
 	"fmt"
 	"net"
+	"slices"
 
 	"github.com/pion/ice/v4"
 )
@@ -69,3 +70,22 @@ type fixedMux struct {
 }
 
 func (m *fixedMux) GetListenAddresses() []net.Addr { return m.addrs }
+
+// mediaIPs: announceIPs plus the server's local access addresses (spec
+// §4.1), so calls at home work without the internet even when HCP_MEDIA_IPS
+// names only a public address.
+func (c *Config) mediaIPs() ([]net.IP, error) {
+	ips, err := announceIPs(c.IPs)
+	if c.Local == nil {
+		return ips, err
+	}
+	for _, ip := range c.Local() {
+		if !slices.ContainsFunc(ips, ip.Equal) {
+			ips = append(ips, ip)
+		}
+	}
+	if len(ips) > 0 {
+		err = nil
+	}
+	return ips, err
+}

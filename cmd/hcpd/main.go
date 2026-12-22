@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"hcpd/internal/config"
 	"hcpd/internal/hub"
 	"hcpd/internal/ids"
+	"hcpd/internal/localaccess"
 	"hcpd/internal/media"
 	"hcpd/internal/push"
 	"hcpd/internal/safe"
@@ -155,11 +157,17 @@ func run() error {
 		apiSrv.EnablePush(ctx, push.NewSender(vapid, cfg.PushSubject, cfg.PushAllowPrivate, pushHosts), vapid.PublicKey(), pushHosts)
 		log.Printf("push: on, only to %s", cfg.PushHosts)
 	}
+	local, err := localaccess.New(localaccess.Config{Listen: cfg.LocalListen, URLs: cfg.LocalURLs, Cert: cfg.LocalCert, Key: cfg.LocalKey,
+		Proxy: cfg.LocalProxy, PublicURL: cfg.PublicURL, Dir: filepath.Join(cfg.DataDir, "local-tls")})
+	if err != nil {
+		return err
+	}
+	apiSrv.EnableLocal(local)
 	closeMedia := func() {}
 	if cfg.CallsEnabled() {
 		// The media server is in this process (internal/sfu): one UDP port for
 		// every call, optional ICE over TCP, no STUN or TURN (spec §6.9).
-		m, err := sfu.New(sfu.Config{UDP: cfg.MediaUDP, TCP: cfg.MediaTCP, IPs: cfg.MediaIPs,
+		m, err := sfu.New(sfu.Config{UDP: cfg.MediaUDP, TCP: cfg.MediaTCP, IPs: cfg.MediaIPs, Local: local.IPs,
 			MaxPerCall: cfg.CallMaxParticipants, MaxSessions: cfg.MediaMaxSessions}, nil)
 		if err != nil {
 			return fmt.Errorf("calls: %w (HCP_CALLS=off turns calls off)", err)
@@ -193,7 +201,7 @@ func run() error {
 		IdleTimeout:       120 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return reqCtx },
 	}
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	if cfg.XMPP {
 		if err := startXMPP(ctx, cfg, certs, st, events, disk, apiSrv, errc); err != nil {
 			return err
@@ -210,6 +218,19 @@ func run() error {
 		log.Printf("behind a reverse proxy: plain HTTP from %v only, and only for requests the proxy received over HTTPS. Keep the proxy-to-server hop local.", cfg.TrustedProxies)
 		go func() { errc <- srv.ListenAndServe() }()
 	}
+	var localSrv *http.Server
+	if local.Listens() {
+		// The LAN and VPN side (spec §4.1): hcpd's own TLS, beside whatever
+		// serves the public address, so it works with the internet down.
+		localSrv = &http.Server{Addr: cfg.LocalListen, Handler: apiSrv.LocalHandler(), TLSConfig: local.TLSConfig(),
+			ReadHeaderTimeout: srv.ReadHeaderTimeout, IdleTimeout: srv.IdleTimeout, BaseContext: srv.BaseContext}
+		go func() {
+			if err := localSrv.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errc <- fmt.Errorf("HCP_LOCAL_LISTEN: %w", err)
+			}
+		}()
+	}
+	logLocal(ctx, apiSrv, local)
 	domain := cfg.Domain
 	if domain == "" {
 		domain = "(none: local only)"
@@ -225,7 +246,15 @@ func run() error {
 	apiSrv.BeginShutdown() // long-polls answer, WebSockets close: clients reconnect to the next process
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	localDone := make(chan struct{})
+	go func() {
+		defer close(localDone)
+		if localSrv != nil && localSrv.Shutdown(sctx) != nil {
+			localSrv.Close()
+		}
+	}()
 	err = srv.Shutdown(sctx)
+	<-localDone
 	endRequests()
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):

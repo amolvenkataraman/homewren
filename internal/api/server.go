@@ -22,6 +22,7 @@ import (
 	"hcpd/internal/herr"
 	"hcpd/internal/hub"
 	"hcpd/internal/limit"
+	"hcpd/internal/localaccess"
 	"hcpd/internal/media"
 	"hcpd/internal/push"
 	"hcpd/internal/store"
@@ -66,6 +67,8 @@ type Server struct {
 	closeOnce sync.Once
 
 	builtin builtinState // built-in bridges (builtin.go)
+
+	local *localaccess.Access // LAN and VPN addresses (addresses.go); nil: none
 }
 
 // New wires the routes. The server is API-only: web clients are hosted
@@ -111,6 +114,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	m.HandleFunc("DELETE /v1/admin/blocked-hosts/{host}", a(s.requireAdmin(s.removeBlockedHost)))
 	m.HandleFunc("GET /v1/blocked-hosts", s.blockedHosts)
 	m.HandleFunc("GET /v1/tls-binding", s.tlsBinding)
+	m.HandleFunc("GET /v1/addresses", a(s.addresses)) // local access (addresses.go)
 	m.HandleFunc("PATCH /v1/admin/settings", a(s.requireAdmin(s.adminUpdateSettings)))
 	m.HandleFunc("GET /v1/users", a(s.users))
 	// Presence profile (spec §6.12, presence.go).
@@ -268,7 +272,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, herr.New(herr.TransportInsecure, "this server only accepts encrypted (HTTPS) connections"))
 		return
 	}
-	if secure {
+	if secure && !onLocal(r) { // on a self-signed address it could stop a browser from accepting the certificate (§5.1)
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 	}
 	// Third parties: refused like plaintext, or noted as a warning (spec §5.4).
@@ -386,7 +390,7 @@ func (s *Server) clientIP(r *http.Request) string {
 	if !ok {
 		return r.RemoteAddr
 	}
-	if s.trusted(a) {
+	if s.trusted(a) && !onLocal(r) { // nobody proxies to the local TLS listener: a header there is a claim
 		var hops []string
 		for _, v := range r.Header.Values("X-Forwarded-For") {
 			hops = append(hops, strings.Split(v, ",")...)
@@ -432,7 +436,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 	}
 	d := map[string]any{
 		"hcp":    "0.1",
-		"api":    s.cfg.PublicURL + "/v1",
+		"api":    s.apiFor(r),
 		"server": map[string]string{"name": "hcpd", "version": Version},
 		"domain": domain,
 		"limits": map[string]any{"group_size": s.st.Settings().GroupLimit, "upload_bytes": s.cfg.UploadMax, "upload_quota_bytes": s.cfg.UploadQuota},

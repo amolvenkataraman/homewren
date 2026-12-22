@@ -98,7 +98,7 @@ func bridgeDenied(pattern string) bool {
 	switch {
 	case strings.HasPrefix(path, "/v1/auth/"), path == "/v1/me/password", strings.HasPrefix(path, "/v1/me/devices"),
 		strings.HasPrefix(path, "/v1/push/"), strings.HasPrefix(path, "/v1/admin/"), strings.HasPrefix(path, "/v1/me/bridges"),
-		strings.HasPrefix(path, "/v1/calls/"), strings.HasSuffix(path, "/call"), path == "/v1/users", path == "/v1/lookup":
+		strings.HasPrefix(path, "/v1/calls/"), strings.HasSuffix(path, "/call"), path == "/v1/users", path == "/v1/lookup", path == "/v1/addresses":
 		return true
 	}
 	return false

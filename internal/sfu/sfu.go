@@ -19,11 +19,13 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/nack"
 	"github.com/pion/sdp/v3"
@@ -35,6 +37,9 @@ type Config struct {
 	UDP string   // UDP listen address for all media, e.g. ":7882"
 	TCP string   // ICE-TCP listen address, e.g. ":7881"; "" = off
 	IPs []string // addresses announced to clients (LAN, WireGuard, public); empty = this machine's interface addresses
+	// Local lists the server's own LAN and VPN addresses (local access, spec
+	// §4.1), always announced beside IPs. Asked again for every call.
+	Local func() []net.IP
 
 	MaxPerCall  int // sessions in one call (default 12)
 	MaxSessions int // sessions on the server (default 64)
@@ -98,10 +103,16 @@ const (
 
 // SFU is the media server: one per hcpd.
 type SFU struct {
-	cfg        Config
+	cfg    Config
+	udp    net.PacketConn
+	tcp    net.Listener
+	udpMux ice.UDPMux
+	tcpMux ice.TCPMux
+	v4only bool
+
+	apiMu      sync.Mutex // the engine and the addresses it announces (engine)
 	api        *webrtc.API
-	udp        net.PacketConn
-	tcp        net.Listener
+	ips        []net.IP
 	candidates []string // "udp 192.168.1.10:7882", for the log and discovery
 
 	// onPresence is called (on its own goroutine) when the set of connected
@@ -120,7 +131,7 @@ func New(cfg Config, presence func(callID string)) (*SFU, error) {
 	cfg.defaults()
 	s := &SFU{cfg: cfg, rooms: map[string]*room{}, onPresence: presence}
 
-	ips, err := announceIPs(cfg.IPs)
+	ips, err := cfg.mediaIPs()
 	if err != nil {
 		return nil, err
 	}
@@ -141,8 +152,55 @@ func New(cfg Config, presence func(callID string)) (*SFU, error) {
 	_ = uc.SetReadBuffer(4 << 20) // best effort
 	_ = uc.SetWriteBuffer(4 << 20)
 	s.udp = uc
-	port := uc.LocalAddr().(*net.UDPAddr).Port
 
+	if cfg.TCP != "" {
+		tl, err := net.Listen(strings.Replace(network, "udp", "tcp", 1), cfg.TCP)
+		if err != nil {
+			uc.Close()
+			return nil, fmt.Errorf("media TCP %s: %w", cfg.TCP, err)
+		}
+		s.tcp = tl
+		s.tcpMux = webrtc.NewICETCPMux(nil, tl, 32)
+	}
+	s.udpMux = webrtc.NewICEUDPMux(nil, uc)
+	s.v4only = network == "udp4"
+	if err := s.build(ips); err != nil {
+		s.closePorts()
+		return nil, err
+	}
+	return s, nil
+}
+
+// engine is the WebRTC engine announcing the addresses this machine has
+// now: a server that started before its network was up, or moved to another
+// one, offers the right ones to the next call.
+func (s *SFU) engine() *webrtc.API {
+	ips, err := s.cfg.mediaIPs()
+	s.apiMu.Lock()
+	defer s.apiMu.Unlock()
+	if err == nil && !slices.EqualFunc(s.usable(ips), s.ips, net.IP.Equal) {
+		if err := s.build(ips); err != nil {
+			log.Printf("calls: keeping the media addresses: %v", err)
+		} else {
+			log.Printf("calls: media now at %s", strings.Join(s.candidates, ", "))
+		}
+	}
+	return s.api
+}
+
+// usable drops IPv6 addresses when the media sockets are IPv4 only.
+func (s *SFU) usable(ips []net.IP) []net.IP {
+	if !s.v4only {
+		return ips
+	}
+	return slices.DeleteFunc(slices.Clone(ips), func(ip net.IP) bool { return ip.To4() == nil })
+}
+
+// build makes the engine for a set of addresses, on the open media ports.
+func (s *SFU) build(all []net.IP) error {
+	ips := s.usable(all)
+	port := s.UDPPort()
+	var candidates []string
 	se := webrtc.SettingEngine{}
 	se.SetLite(true)
 	se.SetICEMulticastDNSMode(0) // ice.MulticastDNSModeDisabled: no mDNS on the LAN either
@@ -151,23 +209,17 @@ func New(cfg Config, presence func(callID string)) (*SFU, error) {
 	se.DisableActiveTCP(true)
 	_ = se.SetAnsweringDTLSRole(webrtc.DTLSRoleServer) // we always offer; this only matters if a client ever does
 	se.SetSRTPProtectionProfiles(0x0007, 0x0001)       // SRTP_AEAD_AES_128_GCM, SRTP_AES128_CM_HMAC_SHA1_80
-	se.SetICEUDPMux(&fixedMux{UDPMux: webrtc.NewICEUDPMux(nil, uc), addrs: udpAddrs(ips, port)})
+	se.SetICEUDPMux(&fixedMux{UDPMux: s.udpMux, addrs: udpAddrs(ips, port)})
 	nets := []webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6}
 	for _, ip := range ips {
-		s.candidates = append(s.candidates, "udp "+net.JoinHostPort(ip.String(), strconv.Itoa(port)))
+		candidates = append(candidates, "udp "+net.JoinHostPort(ip.String(), strconv.Itoa(port)))
 	}
-	if cfg.TCP != "" {
-		tl, err := net.Listen(strings.Replace(network, "udp", "tcp", 1), cfg.TCP)
-		if err != nil {
-			uc.Close()
-			return nil, fmt.Errorf("media TCP %s: %w", cfg.TCP, err)
-		}
-		s.tcp = tl
-		se.SetICETCPMux(webrtc.NewICETCPMux(nil, tl, 32))
+	if s.tcp != nil {
+		se.SetICETCPMux(s.tcpMux)
 		nets = append(nets, webrtc.NetworkTypeTCP4, webrtc.NetworkTypeTCP6)
-		tport := tl.Addr().(*net.TCPAddr).Port
+		tport := s.TCPPort()
 		for _, ip := range ips {
-			s.candidates = append(s.candidates, "tcp "+net.JoinHostPort(ip.String(), strconv.Itoa(tport)))
+			candidates = append(candidates, "tcp "+net.JoinHostPort(ip.String(), strconv.Itoa(tport)))
 		}
 		// ICE-TCP gathers from the interfaces; announce the configured addresses instead.
 		strs := make([]string, len(ips))
@@ -178,36 +230,32 @@ func New(cfg Config, presence func(callID string)) (*SFU, error) {
 			External: strs, AsCandidateType: webrtc.ICECandidateTypeHost, Mode: webrtc.ICEAddressRewriteReplace,
 			Networks: []webrtc.NetworkType{webrtc.NetworkTypeTCP4, webrtc.NetworkTypeTCP6},
 		}); err != nil {
-			s.closePorts()
-			return nil, err
+			return err
 		}
 	}
 	se.SetNetworkTypes(nets)
 
 	m := &webrtc.MediaEngine{}
 	if err := registerCodecs(m); err != nil {
-		s.closePorts()
-		return nil, err
+		return err
 	}
 	ir := &interceptor.Registry{}
 	// NACK both ways: ask publishers to resend what the uplink lost, answer
 	// subscribers' NACKs from a cache of what we sent them.
 	if err := webrtc.ConfigureNackWithOptions(m, ir, nil, nack.ResponderSize(1024)); err != nil {
-		s.closePorts()
-		return nil, err
+		return err
 	}
 	if err := webrtc.ConfigureRTCPReports(ir); err != nil {
-		s.closePorts()
-		return nil, err
+		return err
 	}
 	// Transport-wide congestion control feedback, so each publisher's
 	// encoder adapts to its own link to the server.
 	if err := webrtc.ConfigureTWCCSender(m, ir); err != nil {
-		s.closePorts()
-		return nil, err
+		return err
 	}
 	s.api = webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(ir), webrtc.WithSettingEngine(se))
-	return s, nil
+	s.ips, s.candidates = ips, candidates
+	return nil
 }
 
 // registerCodecs: Opus and VP8 only, which every browser and libwebrtc
@@ -256,7 +304,11 @@ func (s *SFU) presence(callID string) {
 }
 
 // Candidates lists the transport addresses clients are offered.
-func (s *SFU) Candidates() []string { return s.candidates }
+func (s *SFU) Candidates() []string {
+	s.apiMu.Lock()
+	defer s.apiMu.Unlock()
+	return s.candidates
+}
 
 // UDPPort and TCPPort are the media ports (0: off).
 func (s *SFU) UDPPort() int { return s.udp.LocalAddr().(*net.UDPAddr).Port }

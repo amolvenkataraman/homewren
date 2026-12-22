@@ -111,13 +111,52 @@ Discovery (§4) carries the protocol `version` (`0.1`) and `features`, the featu
 
 **Finding a server.** A client starts from the address the user types, such as `chat.home.example` or `https://chat.home.example:8443`. Without a scheme it uses `https://`, and it MUST NOT fall back to `http://` on its own. It fetches `/.well-known/hcp` from that origin and sends every later request to the absolute `api` URL; the WebSocket is `api` with `https` replaced by `wss`, plus `/ws`.
 
+### 4.1 Addresses: one server, several ways to reach it
+A server in someone's home should keep working for the people in that home when the internet is down. So a server MAY be reachable at several addresses at once: its public one, and **local** ones on the LAN or a VPN. They all lead to the same server, with the same accounts, tokens, events and `seq`; what makes them the same server is its long-term Ed25519 key (§5.4, §12.2), which signs `GET /tls-binding` on every address. Federation and bridges may be down without the internet; they fail on their own and never hold up local chats.
+
+**Learning them.** `GET /addresses` (a person's token; bots and bridges get `forbidden`):
+```json
+{ "key": "ed25519:9a3F…", "fingerprint": "3f1a:…",
+  "public": "https://chat.home.example",
+  "addresses": [
+    { "kind": "pinned", "url": "https://192.168.1.10:8443", "spki": ["sha256/…"], "cert_sha256": "4F:0A:…" },
+    { "kind": "public_cert", "url": "https://chat.home.example", "connect": "192.168.1.10:443" } ] }
+```
+- `public` is the origin others reach the server at, or `null` when it has none (a loopback or test address). `key` and `fingerprint` are the server's identity.
+- **`pinned`:** the server itself listens there with TLS 1.3 and its own certificate, normally self-signed, so no name, DNS or certificate authority is needed. `spki` lists the certificate's public-key hashes (the form of §5.4). `cert_sha256` is the SHA-256 of the whole certificate, as browsers show it, for a person to compare. The server terminates this TLS itself, so the channel-binding check (§5.4) works in full.
+- **`public_cert`:** the server's normal name and publicly trusted certificate, reached at a local IP address (`connect`, `ip:port`). The client connects to that IP address, but keeps the name in `url` for SNI, `Host` and the whole certificate check, as if a local DNS server had answered. When `connect`'s port isn't the one in `public`, `url` carries it.
+- **Never in public.** Local addresses describe the inside of someone's home, so a server MUST NOT put them in discovery, `GET /tls-binding` or any other answer that needs no token.
+- Clients SHOULD read the list after signing in and on every reconnect, and replace what they kept.
+
+**Discovery on a local address** answers with an `api` that works on that same address (`https://192.168.1.10:8443/v1` when asked at `https://192.168.1.10:8443`), so a client can sign in there with no internet.
+
+**File URLs.** The server writes signed file URLs (§6.6) with its public address. A client connected elsewhere replaces the public `api` prefix with the `api` it is using; the path and query are what is signed, not the host. It MUST do this only for the server's own prefix.
+
+**Trusting a `pinned` address.** A client MUST NOT accept a self-signed certificate merely because it was offered, and MUST NOT offer "continue anyway". It trusts one only when the public key matches a value obtained in one of these ways:
+1. **Already signed in:** the `spki` in `GET /addresses`, read over a connection it already trusts.
+2. **A pairing code**, shown by a device already signed in, on the account or admin screen, as a QR code or text to paste: `hcppair1:` and the base64url (no padding) JSON `{"url", "key", "name"?}`, where `url` is an address of the server and `key` its long-term key.
+3. **A person compared the fingerprint** of the server's key with the one shown on a device already signed in, or in the server's log at start.
+
+In cases 2 and 3 the certificate is checked through the key, so there is one thing to compare and it is the same at every address: the client reads the certificate's SPKI in a handshake that it then abandons, connects again accepting only that SPKI, fetches `GET /tls-binding` and requires a statement signed by the key, with `tls: "server"`, a `spki` that lists the certificate and, where the client can read it, an equal channel binding. Only then does it send a username, password or token. It computes the fingerprint from the key itself, never from `fingerprint` in the answer. A key from 2 or 3 is **verified** (§5.4).
+
+**Using them.** A signed-in client that knows several addresses:
+- MUST, before it sends its token to a local address it has not checked on this network, ask `GET /tls-binding` there (no token) and run the check of §5.4 against the key it holds. A different key, a failed check or an unexpected certificate means that address isn't its server **here** (the same private IP address is someone else's printer on another network): it MUST NOT use the address, and doesn't treat it as the server having changed. On a `pinned` address the statement's `spki` MUST list the certificate it saw. The same goes for moving back to the public address: when the statement there names another key, the client stays off it.
+- MUST NOT add an address without a pinned server key, and MUST NOT replace its pinned key because of what an address answered.
+- picks by itself: a local address that answers quickly first, the public one otherwise. It switches when the connection fails or the network changes, without signing out. It follows events from the last `seq` it applied (§8) and repeats unanswered sends with the same `txn` (§7), so nothing is lost or doubled.
+- never moves to a less protected kind of connection: every address is `https` with a pinned key or a full certificate check. Being unable to reach the better one is no reason to accept anything else.
+- SHOULD try local addresses only on networks that can be local (Wi-Fi, Ethernet, a VPN), and keep using a Wi-Fi network that has no internet for them, calls' media (§6.9) included, even when the system prefers another network.
+- keeps showing discovery's warnings (§5.4) while on a local address: a provider in front of the public address still carries what other people's devices send. The lock can't get better by switching.
+
+**Browsers** can neither pin a certificate nor choose the IP address for a name. A web client can only use a `pinned` address after the person has opened it in a tab and accepted its certificate in the browser, which then remembers that exact certificate. It MUST show `cert_sha256` to compare first, MUST check the signature of `GET /tls-binding` against the server's key before sending the token, and shows amber on that address unless the person said they compared the certificate, since it can't see for itself who ends TLS. The better way at home is a local DNS record for the public name, which needs nothing from the client.
+
 ## 5. Transport and authentication
 
 ### 5.1 Encryption
 - A server MUST refuse any request whose connection from the client wasn't encrypted, with `transport.insecure`. Two setups count as encrypted:
   - **TLS at the server.** TLS 1.3, with hybrid post-quantum key exchange (X25519MLKEM768) preferred.
   - **TLS at a reverse proxy.** The proxy terminates TLS and forwards plain HTTP. The server accepts plain HTTP only from configured proxy addresses, and only when the proxy reports the client's scheme as `https` (`X-Forwarded-Proto: https` or `Forwarded: proto=https`; every reported hop must be `https`). Proxy headers from any other address are ignored. The proxy-to-server hop SHOULD stay on the same machine or a private network.
-- Servers send `Strict-Transport-Security` on encrypted responses.
+  - A server MAY do both at once: a reverse proxy for its public address, and its own TLS 1.3 listener for local ones (§4.1). On its own listener it ignores proxy headers.
+- Servers send `Strict-Transport-Security` on encrypted responses, except on a `pinned` address (§4.1), where it could stop a browser's user from accepting the certificate.
 - **Test mode:** a server MAY serve plain HTTP only when its operator explicitly starts it that way for testing (the reference server: the `-insecure-plaintext-for-testing` command-line flag, deliberately not a config setting). It then announces `"insecure": true` in discovery.
 - A health-check endpoint (the reference server's `/healthz`) MAY be exempt; it reveals nothing.
 
@@ -187,7 +226,7 @@ Principle 10 is enforced with a shared list and two actions.
     - Colour is never the only signal: each level has its own shape and label, so it reads without colour.
   - Web clients SHOULD also narrow their content security policy to the server's origin once it is known.
 - **Detecting TLS termination.** Discovery passes through any proxy in front of the server, which could rewrite it, so the server signs what it knows with its long-term Ed25519 key (the federation key, §12.2; a server makes one whether or not federation is on).
-  - `GET /tls-binding` → `{v: 1, key, fingerprint, host, tls, binding?, spki, time, sig}`. `tls` is `server` (the server terminated this connection's TLS itself), `proxy` (a trusted reverse proxy on the operator's own machine did, §5.1) or `none` (test mode). With `server`, `binding` is the connection's TLS 1.3 channel binding (RFC 9266 `tls-exporter`: label `EXPORTER-Channel-Binding`, empty context, 32 bytes), base64url; never with TLS 1.2 (a server that terminates TLS itself speaks only TLS 1.3). `spki` lists `sha256/<base64>` hashes of the SubjectPublicKeyInfo of the certificates the server or its own proxy serves (the reference server: `HCP_TLS_CERT`, and `HCP_TLS_PROXY_CERT` for the proxy's certificate files); with `proxy` it MUST NOT be empty. `host` is the Host the request named and `time` the server's Unix time, so a statement can't be replayed for another host or later. `sig` is Ed25519, base64url, over these lines:
+  - `GET /tls-binding` → `{v: 1, key, fingerprint, host, tls, binding?, spki, time, sig}`. `tls` is `server` (the server terminated this connection's TLS itself), `proxy` (a trusted reverse proxy on the operator's own machine did, §5.1) or `none` (test mode). On a `pinned` local address (§4.1) it is `server`, and `spki` lists that address's own certificate. With `server`, `binding` is the connection's TLS 1.3 channel binding (RFC 9266 `tls-exporter`: label `EXPORTER-Channel-Binding`, empty context, 32 bytes), base64url; never with TLS 1.2 (a server that terminates TLS itself speaks only TLS 1.3). `spki` lists `sha256/<base64>` hashes of the SubjectPublicKeyInfo of the certificates the server or its own proxy serves (the reference server: `HCP_TLS_CERT`, and `HCP_TLS_PROXY_CERT` for the proxy's certificate files); with `proxy` it MUST NOT be empty. `host` is the Host the request named and `time` the server's Unix time, so a statement can't be replayed for another host or later. `sig` is Ed25519, base64url, over these lines:
     ```
     HCP-TLS-v1
     <host, lowercased, as the request named it>
@@ -419,7 +458,7 @@ Errors come as the WebSocket's `error` frame (§8) with `call` and `sid` added: 
 **Transport.**
 - **Media always goes through the server.** The HCP server is a selective forwarding unit, so media goes device → server → devices, never device to device, and no other server is involved.
 - **Encrypted on every hop.** Media is DTLS-SRTP between each device and the server, which is the trusted end, as it is for messages: the server can read call media just as it can read messages, and nobody else can. The DTLS fingerprints travel in the SDP over the HCP WebSocket, so they are as authentic as the server's TLS.
-- **No STUN or TURN.** The server is ICE-lite and offers only host candidates, at the addresses the operator configured (the server has no way to discover its public address, and doesn't try), on one UDP port shared by every call, and optionally ICE over TCP (the reference server: UDP 7882 and TCP 7881). Clients MUST pass an empty ICE server list; they need no candidates of their own beyond their host addresses, and the server never sends them anyone else's.
+- **No STUN or TURN.** The server is ICE-lite and offers only host candidates, at the addresses the operator configured (the server has no way to discover its public address, and doesn't try), on one UDP port shared by every call, and optionally ICE over TCP (the reference server: UDP 7882 and TCP 7881). A server with local addresses (§4.1) also offers its LAN and VPN addresses, so calls at home work without the internet. Clients MUST pass an empty ICE server list; they need no candidates of their own beyond their host addresses, and the server never sends them anyone else's.
 - **Later.** A TURN relay inside the server itself (TCP/TLS on 443, for networks that block everything else) may be added; its ICE servers would then come only from this server.
 - **Clients MUST NOT add public STUN or TURN servers.** Clients MUST NOT add public STUN or TURN servers, MUST drop any ICE server on a listed host (§5.4), and MUST override any library default that would add one (some SDKs fall back to Google's STUN servers when the server offers none).
 
@@ -527,6 +566,7 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `DELETE /messages/{id}/reactions/{key}` | | `204` |
 | `GET /events` | `after=seq&timeout=0..60` | `{next, events: [Event]}` |
 | `GET /ws` | WebSocket upgrade | see §8 |
+| `GET /addresses` | | `{key, fingerprint, public, addresses}`: the server's local addresses (§4.1); people only |
 | `POST /media` | raw bytes | File |
 | `GET /media/{id}` | bearer token, or `exp`, `sig`, `u` | bytes |
 | `GET /search` | `q=&conv=?&limit=20` (max 50) | `{messages: […]}`, newest first |
@@ -599,7 +639,7 @@ HTTP status plus `{"error":{"code":"…","message":"…"}}`.
 | `federation.no_domain` | 409 | Opening a conversation to federation needs a server domain |
 | `federation.unpaired` | 403 | Not a server this one federates with: unknown, disabled, outside the allowed tiers, or a bad signature (§12.1, §12.3) |
 | `federation.peer_not_allowed` | 403 | The conversation's `federation_peers` doesn't admit people from that server or network (§12.4) |
-| `federation.unavailable` | 503 | The conversation's host can't be reached right now; retry (§12.4) |
+| `federation.unavailable` | 503 | The conversation's host can't be reached right now; retry (§12.4). A server that just failed to reach that host SHOULD answer at once rather than wait again |
 | `bad_request` | 400 | Malformed or invalid input |
 | `transport.insecure` | 403 | The connection wasn't encrypted (§5.1) |
 | `transport.third_party` | 403 | A refused third party is in the path, such as a web client served by a big-tech service (§5.4) |
