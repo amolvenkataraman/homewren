@@ -18,7 +18,8 @@
 
 import { api, getSession } from './api'
 import { S, changed, isMe, onCallEvent, onMyPresence, personName, quiet, serverNow } from './store'
-import { startRing, stopRing } from './ring'
+import { recordingTone, startRing, stopRing } from './ring'
+import { endedText, mayRecord, type Recording, type RecordingFrame } from './recording'
 import { onCallSignal, sendCallOp } from './sync'
 import { failure, isBridged } from './phone'
 import { callTookOver, mayLeave, offerVoicemail, startVoicemail } from './voicemail'
@@ -60,6 +61,12 @@ export const C = {
   ended: null as null | { conv: string; kind: Call['kind']; ms: number; why?: string },
   /** Dial-pad keys sent in this call. */
   keys: '',
+  /** This call is being recorded, by whom. Shown until the server says it's over, also while we're offline (§6.9). */
+  recording: null as Recording | null,
+  /** Why the last recording ended, for a moment. */
+  recordingNote: '',
+  /** Asked to record; everyone is being told. */
+  recordingBusy: false,
   /** A call for us that didn't ring because of do not disturb (§6.12): shown quietly. */
   quietCall: null as Call | null,
 }
@@ -133,6 +140,9 @@ onCallSignal((f: any) => {
       m.speakers = Array.isArray(f.speakers) ? f.speakers : []
       emit()
       break
+    case 'call.recording':
+      void onRecording(m, f)
+      break
     case 'call.closed':
       if (f.reason === 'replaced') void teardownAndReset() // this device joined again elsewhere (another tab)
       else void hangUp(f.reason !== 'ended')
@@ -144,8 +154,70 @@ onCallSignal((f: any) => {
 }, () => {
   // The socket is back: re-attach the media session (the server re-sends what we missed).
   const m = M
-  if (m) sendCallOp({ op: 'call.join', call: m.call, sid: m.sid })
+  if (m) join(m)
 })
+
+// ---- being recorded (§6.9) ----
+
+/** Join, saying that this app tells its person about a recording. */
+const join = (m: Media) => sendCallOp({ op: 'call.join', call: m.call, sid: m.sid, notices: ['recording'] })
+
+let noteTimer: ReturnType<typeof setTimeout> | undefined
+let told = '' // the recording whose tone this person heard
+
+/**
+ * The server records nothing until this device confirms, so confirming is a
+ * promise: the tone was played and the mark is on the screen.
+ */
+async function onRecording(m: Media, f: RecordingFrame) {
+  if (f.state === 'off') {
+    if (C.recording?.id !== f.id) return
+    C.recording = null
+    const who = f.who || ''
+    C.recordingNote = endedText(f.reason, who ? personName(who) : '', !!who && isMe(who))
+    clearTimeout(noteTimer)
+    noteTimer = setTimeout(() => {
+      C.recordingNote = ''
+      emit()
+    }, 8000)
+    void recordingTone('end')
+    emit()
+    return
+  }
+  if (C.recording?.id !== f.id) {
+    C.recording = { id: f.id, by: f.by || '', since: f.since ? Date.parse(f.since) : Date.now() }
+    C.recordingNote = ''
+    emit()
+  }
+  if (told !== f.id) {
+    if (!(await recordingTone('start'))) {
+      C.audioBlocked = true // a tap lets this page make sound; the server asks again
+      emit()
+      return
+    }
+    told = f.id
+  }
+  await new Promise((r) => setTimeout(r)) // the mark is drawn
+  if (M === m && C.recording?.id === f.id) sendCallOp({ op: 'call.recording_ok', call: m.call, sid: m.sid, id: f.id })
+}
+
+/** Whether to offer "Record" in this call. */
+export const canRecord = () => !!C.call && C.phase === 'live' && C.call.state === 'active' && mayRecord(S.disc?.calls?.recording, isMe(C.call.by))
+
+/** Record the call, or stop (anyone in it may). */
+export async function toggleRecording() {
+  const id = C.call?.id
+  if (!id || C.recordingBusy) return
+  if (C.recording) return void (await api('DELETE', `/calls/${enc(id)}/recording`))
+  C.recordingBusy = true
+  emit()
+  try {
+    await api('POST', `/calls/${enc(id)}/recording`)
+  } finally {
+    C.recordingBusy = false
+    emit()
+  }
+}
 
 /** Apply the server's offer: our three sending transceivers, then answer. */
 async function answer(m: Media, sdp: string) {
@@ -269,7 +341,7 @@ async function connect(j: Joined, video: boolean) {
       }
     }
   })
-  if (!sendCallOp({ op: 'call.join', call: m.call, sid: m.sid })) throw new Error('Calls need a live connection to your server. Try again in a moment.')
+  if (!join(m)) throw new Error('Calls need a live connection to your server. Try again in a moment.')
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     await Promise.race([up, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('Your server didn’t answer the call setup.')), 20000)))])
@@ -331,6 +403,8 @@ function reset() {
     }, why ? 5000 : 1500)
   }
   C.keys = ''
+  C.recording = null
+  C.recordingNote = ''
   C.minimized = false
   C.speaker = false
   C.phase = 'idle'
@@ -728,11 +802,12 @@ export function callText(m: Message): { text: string; missed: boolean } {
   const iDeclined = !!c.declined?.some((a) => isMe(a))
   const started = Date.parse(c.started_at)
   const ended = c.ended_at ? Date.parse(c.ended_at) : NaN
+  const rec = c.recorded ? ' · Recorded' : ''
   if (caller && failure(c)) return { text: `${Kind} · ${failure(c)!.replace(/\.$/, '')}`, missed: false }
   // Passed on: whoever took it has the rest in their own log.
   if (c.transfer && (c.transfer.state === 'sent' || c.transfer.state === 'done')) {
     const from = c.answered_at ? Date.parse(c.answered_at) : started
-    return { text: `${Kind} · ${fmtDuration(ended - from)} · Passed to ${personName(c.transfer.to)}`, missed: false }
+    return { text: `${Kind} · ${fmtDuration(ended - from)} · Passed to ${personName(c.transfer.to)}${rec}`, missed: false }
   }
   switch (c.end_reason) {
     case 'failed':
@@ -751,7 +826,7 @@ export function callText(m: Message): { text: string; missed: boolean } {
       return { text: `Missed ${kind}`, missed: true }
     default: {
       const from = c.answered_at ? Date.parse(c.answered_at) : started
-      return { text: Number.isFinite(ended) ? `${Kind} · ${fmtDuration(ended - from)}` : Kind, missed: false }
+      return { text: (Number.isFinite(ended) ? `${Kind} · ${fmtDuration(ended - from)}` : Kind) + rec, missed: false }
     }
   }
 }

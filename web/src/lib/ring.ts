@@ -50,6 +50,29 @@ export function startRing(kind: 'incoming' | 'ringback') {
   timer = setInterval(play, kind === 'incoming' ? 2000 : 4000)
 }
 
+let dings: AudioContext | null = null
+
+/**
+ * The tone for a recording that starts (or ends, lower and once). Resolves
+ * to whether it was heard: a page the browser keeps silent must not say
+ * that its person was told (§6.9).
+ */
+export async function recordingTone(kind: 'start' | 'end'): Promise<boolean> {
+  try {
+    dings ??= new AudioContext()
+    if (dings.state !== 'running') await Promise.race([dings.resume(), new Promise((r) => setTimeout(r, 500))])
+    if (dings.state !== 'running') return false
+    const t = dings.currentTime + 0.02
+    if (kind === 'start') {
+      tone(dings, 988, t, 0.35, 0.3)
+      tone(dings, 988, t + 0.3, 0.5, 0.3)
+    } else tone(dings, 494, t, 0.4, 0.2)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function stopRing() {
   clearInterval(timer)
   timer = undefined

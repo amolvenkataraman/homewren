@@ -38,6 +38,7 @@ import { mayLeave } from '../lib/voicemail'
 import { Avatar, Icon, showError } from './ui'
 import { usePhone } from './usePhone'
 import { isBridged } from '../lib/phone'
+import { RecordButton, RecordingMark } from './Recording'
 import { InCallPad, TransferBar, TransferDialog, canTransfer } from './Phone'
 
 const BG = 'bg-linear-to-b from-[#1e293b] to-[#0b1120]'
@@ -204,7 +205,10 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
           </>
         )}
       </div>
-      <div className="mt-6 flex justify-center">
+      <div className="mt-6 grid grid-cols-[repeat(3,5.75rem)] items-center justify-center justify-items-center">
+        <span>
+          <RecordButton size="lg" />
+        </span>
         <RoundButton size="xl" label="Hang up" icon="phoneOff" tone="red" onClick={act(() => hangUp())} />
       </div>
     </div>
@@ -244,13 +248,17 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
     </div>
   )
 
+  // Always there while recording, also when the controls over a video hide.
+  const recording = (C.recording || C.recordingNote) && <RecordingMark className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+4.25rem)] z-30 px-4" />
+
   if (group) {
     const n = people.length
     const grid = n <= 1 ? 'grid-cols-1' : n === 2 ? 'grid-cols-1 grid-rows-2' : n <= 4 ? 'grid-cols-2 grid-rows-2' : 'grid-cols-2 auto-rows-[minmax(11rem,1fr)] overflow-y-auto'
     return (
       <>
         {top}
-        <div className={`grid min-h-0 flex-1 gap-2 px-2 pb-1 pt-[calc(env(safe-area-inset-top)+5.25rem)] ${grid}`}>
+        {recording}
+        <div className={`grid min-h-0 flex-1 gap-2 px-2 pb-1 ${recording ? 'pt-[calc(env(safe-area-inset-top)+7.25rem)]' : 'pt-[calc(env(safe-area-inset-top)+5.25rem)]'} ${grid}`}>
           {people.map((p) => (
             <GroupTile key={p.identity} p={p} label={labels.get(p.identity) || 'Someone'} />
           ))}
@@ -269,7 +277,7 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
       ) : (
         <>
           {pad && bridged ? (
-            <div className="px-6 pt-[calc(env(safe-area-inset-top)+4.5rem)]">
+            <div className={`px-6 ${recording ? 'pt-[calc(env(safe-area-inset-top)+7rem)]' : 'pt-[calc(env(safe-area-inset-top)+4.5rem)]'}`}>
               <InCallPad onClose={() => setPad(false)} />
             </div>
           ) : (
@@ -279,6 +287,7 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
         </>
       )}
       {top}
+      {recording}
       {localVideo && <Pip track={localVideo} />}
       {controls}
     </>

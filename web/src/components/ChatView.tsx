@@ -40,6 +40,7 @@ import Composer, { type ComposerMode } from './Composer'
 import { FedMarker } from './Sidebar'
 import { CallButtons, CallLogRow, CallStage } from './Call'
 import { C } from '../lib/call'
+import { RecordedAlready } from './Recording'
 import { has, isExternal, memberNetwork, networkLabel } from '../lib/features'
 import { badgeNet, bubbleTone, convAvatarMark, headerSubtitle } from '../lib/marks'
 import { FeatureNotice, entryNetworks } from './Tier'
@@ -83,6 +84,7 @@ export default function ChatView({
   })
 
   if (!e) return null
+  const ongoing = S.calls.get(convId)
   const ext = isExternal(e.info)
   const title = convTitle(e)
   const isGroup = e.info.type === 'group'
@@ -130,7 +132,7 @@ export default function ChatView({
 
       {!e.info.calls_only && <FeatureNotice e={e} />}
 
-      {C.conv === convId && <CallStage />}
+      {C.conv === convId ? <CallStage /> : ongoing?.recording && <RecordedAlready call={ongoing} className="justify-center bg-red-950 px-4 py-2 text-sm font-medium text-white" />}
 
       <MessageList
         e={e}

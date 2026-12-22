@@ -21,7 +21,7 @@ export interface Discovery {
     warnings?: { about: 'server' | 'media' | 'push' | 'proxy'; host?: string; listed?: string; provider?: string; category: string; level?: string; detected?: string[]; why?: string }[]
   }
   /** The media server, when the Calls profile is on (spec §6.9). */
-  calls?: { v?: number; udp?: number; tcp?: number }
+  calls?: { v?: number; udp?: number; tcp?: number; recording?: 'anyone' | 'starter' | 'off' }
   /** Protocol version and the features this server offers (spec §2.1). */
   version?: string
   features?: string[]
@@ -144,6 +144,8 @@ export interface FileRef {
   url?: string
   /** Signed URL of a thumbnail (images only, spec §6.6). */
   thumb?: string
+  /** Of sound, when the server knows it. */
+  duration_ms?: number
 }
 
 export interface Message {
@@ -168,6 +170,8 @@ export interface Message {
   call?: Call
   /** A message left when this call wasn't answered (§6.5). */
   voicemail?: { call: string; seconds: number }
+  /** On hcp.recording messages (§6.9). No files: we weren't in that call. */
+  recording?: { call: string; seconds: number }
   /** Only on our own: a bridge couldn't deliver it, and why (may be empty, §10.4). */
   undelivered?: string
 }
@@ -189,6 +193,9 @@ export interface Call {
   end_reason: null | 'hangup' | 'declined' | 'missed' | 'failed'
   /** Nobody answered, and the person called lets the caller leave a message (§6.9). */
   takes_voicemail?: boolean
+  /** Being recorded now; `recorded` stays once it was (§6.9). */
+  recording?: { by: string; since: string }
+  recorded?: boolean
   // Only in a call through a bridge (§10.11):
   line?: { id: string; label: string }
   remote?: { addr: string; state: RemoteState; reason?: string }

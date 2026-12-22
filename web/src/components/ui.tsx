@@ -52,6 +52,8 @@ const PATHS = {
   transfer: 'M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4',
   voicemail: circle(6, 12, 4) + circle(18, 12, 4) + 'M6 16h12',
   play: 'M7 4.5v15l12-7.5z',
+  // Record: a dot in a ring.
+  record: circle(12, 12, 9) + circle(12, 12, 3.5) + circle(12, 12, 1.5),
   pause: 'M8 5v14M16 5v14',
   phoneOff: 'M10.7 13.3a11 11 0 0 0 3.3 2.7l1.4-2.3L20 15.5V19a1.5 1.5 0 0 1-1.6 1.5A16.5 16.5 0 0 1 6.3 13.6M7.9 10.1 8 10l2.3-1.4L8.5 4H5a1.5 1.5 0 0 0-1.5 1.6 16.4 16.4 0 0 0 1.8 6.3M3 3l18 18',
   video: 'M3 7h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM16 10.5l6-3.5v10l-6-3.5',

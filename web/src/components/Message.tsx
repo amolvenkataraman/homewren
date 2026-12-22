@@ -71,7 +71,8 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
   const files = m.deleted ? [] : m.files || []
   const images = files.filter((f) => f.mime?.startsWith('image/') && safeMediaUrl(f.url))
   const others = files.filter((f) => !images.includes(f))
-  const hasText = !m.deleted && !!(m.body?.text || (m.type !== 'msg.text' && m.type !== 'msg.file' && m.fallback))
+  const recording = m.type === 'hcp.recording'
+  const hasText = !m.deleted && !!(m.body?.text || (!recording && m.type !== 'msg.text' && m.type !== 'msg.file' && m.fallback))
   const mediaOnly = !m.deleted && images.length > 0 && !hasText && !m.reply_to && others.length === 0
 
   let tone: string
@@ -198,10 +199,18 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
                   {images.length > 0 && <Images files={images} m={m} onLoad={p.onMediaLoad} className="rounded-2xl" />}
                   {others.map((f) =>
                     f.mime?.startsWith('audio/') && safeMediaUrl(f.url) ? (
-                      <VoiceMessage key={f.id} f={f} seconds={m.voicemail?.seconds} voicemail={!!m.voicemail} mine={mine && !eph} />
+                      <VoiceMessage key={f.id} f={f} seconds={m.voicemail?.seconds} voicemail={!!m.voicemail} recording={recording} mine={mine && !eph} />
                     ) : (
                       <FileLink key={f.id} f={f} mine={mine && !eph} />
                     ),
+                  )}
+                  {recording && others.length === 0 && (
+                    <span className="block">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <Icon name="record" className="size-4" /> {m.fallback || 'Call recording'}
+                      </span>
+                      <span className="block text-xs opacity-80">Only people who were in the call can play it.</span>
+                    </span>
                   )}
                   {hasText && (
                     <div className={`whitespace-pre-wrap break-words ${images.length ? 'w-0 min-w-full px-2.5 pb-1.5 pt-1.5' : ''}`}>

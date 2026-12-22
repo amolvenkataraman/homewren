@@ -36,6 +36,7 @@ import { SecurityLock } from './ThirdParty'
 import { usePhone } from './usePhone'
 import { has, isExternal } from '../lib/features'
 import { isBridged, remoteText, transferredText } from '../lib/phone'
+import { RecordButton, RecordedAlready, RecordingBit, RecordingMark } from './Recording'
 import { InCallPad, PhoneCallButton, TransferBar, TransferDialog, canTransfer } from './Phone'
 
 /** Re-render every second (for durations). */
@@ -98,6 +99,7 @@ export function IncomingCall({ onOpen }: { onOpen: (conv: string) => void }) {
           Incoming {video ? 'video' : 'voice'} call{group ? ` · ${group}` : call.line ? ` · ${call.line.label}` : ''}
         </p>
         {call.transferred_from && <p className="mt-2 text-sm font-medium text-emerald-300 max-md:text-base">{transferredText(call, personName)}</p>}
+        <RecordedAlready call={call} className="mt-3 text-sm font-medium text-red-200 max-md:justify-center max-md:text-base" />
         <div className="mt-6 flex items-start justify-center gap-6 max-md:mt-auto max-md:gap-8">
           <RoundButton label="Decline" icon="phoneOff" tone="red" onClick={act(decline)} />
           <RoundButton label={video ? 'Voice only' : 'Accept'} icon="phone" tone="green" onClick={act(() => answer(false))} autoFocus />
@@ -127,6 +129,7 @@ export function QuietCall({ onOpen }: { onOpen: (conv: string) => void }) {
           {caller} is calling{group ? ` · ${group}` : ''}
         </span>
         <span className="block truncate text-xs text-muted">Not ringing: you’re in do not disturb</span>
+        <RecordedAlready call={call} className="text-xs" />
       </span>
       <button
         type="button"
@@ -305,6 +308,7 @@ export function CallStage() {
           </button>
         )}
       </div>
+      <RecordingMark className={C.recording || C.recordingNote ? 'px-4 pt-2' : ''} />
       {C.error && <p className="px-4 pt-1 text-xs text-amber-300">{C.error}</p>}
       <div className={`grid min-h-0 flex-1 auto-rows-fr gap-2 p-3 ${cols}`}>
         {tiles.length === 0 && (
@@ -329,6 +333,7 @@ export function CallStage() {
         {!bridged && <RoundButton small label={lp?.isCameraEnabled ? 'Camera off' : 'Camera on'} icon={lp?.isCameraEnabled ? 'video' : 'videoOff'} tone={lp?.isCameraEnabled ? 'plain' : 'on'} pressed={!lp?.isCameraEnabled} onClick={act(toggleCamera)} />}
         {lp?.isCameraEnabled && C.cameras > 1 && <RoundButton small label="Switch" icon="switchCam" tone="plain" onClick={act(switchCamera)} />}
         {!bridged && canShareScreen() && <RoundButton small label={lp?.isScreenShareEnabled ? 'Stop sharing' : 'Share screen'} icon="screen" tone={lp?.isScreenShareEnabled ? 'on' : 'plain'} pressed={!!lp?.isScreenShareEnabled} onClick={act(toggleScreen)} />}
+        <RecordButton size="sm" />
         {C.phase === 'outgoing' && mayLeave(C.call) && <RoundButton small label="Leave a message" icon="voicemail" tone="plain" onClick={act(leaveMessage)} />}
         <RoundButton small label={bridged ? 'Hang up' : 'Leave'} icon="phoneOff" tone="red" onClick={act(() => hangUp())} />
       </div>
@@ -407,7 +412,8 @@ export function CallBar({ current, onReturn }: { current: string | null; onRetur
         className="flex w-full items-center justify-center gap-2 bg-emerald-600 px-3 pb-1.5 pt-[calc(env(safe-area-inset-top)+0.375rem)] text-sm font-medium text-white"
       >
         <Icon name={C.kind === 'video' ? 'video' : 'phone'} className="size-4 shrink-0" />
-        Tap to return to call <span className="tabular-nums text-white/85">· {st}</span>
+        {C.recording || C.recordingNote ? <RecordingBit /> : 'Tap to return to call'} <span className="shrink-0 tabular-nums text-white/85">· {st}</span>
+        {(C.recording || C.recordingNote) && <span className="sr-only"> (tap to return to call)</span>}
       </button>
     )
   }
@@ -422,6 +428,7 @@ export function CallBar({ current, onReturn }: { current: string | null; onRetur
         {e ? convTitle(e) : 'Call'} <span className="tabular-nums font-normal text-white/80">· {status}</span>
         <span className="sr-only"> (return to call)</span>
       </button>
+      <RecordingBit />
       <button type="button" onClick={() => toggleMic().catch(showError)} aria-pressed={muted} aria-label={muted ? 'Unmute' : 'Mute'} className="inline-flex size-10 items-center justify-center rounded-full hover:bg-white/15">
         <Icon name={muted ? 'micOff' : 'mic'} className="size-5" />
       </button>
@@ -450,6 +457,7 @@ export function CallButtons({ conv }: { conv: string }) {
         type="button"
         disabled={busy}
         onClick={() => accept(ongoing.kind === 'video', ongoing).catch(showError)}
+        title={ongoing.recording ? `This call is being recorded by ${isMe(ongoing.recording.by) ? 'you' : personName(ongoing.recording.by)}` : undefined}
         className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-emerald-600 px-3 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
       >
         <Icon name={ongoing.kind === 'video' ? 'video' : 'phone'} className="size-4" /> {ongoing.remote?.state === 'voicemail' ? 'Pick up' : 'Join call'}
@@ -483,7 +491,7 @@ export function CallLogRow({ m }: { m: Message }) {
     <li id={`m-${m.id}`} data-n={m.n > 0 ? m.n : undefined} className="my-3 flex justify-center px-3">
       <span className="inline-flex max-w-full items-center gap-2 rounded-full border border-line bg-panel py-1 pl-3 pr-1 text-sm shadow-sm">
         <Icon name={icon} className={`size-4 shrink-0 ${missed ? 'text-red-600 dark:text-red-400' : 'text-muted'}`} />
-        <span className={`truncate ${missed ? 'font-medium text-red-700 dark:text-red-300' : ''}`}>{m.deleted ? 'Call' : text}</span>
+        <span className={`${missed ? 'font-medium text-red-700 dark:text-red-300' : ''}`}>{m.deleted ? 'Call' : text}</span>
         <span className="shrink-0 text-xs text-muted">{fmtTime(m.ts.recv)}</span>
         {callsAvailable() && has(e?.info, 'calls') && !m.deleted ? (
           <>

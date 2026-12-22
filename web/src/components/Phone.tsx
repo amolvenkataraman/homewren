@@ -330,10 +330,10 @@ export function TransferBar() {
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
-export function VoiceMessage({ f, seconds, voicemail, mine }: { f: FileRef; seconds?: number; voicemail?: boolean; mine: boolean }) {
+export function VoiceMessage({ f, seconds, voicemail, recording, mine }: { f: FileRef; seconds?: number; voicemail?: boolean; recording?: boolean; mine: boolean }) {
   const url = safeMediaUrl(f.url)
   if (!url) return null
-  return <AudioRow url={url} seconds={seconds} name={voicemail ? 'Voicemail' : f.name || 'Audio'} what={voicemail ? 'voicemail' : 'audio'} mine={mine} />
+  return <AudioRow url={url} seconds={seconds ?? (f.duration_ms ? f.duration_ms / 1000 : undefined)} name={voicemail ? 'Voicemail' : recording ? 'Call recording' : f.name || 'Audio'} what={voicemail ? 'voicemail' : recording ? 'call recording' : 'audio'} mine={mine} />
 }
 
 /** Play, where it is, how long. `what` names it to screen readers. */
@@ -356,7 +356,7 @@ export function AudioRow({ url, seconds, name, what, mine, wide }: { url: string
       </button>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 text-sm font-medium">
-          {what !== 'audio' && <Icon name="voicemail" className="size-4" />}
+          {what !== 'audio' && <Icon name={what === 'call recording' ? 'record' : 'voicemail'} className="size-4" />}
           <span className="truncate">{name}</span>
           <span className="ml-auto text-xs font-normal tabular-nums opacity-80">{playing || at ? `${clock(at)} / ${clock(len)}` : clock(len)}</span>
         </span>

@@ -13,6 +13,7 @@ import { peopleOnly, stateText } from '../lib/presence'
 import { MarkedAvatar, RING } from './Marks'
 import { fmtListTime } from '../lib/text'
 import { actionOf, levelOf, categoryInfo, categoryTitle, normalizeHost, setServerList, type Action, type BlockedEntry, type Category } from '../lib/thirdparty'
+import type { RecordingPolicy } from '../lib/recording'
 import type { AdminUser, BridgeObj, Reach, User } from '../lib/types'
 import { REACH_TEXT } from '../lib/reach'
 import { AdminAgents } from './Agents'
@@ -432,16 +433,20 @@ function CreateUser({ onDone }: { onDone: () => Promise<void> }) {
   )
 }
 
+type ServerSettings = { registration: 'open' | 'closed'; group_limit: number; call_recording?: RecordingPolicy }
+
 function Settings() {
   const [reg, setReg] = useState<'open' | 'closed' | null>(null)
   const [limit, setLimit] = useState('')
-  const [saved, setSaved] = useState<{ registration: string; group_limit: number } | null>(null)
+  const [saved, setSaved] = useState<ServerSettings | null>(null)
+  const [rec, setRec] = useState<RecordingPolicy | undefined>()
   const [busy, setBusy] = useState(false)
   useEffect(() => {
-    api<{ registration: 'open' | 'closed'; group_limit: number }>('GET', '/admin/settings').then((s) => {
+    api<ServerSettings>('GET', '/admin/settings').then((s) => {
       setSaved(s)
       setReg(s.registration)
       setLimit(String(s.group_limit))
+      setRec(s.call_recording)
     }, showError)
   }, [])
   const n = Number(limit)
@@ -450,9 +455,9 @@ function Settings() {
     e.preventDefault()
     setBusy(true)
     try {
-      const s = await api<{ registration: 'open' | 'closed'; group_limit: number }>('PATCH', '/admin/settings', { body: { registration: reg, group_limit: n } })
+      const s = await api<ServerSettings>('PATCH', '/admin/settings', { body: { registration: reg, group_limit: n, ...(rec && { call_recording: rec }) } })
       setSaved(s)
-      if (S.disc) S.disc = { ...S.disc, registration: s.registration, limits: { ...S.disc.limits, group_size: s.group_limit } }
+      if (S.disc) S.disc = { ...S.disc, registration: s.registration, limits: { ...S.disc.limits, group_size: s.group_limit }, ...(S.disc.calls && { calls: { ...S.disc.calls, recording: s.call_recording } }) }
       toast('Settings saved.', 'info')
     } catch (err) {
       showError(err)
@@ -494,7 +499,29 @@ function Settings() {
         <input id="group-limit" type="number" inputMode="numeric" min={2} max={500} className="field max-w-32" value={limit} onChange={(e) => setLimit(e.target.value)} aria-invalid={!valid} />
         <p className="mt-1.5 text-xs text-muted">{valid ? 'Between 2 and 500 people. Lowering it doesn’t remove anyone.' : 'Enter a whole number from 2 to 500.'}</p>
       </div>
-      <button type="submit" className="btn-primary" disabled={busy || !valid || (reg === saved.registration && n === saved.group_limit)}>
+      {rec && (
+        <fieldset>
+          <legend className="label">Who can record calls</legend>
+          <div className="space-y-1.5">
+            {(
+              [
+                ['anyone', 'Anyone in the call', 'Every app sounds a tone and shows who is recording, and anyone in the call can stop it.'],
+                ['starter', 'Only the person who started the call', 'Everyone in it is told in the same way.'],
+                ['off', 'Nobody', 'Calls can’t be recorded on this server.'],
+              ] as const
+            ).map(([v, title, hint]) => (
+              <label key={v} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm ${rec === v ? 'border-accent bg-accent-soft' : 'border-line hover:bg-raised'}`}>
+                <input type="radio" name="call-recording" value={v} checked={rec === v} onChange={() => setRec(v)} className="mt-0.5 size-4 accent-[var(--c-accent)]" />
+                <span>
+                  <span className="block font-medium">{title}</span>
+                  <span className="block text-xs text-muted">{hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      <button type="submit" className="btn-primary" disabled={busy || !valid || (reg === saved.registration && n === saved.group_limit && rec === saved.call_recording)}>
         {busy && <Spinner className="size-4" />} Save settings
       </button>
     </form>
