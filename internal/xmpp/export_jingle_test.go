@@ -2,7 +2,10 @@
 
 package xmpp
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // JingleToSDP and SDPToJingle let the tests' apps speak Jingle too. mids,
 // when given, replace the contents' names.
@@ -35,4 +38,11 @@ func SDPToJingle(texts, names []string, bundle bool) (string, error) {
 		b.Write(c.Bytes())
 	}
 	return b.String(), nil
+}
+
+// SetCallWaits shortens the waits for the other end, and puts them back.
+func SetCallWaits(connect, away time.Duration) func() {
+	c, a := connectWait, awayWait
+	connectWait, awayWait = connect, away
+	return func() { connectWait, awayWait = c, a }
 }

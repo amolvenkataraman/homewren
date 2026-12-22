@@ -469,7 +469,7 @@ func (ss *session) handlePresence(el *Element) {
 			// Another person: their combined presence (spec §6.12), if
 			// they are a person and not offline.
 			if v := s.hub.Presence.Shown(u.ID); personAddr(u.Addr) && v.State != hub.Offline {
-				ss.send(s.presenceStanza(u.Addr, v, ss.full))
+				ss.send(ss.appPresence(u.Addr, v, ss.full))
 			}
 			return
 		}

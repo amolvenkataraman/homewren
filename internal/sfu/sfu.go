@@ -201,7 +201,7 @@ func New(cfg Config, presence func(callID string)) (*SFU, error) {
 		s.tcp = tl
 		s.tcpMux = webrtc.NewICETCPMux(nil, tl, 32)
 	}
-	s.udpMux = webrtc.NewICEUDPMux(nil, &stunConn{PacketConn: uc})
+	s.udpMux = webrtc.NewICEUDPMux(nil, &stunConn{UDPConn: uc})
 	s.v4only = network == "udp4"
 	if err := s.build(ips); err != nil {
 		s.closePorts()

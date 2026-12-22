@@ -4,11 +4,14 @@ package xmpp
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/base64"
 	"encoding/json"
 	"slices"
 	"strings"
 	"time"
 
+	"hcpd/internal/herr"
 	"hcpd/internal/ids"
 	"hcpd/internal/safe"
 	"hcpd/internal/sfu"
@@ -32,6 +35,7 @@ const (
 	nsCaps     = "http://jabber.org/protocol/caps"
 
 	maxEarly = 32               // contents with candidates kept until the session is up
+	capsNode = "urn:hcp:hcpd"   // an identifier, not an address
 	ringMax  = 60 * time.Second // an event older than this no longer rings
 )
 
@@ -49,6 +53,12 @@ type Calls interface {
 	Mute(call, device, sid string, audio, video bool) error
 	MediaAddrs() []string
 }
+
+// Times a call may have only this person in it (tests shorten them).
+var (
+	connectWait = 40 * time.Second // from the answer until both are connected
+	awayWait    = 6 * time.Second  // when the other drops off: they may be back
+)
 
 type jstate int
 
@@ -74,10 +84,34 @@ type jcall struct {
 	names  []string // contents, audio first
 	split  bool
 	early  []*Element // transports that came before the session was up
+	info   []*Element // session-infos that came before the session was up
 	mute   [2]bool
+	alone  *time.Timer // ends the call if the other end isn't there by then
 }
 
 func (ss *session) callsOK() bool { return ss.srv.Calls != nil && ss.local() }
+
+// callable: a person of this server's own, who a call can reach. Phones and
+// people on other servers need an HCP app.
+func (s *Server) callable(to jid) bool {
+	return to.domain == s.cfg.Domain && to.local != "" && !ids.IsBridgedForm(to.user()) && !strings.ContainsAny(to.user(), "@/:")
+}
+
+// callCaps is callInfo's verification string (XEP-0115 §5).
+var callCaps = func() string {
+	var id string
+	var vars []string
+	for _, c := range callInfo().Children {
+		if c.Name() == "identity" {
+			id = c.Get("category") + "/" + c.Get("type") + "//" + c.Get("name") + "<"
+		} else {
+			vars = append(vars, c.Get("var")+"<")
+		}
+	}
+	slices.Sort(vars)
+	sum := sha1.Sum([]byte(id + strings.Join(vars, "")))
+	return base64.StdEncoding.EncodeToString(sum[:])
+}()
 
 func (ss *session) callPeer(to jid) string { return ss.srv.userJID(to.user()) + "/" + presenceRes }
 
@@ -116,7 +150,7 @@ func (ss *session) peerCall(sid string, to jid) *jcall {
 }
 
 func (ss *session) keepCall(k *jcall) {
-	if ss.calls == nil {
+	if ss.calls == nil { // the first (dropCalls sets callsDone)
 		ss.calls = map[string]*jcall{}
 	}
 	ss.calls[k.id] = k
@@ -142,6 +176,7 @@ func reason(cond string) *Element { return E(nsJingle, "reason").Add(E(nsJingle,
 // finish ends the call in the app, however far it had come. ss.jmu is held.
 func (ss *session) finish(k *jcall, declined bool, cond string) {
 	delete(ss.calls, k.id)
+	k.together()
 	switch {
 	case k.joined || k.init != nil: // there is a Jingle session
 		if declined {
@@ -184,11 +219,89 @@ func (ss *session) hangUp(k *jcall) {
 	})
 }
 
+// waitFor ends the call if the other person isn't connected within d. No
+// event says that somebody never came. ss.jmu is held.
+func (ss *session) waitFor(k *jcall, d time.Duration) {
+	if k.alone != nil {
+		return
+	}
+	var t *time.Timer
+	t = time.AfterFunc(d, func() {
+		defer safe.Recover("xmpp call")
+		ss.jmu.Lock()
+		mine := k.alone == t
+		if mine {
+			k.alone = nil
+		}
+		ss.jmu.Unlock()
+		if mine {
+			ss.checkAlone(k, true)
+		}
+	})
+	k.alone = t
+}
+
+func (k *jcall) together() {
+	if k.alone != nil {
+		k.alone.Stop()
+		k.alone = nil
+	}
+}
+
+// checkAlone ends an answered call that the other person isn't in, or, when
+// both should be connected by now, that this one isn't.
+func (ss *session) checkAlone(k *jcall, both bool) {
+	c, err := ss.srv.st.CallByID(ss.ctx, k.id)
+	ss.jmu.Lock()
+	defer ss.jmu.Unlock()
+	if ss.calls[k.id] != k || k.state == jRinging {
+		return
+	}
+	if err == nil && c != nil && c.State != store.CallEnded && ss.otherIn(c) && (!both || ss.meIn(c.Participants)) {
+		k.met = k.met || both
+		return
+	}
+	cond := "success"
+	if !k.met && both {
+		cond = "connectivity-error"
+	}
+	ss.finish(k, false, cond)
+	ss.hangUp(k)
+}
+
+// CallLeft: this user hung up. The apps they were talking to needn't wait
+// to see whether they come back.
+func (s *Server) CallLeft(call, user string) {
+	s.mu.Lock()
+	var all []*session
+	for id, m := range s.sessions {
+		if id != user {
+			for ss := range m {
+				all = append(all, ss)
+			}
+		}
+	}
+	s.mu.Unlock()
+	go func() {
+		defer safe.Recover("xmpp call")
+		for _, ss := range all {
+			ss.jmu.Lock()
+			k := ss.calls[call]
+			ss.jmu.Unlock()
+			if k != nil {
+				ss.checkAlone(k, false)
+			}
+		}
+	}()
+}
+
 // dropCalls: the app is gone for good.
 func (ss *session) dropCalls() {
 	ss.jmu.Lock()
 	defer ss.jmu.Unlock()
+	ss.callsDone = true
 	for _, k := range ss.calls {
+		k.together()
 		if k.theirs || k.state != jRinging {
 			ss.hangUp(k)
 		}
@@ -234,6 +347,7 @@ func (ss *session) callMessage(el, m *Element, to jid) {
 		})
 	case m.Name() == "retract" && k.theirs || m.Name() == "finish" && !k.joined && k.state != jRinging:
 		delete(ss.calls, k.id)
+		k.together()
 		ss.hangUp(k)
 		ss.jmu.Unlock()
 	default: // ringing, or a finish beside a session-terminate
@@ -284,6 +398,9 @@ func (ss *session) propose(m *Element, to jid) {
 
 // begin starts the call the app asks for, and says the other end rings.
 func (ss *session) begin(k *jcall, to jid) error {
+	if !ss.srv.callable(to) {
+		return herr.Forbiddenf("calls to a phone or another server need an HCP app")
+	}
 	if err := ss.mayWrite(to.user()); err != nil {
 		return err
 	}
@@ -298,6 +415,9 @@ func (ss *session) begin(k *jcall, to jid) error {
 	// Held until the call is noted, so its events find it.
 	ss.jmu.Lock()
 	defer ss.jmu.Unlock()
+	if ss.callsDone {
+		return errJingle
+	}
 	if ss.peerCall(k.sid, to) != nil {
 		return nil // sent again
 	}
@@ -327,6 +447,7 @@ func (ss *session) begin(k *jcall, to jid) error {
 // goAhead: the other person answered. ss.jmu is held.
 func (ss *session) goAhead(k *jcall) {
 	k.state = jAnswered
+	ss.waitFor(k, connectWait)
 	if k.init != nil {
 		ss.acceptInitiate(k)
 		return
@@ -340,8 +461,12 @@ func (ss *session) answer(k *jcall) {
 	ss.jmu.Lock()
 	defer ss.jmu.Unlock()
 	if ss.calls[k.id] != k {
+		if err == nil { // the app went away meanwhile
+			ss.hangUp(k)
+		}
 		return
 	}
+	ss.waitFor(k, connectWait)
 	if err == nil {
 		k.split = k.video && ss.unbundled()
 		k.names = []string{"0"}
@@ -435,7 +560,11 @@ func (ss *session) jingleIQ(iq, j *Element, to jid) {
 			}
 		}
 	case "session-info":
-		ss.muted(k, j)
+		if k.state == jUp {
+			ss.muted(k, j)
+		} else if len(k.info) < 8 {
+			k.info = append(k.info, j)
+		}
 	case "content-add": // a picture added to a voice call: not here yet
 		r := E(nsJingle, "jingle")
 		for _, c := range j.Children {
@@ -449,6 +578,7 @@ func (ss *session) jingleIQ(iq, j *Element, to jid) {
 		ss.jingleSet(k, "content-reject", append(r.Children, reason("unsupported-applications"))...)
 	case "session-terminate":
 		delete(ss.calls, k.id)
+		k.together()
 		ss.hangUp(k)
 	}
 }
@@ -538,6 +668,10 @@ func (ss *session) up(k *jcall) {
 		ss.candidates(k, c)
 	}
 	k.early = nil
+	for _, j := range k.info {
+		ss.muted(k, j)
+	}
+	k.info = nil
 }
 
 func (ss *session) candidates(k *jcall, content *Element) {
@@ -629,9 +763,9 @@ func (ss *session) callEvent(typ string, c *store.Call, conv *store.ConvBrief) {
 		}
 	case other && me:
 		k.met = true
-	case k.met && !other: // two people's call is over when one is gone
-		ss.finish(k, false, "success")
-		ss.hangUp(k)
+		k.together()
+	case k.met: // two people's call is over when one is gone
+		ss.waitFor(k, awayWait)
 	}
 }
 
@@ -655,7 +789,7 @@ func (ss *session) elsewhere(k *jcall, did string) {
 func (ss *session) ring(c *store.Call) {
 	by := ss.srv.localpartOfAddr(c.By)
 	hex := strings.TrimPrefix(c.ID, "k_")
-	if ids.IsBridgedForm(by) || len(hex) != 32 || parseJID(ss.srv.userJID(by)).domain != ss.srv.cfg.Domain {
+	if ss.callsDone || len(hex) != 32 || !ss.srv.callable(parseJID(ss.srv.userJID(by))) {
 		return // a phone's call, or one from another server, needs an HCP app
 	}
 	k := &jcall{id: c.ID, media: "x" + randID(12), peer: ss.srv.userJID(by) + "/" + presenceRes, jmi: true, video: c.Kind == "video",

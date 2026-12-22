@@ -44,6 +44,9 @@ type Server struct {
 	fails *limit.Backoff // per-account backoff after wrong passwords, shared with XMPP (LoginBackoff)
 	mux   *http.ServeMux
 
+	// OnCallLeft hears that someone hung up, not just dropped off (xmpp.Server.CallLeft).
+	OnCallLeft func(call, user string)
+
 	pusher    Pusher // nil: Push profile off
 	vapidKey  string
 	pushQ     chan pushJob

@@ -156,13 +156,13 @@ func TestLinkCandidates(t *testing.T) {
 		return "a=candidate:1 1 " + proto + " 1 " + ip + " 7882 typ host\r\n"
 	}
 	in := "v=0\r\n" + line("udp", "192.168.1.5") + line("udp", "203.0.113.5") + line("udp", "home.example") + line("tcp", "203.0.113.5") + line("udp", "0.0.0.0") + "a=end\r\n"
-	if got := linkCandidates(in, true); got != "v=0\r\n"+line("udp", "203.0.113.5")+"a=end\r\n" {
+	if got := linkCandidates(in, linkAddrs(true)); got != "v=0\r\n"+line("udp", "203.0.113.5")+"a=end\r\n" {
 		t.Errorf("open: %q", got)
 	}
-	if got := linkCandidates(in, false); got != "v=0\r\n"+line("udp", "192.168.1.5")+line("udp", "203.0.113.5")+"a=end\r\n" {
+	if got := linkCandidates(in, linkAddrs(false)); got != "v=0\r\n"+line("udp", "192.168.1.5")+line("udp", "203.0.113.5")+"a=end\r\n" {
 		t.Errorf("paired: %q", got)
 	}
-	if got := linkCandidates(strings.Repeat(line("udp", "203.0.113.5"), 99), false); strings.Count(got, "candidate") != maxLinkCands {
+	if got := linkCandidates(strings.Repeat(line("udp", "203.0.113.5"), 99), linkAddrs(false)); strings.Count(got, "candidate") != maxLinkCands {
 		t.Errorf("%d candidates kept", strings.Count(got, "candidate"))
 	}
 }
@@ -323,11 +323,11 @@ func TestLinkSDPTricks(t *testing.T) {
 		head + "c=IN IP4 0.0.0.0\n\r" + cand,
 		head + "c=IN IP4 0.0.0.0\r\r\n" + cand,
 	} {
-		if out, err := checkLinkSDP(text, true); err == nil && strings.Contains(out, "127.0.0.1") {
+		if out, err := checkLinkSDP(text, linkAddrs(true)); err == nil && strings.Contains(out, "127.0.0.1") {
 			t.Errorf("let through: %q", out)
 		}
 	}
-	if out, err := checkLinkSDP(head+"c=IN IP4 0.0.0.0\r\n"+cand, true); err != nil || strings.Contains(out, "127.0.0.1") {
+	if out, err := checkLinkSDP(head+"c=IN IP4 0.0.0.0\r\n"+cand, linkAddrs(true)); err != nil || strings.Contains(out, "127.0.0.1") {
 		t.Errorf("an ordinary offer: %v %q", err, out)
 	}
 }

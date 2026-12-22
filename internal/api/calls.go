@@ -135,10 +135,17 @@ func (s *Server) endCall(ctx context.Context, p *auth.Principal, id string) (*st
 // leaveCall applies the hint (this device left) together with who the
 // media server has connected, so the call ends at once when the leaver was
 // the last one in it, and closes this device's media session.
+func (s *Server) callLeft(call, user string) {
+	if s.OnCallLeft != nil {
+		s.OnCallLeft(call, user)
+	}
+}
+
 func (s *Server) leaveCall(ctx context.Context, p *auth.Principal, id string) (*store.CallResult, error) {
 	res, err := s.st.LeaveCall(ctx, p.User, p.DeviceID, id, s.media.Connected(id))
 	if err == nil {
 		s.media.Leave(id, p.DeviceID, "", sfu.ReasonLeft)
+		s.callLeft(id, p.User.ID)
 	}
 	return res, err
 }

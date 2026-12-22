@@ -71,6 +71,17 @@ func (s *Server) presenceStanza(addr string, v hub.View, to string) *Element {
 	return p
 }
 
+// appPresence is presenceStanza for one of the server's own apps. It says
+// what calls are possible (XEP-0115): apps offer a call only to a contact
+// whose capabilities they could look up.
+func (ss *session) appPresence(addr string, v hub.View, to string) *Element {
+	p := ss.srv.presenceStanza(addr, v, to)
+	if v.State != hub.Offline && ss.callsOK() && ss.srv.callable(parseJID(p.Get("from"))) {
+		p.Add(E(nsCaps, "c", "hash", "sha-1", "node", capsNode, "ver", callCaps))
+	}
+	return p
+}
+
 // personAddr: presence of people only, not of bridges' own users.
 func personAddr(addr string) bool { return addr != "" && !strings.ContainsAny(addr, "*@/") }
 
@@ -86,7 +97,7 @@ func (ss *session) presenceEvent(typ string, data json.RawMessage) {
 			return
 		}
 		if personAddr(d.Addr) {
-			ss.send(ss.srv.presenceStanza(d.Addr, d.View, ss.full))
+			ss.send(ss.appPresence(d.Addr, d.View, ss.full))
 		}
 	case "presence.snapshot":
 		var snap hub.Snapshot
@@ -95,7 +106,7 @@ func (ss *session) presenceEvent(typ string, data json.RawMessage) {
 		}
 		for _, p := range snap.People {
 			if personAddr(p.Addr) {
-				ss.send(ss.srv.presenceStanza(p.Addr, p.View, ss.full))
+				ss.send(ss.appPresence(p.Addr, p.View, ss.full))
 			}
 		}
 	}

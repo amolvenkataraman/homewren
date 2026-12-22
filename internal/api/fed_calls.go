@@ -167,7 +167,9 @@ func (s *Server) fedCallAction(ctx context.Context, me store.User, convID string
 		case "call_decline":
 			res, err = s.st.DeclineCall(ctx, me, req.Call)
 		case "call_leave":
-			res, err = s.st.LeaveCall(ctx, me, dev, req.Call, s.media.Connected(req.Call))
+			if res, err = s.st.LeaveCall(ctx, me, dev, req.Call, s.media.Connected(req.Call)); err == nil {
+				s.callLeft(req.Call, me.ID)
+			}
 		case "call_end":
 			res, err = s.st.EndCall(ctx, me, req.Call)
 		case "call_voicemail":

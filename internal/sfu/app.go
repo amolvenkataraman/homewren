@@ -5,6 +5,7 @@ package sfu
 import (
 	"errors"
 	"net"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -37,6 +38,18 @@ type appLeg struct {
 	pcs    []*webrtc.PeerConnection
 	fill   sync.Mutex
 	theirs bool // the app offered
+	addr   func(netip.Addr) bool
+}
+
+// appAddr: which addresses an app may be at. Private ones are where the
+// household is, but this machine's own programs and what is only on its
+// wire are nobody's app: an app can't make the server knock there.
+func (s *SFU) appAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if ip.IsLoopback() { // unless it serves this machine only (tests)
+		return slices.ContainsFunc(s.cfg.IPs, func(a string) bool { x, err := netip.ParseAddr(a); return err == nil && x.IsLoopback() })
+	}
+	return !ip.IsLinkLocalUnicast() && ip != netip.AddrFrom4([4]byte{255, 255, 255, 255})
 }
 
 func (s *SFU) appAPI(ips []net.IP, port int) (*webrtc.API, error) {
@@ -48,7 +61,7 @@ func (s *SFU) newApp(who Who, sid string, sig Signal, m AppMedia) (*participant,
 	s.apiMu.Lock()
 	api := s.apps
 	s.apiMu.Unlock()
-	leg := &appLeg{theirs: m.Offer != nil}
+	leg := &appLeg{theirs: m.Offer != nil, addr: s.appAddr}
 	p := &participant{who: who, sid: sid, sig: sig, app: leg, made: time.Now(), publishing: [3]bool{true, m.Video, false}}
 	kinds := []webrtc.RTPCodecType{webrtc.RTPCodecTypeAudio}
 	if m.Video {
@@ -168,7 +181,7 @@ func localSDP(pc *webrtc.PeerConnection, answer bool) (string, error) {
 
 func (p *participant) setRemote(t webrtc.SDPType, texts []string) error {
 	for i, text := range texts {
-		text, err := checkLinkSDP(text, false)
+		text, err := checkLinkSDP(text, p.app.addr)
 		if err != nil {
 			return err
 		}
@@ -215,7 +228,7 @@ func (s *SFU) CandidateApp(callID, device, sid string, n int, candidate string) 
 	if many {
 		return errors.New("too many candidates")
 	}
-	if len(candidate) > 512 || !linkCandidate(candidate, false) {
+	if len(candidate) > 512 || !linkCandidate(candidate, p.app.addr) {
 		return nil // TCP, a name, or nonsense: nothing we use
 	}
 	mline := uint16(0)

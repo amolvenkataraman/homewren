@@ -5,6 +5,7 @@ package sfu
 import (
 	"encoding/binary"
 	"net"
+	"net/netip"
 	"time"
 )
 
@@ -13,15 +14,30 @@ import (
 // HCP apps never ask. Dino and Monal do ask a server of their maker's
 // unless the user's own server names one (spec §14.14), so this one is it.
 type stunConn struct {
-	net.PacketConn
+	*net.UDPConn
 	budget bucket // answers; only the mux's one reader uses it
 }
 
 const stunCookie = 0x2112A442
 
+// ReadFrom is here so that nothing reads around the filter.
 func (c *stunConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	n, from, err := c.ReadFromAddrPort(b)
+	if err != nil {
+		return n, nil, err
+	}
+	return n, net.UDPAddrFromAddrPort(from), nil
+}
+
+// WriteToAddrPort and ReadFromAddrPort are what the engine uses: they don't
+// allocate for every packet of every call.
+func (c *stunConn) WriteToAddrPort(b []byte, to netip.AddrPort) (int, error) {
+	return c.UDPConn.WriteToUDPAddrPort(b, to)
+}
+
+func (c *stunConn) ReadFromAddrPort(b []byte) (int, netip.AddrPort, error) {
 	for {
-		n, from, err := c.PacketConn.ReadFrom(b)
+		n, from, err := c.UDPConn.ReadFromUDPAddrPort(b)
 		if err != nil {
 			return n, from, err
 		}
@@ -31,8 +47,8 @@ func (c *stunConn) ReadFrom(b []byte) (int, net.Addr, error) {
 		if c.budget.rate == 0 {
 			c.budget.init(200 * 8) // 200 a second in all
 		}
-		if a, ok := from.(*net.UDPAddr); ok && c.budget.take(time.Now(), 1) {
-			_, _ = c.PacketConn.WriteTo(bindingAnswer(b[:20], a), from)
+		if c.budget.take(time.Now(), 1) {
+			_, _ = c.UDPConn.WriteToUDPAddrPort(bindingAnswer(b[:20], net.UDPAddrFromAddrPort(from)), from)
 		}
 	}
 }

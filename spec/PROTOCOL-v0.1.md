@@ -1353,7 +1353,7 @@ With open federation (the reference server: `HCP_FEDERATION=open` or `both`, §1
 - **Rooms elsewhere.** An XMPP app here can join rooms on other servers and talk in them: the server passes their presence, messages and queries through. Those rooms are not HCP conversations, so HCP apps don't see them and the server keeps no copy. The app's presence in such a room is its own act: people there see it. While the person is `invisible`, the server takes its `<show>`, status and priority out.
 - **Blocking** (XEP-0191, advertised on the server's disco#info with server-to-server on). Anyone on any XMPP server can write to the household, so each user can block a person (bare JID) or a whole server (domain). Stanzas from them are refused with `<service-unavailable/>` (presence is dropped) and never stored, and messages to them fail with `<not-acceptable/>` and `<blocked xmlns="urn:xmpp:blocking:errors"/>`. People on this server can't be blocked this way (`<not-allowed/>`): they are household members.
 - **Strangers and reach** (§6.10). A message from someone the recipient's contact rules don't let in is held as a request, or refused. A refused message, one to an account outside its reach, and one to an account that doesn't exist all get the same `<service-unavailable/>`; presence to them is dropped, and iq (vCard, ping) gets `<service-unavailable/>`. A held request answers nothing. Bridged people, bots and bridges' users are accounts that don't exist (§6.11). Accounts below `open` reach send nothing over server-to-server XMPP (`<not-allowed/>`). Replies to what a person's own XMPP app sent (a room elsewhere, a query) are not first contact.
-- Typing, chat states and presence (the combined one, §6.12, §14.3) cross between servers. Calls do not.
+- Typing, chat states and presence (the combined one, §6.12, §14.3) cross between servers. Calls do not (§14.14).
 
 ### 14.11 Not supported (yet)
 - **End-to-end encryption (OMEMO, OpenPGP).** HCP is plaintext at the server by design (TLS to the server). The server advertises no PEP, so apps publish no OMEMO device lists and send plain messages. A message carrying OMEMO, OpenPGP for XMPP or legacy PGP is refused with a `not-acceptable` error and a readable explanation. It is never stored as text. The same holds for messages from other servers.
@@ -1369,7 +1369,7 @@ Status against XEP-0479 (XMPP Compliance Suites), Core, IM and Mobile at the Adv
 | RFC 7622 addresses | Core | Done (localparts are HCP usernames) |
 | RFC 7590 TLS | Core | Done (TLS 1.3 for clients, 1.2 or later between servers) |
 | XEP-0030 Service Discovery | Core | Done |
-| XEP-0115 Entity Capabilities | Core | Passed through in presence; the server publishes none |
+| XEP-0115 Entity Capabilities | Core | Passed through in presence; people's combined presence carries the server's while calls are on (§14.14) |
 | XEP-0114 Component Protocol | Core | Done: components are bridges (§14.13); off by default, loopback or LAN only |
 | XEP-0163 PEP | Core (Advanced) | Deferred (no PEP, so no OMEMO device lists) |
 | XEP-0220 Server Dialback (with XEP-0344) | Core | Done, inside TLS only |
@@ -1395,6 +1395,8 @@ Status against XEP-0479 (XMPP Compliance Suites), Core, IM and Mobile at the Adv
 | XEP-0357 Push Notifications | Mobile (Advanced) | Done with server-to-server XMPP, to app servers that pass the third-party list; count only (§14.9) |
 | XEP-0199 Ping | (keep-alive) | Done |
 | XEP-0308, XEP-0424, XEP-0444, XEP-0461, XEP-0333, XEP-0085, XEP-0066, XEP-0428 | (outside the suites) | Done as mapped in §14.4 |
+| XEP-0166, 0167, 0176, 0320, 0338, 0353 Jingle calls | Calls | Done for apps signed in here (§14.14) |
+| XEP-0215 External Service Discovery | Calls | Done: the server's own media port, for address lookups only |
 
 This table was compiled from XEP-0479's 2023 suites without network access. Check it against the latest revision.
 
@@ -1433,14 +1435,15 @@ An XMPP gateway (Slidge's slidgram for Telegram, slidgnal for Signal, matteridge
 ### 14.14 Calls with XMPP apps
 An XMPP app signed in here can call, and be called by, the server's other people, whichever app they use. The app's call is an ordinary call (§6.9): it rings the other person's HCP and XMPP apps, it is logged, and the same rules decide who may call whom. Direct conversations only.
 
-- **The other end is the server.** To the app, every call is with `<them>@<domain>/hcp`, the resource their presence comes from (§14.3). Its disco#info lists Jingle, RTP audio and video, ICE-UDP, DTLS and message initiation. Sound and picture go to the server's media port, never to the other person's device, and the server decrypts them as it does every call's (§6.9).
+- **The other end is the server.** To the app, every call is with `<them>@<domain>/hcp`, the resource their presence comes from (§14.3). Its disco#info lists Jingle, RTP audio and video, ICE-UDP, DTLS and message initiation, and their presence carries the matching capabilities (XEP-0115), since apps offer calls only to a contact whose capabilities they could look up. Presence that leaves the server doesn't. Sound and picture go to the server's media port, never to the other person's device, and the server decrypts them as it does every call's (§6.9).
 - **Ringing** is Jingle Message Initiation (XEP-0353). An app's `<propose/>` starts the call. The server answers `<ringing/>`, then `<proceed/>` when somebody answers or `<reject/>` when they decline or nobody does. For a call to the person, each of their XMPP apps gets a `<propose/>` whose id is the call's, written as a UUID. When one of their apps answers or declines, the others get that as a carbon (XEP-0280). An app without carbons gets a `<retract/>`. A session-initiate without a `<propose/>` rings too, and is accepted when somebody answers.
 - **The session** is Jingle (XEP-0166, 0167, 0176, 0320, 0338): one Opus content, and one VP8 content for a video call. A session without a DTLS fingerprint is refused. The media ports are the ones of §6.9, but the server runs full ICE here, because these apps have no way to say or learn that a peer is ICE-lite.
 - **Without BUNDLE**, audio and video have a transport each. The server follows what a calling app offers. For an app it calls, it goes by the app's entity capabilities (Dino).
 - **The other person's screen** takes the place of their camera, since these apps show one picture.
-- **When one of the two leaves**, the app's session ends.
+- **Nobody is left alone.** When the other person hangs up, the app's session ends. When they drop off without hanging up, they have 6 seconds to come back. When 40 seconds after the answer the two aren't both connected, the call ends with `connectivity-error`.
+- **Where an app can be.** The server takes an app's UDP candidates at any unicast address, private ones too, except loopback, link-local and broadcast ones. Names (mDNS) are not looked up.
 - **Addresses.** The server lists itself as a STUN service (XEP-0215), and its media port answers plain binding requests, and nothing else of STUN or TURN. HCP apps never ask. Some XMPP apps ask their maker's server when the user's own names none, which would tell that server of every call. Dino still does so when every address of the server is private, because it ignores private addresses. Its user can only avoid that by using another app.
-- **Not carried in v0.1:** group calls, calls through a bridge or with someone on another server (these ring in HCP apps only), adding a picture to a voice call (`content-reject`), and recording: these apps can't show that a call is recorded, so a call with one isn't (§6.9, `unsupported`).
+- **Not carried in v0.1:** group calls, calls through a bridge or with someone on another server (these ring in HCP apps only, and an app's `<propose/>` to one is rejected), ICE restart (an app that changes networks has to call again), adding a picture to a voice call (`content-reject`), and recording: these apps can't show that a call is recorded, so a call with one isn't (§6.9, `unsupported`).
 
 ## Appendix: changes from the first draft
 - Status outside the server (§6.12, 21 December 2026): over a yellow lock or better, to people with an accepted chat, with a per-person switch (`/me/status-sharing`); `POST /fed/presence` (§12.10) and the feature `presence` between servers; `GET /bridge/owner/presence` (§10.3); XMPP contacts elsewhere and gateways get the combined presence instead of an app's own (§14.3, §14.13). Before, presence never left the server.

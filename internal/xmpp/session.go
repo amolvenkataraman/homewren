@@ -48,8 +48,9 @@ type session struct {
 	// stanzas as its users, so sends are the bridge's.
 	comp *compCtx
 
-	jmu   sync.Mutex
-	calls map[string]*jcall // this app's calls, by call id (jingle.go)
+	jmu       sync.Mutex
+	calls     map[string]*jcall // this app's calls, by call id (jingle.go)
+	callsDone bool              // the app is gone
 
 	// Stream management.
 	smOn      bool

@@ -4,6 +4,7 @@ package sfu
 
 import (
 	"net"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -197,5 +198,16 @@ func TestSTUNAnswer(t *testing.T) {
 	c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
 	if n, err := c.Read(b); err == nil {
 		t.Errorf("answered: % x", b[:n])
+	}
+}
+
+// An app can be on the LAN, but can't point the server at itself or its wire.
+func TestAppAddresses(t *testing.T) {
+	s := &SFU{cfg: Config{IPs: []string{"192.168.1.2"}}}
+	for a, want := range map[string]bool{"192.168.1.9": true, "100.64.0.3": true, "203.0.113.5": true, "fd00::5": true, "127.0.0.1": false,
+		"::1": false, "::ffff:127.0.0.1": false, "169.254.169.254": false, "fe80::1": false, "255.255.255.255": false} {
+		if got := s.appAddr(netip.MustParseAddr(a)); got != want {
+			t.Errorf("%s: %v", a, got)
+		}
 	}
 }

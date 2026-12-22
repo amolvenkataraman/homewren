@@ -193,7 +193,7 @@ func (ss *session) contactIQ(iq, q *Element, to jid) {
 			ss.result(iq, accountInfo(ss.srv.cfg.S2S && !ss.remote))
 			return
 		}
-		if to.resource == presenceRes && ss.callsOK() {
+		if to.resource == presenceRes && ss.callsOK() && ss.srv.callable(to) {
 			info := callInfo()
 			if n := q.Get("node"); n != "" {
 				info.Set("node", n)

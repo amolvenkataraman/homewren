@@ -37,6 +37,7 @@ func newCallEnv(t *testing.T) *env {
 	}
 	e.api.EnableCalls(m)
 	e.xs.Calls = e.api.XMPPCalls()
+	e.api.OnCallLeft = e.xs.CallLeft
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { e.api.RunCalls(ctx); close(done) }()
@@ -443,4 +444,93 @@ func TestJingleRefused(t *testing.T) {
 	// Without a fingerprint it wouldn't be encrypted: refused, and nobody rings.
 	a.jingle(peer, "session-initiate", `<content creator='initiator' name='voice'><description xmlns='`+rtpNS+`' media='audio'><payload-type id='111' name='opus' clockrate='48000' channels='2'/></description><transport xmlns='urn:xmpp:jingle:transports:ice-udp:1' ufrag='abcd' pwd='abcdabcdabcdabcdabcdab'/></content>`)
 	a.jin("session-terminate")
+}
+
+// Nobody is left in a call alone: not when the other end never connects,
+// not when it hangs up first, and not when an app answers and does nothing.
+func TestJingleAlone(t *testing.T) {
+	defer xmpp.SetCallWaits(2*time.Second, time.Second)()
+	e := newCallEnv(t)
+	alice, bob := e.user("alice"), e.user("bob")
+	conv := alice.direct("bob").ID
+	a := e.phone("alice", "a1", "https://conversations.im", false, false)
+	peer := "bob@" + domain + "/hcp"
+	over := func() {
+		t.Helper()
+		waitFor(t, "the end", func() bool { return alice.current(conv) == nil })
+	}
+	join := func(verb string) {
+		t.Helper()
+		if code := bob.call("POST", "/v1/calls/"+alice.current(conv).ID+"/"+verb, nil, nil); code >= 300 {
+			t.Fatalf("%s: %d", verb, code)
+		}
+	}
+
+	// Bob answers in an HCP app that never connects.
+	a.sid = "call-0001"
+	a.propose("bob@" + domain)
+	a.hear("ringing")
+	join("join")
+	a.hear("proceed")
+	a.start(peer)
+	if j := a.jin("session-terminate"); !strings.Contains(j.String(), "connectivity-error") {
+		t.Errorf("why: %s", j)
+	}
+	over()
+
+	// He hangs up before connecting: no waiting then.
+	xmpp.SetCallWaits(time.Minute, time.Minute)
+	a = e.phone("alice", "a2", "https://conversations.im", false, false)
+	a.sid = "call-0002"
+	a.propose("bob@" + domain)
+	a.hear("ringing")
+	join("join")
+	a.hear("proceed")
+	a.start(peer)
+	waitFor(t, "alice connected", func() bool { c := alice.current(conv); return c != nil && len(c.Participants) > 0 })
+	join("leave")
+	a.jin("session-terminate")
+	over()
+
+	// Alice's app says it answers a call and then nothing.
+	xmpp.SetCallWaits(2*time.Second, time.Second)
+	if code := bob.call("POST", "/v1/conversations/"+conv+"/call", map[string]string{"kind": "audio"}, nil); code != 200 {
+		t.Fatalf("start: %d", code)
+	}
+	a.sid = ""
+	a.sid = a.hear("propose").Child(jmiNS, "propose").Get("id")
+	a.say(peer, "proceed")
+	a.jin("session-initiate")
+	a.jin("session-terminate")
+}
+
+// A phone number, or someone on another server, can't be called from an XMPP
+// app; and presence says who can.
+func TestJingleReach(t *testing.T) {
+	e := newCallEnv(t)
+	e.user("alice")
+	bob := e.user("bob")
+	a := e.phone("alice", "a1", "https://conversations.im", false, false)
+	b := e.phone("bob", "b1", "https://conversations.im", false, false)
+	_ = b
+	p := a.expect("bob's presence", func(el *xmpp.Element) bool {
+		return el.Name() == "presence" && el.Get("from") == "bob@"+domain+"/hcp" && el.Get("type") == ""
+	})
+	c := p.Child("http://jabber.org/protocol/caps", "c")
+	if c == nil || c.Get("ver") == "" || c.Get("hash") != "sha-1" {
+		t.Fatalf("capabilities: %s", p)
+	}
+	node := c.Get("node") + "#" + c.Get("ver")
+	if q := a.iq("get", "bob@"+domain+"/hcp", `<query xmlns='http://jabber.org/protocol/disco#info' node='`+node+`'/>`); !strings.Contains(q.String(), node) || !strings.Contains(q.String(), jinNS) {
+		t.Errorf("features: %s", q)
+	}
+	for i, to := range []string{`tel\2f+14155550123`, `carol\40other.test`} {
+		a.sid = "call-000" + string(rune('1'+i))
+		a.propose(to + "@" + domain)
+		a.hear("reject")
+		if q := a.iq("get", to+"@"+domain+"/hcp", `<query xmlns='http://jabber.org/protocol/disco#info'/>`); strings.Contains(q.String(), jinNS) {
+			t.Errorf("%s offers calls: %s", to, q)
+		}
+	}
+	_ = bob
 }

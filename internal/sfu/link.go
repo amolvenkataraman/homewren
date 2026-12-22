@@ -214,7 +214,7 @@ func (l *link) local(d webrtc.SessionDescription) (string, error) {
 	case <-time.After(5 * time.Second):
 		return "", errors.New("gathering timed out")
 	}
-	return linkCandidates(l.pc.LocalDescription().SDP, l.opt.Public), nil
+	return linkCandidates(l.pc.LocalDescription().SDP, linkAddrs(l.opt.Public)), nil
 }
 
 // OfferLink starts a link from this server to the call's host, for the
@@ -251,7 +251,7 @@ func (s *SFU) LinkAnswer(callID, peer, answer string) error {
 	if l == nil {
 		return ErrNoSession
 	}
-	text, err := checkLinkSDP(answer, l.opt.Public)
+	text, err := checkLinkSDP(answer, linkAddrs(l.opt.Public))
 	if err == nil {
 		err = l.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: text})
 	}
@@ -264,7 +264,7 @@ func (s *SFU) LinkAnswer(callID, peer, answer string) error {
 // AcceptLink answers another server's offer for a call hosted here. The
 // caller has checked that the server has someone in the conversation.
 func (s *SFU) AcceptLink(callID string, opt LinkOptions, offer string) (string, error) {
-	text, err := checkLinkSDP(offer, opt.Public)
+	text, err := checkLinkSDP(offer, linkAddrs(opt.Public))
 	if err != nil {
 		return "", err
 	}
@@ -876,7 +876,7 @@ func (d *downTrack) onWanted(r *rtcp.ReceiverEstimatedMaximumBitrate) {
 // ---- descriptions ----
 
 // checkLinkSDP checks and cleans what the other server sent.
-func checkLinkSDP(text string, public bool) (string, error) {
+func checkLinkSDP(text string, use func(netip.Addr) bool) (string, error) {
 	var parsed sdp.SessionDescription
 	if len(text) > maxLinkSDP || parsed.UnmarshalString(text) != nil || len(parsed.MediaDescriptions) > linkAudio+linkVideo+4 {
 		return "", ErrLink
@@ -884,7 +884,7 @@ func checkLinkSDP(text string, public bool) (string, error) {
 	if strings.Contains(strings.ReplaceAll(text, "\r\n", ""), "\r") { // it ends a line for the parser, not for the filter
 		return "", ErrLink
 	}
-	text = linkCandidates(text, public)
+	text = linkCandidates(text, use)
 	// What counts is what the engine reads: nothing may be left that the
 	// filter took for something else.
 	parsed = sdp.SessionDescription{}
@@ -898,7 +898,7 @@ func checkLinkSDP(text string, public bool) (string, error) {
 	n := 0
 	for _, a := range all {
 		if strings.EqualFold(strings.TrimSpace(a.Key), sdp.AttrKeyCandidate) {
-			if n++; n > maxLinkCands || !linkCandidate(a.Value, public) {
+			if n++; n > maxLinkCands || !linkCandidate(a.Value, use) {
 				return "", ErrLink
 			}
 		}
@@ -906,24 +906,29 @@ func checkLinkSDP(text string, public bool) (string, error) {
 	return text, nil
 }
 
-func linkCandidate(c string, public bool) bool {
+func linkCandidate(c string, use func(netip.Addr) bool) bool {
 	f := strings.Fields(c)
 	if len(f) < 8 || !strings.EqualFold(f[2], "udp") {
 		return false
 	}
 	ip, err := netip.ParseAddr(f[4])
-	return err == nil && !ip.IsUnspecified() && !ip.IsMulticast() && (!public || PublicIP(ip))
+	return err == nil && !ip.IsUnspecified() && !ip.IsMulticast() && use(ip)
+}
+
+// linkAddrs: which addresses a link may have, public ones only or any.
+func linkAddrs(public bool) func(netip.Addr) bool {
+	return func(ip netip.Addr) bool { return !public || PublicIP(ip) }
 }
 
 // linkCandidates keeps the candidates a link may use: UDP, to an IP
 // address (never a name to look up), a public one when public, and not so
 // many that this server could be made to knock all over the place.
-func linkCandidates(text string, public bool) string {
+func linkCandidates(text string, use func(netip.Addr) bool) string {
 	var out strings.Builder
 	n := 0
 	for line := range strings.Lines(text) {
 		if c, ok := strings.CutPrefix(strings.TrimSpace(line), "a=candidate:"); ok {
-			if n >= maxLinkCands || !linkCandidate(c, public) {
+			if n >= maxLinkCands || !linkCandidate(c, use) {
 				continue
 			}
 			n++
