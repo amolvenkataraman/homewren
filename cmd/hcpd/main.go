@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -30,6 +31,7 @@ import (
 	"hcpd/internal/ids"
 	"hcpd/internal/media"
 	"hcpd/internal/push"
+	"hcpd/internal/safe"
 	"hcpd/internal/sfu"
 	"hcpd/internal/store"
 	"hcpd/internal/thirdparty"
@@ -55,7 +57,14 @@ func run() error {
 		"serve plain HTTP without TLS. For local testing ONLY: anyone on the network can read and change the traffic")
 	createAdmin := flag.String("create-admin", "",
 		"create an admin account with this username, or make an existing account an admin, then exit. Reads a password from the first line of stdin (optional for an existing account)")
+	showVersion := flag.Bool("version", false, "print the version (release and build commit) and exit")
 	flag.Parse()
+	api.Version = buildVersion()
+	if *showVersion {
+		fmt.Println("hcpd", api.Version)
+		return nil
+	}
+	warnUnknownEnv()
 	// -create-admin serves nothing, so it needs no TLS settings.
 	cfg, err := config.FromEnv(*insecure || *createAdmin != "")
 	if err != nil {
@@ -79,14 +88,17 @@ func run() error {
 		return err
 	}
 	st := store.New(pool, cfg.Domain, cfg.GroupLimit)
-	if !cfg.AllowRegister {
-		st.Defaults.Registration = "closed"
+	if cfg.AllowRegister {
+		st.Defaults.Registration = "open" // the default is closed (finding 6)
 	}
 	if err := st.Init(ctx, cfg.PublicURL); err != nil {
 		return err
 	}
 	if *createAdmin != "" {
 		return makeAdmin(ctx, st, *createAdmin)
+	}
+	if err := checkRegistration(ctx, cfg, st); err != nil {
+		return err
 	}
 	// Spec §5.4: never run on a refused third party (a big-tech service);
 	// a warned one (cloud, tunnel, hosting) is the operator's choice, logged
@@ -114,10 +126,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	go collectGarbage(ctx, st, disk)
+	go safe.Loop(ctx, "media gc", func(ctx context.Context) { collectGarbage(ctx, st, disk) })
 
 	events := hub.New()
 	apiSrv := api.New(cfg, st, events, disk)
+	checkProxyPins(apiSrv, cfg)
 	// Push only to the operator's own distributor (HCP_PUSH_HOSTS); never a
 	// vendor's push service. Unset: the Push profile is off.
 	pushHosts, err := push.ParseHosts(cfg.PushHosts)
@@ -142,6 +155,7 @@ func run() error {
 		apiSrv.EnablePush(ctx, push.NewSender(vapid, cfg.PushSubject, cfg.PushAllowPrivate, pushHosts), vapid.PublicKey(), pushHosts)
 		log.Printf("push: on, only to %s", cfg.PushHosts)
 	}
+	closeMedia := func() {}
 	if cfg.CallsEnabled() {
 		// The media server is in this process (internal/sfu): one UDP port for
 		// every call, optional ICE over TCP, no STUN or TURN (spec §6.9).
@@ -151,8 +165,12 @@ func run() error {
 			return fmt.Errorf("calls: %w (HCP_CALLS=off turns calls off)", err)
 		}
 		defer m.Close()
+		closeMedia = m.Close // at the start of shutdown: frees UDP/TCP media ports for the next start at once
 		apiSrv.EnableCalls(m)
-		go apiSrv.RunCalls(ctx)
+		go func() {
+			defer safe.Recover("calls")
+			apiSrv.RunCalls(ctx)
+		}()
 		log.Printf("calls: on, media in this process at %s", strings.Join(m.Candidates(), ", "))
 	}
 	if cfg.Federation != "off" {
@@ -164,11 +182,16 @@ func run() error {
 		return err
 	}
 
+	// Request contexts end with the drain deadline at the latest (BaseContext);
+	// long-polls and WebSockets end at once when shutdown starts (BeginShutdown).
+	reqCtx, endRequests := context.WithCancel(context.Background())
+	defer endRequests()
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           apiSrv,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return reqCtx },
 	}
 	errc := make(chan error, 2)
 	if cfg.XMPP {
@@ -198,11 +221,21 @@ func run() error {
 	case <-ctx.Done():
 	}
 	log.Print("shutting down")
+	closeMedia()
+	apiSrv.BeginShutdown() // long-polls answer, WebSockets close: clients reconnect to the next process
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(sctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	err = srv.Shutdown(sctx)
+	endRequests()
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		// A request that outlived the drain is cut off; that's still a clean stop.
+		log.Print("shutdown: some requests were still running after 10 s; closed them")
+		srv.Close()
+	case err != nil && !errors.Is(err, http.ErrServerClosed):
 		return err
 	}
+	log.Print("stopped")
 	return nil
 }
 
@@ -213,7 +246,8 @@ func startXMPP(ctx context.Context, cfg config.Config, certs *tlscert.Loader, st
 		PublicURL: cfg.PublicURL, UploadMax: cfg.UploadMax, AuthBurst: cfg.AuthBurst,
 		S2S: cfg.XMPPS2S, S2SAddr: cfg.XMPPS2SAddr, S2STLSAddr: cfg.XMPPS2STLSAddr,
 		ComponentAddr: cfg.XMPPComponentAddr, ComponentKeyFile: api.ComponentKeyFile(cfg), ComponentAnyAddress: cfg.XMPPComponentAnyAddress, ComponentLAN: cfg.XMPPComponentLAN,
-		ComponentBurst: cfg.BridgeBurst, ComponentRate: cfg.BridgeRate}
+		ComponentBurst: cfg.BridgeBurst, ComponentRate: cfg.BridgeRate,
+		Backoff: apiSrv.LoginBackoff()} // wrong passwords count against an account over HTTP and XMPP alike
 	if cfg.XMPPS2S && cfg.FedCA != "" {
 		// Extra roots for peers' certificates, as for HCP federation.
 		pem, err := os.ReadFile(cfg.FedCA)
@@ -260,10 +294,14 @@ func startXMPP(ctx context.Context, cfg config.Config, certs *tlscert.Loader, st
 	return nil
 }
 
-// connect retries for up to 30 seconds, so the server can start alongside the database.
+// connect retries for up to 30 seconds, so the server can start alongside
+// the database, saying so every few seconds.
 func connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	var lastErr error
 	for i := 0; i < 30; i++ {
+		if i > 0 && i%5 == 1 {
+			log.Printf("waiting for the database (%d s): %v", i, lastErr)
+		}
 		pcfg, err := pgxpool.ParseConfig(url)
 		if err != nil {
 			return nil, err

@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter'
 import './index.css'
 import App from './App'
+import { watchForUpdates } from './lib/update'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -13,9 +14,14 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 )
 
-// The service worker caches only this app's own files (see src/sw.js).
+// The service worker caches only this app's own files (see src/sw.js). A new
+// deployment shows "New version available" (lib/update.ts).
 if ('serviceWorker' in navigator && window.isSecureContext) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('service worker', err))
+    watchForUpdates(navigator.serviceWorker, {
+      addEventListener: (t, fn) => document.addEventListener(t, fn),
+      setInterval: (fn, ms) => window.setInterval(fn, ms),
+      visible: () => document.visibilityState === 'visible',
+    }).catch((err) => console.warn('service worker', err))
   })
 }

@@ -19,7 +19,7 @@ func (s *Store) CreateUser(ctx context.Context, localpart, displayName, password
 	var u User
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		var err error
-		u, err = newAccount(ctx, tx, localpart, displayName, &passwordHash, false)
+		u, err = newAccount(ctx, tx, localpart, displayName, &passwordHash, false, s.FirstUserAdmin)
 		return err
 	})
 	return u, err

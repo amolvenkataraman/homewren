@@ -12,6 +12,8 @@ import okio.Path.Companion.toOkioPath
 class HcpApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Our own crash log, on the phone only (Account › Send crash log to…); no crash-reporting service.
+        CrashLog.install(this)
         // Images (avatars, thumbnails, photos) share the API's OkHttp client. Signed URLs change every time they are
         // served, so requests key their caches by file id and variant (see ui/Images.kt), not by URL.
         SingletonImageLoader.setSafe { context ->

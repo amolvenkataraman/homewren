@@ -21,6 +21,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -312,6 +313,7 @@ type bufWriter struct {
 	h      http.Header
 	status int
 	buf    bytes.Buffer
+	stream *fedStream // a file to send instead of buf (fedDownload)
 }
 
 func (b *bufWriter) Header() http.Header { return b.h }
@@ -334,6 +336,22 @@ func (s *Server) fedSigned(w http.ResponseWriter, r *http.Request, h func(w http
 	if bw.status == 0 {
 		bw.status = 200
 	}
+	if st := bw.stream; st != nil {
+		// A file: hash it from disk, sign the hash, then stream it.
+		defer st.f.Close()
+		hs := sha256.New()
+		n, err := io.Copy(hs, st.f)
+		if _, serr := st.f.Seek(0, io.SeekStart); err != nil || serr != nil {
+			herr.Write(w, herr.New(herr.Internal, "couldn't read the file"))
+			return
+		}
+		w.Header().Set("Content-Type", st.mime)
+		w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
+		w.Header().Set(fed.HdrSig, s.fed.Identity().SignResponseHash(r.Header.Get(fed.HdrSig), 200, hex.EncodeToString(hs.Sum(nil))))
+		w.WriteHeader(200)
+		io.Copy(w, st.f)
+		return
+	}
 	for k, v := range bw.h {
 		w.Header()[k] = v
 	}
@@ -344,33 +362,67 @@ func (s *Server) fedSigned(w http.ResponseWriter, r *http.Request, h func(w http
 
 type fedHandler func(w http.ResponseWriter, r *http.Request, peer store.FedPeer, body []byte)
 
+// fedBodyMax caps the body of every server-to-server request but file
+// uploads (fedUpload streams those, up to HCP_UPLOAD_MAX).
+const fedBodyMax = 1 << 20
+
 // fedIn authenticates a server-to-server request: TLS always (even in test
-// mode), then a signature by a paired peer's pinned key or an open peer's
-// published one.
+// mode), then HCP-Fed-From must name a usable peer before the body is read
+// (at most fedBodyMax), then a signature by a paired peer's pinned key or an
+// open peer's published one. The read deadline is set in ServeHTTP.
 func (s *Server) fedIn(h fedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.fed == nil {
-			herr.Write(w, herr.NotFoundf("federation is off on this server"))
-			return
-		}
-		if !s.secure(r) {
-			herr.Write(w, herr.New(herr.TransportInsecure, "server-to-server requests must use TLS"))
-			return
-		}
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.cfg.UploadMax+1<<20))
-		if err != nil {
-			herr.Write(w, herr.New(herr.UploadSize, "request too large"))
+		if !s.fedTransport(w, r) {
 			return
 		}
 		s.fedSigned(w, r, func(w http.ResponseWriter) {
-			peer, err := s.fed.Authenticate(r.Context(), r, body)
+			peer, err := s.fed.PeerFor(r.Context(), r)
 			if err != nil {
+				refuseUnread(w, err)
+				return
+			}
+			body, err := io.ReadAll(io.LimitReader(r.Body, fedBodyMax+1))
+			if err != nil {
+				herr.Write(w, herr.BadRequestf("couldn't read the request"))
+				return
+			}
+			if len(body) > fedBodyMax {
+				refuseUnread(w, &herr.Error{Code: herr.BadRequest, Message: "request too large", HTTP: http.StatusRequestEntityTooLarge})
+				return
+			}
+			if peer, err = s.fed.VerifyHash(r.Context(), r, peer, fedBodyHash(body)); err != nil {
 				herr.Write(w, err)
 				return
 			}
 			h(w, r, peer, body)
 		})
 	}
+}
+
+// fedTransport: federation is on and the request came over TLS.
+func (s *Server) fedTransport(w http.ResponseWriter, r *http.Request) bool {
+	if s.fed == nil {
+		herr.Write(w, herr.NotFoundf("federation is off on this server"))
+		return false
+	}
+	if !s.secure(r) {
+		herr.Write(w, herr.New(herr.TransportInsecure, "server-to-server requests must use TLS"))
+		return false
+	}
+	return true
+}
+
+// refuseUnread answers err without reading the request body, and closes the
+// connection after: otherwise net/http would first read (and discard) up to
+// 256 KiB of it to keep the connection, at the sender's pace.
+func refuseUnread(w http.ResponseWriter, err error) {
+	w.Header().Set("Connection", "close")
+	herr.Write(w, err)
+}
+
+func fedBodyHash(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }
 
 // fedPair is POST /fed/pair: a server using one of our invites.
@@ -649,43 +701,74 @@ func (s *Server) fedAction(w http.ResponseWriter, r *http.Request, peer store.Fe
 
 // fedUpload is POST /fed/media: a file a peer's user is about to send in a
 // conversation hosted here (raw bytes; HCP-Fed-As names the user).
-func (s *Server) fedUpload(w http.ResponseWriter, r *http.Request, peer store.FedPeer, body []byte) {
-	as := strings.ToLower(r.Header.Get(fed.HdrAs))
-	if !ids.ValidLocalpart(as) {
-		herr.Write(w, herr.BadRequestf("HCP-Fed-As is required"))
+func (s *Server) fedUpload(w http.ResponseWriter, r *http.Request) {
+	if !s.fedTransport(w, r) {
 		return
 	}
-	u, ok, err := s.st.RemoteUser(r.Context(), as+"@"+peer.Domain)
-	if err != nil {
-		herr.Write(w, err)
-		return
-	}
-	if !ok {
-		herr.Write(w, herr.Forbiddenf("that user shares no conversation with this server"))
-		return
-	}
-	if int64(len(body)) > s.cfg.UploadMax {
-		herr.Write(w, herr.New(herr.UploadSize, "file too large"))
-		return
-	}
-	info, err := s.disk.Save(bytes.NewReader(body), r.Header.Get("Content-Type"), s.cfg.UploadMax)
-	if errors.Is(err, media.ErrEmpty) {
-		herr.Write(w, herr.BadRequestf("empty upload"))
-		return
-	}
-	if err != nil {
-		herr.Write(w, err)
-		return
-	}
-	if err := s.st.RecordUpload(r.Context(), u.ID, info); err != nil {
-		herr.Write(w, err)
-		return
-	}
-	writeJSON(w, 200, info)
+	// Errors are signed like every federation answer; the file streams to
+	// disk (never whole in memory) and is checked against the signature,
+	// which covers its sha256, after.
+	s.fedSigned(w, r, func(w http.ResponseWriter) {
+		peer, err := s.fed.PeerFor(r.Context(), r)
+		if err != nil {
+			refuseUnread(w, err)
+			return
+		}
+		as := strings.ToLower(r.Header.Get(fed.HdrAs))
+		if !ids.ValidLocalpart(as) {
+			refuseUnread(w, herr.BadRequestf("HCP-Fed-As is required"))
+			return
+		}
+		u, ok, err := s.st.RemoteUser(r.Context(), as+"@"+peer.Domain)
+		if err != nil {
+			refuseUnread(w, err)
+			return
+		}
+		if !ok {
+			refuseUnread(w, herr.Forbiddenf("that user shares no conversation with this server"))
+			return
+		}
+		if r.ContentLength > s.cfg.UploadMax {
+			refuseUnread(w, herr.New(herr.UploadSize, "file too large"))
+			return
+		}
+		if err := s.checkQuota(r.Context(), u.ID, r.ContentLength); err != nil {
+			refuseUnread(w, err)
+			return
+		}
+		info, err := s.disk.Save(r.Body, r.Header.Get("Content-Type"), s.cfg.UploadMax)
+		switch {
+		case errors.Is(err, media.ErrEmpty):
+			herr.Write(w, herr.BadRequestf("empty upload"))
+			return
+		case errors.Is(err, media.ErrTooLarge):
+			herr.Write(w, herr.New(herr.UploadSize, "file too large"))
+			return
+		case err != nil:
+			herr.Write(w, err)
+			return
+		}
+		if _, err := s.fed.VerifyHash(r.Context(), r, peer, strings.TrimPrefix(info.ID, "sha256:")); err != nil {
+			s.dropUnrecorded(r.Context(), info.ID) // not what the peer signed
+			herr.Write(w, err)
+			return
+		}
+		if err := s.checkQuota(r.Context(), u.ID, info.Size, info.ID); err != nil {
+			s.dropUnrecorded(r.Context(), info.ID)
+			herr.Write(w, err)
+			return
+		}
+		if err := s.st.RecordUpload(r.Context(), u.ID, info); err != nil {
+			herr.Write(w, err)
+			return
+		}
+		writeJSON(w, 200, info)
+	})
 }
 
 // fedDownload is GET /fed/media/{id}: a file on a message the peer's users
-// can see (or one they uploaded).
+// can see (or one they uploaded). It streams from disk: the response
+// signature covers the file's sha256, which is its id, checked first.
 func (s *Server) fedDownload(w http.ResponseWriter, r *http.Request, peer store.FedPeer, _ []byte) {
 	id := r.PathValue("id")
 	if !ids.ValidFile(id) {
@@ -702,16 +785,23 @@ func (s *Server) fedDownload(w http.ResponseWriter, r *http.Request, peer store.
 		herr.Write(w, err)
 		return
 	}
-	b, rerr := os.ReadFile(s.disk.Path(id))
-	if !ok || !have || rerr != nil {
+	f, ferr := os.Open(s.disk.Path(id))
+	if !ok || !have || ferr != nil {
 		herr.Write(w, herr.NotFoundf("no such file"))
 		return
 	}
-	w.Header().Set("Content-Type", info.Mime)
-	w.Write(b)
+	streamed := &fedStream{f: f, mime: info.Mime}
+	w.(*bufWriter).stream = streamed
 }
 
-// --- forwarding client writes in conversations hosted elsewhere ---
+// fedStream is a file fedSigned sends after its signed header instead of a
+// buffered body.
+type fedStream struct {
+	f    *os.File
+	mime string
+}
+
+// --- forwarding client writes in conversations hosted elsewhere ---// --- forwarding client writes in conversations hosted elsewhere ---
 
 // fedRoute wraps authenticated client handlers. Writes in a replica (a
 // conversation hosted on another server) go to the host; requests that name

@@ -16,6 +16,8 @@ import (
 	"reflect"
 	"sync"
 	"time"
+
+	"hcpd/internal/safe"
 )
 
 // Want is a bridge hcpd wants running in the worker.
@@ -313,6 +315,7 @@ func (h *Host) runOnce(ctx context.Context) (clean bool) {
 	msgs := make(chan *Msg, 64)
 	go func() {
 		defer close(msgs)
+		defer safe.Recover("bridge worker reader")
 		for {
 			m, err := conn.Recv()
 			if err != nil {
@@ -438,6 +441,7 @@ func (h *Host) env() []string {
 }
 
 func (h *Host) forwardLog(r io.Reader) {
+	defer safe.Recover("bridge worker log")
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {

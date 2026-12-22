@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"hcpd/internal/auth"
 	"hcpd/internal/herr"
+	"hcpd/internal/safe"
 	"hcpd/internal/store"
 )
 
@@ -44,11 +46,17 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 	deadline := time.NewTimer(time.Duration(timeout) * time.Second)
 	defer deadline.Stop()
-	for {
+	for first := true; ; first = false {
 		evs, err := s.st.EventsAfter(r.Context(), p.User.ID, after, eventBatch)
 		if err != nil {
 			herr.Write(w, err)
 			return
+		}
+		if first && len(evs) == 0 {
+			if err := s.checkCursor(r.Context(), after); err != nil {
+				herr.Write(w, err)
+				return
+			}
 		}
 		if len(evs) > 0 || timeout == 0 {
 			writeEvents(w, after, evs)
@@ -62,10 +70,38 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		case <-sub.Kill:
 			herr.Write(w, herr.New(herr.AuthRequired, "session revoked"))
 			return
+		case <-s.closing:
+			writeEvents(w, after, nil) // the server is stopping: an empty answer, the client polls again
+			return
 		case <-r.Context().Done():
 			return
 		}
 	}
+}
+
+// BeginShutdown ends long-polls (with an empty answer) and closes WebSockets
+// (going away), so http.Server.Shutdown doesn't wait its whole deadline on
+// them and clients reconnect to the next process at once.
+func (s *Server) BeginShutdown() {
+	s.closeOnce.Do(func() { close(s.closing) })
+}
+
+// checkCursor refuses a position past the server's last seq: it comes from
+// another history (the server was restored from an older backup). Waiting
+// there would silently skip every event up to it, so the client must start
+// again from GET /sync (spec §8, events.resync).
+func (s *Server) checkCursor(ctx context.Context, after int64) error {
+	if after == 0 {
+		return nil
+	}
+	cur, err := s.st.CurrentSeq(ctx)
+	if err != nil {
+		return err
+	}
+	if after > cur {
+		return herr.New(herr.EventsResync, fmt.Sprintf("this server's events end at %d, before your position %d (restored from a backup?): call GET /sync and follow from its seq", cur, after))
+	}
+	return nil
 }
 
 func writeEvents(w http.ResponseWriter, after int64, evs []store.Event) {
@@ -158,12 +194,20 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		c.Close(websocket.StatusPolicyViolation, "auth failed")
 		return
 	}
+	// The socket skips the HTTP middleware, so mark bridges and bots here as
+	// bridgeAct and botGate do: the call and presence guards depend on it.
+	if e := s.wsKind(p); e != nil {
+		wc.send(ctx, wsError(e.Code, e.Message))
+		c.Close(websocket.StatusPolicyViolation, "auth failed")
+		return
+	}
 
 	sub := s.hub.Subscribe(p.User.ID, p.DeviceID, true)
 	defer s.hub.Unsubscribe(sub)
 
 	// Presence (spec §6.12): a connected socket is a device. A person's
 	// counts as active until it says otherwise; a bridge's makes it running.
+	budget := newWSBudget() // wsrate.go
 	wp := &wsPresence{}
 	if id, ok := s.presenceIdent(p); ok {
 		wp.ident, wp.person = id, id.Owner == ""
@@ -174,6 +218,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	ops := make(chan clientOp)
 	go func() {
 		defer close(ops)
+		defer safe.Recover("WebSocket reader")
 		for {
 			_, b, err := c.Read(ctx)
 			if err != nil {
@@ -225,6 +270,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 
 	ping := time.NewTicker(30 * time.Second)
 	defer ping.Stop()
+	heard := time.Now() // the client's last op: a talking client needs no ping (WSQuietPing)
 	for {
 		var err error
 		select {
@@ -232,10 +278,27 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
+			heard = time.Now()
+			if ok, warn, closeIt := budget.op(op.Op, time.Now()); !ok {
+				if closeIt {
+					c.Close(websocket.StatusPolicyViolation, "too many ops")
+					return
+				}
+				if warn {
+					err = wc.send(ctx, map[string]any{"op": "error", "error": map[string]any{
+						"code": herr.RateLimited, "message": "too many WebSocket ops; slow down", "retry_after": 1}})
+				}
+				break
+			}
 			switch op.Op {
 			case "sync":
 				if op.After < 0 {
 					err = wc.send(ctx, wsError(herr.BadRequest, "after must be >= 0"))
+					break
+				}
+				if he := herr.As(s.checkCursor(ctx, op.After)); he != nil {
+					cursor = -1 // nothing more until a sync from a good position
+					err = wc.send(ctx, wsError(he.Code, he.Message))
 					break
 				}
 				cursor = op.After
@@ -274,7 +337,13 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			wc.send(ctx, map[string]any{"op": "events", "next": cursor, "events": []any{}})
 			c.Close(websocket.StatusPolicyViolation, "session revoked")
 			return
+		case <-s.closing:
+			c.Close(websocket.StatusGoingAway, "server restarting")
+			return
 		case <-ping.C:
+			if time.Since(heard) < WSQuietPing {
+				break // it's alive: don't wake a phone that pings on its own schedule
+			}
 			pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			err = c.Ping(pctx)
 			cancel()
@@ -288,6 +357,27 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// wsKind sets p.Bridge or p.Bot for a bridge's or bot's token, like the
+// bridgeAct and botGate middleware, and refuses a disabled bridge or a
+// deleted bot.
+func (s *Server) wsKind(p *auth.Principal) *herr.Error {
+	if b := s.st.BridgeOfUser(p.User.ID); b != nil {
+		if e := b.UseErr(); e != nil {
+			return e
+		}
+		p.Bridge = b
+		return nil
+	}
+	if b := s.st.BotOf(p.User.ID); b != nil {
+		p.Bot = b
+		return nil
+	}
+	if p.User.Kind == "bot" {
+		return herr.New(herr.AuthRequired, "this bot was deleted")
+	}
+	return nil
 }
 
 // wakeCoalesce is how long a WebSocket waits after a wake before fetching events.

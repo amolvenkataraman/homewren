@@ -194,10 +194,16 @@ func (s *Store) resolveFiles(ctx context.Context, q querier, userID, alsoUploade
 }
 
 // Ephemeral builds a persist:false message (n=0) for the hub; nothing is stored.
-// It returns the message and the conversation's current member IDs.
+// It returns the message and the conversation's current member IDs. A retry
+// with the same (device, txn) within a couple of minutes returns the original
+// message and nil members: it was delivered already (ephemeral.go).
 func (s *Store) Ephemeral(ctx context.Context, me User, deviceID, convID string, in *SendInput) (*Message, []string, error) {
 	if err := in.Validate(); err != nil {
 		return nil, nil, err
+	}
+	hash := txnHash(convID, in)
+	if m, err := s.ephTxns.recall(deviceID, in.Txn, hash, time.Now()); m != nil || err != nil {
+		return m, nil, err
 	}
 	if _, ok, err := memberRole(ctx, s.Pool, convID, me.ID); err != nil {
 		return nil, nil, err
@@ -219,6 +225,9 @@ func (s *Store) Ephemeral(ctx context.Context, me User, deviceID, convID string,
 		return nil, nil, err
 	}
 	members, err = s.ephemeralAudience(ctx, convID, members, in) // bots read only what concerns them (§11.2)
+	if err == nil {
+		s.ephTxns.remember(deviceID, in.Txn, hash, m, now)
+	}
 	return m, members, err
 }
 

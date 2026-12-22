@@ -231,6 +231,33 @@ class ChatSession(
         return run(conv, txn)
     }
 
+    /**
+     * Puts sends kept from before the app stopped ([Cache.Outbox]) back as pending and sends them again with their own
+     * txn: the server returns the original message if it already had it (§7). Failed ones come back failed, with
+     * Retry. Must be called on the store's thread, once the store has its conversations; returns the ones placed
+     * (sends to a conversation that is gone are dropped).
+     */
+    fun resume(sends: List<com.amolven.hcp.core.cache.Cache.PendingText>): List<com.amolven.hcp.core.cache.Cache.PendingText> {
+        val placed = ArrayList<com.amolven.hcp.core.cache.Cache.PendingText>()
+        for (s in sends) {
+            if (store.entry(s.conv) == null) continue
+            if (store.pending(s.conv, s.txn) != null) {
+                placed += s
+                continue
+            }
+            store.addPending(
+                Pending(
+                    txn = s.txn, conv = s.conv, type = Message.TYPE_TEXT, text = s.text, replyTo = s.replyTo, persist = true, sent = s.sent,
+                    status = if (s.failed) Pending.Status.Failed else Pending.Status.Sending,
+                    error = if (s.failed) "Not sent." else null,
+                ),
+            )
+            if (!s.failed) run(s.conv, s.txn)
+            placed += s
+        }
+        return placed
+    }
+
     /** Retries a failed send now (same txn), or cuts a retry wait short. */
     fun retry(conv: String, txn: String) {
         val p = store.pending(conv, txn) ?: return

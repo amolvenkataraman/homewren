@@ -5,6 +5,7 @@ package api_test
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // 34. Your account: profile, avatar, password, devices.
@@ -82,7 +83,20 @@ func TestA34Account(t *testing.T) {
 	if st, _ := bob.call("POST", "/v1/me/password", map[string]string{"old": "password-bob", "new": "short"}, nil); st != 400 {
 		t.Fatalf("short new password: %d", st)
 	}
+	// Changing the password ends every other session (open sockets too),
+	// as an admin's reset does; the device that changed it stays signed in.
+	phone := e.login("bob", "phone")
+	phoneWS := phone.ws(0)
 	bob.must("POST", "/v1/me/password", map[string]string{"old": "password-bob", "new": "new-password-1"}, nil)
+	if st, _ := phone.call("GET", "/v1/me", nil, nil); st != 401 {
+		t.Fatalf("another session survived a password change: %d", st)
+	}
+	if _, ok := phoneWS.try(3 * time.Second); ok {
+		if _, ok := phoneWS.try(3 * time.Second); ok {
+			t.Fatal("the other session's WebSocket stayed open")
+		}
+	}
+	bob.must("GET", "/v1/me", nil, nil)
 	if st, _ := e.call("POST", "/v1/auth/login", "", map[string]string{"username": "bob", "password": "password-bob"}, nil); st != 401 {
 		t.Fatalf("old password still works: %d", st)
 	}

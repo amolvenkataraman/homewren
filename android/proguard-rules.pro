@@ -10,3 +10,9 @@
 # Stack traces in crash reports from testers keep their line numbers (the file names are hidden).
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# WebRTC (calls): its Java side is reached from native code through JNI (observers, video sinks, the library
+# loader), which R8 can't see. Without these rules R8 dropped or renamed it and with it the whole call path of the
+# release build (no PeerConnection, no call.join). app's checkCallPath fails the release build if that happens again.
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**

@@ -30,6 +30,7 @@ import (
 	"hcpd/internal/bridgehost"
 	"hcpd/internal/bridges/matrix/mxid"
 	"hcpd/internal/herr"
+	"hcpd/internal/safe"
 	"hcpd/internal/store"
 	"hcpd/internal/thirdparty"
 )
@@ -111,7 +112,10 @@ func (s *Server) StartBuiltin(ctx context.Context, opt BuiltinOptions) error {
 		return fmt.Errorf("bridges socket: %w", err)
 	}
 	b.srv = &http.Server{Handler: s, ConnContext: bridgehost.MarkPrivate, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = b.srv.Serve(l) }()
+	go func() {
+		defer safe.Recover("built-in bridges socket")
+		_ = b.srv.Serve(l)
+	}()
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -131,7 +135,7 @@ func (s *Server) StartBuiltin(ctx context.Context, opt BuiltinOptions) error {
 			CrashMax: opt.CrashMax, BackoffMin: opt.BackoffMin, BackoffMax: opt.BackoffMax,
 		}, builtinSource{s})
 		b.hosts[n.Net] = h
-		go h.Run(ctx)
+		go safe.Loop(ctx, "built-in bridge host "+n.Net, h.Run) // a panic restarts the supervisor, never hcpd
 	}
 	s.st.SetBuiltinState(func(br *store.Bridge) (string, string) {
 		h := b.hosts[br.Builtin.Module]

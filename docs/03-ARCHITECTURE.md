@@ -10,17 +10,21 @@ One Go process: HTTP API, WebSocket hub and migration runner. One Postgres datab
 |---|---|---|
 | `DATABASE_URL` | (required) | Postgres connection string |
 | `HCP_DOMAIN` | (empty) | Optional server domain, needed only to open conversations to federation. Stored in `server_meta`; it can change only while no conversation has ever had federation on |
-| `HCP_LISTEN` | `:8443` | Listen address |
+| `HCP_LISTEN` | `:8443` (`127.0.0.1:8443` with `-insecure-plaintext-for-testing`) | Listen address. In test mode plain HTTP stays on the loopback unless this is set explicitly (a LAN test setup sets `0.0.0.0:8080`) |
 | `HCP_TLS_CERT`, `HCP_TLS_KEY` | (none) | PEM certificate chain and key: serve TLS directly |
 | `HCP_TRUSTED_PROXIES` | (none) | Comma-separated IPs or CIDRs of reverse proxies that terminate TLS. Required (with `HCP_PUBLIC_URL`) when there's no certificate |
+| `HCP_TLS_PROXY_CERT` | (none) | Behind a proxy: the proxy's certificate file(s), comma-separated, reread within a minute. `GET /v1/tls-binding` pins their keys (spec §5.4). Without it every app shows a red lock: hcpd warns loudly at startup and discovery reports `tls.proxy_pins` (`missing` or `unreadable`) |
 | `HCP_CORS_ORIGINS` | `*` | Web client origins allowed to call the API |
 | `HCP_DATA_DIR` | `./data` | Media storage |
 | `HCP_PUBLIC_URL` | `https://localhost:<port>` | The `https://` address clients use; in discovery and signed media URLs |
-| `HCP_ALLOW_REGISTER` | `true` in dev | Open registration on or off |
+| `HCP_ALLOW_REGISTER` | `false` | `true` opens self-registration (the default for the Admin › Settings value). On a public (non-loopback) `HCP_PUBLIC_URL`, hcpd refuses to start with registration open unless this is `true`, and then logs a warning; `false` closes a registration left open in Admin › Settings. On a public server the first account is **not** made admin: create it with `hcpd -create-admin <name>` (only a loopback test setup keeps "first sign-up is admin"). Bots default to admins only (Admin › Settings) |
 | `HCP_GROUP_LIMIT` | `50` | Cap on group size, set by the admin (lower it if you like) |
 | `HCP_UPLOAD_MAX` | `26214400` | Max upload bytes |
+| `HCP_UPLOAD_QUOTA` | `2147483648` (2 GiB) | Bytes of files one account may hold (each file counted once per account, a file already held costs nothing); `0` for no cap. Applies to paired servers' uploads for their people too. Past it: `limit.upload_quota` |
 | `DATABASE_URL` `pool_max_conns` | `16` | Database connections; add `?pool_max_conns=N` to the URL to change it |
 | (none) | | Third parties are refused like plaintext (spec §5.4); there is deliberately no setting. Admins can add hosts in Server administration |
+
+hcpd warns at startup about any `HCP_*` variable it doesn't read (a typo such as `HCP_ALLOW_REGISTRATION`; the list is `internal/config/known.go`). `hcpd -version` prints the release and the build's commit (from `-ldflags "-X main.revision=…"` or Go's VCS stamp), which discovery also reports as `server.version`. Startup logs each migration it applies; it refuses a database with migrations the binary doesn't know (an older binary on a newer schema) and warns when an applied migration file has changed.
 | `HCP_PUSH_HOSTS` | (none: push off) | Your own UnifiedPush distributor(s), `host` or `host:port`, comma-separated. Vendor push services (Google, Apple, Mozilla, Microsoft…) are refused |
 | `HCP_AUTH_BURST` | `10` | Login and sign-up attempts per client address before rate limiting (refills one per 6 s) |
 | `HCP_CALLS` | `on` | The Calls profile (spec §6.9). hcpd is its own media server (`internal/sfu`, a Pion WebRTC SFU in the same process): no LiveKit, no TURN or STUN, no other server. `off` turns calls off |

@@ -138,6 +138,10 @@ func newEnvFor(t *testing.T, dom string, cert tls.Certificate, opts ...func(*xmp
 		UploadMax: 1 << 20, AuthBurst: 1000, CORSOrigins: []string{"*"}, Insecure: true,
 		XMPP: true, XMPPDomain: dom, XMPPAddr: ":5222", XMPPTLSAddr: ":5223"}
 	st := store.New(pool, cfg.Domain, cfg.GroupLimit)
+	if cfg.AllowRegister {
+		st.Defaults.Registration = "open"
+	}
+	st.Defaults.Bots = "everyone"
 	disk, err := media.NewDisk(cfg.DataDir)
 	if err != nil {
 		t.Fatal(err)

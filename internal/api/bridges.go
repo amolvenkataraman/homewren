@@ -45,6 +45,12 @@ func newBridgeToken() (string, []byte, error) {
 
 // --- rate limit: one token bucket per bridge (spec §10.2) ---
 
+type bucket struct {
+	tokens float64
+	last   time.Time
+}
+
+// bridgeLimiter is keyed by bridge or bot id: few keys, no eviction needed.
 type bridgeLimiter struct {
 	mu    sync.Mutex
 	burst float64

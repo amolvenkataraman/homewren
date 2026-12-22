@@ -44,9 +44,10 @@ type Device struct {
 	Platform  *string    `json:"platform"` // mobile, desktop, web, or null (spec §6.12)
 }
 
-// newAccount inserts a user. The first account on a server is its admin; the
+// newAccount inserts a user. With firstAdmin, the first account on a server
+// is its admin (test setups on the loopback only, Store.FirstUserAdmin); the
 // advisory lock makes "first" exact when two sign up at once.
-func newAccount(ctx context.Context, tx pgx.Tx, lp, name string, hash *string, admin bool) (User, error) {
+func newAccount(ctx context.Context, tx pgx.Tx, lp, name string, hash *string, admin, firstAdmin bool) (User, error) {
 	u := User{ID: ids.New(ids.User), Addr: lp, DisplayName: name}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7262002)`); err != nil {
 		return u, err
@@ -56,11 +57,18 @@ func newAccount(ctx context.Context, tx pgx.Tx, lp, name string, hash *string, a
 		return u, herr.BadRequestf("username must be 1-64 characters: a-z, 0-9, dot, underscore, hyphen")
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO users (id, localpart, display_name, password_hash, admin)
-		VALUES ($1, $2, $3, $4, $5 OR NOT EXISTS (SELECT 1 FROM users))`, u.ID, lp, name, hash, admin)
+		VALUES ($1, $2, $3, $4, $5 OR ($6 AND NOT EXISTS (SELECT 1 FROM users)))`, u.ID, lp, name, hash, admin, firstAdmin)
 	if isUnique(err, "users_localpart_key") {
 		return u, herr.New(herr.ConflictUsername, "that username is taken")
 	}
 	return u, err
+}
+
+// HasAdmin reports whether any enabled admin account exists.
+func (s *Store) HasAdmin(ctx context.Context) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE admin AND disabled_at IS NULL)`).Scan(&ok)
+	return ok, err
 }
 
 // IsAdmin reports whether the user is an enabled admin.
@@ -134,6 +142,29 @@ func (s *Store) PasswordHash(ctx context.Context, userID string) (string, error)
 func (s *Store) SetPassword(ctx context.Context, userID, hash string) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE users SET password_hash=$2 WHERE id=$1`, userID, hash)
 	return err
+}
+
+// ChangePassword replaces the user's password hash and ends every other
+// session of the account (HTTP devices, XMPP sessions, bots' and bridges'
+// devices aside: those are other accounts), like an admin's reset. It
+// returns the revoked devices, so the caller closes their connections.
+func (s *Store) ChangePassword(ctx context.Context, userID, hash, keepDevice string) ([]string, error) {
+	var revoked []string
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash=$2 WHERE id=$1`, userID, hash); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `UPDATE devices SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL AND id <> $2 RETURNING id`, userID, keepDevice)
+		if err != nil {
+			return err
+		}
+		if revoked, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM push_subscriptions p USING devices d WHERE d.id = p.device_id AND d.user_id=$1 AND d.id <> $2`, userID, keepDevice)
+		return err
+	})
+	return revoked, err
 }
 
 // Devices lists the user's active logins.
@@ -284,7 +315,7 @@ func (s *Store) AdminCreateUser(ctx context.Context, lp, name, hash string, admi
 		return out, herr.BadRequestf("reach is local, verified or open")
 	}
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		u, err := newAccount(ctx, tx, lp, name, &hash, admin)
+		u, err := newAccount(ctx, tx, lp, name, &hash, admin, false)
 		if err != nil {
 			return err
 		}
@@ -312,7 +343,7 @@ func (s *Store) MakeAdmin(ctx context.Context, lp, hash string) (created bool, e
 			return herr.BadRequestf("a new account needs a password")
 		}
 		created = true
-		_, err = newAccount(ctx, tx, lp, lp, &hash, true)
+		_, err = newAccount(ctx, tx, lp, lp, &hash, true, false)
 		return err
 	})
 	return created, err

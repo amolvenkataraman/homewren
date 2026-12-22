@@ -34,7 +34,9 @@ const (
 	PolicyRestricted    = "policy.restricted"
 	GroupSize           = "limit.group_size"
 	UploadSize          = "limit.upload_size"
+	UploadQuota         = "limit.upload_quota" // the account's uploads would pass the server's per-account cap (§6.6)
 	ConflictTxn         = "conflict.txn"
+	EventsResync        = "events.resync" // the cursor is past the server's last seq (restored from a backup): start again from GET /sync (§8)
 	ConflictUsername    = "conflict.username"
 	FederationNoDomain  = "federation.no_domain"
 	TransportInsecure   = "transport.insecure"
@@ -68,9 +70,9 @@ func Status(code string) int {
 		return http.StatusBadGateway
 	case Forbidden, PolicyRestricted, TransportInsecure, TransportThirdParty, AuthDisabled, BridgeActAs, BotNotAllowed, BridgePending, BridgeNotAllowed:
 		return http.StatusForbidden
-	case GroupSize, ConflictTxn, ConflictUsername, FederationNoDomain, ConflictImport:
+	case GroupSize, ConflictTxn, ConflictUsername, FederationNoDomain, ConflictImport, EventsResync:
 		return http.StatusConflict
-	case UploadSize:
+	case UploadSize, UploadQuota:
 		return http.StatusRequestEntityTooLarge
 	case BadRequest, BridgeLogin:
 		return http.StatusBadRequest

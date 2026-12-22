@@ -95,19 +95,19 @@ Discovery (§4) carries the protocol `version` (`0.1`) and `features`, the featu
 { "hcp": "0.1", "version": "0.1", "api": "https://chat.home.example/v1",
   "server": { "name": "hcpd", "version": "0.1.0" },
   "domain": null,
-  "registration": "open",
+  "registration": "closed",
   "push": { "vapid_key": "BN3x…", "hosts": ["ntfy.home.example"] },
   "profiles": ["core", "media", "search", "admin", "push", "calls", "bridges", "bots"],
   "calls": { "v": 2, "udp": 7882, "tcp": 7881 },
   "third_party": { "refused": true, "list_version": "2026-12-15.1", "hosts": 289, "warnings": [] },
-  "bots": { "create": "everyone" },
+  "bots": { "create": "admins" },
   "xmpp": { "domain": "home.example", "groups": "groups.home.example", "ports": { "starttls": 5222, "direct_tls": 5223 }, "federates": false },
   "features": ["edit", "delete", "reactions", "replies", "read", "files", "shared_history", "ephemeral", "search", "calls", "bots"],
   "federation": { "key": "ed25519:9a3F…", "fingerprint": "3f1a:…", "url": "https://chat.home.example/v1",
                   "tiers": ["paired"], "features": ["edit", "delete", "reactions", "replies", "read", "files"] },
-  "limits": { "group_size": 50, "upload_bytes": 26214400 } }
+  "limits": { "group_size": 50, "upload_bytes": 26214400, "upload_quota_bytes": 2147483648 } }
 ```
-`version` is the protocol version (the same as `hcp`), and `features` the features the server implements (§2.1). `federation` (Federation profile) gives the server's federation key and its fingerprint, the URL other servers reach it at, the tiers it allows (`paired`, `open`) and the features it carries across servers (§12). `domain` is the server domain, or `null` for a fully local server. `registration` is `open` or `closed` (accounts made by the admin); clients hide sign-up when it is closed. `push.vapid_key` is the server's Web Push application server key (§6.7), present when the Push profile is. `group_size` is set by the admin (default 50). `calls` is present when the Calls profile is on (§6.9): `v` is the profile version (2: media through this server, negotiated on the WebSocket), and `udp` and `tcp` the media ports, for information (the addresses come in each offer). `third_party` is described in §5.4. `bots` (Bots profile) says who may create bots (§11.1). Bridges belong to one person each, so discovery doesn't list them: a person's own are in `GET /me/bridges` (§10.1). `xmpp` (XMPP profile) gives the XMPP domain, the groups service, the ports XMPP apps (and, when `federates` is true, other XMPP servers) connect to (§14.1). A server in test mode adds `"insecure": true` (§5.1); clients MUST show a persistent warning when they see it.
+`version` is the protocol version (the same as `hcp`), and `features` the features the server implements (§2.1). `federation` (Federation profile) gives the server's federation key and its fingerprint, the URL other servers reach it at, the tiers it allows (`paired`, `open`) and the features it carries across servers (§12). `domain` is the server domain, or `null` for a fully local server. `registration` is `open` or `closed` (accounts made by the admin); clients hide sign-up when it is closed. Servers SHOULD default to `closed`, and the reference server refuses to start with it `open` on an address others can reach unless its operator opts in explicitly. `push.vapid_key` is the server's Web Push application server key (§6.7), present when the Push profile is. `group_size` is set by the admin (default 50). `calls` is present when the Calls profile is on (§6.9): `v` is the profile version (2: media through this server, negotiated on the WebSocket), and `udp` and `tcp` the media ports, for information (the addresses come in each offer). `third_party` is described in §5.4. `bots` (Bots profile) says who may create bots (§11.1). Bridges belong to one person each, so discovery doesn't list them: a person's own are in `GET /me/bridges` (§10.1). `xmpp` (XMPP profile) gives the XMPP domain, the groups service, the ports XMPP apps (and, when `federates` is true, other XMPP servers) connect to (§14.1). A server in test mode adds `"insecure": true` (§5.1); clients MUST show a persistent warning when they see it. A server behind its own TLS-terminating proxy adds `"tls": {"proxy_pins": "ok"|"missing"|"unreadable"}`: anything but `ok` means `GET /tls-binding` carries no `spki` for the proxy, so clients will show TLS as ending before the server (red, §5.4); they SHOULD say it is the server's configuration (the proxy's certificate isn't pinned) rather than a third party.
 
 **Finding a server.** A client starts from the address the user types, such as `chat.home.example` or `https://chat.home.example:8443`. Without a scheme it uses `https://`, and it MUST NOT fall back to `http://` on its own. It fetches `/.well-known/hcp` from that origin and sends every later request to the absolute `api` URL; the WebSocket is `api` with `https` replaced by `wss`, plus `/ws`.
 
@@ -133,7 +133,7 @@ Web clients run on their own origins, so servers MUST support CORS on every endp
 - WebSocket clients send `{"op":"auth","token":…}` as the first frame (preferred), or pass `?token=`.
 - A disabled account can't log in (`auth.disabled`), and disabling one revokes all its tokens.
 - **Revoked sessions.** When a device's token is revoked (logout, `DELETE /me/devices/{id}`, an admin disabling the account or setting a new password), the server closes that device's WebSocket with code `1008` and reason `session revoked`, and answers every later request with `401 auth.required`. There is no event for it. The client then wipes its local data and returns to sign-in.
-- **Your account:** `PATCH /me` `{display_name?, avatar?}` (avatar: a file id you uploaded, or `null`); `POST /me/password` `{old, new}`; `GET /me/devices` lists your devices `{id, name, created_at, last_seen, current, platform}`; `DELETE /me/devices/{id}` revokes one.
+- **Your account:** `PATCH /me` `{display_name?, avatar?}` (avatar: a file id you uploaded, or `null`); `POST /me/password` `{old, new}` (ends every other session of the account); `GET /me/devices` lists your devices `{id, name, created_at, last_seen, current, platform}`; `DELETE /me/devices/{id}` revokes one.
 
 ### 5.4 Third parties
 Principle 10 is enforced with a shared list and two actions.
@@ -315,13 +315,13 @@ Rules:
 - `ts.recv` is authoritative; `ts.sent` is the client's claim.
 - `origin` is set on bridged messages: `{ "net": "tel" | "xmpp" | "matrix" | "whatsapp" | …, "remote_id": "…", "remote_from": "…", "line": "+91…", "imported": true }` (`imported` only on backfilled messages, §10.4).
 - A bot's messages may carry `actions` (buttons, §11.6), and its answers to commands carry `interaction` `{id, by, command?}` (§11.7). A private answer is an ephemeral message with `private: true`, delivered only to the person who asked.
-- **Ephemeral messages** (`persist: false`) are delivered to the conversation's devices connected over WebSocket (except the sending device) and are never stored, returned by history or search, or numbered (`n: 0`). In v0.1 they MUST NOT carry `files` (`bad_request`), because an uploaded file is already stored.
+- **Ephemeral messages** (`persist: false`) are delivered to the conversation's devices connected over WebSocket (except the sending device) and are never stored, returned by history or search, or numbered (`n: 0`). In v0.1 they MUST NOT carry `files` (`bad_request`), because an uploaded file is already stored. `txn` still applies, held in memory for a short window (the reference server keeps it 2 minutes): a retry within it returns the original message (`200`) without delivering it again, and the same `txn` with other content gives `conflict.txn`.
 - **Edits** (sender only) replace `body` and set `edited: true`. The server keeps earlier bodies as revisions, which clients can't read.
 - **Deleting** (sender or an owner) purges the content: the server MUST discard `body`, `fallback`, `files`, `reactions` and every revision, and returns a tombstone (`deleted: true`, with those fields absent). Deleted means gone, not hidden.
 - **Read markers and unread counts:** a member's `read_n` never decreases. Sending a message advances the sender's own `read_n` to it. `unread` counts messages above `read_n`, sent by others, not deleted, and visible to the member.
 
 ### 6.6 File
-- **Upload:** `POST /v1/media` with the raw bytes as the body and a `Content-Type` header → `{ id: "sha256:…", mime, size, w?, h? }`. The same bytes give the same id, whoever uploads them. The server sniffs the type and trusts the declared one only if the sniff is inconclusive and the declared type can't be active content. It records width and height for PNG, JPEG, GIF and WebP. Files over `limits.upload_bytes` give `limit.upload_size`.
+- **Upload:** `POST /v1/media` with the raw bytes as the body and a `Content-Type` header → `{ id: "sha256:…", mime, size, w?, h? }`. The same bytes give the same id, whoever uploads them. The server sniffs the type and trusts the declared one only if the sniff is inconclusive and the declared type can't be active content. It records width and height for PNG, JPEG, GIF and WebP. Files over `limits.upload_bytes` give `limit.upload_size`. A server MAY cap the bytes of files one account holds (`limits.upload_quota_bytes`, `0` for no cap; a file the account already holds costs nothing more); an upload past it gives `limit.upload_quota`.
 - **Use:** a message lists files by id (and an optional `name`). The sender must have uploaded the file or be able to see a message that carries it; the server fills in `mime`, `size`, `w` and `h`.
 - **Download:** `GET /v1/media/{id}` with a bearer token, if the user uploaded the file or can see a message that carries it. Avatars can be read by any user on the server.
 - **Thumbnails:** for images the server can decode (JPEG, PNG, GIF, WebP) a file reference also carries `thumb`, a signed URL for `GET /v1/media/{id}?variant=thumb`: at most 640 px on the longest side, JPEG for opaque images and PNG for transparent ones, the first frame of an animation. Servers make thumbnails on first request and keep them. Images over 50 megapixels get no thumbnail.
@@ -341,7 +341,7 @@ Push wakes a device; it never carries message content. It goes only to a push di
 - Servers MUST refuse push endpoints that aren't `https://` or aren't on `push.hosts`, MUST refuse to list a vendor push service as a host, and MUST NOT send to loopback, link-local or private addresses unless the operator allows it (for a distributor on the home network; the reference server's `HCP_PUSH_HOSTS` and `HCP_PUSH_ALLOW_PRIVATE`).
 
 ### 6.8 Administration (Admin profile)
-- An account is an **admin** or not. The first account created on a server is an admin; the reference server can also make one from the command line (`hcpd -create-admin <username>`).
+- An account is an **admin** or not. A server SHOULD NOT make the first account that signs up an admin when others can reach it (anyone could be first); the reference server makes admins from the command line (`hcpd -create-admin <username>`), and makes the first sign-up an admin only on a loopback test setup.
 - `GET /admin/users` → `[{id, addr, display_name, kind?, admin, disabled, reach, created_at, last_seen, devices}]`: this server's people and bots (`kind: "bot"`). Bridged people and bridges' own users are not accounts to manage here: an admin sees them with their bridges (§10.1, `GET /admin/bridges`). People on other servers aren't listed either.
 - `POST /admin/users` `{username, password, display_name?, admin?, reach?}` → `201`. Works when registration is closed. `reach` (§6.10) defaults to `open`.
 - `PATCH /admin/users/{addr}` `{display_name?, admin?, disabled?, password?, reach?}`. Disabling revokes the account's tokens and push subscriptions. A server MUST refuse to remove or disable its last admin (`forbidden`). Lowering `reach` makes the account leave every conversation now outside it, with `member.removed`; the answer lists them in `left: [{id, title}]`. Raising it changes nothing retroactively. Only people have a reach (`bad_request` for bots and bridged users).
@@ -503,7 +503,7 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `POST /auth/logout` | | `204` |
 | `GET /me` | | User, plus `admin` |
 | `PATCH /me` | `{display_name?, avatar?}` | User |
-| `POST /me/password` | `{old, new}` | `204`; a wrong `old` is `403` `auth.invalid` |
+| `POST /me/password` | `{old, new}` | `204`; every other session of the account ends (its devices are revoked, XMPP sessions included), as after an admin's reset; a wrong `old` is `403` `auth.invalid` |
 | `GET /me/devices` | | `[{id, name, created_at, last_seen, current, platform}]` (`platform`: as declared at login, or `null`) |
 | `DELETE /me/devices/{id}` | | `204` |
 | `GET /users` | `q=` (prefix of username or name) | `[User]`, at most 50: this server's people and the bots you may use (§11.1); never bridged people or bridges' own users, yours included |
@@ -566,6 +566,7 @@ An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "dat
 - **Ordering guarantee:** events become visible in `seq` order. Once a client has seen `seq` N, no event with a lower `seq` appears later, so "everything after N" never misses anything. (The reference server takes `seq` from a counter row locked until commit.)
 - **Message events carry current state.** `msg.new`, `msg.edited` and `msg.deleted` deliver the message as it is when the event is served, not as it was when written. Replaying old events can show a `msg.new` that is already edited or a tombstone, and clients MUST upsert messages by `id`. This keeps edited and deleted text out of the log.
 - **Starting point:** a new or wiped device calls `GET /sync` and follows from the `seq` it returns, rather than replaying from 0. The snapshot is consistent: everything up to that `seq` is in it, and nothing after.
+- **A position from another history:** if `after` is past the server's latest `seq` (the server was restored from an older backup), the server answers `events.resync` (409) to the long-poll, or as an `error` frame to `sync` and then sends nothing more until the next `sync`. The client MUST then call `GET /sync`, replace what it holds, and follow from the returned `seq`. A server restored from a backup SHOULD first raise its counter past any `seq` it handed out before, so that clients see new events rather than this error.
 
 **Long-poll:** `GET /events?after=N&timeout=30` returns at once if events exist after N, or holds until one arrives or the timeout passes (then `events: []`). It returns at most 500 events; `next` is the `seq` to use next time (the last returned, or N when there are none).
 
@@ -573,6 +574,7 @@ An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "dat
 - Client → server: `{"op":"auth","token":"…"}`, `{"op":"sync","after":N}`, `{"op":"typing","conv":"…","on":true}`, `{"op":"presence",…}` (§6.12), `{"op":"ping"}`, and the Calls profile's `call.join`, `call.answer`, `call.candidate`, `call.mute`, `call.leave` (§6.9).
 - Server → client: `{"op":"events","next":N,"events":[…]}`, `{"op":"ephemeral","event":{…}}`, `{"op":"pong"}`, `{"op":"error","error":{…}}`, and `call.offer`, `call.roster`, `call.speakers`, `call.closed` (§6.9) to the socket that joined the call's media.
 - After `sync`, the server sends everything after N (in batches, then one frame even if empty, so the client knows it's current), and then pushes new events as they commit.
+- **Op limits.** A server MAY limit how fast a socket sends ops. Past the limit it answers with a `rate_limited` error frame (not one per op), MAY drop `typing` ops silently (they are advisory), and MAY close a socket that keeps flooding. Apps send `typing` at most every few seconds per conversation. The reference server allows bursts of 120 ops and 30 a second, and 10 `typing` ops and 1 a second.
 - Ephemeral events have no `seq` and are never stored: `{"type":"typing","conv":…,"at":…,"data":{"addr","on"}}` (sent to the other members), `{"type":"msg.new","conv":…,"at":…,"data":Message}` for `persist: false` messages and private bot answers, `{"type":"interaction.updated",…,"data":{id, state}}` to the person who invoked a bot (§11.7), and `presence` and `presence.snapshot` (`conv: null`) to sockets that watch presence (§6.12). Long-poll clients never receive them.
 
 **Push:** see §6.7. Push payloads carry ids only, never content; the device fetches what it needs.
@@ -590,7 +592,9 @@ HTTP status plus `{"error":{"code":"…","message":"…"}}`.
 | `reach.denied` | 403 | Would put an account in a conversation with someone outside its reach (§6.10) |
 | `limit.group_size` | 409 | The group would exceed the server's size limit |
 | `limit.upload_size` | 413 | File too large |
+| `limit.upload_quota` | 413 | The account's files would pass the server's per-account cap (§6.6) |
 | `conflict.txn` | 409 | `txn` reused for a different request |
+| `events.resync` | 409 | The event position is past the server's latest `seq` (restored from a backup): call `GET /sync` and follow from its `seq` (§8) |
 | `conflict.username` | 409 | Username taken |
 | `federation.no_domain` | 409 | Opening a conversation to federation needs a server domain |
 | `federation.unpaired` | 403 | Not a server this one federates with: unknown, disabled, outside the allowed tiers, or a bad signature (§12.1, §12.3) |
@@ -812,7 +816,7 @@ A bot is an account driven by a program, as on Discord. Examples: a weather look
   - `PATCH /bots/{addr}` `{display_name?, avatar?, about?, public?, reads?, reaches?}` → Bot. `avatar` is an image you or the bot uploaded, or `""` to remove it. A change to `display_name` or `reaches` recomputes its conversations' `security` and emits `conv.updated` where it changes.
   - `POST /bots/{addr}/token` → `{bot, token}` issues a new token; the old one stops working at once, and its connections close.
   - `DELETE /bots/{addr}` → `204` deletes the bot. It leaves every conversation (`member.removed`), its token, commands and webhooks go, and its messages stay under its name. Its username stays taken.
-- **Who can make bots** is discovery's `bots.create`, which is `everyone` (the default), `admins` or `off`. The admin sets it with `PATCH /admin/settings` `{bots}`. Existing bots keep working.
+- **Who can make bots** is discovery's `bots.create`, which is `everyone`, `admins` (the default: a bot's webhook is a public URL) or `off`. The admin sets it with `PATCH /admin/settings` `{bots}`. Existing bots keep working.
 - **Admin oversight.** `GET /admin/bots` lists every bot, deleted ones included. `PATCH /admin/bots/{addr}` `{disabled?, allow_refused?}` → Bot controls one:
   - `disabled: true` stops its token (its connections close). It stays in its conversations, silent, and can't be added anywhere until it is `false` again.
   - `allow_refused` approves a bot that reaches a refused host (below). Setting it back to `false` makes such a bot leave every conversation.
@@ -970,7 +974,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
   <Unix time>
   <hex SHA-256 of the body>
   ```
-  The request carries `HCP-Fed-From`, `HCP-Fed-To`, `HCP-Fed-Time` and `HCP-Fed-Sig` (base64url). The receiver refuses a time more than 5 minutes from its own, another receiver's domain, an unknown sender, or a bad signature, with `federation.unpaired`.
+  The request carries `HCP-Fed-From`, `HCP-Fed-To`, `HCP-Fed-Time` and `HCP-Fed-Sig` (base64url). The receiver refuses a time more than 5 minutes from its own, another receiver's domain, an unknown sender, or a bad signature, with `federation.unpaired`. It checks the headers (time, receiver, a known or open-tier sender) before reading the body, and MAY close the connection without reading it. Bodies are at most 1 MiB, except `POST /fed/media` (up to `limits.upload_bytes`, streamed and checked against the signed hash once read); larger ones get `413`. Because the signature covers the body's hash, a receiver can stream a file to disk and check it afterwards, and a sender can stream a file it has hashed first.
 - **Every response is signed** too, in `HCP-Fed-Sig`, over `HCP-FED-v1 response`, the request's signature, the status and the hex SHA-256 of the body, one per line. The caller checks it with the same key. An answer can't be forged, or replayed for another request.
 - **Why signatures and not mutual TLS.** TLS often ends at a reverse proxy in front of the server (§5.1), where a client certificate never reaches it. Signatures pass through the proxy and bind every message to the server's key.
 - Servers never follow redirects between each other.

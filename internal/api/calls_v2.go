@@ -14,6 +14,7 @@ import (
 	"hcpd/internal/auth"
 	"hcpd/internal/config"
 	"hcpd/internal/herr"
+	"hcpd/internal/safe"
 	"hcpd/internal/sfu"
 	"hcpd/internal/store"
 )
@@ -132,6 +133,11 @@ func (s *Server) RunCalls(ctx context.Context) {
 	for _, res := range stale {
 		s.afterCall(ctx, res, nil)
 	}
+	safe.Loop(ctx, "calls sweep", s.sweepCalls) // a panic restarts the sweep, not the stale-call cleanup
+}
+
+// sweepCalls watches live calls for deadlines and members (RunCalls).
+func (s *Server) sweepCalls(ctx context.Context) {
 	interval := durOr(s.cfg.CallSweep, config.DefaultCallSweep)
 	for {
 		live, err := s.st.LiveCalls(ctx)
@@ -215,6 +221,7 @@ func (s *Server) sinkFor(ctx context.Context, wc *wsConn) *callSink {
 		return v.(*callSink)
 	}
 	go func() {
+		defer safe.Recover("call signalling writer")
 		for {
 			select {
 			case b := <-k.ch:

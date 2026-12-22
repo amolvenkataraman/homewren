@@ -7,7 +7,7 @@
 // it becomes a stack (list → chat) with a back button. The open conversation
 // lives in the URL hash (#/c/<id>) so a refresh lands in the same place.
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ApiError, NetworkError, api, clearSession, discover, getSession, isThirdPartyRefusal, onUnauthorized, saveSession } from './lib/api'
 import { cspState, narrowCsp, onServerRefused, reportServerRefused } from './lib/guard'
 import { ThirdPartyError, normalizeHost, refused as refusedHost, type TpWarning } from './lib/thirdparty'
@@ -18,6 +18,9 @@ import { S, bootstrap, expireTyping, onSignal, resetStore, useStore } from './li
 import { startSync, stopSync } from './lib/sync'
 import { closeNotifications, dismissHint, enableNotifications, hintDismissed, onNotificationOpen, useNotify } from './lib/notify'
 import { hangUp } from './lib/call'
+import { resumeOutbox, unsentCount } from './lib/actions'
+import { clearOutbox } from './lib/outbox'
+import { dismissUpdate, onUpdateChange, updateAvailable } from './lib/update'
 import { ConfirmHost, Icon, Spinner, Toaster, ViewerHost, toast } from './components/ui'
 import { CallBar, IncomingCall, QuietCall } from './components/Call'
 import { PhoneCall } from './components/PhoneCall'
@@ -63,6 +66,8 @@ export default function App() {
   const wipe = useCallback((note: string) => {
     void hangUp(false)
     stopSync()
+    // Unsent texts belong to this device's session; they can't go out after it.
+    clearOutbox(getSession()?.deviceId || S.deviceId)
     clearSession()
     setServerWarnings([])
     // The last account's message notifications go with it.
@@ -77,6 +82,18 @@ export default function App() {
     setLoginNote(note)
     setPhase('login')
     if (location.hash) history.replaceState(null, '', location.pathname + location.search)
+  }, [])
+
+  // Leaving with sends still on their way: ask first. Texts would resume on
+  // the next load (outbox), but files and ephemeral messages would be lost.
+  useEffect(() => {
+    const onLeave = (e: BeforeUnloadEvent) => {
+      if (unsentCount() === 0) return
+      e.preventDefault()
+      e.returnValue = '' // older browsers need it set
+    }
+    window.addEventListener('beforeunload', onLeave)
+    return () => window.removeEventListener('beforeunload', onLeave)
   }, [])
 
   useEffect(() => {
@@ -116,6 +133,7 @@ export default function App() {
         if (pending.length) setGate({ server: s.origin, list: pending })
         await bootstrap(disc, s.deviceId)
         if (cancelled) return
+        resumeOutbox() // texts a reload or a closed tab interrupted, same txn
         setBootError('')
         startSync()
         setPhase('app')
@@ -167,6 +185,7 @@ export default function App() {
   if (phase === 'login') {
     return (
       <>
+        <UpdateBar />
         <Login
           note={loginNote}
           onDone={() => {
@@ -264,6 +283,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           </span>
         </div>
       )}
+      <UpdateBar />
       <CallBar current={entry ? conv : null} onReturn={open} />
       <NotifyHint />
       <div className="flex min-h-0 flex-1">
@@ -290,6 +310,27 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       <ViewerHost />
       <Toaster />
       <ConfirmHost />
+    </div>
+  )
+}
+
+/**
+ * A new version of this app was deployed and its service worker has taken
+ * over: the page still runs the old code until it reloads (lib/update.ts).
+ */
+function UpdateBar() {
+  const show = useSyncExternalStore(onUpdateChange, updateAvailable)
+  if (!show) return null
+  return (
+    <div role="status" className="flex items-center gap-3 border-b border-line bg-accent-soft px-3 py-1.5 text-sm">
+      <Icon name="download" className="size-4 shrink-0" />
+      <span className="min-w-0 flex-1">New version available.</span>
+      <button type="button" className="btn-primary min-h-9 px-3 text-sm" onClick={() => location.reload()}>
+        Reload
+      </button>
+      <button type="button" className="icon-btn size-9" aria-label="Later" onClick={dismissUpdate}>
+        <Icon name="close" className="size-4" />
+      </button>
     </div>
   )
 }

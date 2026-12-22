@@ -79,9 +79,19 @@ import com.amolven.hcp.core.state.Presence
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 
-/** You: name, picture, password, this phone's connection and background delivery, your devices, signing out. */
+/**
+ * You: name, picture, password, this phone's connection and background delivery, your devices, signing out; and, after
+ * the app crashed, sending its crash log to someone you choose. [crashPicker] and [searchPeople] are for rendering on
+ * the computer: the picker open, and people without a server.
+ */
 @Composable
-fun AccountScreen(chat: Chat, nav: Nav, start: String = "main") {
+fun AccountScreen(
+    chat: Chat,
+    nav: Nav,
+    start: String = "main",
+    crashPicker: Boolean = false,
+    searchPeople: (suspend (String) -> List<com.amolven.hcp.core.api.User>)? = null,
+) {
     val store = chat.store
     val version by store.version.collectAsState()
     val conn by chat.conn.collectAsState()
@@ -100,6 +110,8 @@ fun AccountScreen(chat: Chat, nav: Nav, start: String = "main") {
     var confirmSignOut by remember { mutableStateOf(false) }
     var background by remember { mutableStateOf(chat.settings.backgroundDelivery) }
     var busy by remember { mutableStateOf(false) }
+    var crashLog by remember { mutableStateOf(com.amolven.hcp.CrashLog.read(context)) }
+    var crashDialog by remember { mutableStateOf(crashPicker) }
 
     fun act(done: String? = null, block: suspend () -> Unit) {
         error = null
@@ -291,7 +303,11 @@ fun AccountScreen(chat: Chat, nav: Nav, start: String = "main") {
                                     NText("Connected to $host", style = Nilaya.type.bodyLargeStrong, maxLines = 1)
                                     val providers = report.warnings.mapNotNull { it.provider ?: it.host }.distinct()
                                     NText(
-                                        report.state.label + " · " + if (providers.isEmpty()) "reached directly" else "through ${providers.joinToString(", ")}",
+                                        report.state.label + " · " + when {
+                                            providers.isNotEmpty() -> "through ${providers.joinToString(", ")}"
+                                            report.tlsBlocked -> "not checked, the TLS check was blocked"
+                                            else -> "reached directly"
+                                        },
                                         style = Nilaya.type.body, color = c.muted, maxLines = 2,
                                     )
                                 }
@@ -320,6 +336,13 @@ fun AccountScreen(chat: Chat, nav: Nav, start: String = "main") {
                             })
                         }
                         NListRow("About", meta = "Chat ${appVersion(context)} · protocol HCP v0.1", icon = NIcons.Info, trailing = { NChevron() }, onClick = { page = "about" })
+                        crashLog?.let { log ->
+                            val n = com.amolven.hcp.CrashLog.count(log)
+                            NListRow(
+                                "Send crash log to…", meta = "The app crashed ${if (n == 1) "once" else "$n times"} · stack traces only, no messages",
+                                icon = NIcons.Alert, trailing = { NChevron() }, onClick = { crashDialog = true },
+                            )
+                        }
                         Spacer(Modifier.height(16.dp))
                         NListRow("Sign out", icon = NIcons.Logout, titleColor = c.danger, strong = true, onClick = { confirmSignOut = true })
                     }
@@ -328,6 +351,36 @@ fun AccountScreen(chat: Chat, nav: Nav, start: String = "main") {
         }
     }
     if (lockSheet && report != null) SecuritySheet(chat, report, onDismiss = { lockSheet = false })
+    val log = crashLog
+    if (crashDialog && log != null) {
+        CrashLogDialog(
+            crashes = com.amolven.hcp.CrashLog.count(log),
+            me = me?.addr,
+            search = searchPeople ?: { q -> cs?.api?.users(q).orEmpty() },
+            onDismiss = { crashDialog = false },
+            onDelete = {
+                crashDialog = false
+                com.amolven.hcp.CrashLog.clear(context)
+                crashLog = null
+                note = "Crash log deleted."
+            },
+            onSend = { person ->
+                crashDialog = false
+                val who = person.displayName.ifBlank { person.addr }
+                act("Crash log sent to $who.") {
+                    val session = cs ?: error("Not signed in.")
+                    val conv = session.createConversation("direct", listOf(person.addr)) ?: error("Couldn't open a chat with $who.")
+                    val job = session.send(conv.id, com.amolven.hcp.CrashLog.message(context, log)) ?: error("Couldn't send the crash log.")
+                    // On its way is enough: it's in the outbox and goes when the connection is back.
+                    kotlinx.coroutines.withTimeoutOrNull(15_000) { job.join() }
+                    val failed = store.entry(conv.id)?.pending?.firstOrNull { it.status == com.amolven.hcp.core.state.Pending.Status.Failed }
+                    if (failed != null) error(failed.error ?: "Couldn't send the crash log.")
+                    com.amolven.hcp.CrashLog.clear(context)
+                    crashLog = null
+                }
+            },
+        )
+    }
     if (statusSheet) {
         StatusSheet(
             current = Presence.ownStatus(store.presence.me, now()),

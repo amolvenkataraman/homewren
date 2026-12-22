@@ -82,3 +82,32 @@ func (s *Server) tlsBinding(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, st)
 }
+
+// Proxy pin states for discovery's tls.proxy_pins (spec §5.4).
+const (
+	ProxyPinsOK         = "ok"
+	ProxyPinsMissing    = "missing"    // HCP_TLS_PROXY_CERT isn't set
+	ProxyPinsUnreadable = "unreadable" // set, but a file can't be read or parsed
+)
+
+// ProxyPinState says whether GET /tls-binding can pin the proxy's key: ""
+// when hcpd terminates TLS itself or runs in test mode, otherwise ok,
+// missing or unreadable (with the error). Without pins every app's lock is
+// red, so hcpd checks this at startup and discovery reports it, letting the
+// apps say why.
+func (s *Server) ProxyPinState() (string, error) {
+	if s.cfg.TLSCert != "" || len(s.cfg.TrustedProxies) == 0 {
+		return "", nil
+	}
+	if s.cfg.Insecure && len(s.cfg.TLSProxyCerts) == 0 {
+		return "", nil
+	}
+	pins, errs := s.tlsBind.pins.Of(s.cfg.TLSProxyCerts)
+	switch {
+	case len(errs) > 0:
+		return ProxyPinsUnreadable, errs[0]
+	case len(pins) == 0:
+		return ProxyPinsMissing, nil
+	}
+	return ProxyPinsOK, nil
+}

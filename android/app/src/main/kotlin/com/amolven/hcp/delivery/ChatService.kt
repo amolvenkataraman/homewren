@@ -27,11 +27,7 @@ class ChatService : Service() {
         super.onCreate()
         val chat = Chat.get(this)
         val notifier = chat.notifier
-        val type = when {
-            Build.VERSION.SDK_INT >= 34 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
-            Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            else -> 0
-        }
+        val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         val started = runCatching {
             ServiceCompat.startForeground(this, Notifier.CONNECTION_ID, notifier.connection(chat.conn.value), type)
         }.isSuccess

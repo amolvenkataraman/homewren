@@ -11,6 +11,8 @@ import (
 	"github.com/pion/rtcp"
 	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
+
+	"hcpd/internal/safe"
 )
 
 // Negotiation timing.
@@ -313,7 +315,10 @@ func (p *participant) onTrack(remote *webrtc.TrackRemote, recv *webrtc.RTPReceiv
 	if old != nil {
 		p.room.unpublish(old)
 	}
-	go u.readLoop()
+	go func() {
+		defer safe.Recover("call media reader")
+		u.readLoop()
+	}()
 	p.room.publish(u)
 }
 
@@ -359,7 +364,10 @@ func (p *participant) subscribe(u *upTrack) {
 	p.mu.Unlock()
 	d.setSource(u)
 	u.addSub(d)
-	go d.readRTCP(tx.Sender())
+	go func(s *webrtc.RTPSender) {
+		defer safe.Recover("call RTCP reader")
+		d.readRTCP(s)
+	}(tx.Sender())
 	p.negotiate()
 }
 

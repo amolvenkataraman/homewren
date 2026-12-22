@@ -9,12 +9,15 @@ import com.amolven.hcp.core.api.Hcp
 import com.amolven.hcp.core.api.Message
 import com.amolven.hcp.core.api.User
 import com.amolven.hcp.core.state.ChatStore
+import com.amolven.hcp.core.state.Pending
 import kotlinx.serialization.Serializable
 
 /**
  * The last sync as kept on the phone, so the app opens at once and offline (§1: a client MAY drop its cache at any
  * time and rebuild from the server). One small head file ([Head]) plus one file per conversation ([Conv]); the
- * app does the file I/O. Disappearing messages and pending sends are never kept.
+ * app does the file I/O. Disappearing messages are never kept. Text sends still on their way are kept apart, in an
+ * [Outbox] written as soon as they change, so a send survives the app being killed: on the next start it goes again
+ * with the same txn, which the server deduplicates (§7).
  *
  * Consistency: conversation files are written first and the head (with the event position) last, so the head's
  * [Head.lastSeq] is never ahead of what the conversation files hold. Replaying events the files already reflect is
@@ -45,6 +48,35 @@ object Cache {
         val hasMore: Boolean = true,
         val unread: Int = 0,
     )
+
+    /** A text send not yet on the server: everything needed to send it again with the same [txn]. */
+    @Serializable
+    data class PendingText(
+        val txn: String,
+        val conv: String,
+        val text: String,
+        val replyTo: String? = null,
+        val sent: String,
+        /** The server refused it: kept to show with Retry, never sent again by itself. */
+        val failed: Boolean = false,
+    )
+
+    /** The sends of one signed-in device ([deviceId]) still on their way. */
+    @Serializable
+    data class Outbox(val v: Int = VERSION, val deviceId: String, val sends: List<PendingText> = emptyList())
+
+    /**
+     * The text sends in [store] not yet on the server, oldest first. Files (their bytes are a local URI that may be
+     * gone) and disappearing messages (never kept, §6.5) aren't.
+     */
+    fun pendingTexts(store: ChatStore): List<PendingText> =
+        store.conversations().flatMap { it.pending }
+            .filter { it.type == Message.TYPE_TEXT && it.persist && it.upload == null && !it.text.isNullOrEmpty() }
+            .sortedBy { it.sent }
+            .map { PendingText(it.txn, it.conv, it.text!!, it.replyTo, it.sent, failed = it.status == Pending.Status.Failed) }
+
+    fun encodeOutbox(o: Outbox): String = Hcp.json.encodeToString(Outbox.serializer(), o)
+    fun decodeOutbox(text: String): Outbox? = runCatching { Hcp.json.decodeFromString(Outbox.serializer(), text) }.getOrNull()?.takeIf { it.v == VERSION }
 
     fun head(store: ChatStore): Head? {
         val me = store.me ?: return null

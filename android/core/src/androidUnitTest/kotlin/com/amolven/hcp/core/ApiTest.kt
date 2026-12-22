@@ -9,6 +9,7 @@ import com.amolven.hcp.core.api.ServerAddress
 import com.amolven.hcp.core.api.Upload
 import com.amolven.hcp.core.state.Pending
 import com.amolven.hcp.core.sync.ChatSession
+import com.amolven.hcp.core.cache.Cache
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -26,6 +27,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -102,6 +105,93 @@ class ApiTest {
             assertTrue(e.pending.isEmpty())
             assertEquals("Bring bread", e.messages.last().body?.text)
         }
+    }
+
+    @Test
+    fun `text sends on their way are kept in the outbox and resumed with the same txn`() = runBlocking<Unit> {
+        // Before: a text on its way, one the server refused, a photo and a disappearing message.
+        val (before, _) = withContext(storeThread) { recordedStore(r) }
+        withContext(storeThread) {
+            before.addPending(Pending(txn = "t-later", conv = r.direct, type = Message.TYPE_TEXT, text = "See you", replyTo = null, persist = true, sent = "2026-12-14T19:11:00Z"))
+            before.addPending(Pending(txn = "t-sent", conv = r.direct, type = Message.TYPE_TEXT, text = "Bring bread", replyTo = null, persist = true, sent = "2026-12-14T19:10:56Z", status = Pending.Status.Retrying))
+            before.addPending(Pending(txn = "t-refused", conv = r.direct, type = Message.TYPE_TEXT, text = "nope", replyTo = null, persist = true, sent = "2026-12-14T19:12:00Z", status = Pending.Status.Failed))
+            before.addPending(Pending(txn = "t-eph", conv = r.direct, type = Message.TYPE_TEXT, text = "gone soon", replyTo = null, persist = false, sent = "2026-12-14T19:12:00Z"))
+            before.addPending(Pending(txn = "t-photo", conv = r.direct, type = Message.TYPE_FILE, text = null, replyTo = null, persist = true, sent = "2026-12-14T19:12:00Z",
+                upload = object : Upload { override val name = "a.jpg"; override val mime = "image/jpeg"; override val size = 3L; override fun open() = Buffer() }))
+        }
+        val kept = withContext(storeThread) { Cache.pendingTexts(before) }
+        assertEquals(listOf("t-sent", "t-later", "t-refused"), kept.map { it.txn }, "texts only, oldest first; no files, no disappearing ones")
+        assertEquals(listOf(false, false, true), kept.map { it.failed })
+        val outbox = Cache.decodeOutbox(Cache.encodeOutbox(Cache.Outbox(deviceId = "d_1", sends = kept + Cache.PendingText("t-gone", "c_gone", "hi", sent = "2026-12-14T19:13:00Z"))))!!
+
+        // After a restart: the same txns go out again; the refused one waits for Retry; a vanished conversation's is dropped.
+        val txns = mutableListOf<String>()
+        val echo = r.message("msg.new", 0) // "Bring bread", txn t-second
+        val http = client { req ->
+            if (req.url.encodedPath.endsWith("/messages")) {
+                val txn = Hcp.json.parseToJsonElement(bodyOf(req)).jsonObject["txn"]!!.jsonPrimitive.content
+                synchronized(txns) { txns += txn }
+                respond(Hcp.json.encodeToString(Message.serializer(), echo.copy(id = "m_$txn", txn = txn)), HttpStatusCode.Created, json)
+            } else error(HttpStatusCode.NotFound, "not_found")
+        }
+        val (after, _) = withContext(storeThread) { recordedStore(r) }
+        val session = ChatSession(HcpApi(http, "https://h/v1", "tok"), after, CoroutineScope(SupervisorJob() + Dispatchers.IO), storeThread, {})
+        val placed = withContext(storeThread) { session.resume(outbox.sends) }
+        assertEquals(listOf("t-sent", "t-later", "t-refused"), placed.map { it.txn })
+        withTimeout(5_000) {
+            while (withContext(storeThread) { after.entry(r.direct)!!.pending.size } > 1) delay(20)
+        }
+        assertEquals(setOf("t-sent", "t-later"), synchronized(txns) { txns.toSet() })
+        withContext(storeThread) {
+            val left = after.entry(r.direct)!!.pending.single()
+            assertEquals("t-refused", left.txn)
+            assertEquals(Pending.Status.Failed, left.status)
+        }
+    }
+
+    @Test
+    fun `events resync - a cursor past the server's rebuilds from sync and follows from its seq`() = runBlocking<Unit> {
+        val calls = mutableListOf<String>()
+        val http = client { req ->
+            val path = req.url.encodedPath
+            synchronized(calls) { calls += path + (req.url.parameters["after"]?.let { "?after=$it" } ?: "") }
+            when {
+                path.endsWith("/events") && req.url.parameters["after"] == "999999" ->
+                    respond("""{"error":{"code":"events.resync","message":"resync"}}""", HttpStatusCode.Conflict, json)
+                path.endsWith("/events") -> respond("""{"next":${r.snapshot.seq},"events":[]}""", HttpStatusCode.OK, json)
+                path.endsWith("/sync") -> respond(Hcp.json.encodeToString(com.amolven.hcp.core.api.SyncSnapshot.serializer(), r.snapshot), HttpStatusCode.OK, json)
+                else -> error(HttpStatusCode.NotFound, "not_found")
+            }
+        }
+        val (store, _) = withContext(storeThread) { recordedStore(r) }
+        withContext(storeThread) { store.applyEvents(emptyList(), next = 999_999) } // as before the server was restored
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        // No WebSocket in the mock engine: after two failed tries the engine long-polls.
+        val timing = com.amolven.hcp.core.sync.SyncEngine.Timing(openTimeoutMs = 200, maxBackoffMs = 200, socketRetryWhilePollingMs = 60_000)
+        val session = ChatSession(HcpApi(http, "https://h/v1", "tok"), store, scope, storeThread, {}, timing)
+        session.sync.start()
+        try {
+            withTimeout(10_000) {
+                while (withContext(storeThread) { store.lastSeq } != r.snapshot.seq) delay(50)
+            }
+        } finally {
+            session.sync.stop()
+        }
+        val seen = synchronized(calls) { calls.toList() }
+        assertTrue("/v1/events?after=999999" in seen, "asked from the stale cursor: $seen")
+        assertTrue(seen.indexOf("/v1/sync") > seen.indexOf("/v1/events?after=999999"), "then rebuilt from /sync: $seen")
+        assertEquals(r.snapshot.seq, withContext(storeThread) { store.lastSeq })
+    }
+
+    @Test
+    fun `the WebSocket pings every 25 s on screen and every 3 minutes in the background`() {
+        val (store, _) = recordedStore(r)
+        val session = ChatSession(HcpApi(client { error(HttpStatusCode.NotFound, "not_found") }, "https://h/v1", "tok"), store, CoroutineScope(SupervisorJob()), storeThread, {})
+        assertEquals(25_000L, session.sync.pingIntervalMs)
+        session.sync.setUiVisible(false)
+        assertEquals(180_000L, session.sync.pingIntervalMs)
+        session.sync.setUiVisible(true)
+        assertEquals(25_000L, session.sync.pingIntervalMs)
     }
 
     @Test

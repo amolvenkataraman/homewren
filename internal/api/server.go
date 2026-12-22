@@ -21,14 +21,16 @@ import (
 	"hcpd/internal/fed"
 	"hcpd/internal/herr"
 	"hcpd/internal/hub"
+	"hcpd/internal/limit"
 	"hcpd/internal/media"
 	"hcpd/internal/push"
 	"hcpd/internal/store"
 	"hcpd/internal/thirdparty"
 )
 
-// Version is the server version in discovery.
-const Version = "0.1.0"
+// Version is the server version in discovery: the release, plus the build's
+// commit when known (cmd/hcpd sets it from -ldflags or the Go build info).
+var Version = "0.1.0"
 
 type Server struct {
 	cfg   config.Config
@@ -36,6 +38,7 @@ type Server struct {
 	hub   *hub.Hub
 	disk  *media.Disk
 	limit *limiter
+	fails *limit.Backoff // per-account backoff after wrong passwords, shared with XMPP (LoginBackoff)
 	mux   *http.ServeMux
 
 	pusher    Pusher // nil: Push profile off
@@ -59,6 +62,9 @@ type Server struct {
 
 	reach reachState // reach, contact rules, requests and lookup (reach.go)
 
+	closing   chan struct{} // closed by BeginShutdown (events.go)
+	closeOnce sync.Once
+
 	builtin builtinState // built-in bridges (builtin.go)
 }
 
@@ -69,7 +75,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	if burst <= 0 {
 		burst = 10
 	}
-	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: newLimiter(burst, 6*time.Second), mux: http.NewServeMux(),
+	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: newLimiter(burst, 6*time.Second), fails: limit.NewBackoff(), mux: http.NewServeMux(), closing: make(chan struct{}),
 		bridgeLimit: newBridgeLimiter(cfg.BridgeBurst, cfg.BridgeRate), botLimit: newBridgeLimiter(botBurst, botRate)}
 	s.setFeatures()  // spec §2.1 (federation.go)
 	s.loadPresence() // spec §6.12 (presence.go)
@@ -153,7 +159,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	m.HandleFunc("GET /v1/fed/conversations/{id}", s.fedIn(s.fedConv))
 	m.HandleFunc("POST /v1/fed/conversations/{id}/messages", s.fedIn(s.fedSend))
 	m.HandleFunc("POST /v1/fed/conversations/{id}/actions", s.fedIn(s.fedAction))
-	m.HandleFunc("POST /v1/fed/media", s.fedIn(s.fedUpload))
+	m.HandleFunc("POST /v1/fed/media", s.fedUpload) // streams the file; authenticates itself
 	m.HandleFunc("GET /v1/fed/media/{id}", s.fedIn(s.fedDownload))
 	m.HandleFunc("PUT /v1/push/subscription", a(s.setPushSub))
 	m.HandleFunc("DELETE /v1/push/subscription", a(s.delPushSub))
@@ -275,6 +281,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.cors(w, r) {
 		return
 	}
+	bodyDeadline(w, r) // deadline.go
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -397,46 +404,16 @@ func (s *Server) clientIP(r *http.Request) string {
 	return a.String()
 }
 
-// limiter is a per-IP token bucket for login and registration.
-type limiter struct {
-	mu     sync.Mutex
-	burst  float64
-	refill time.Duration
-	b      map[string]*bucket
-}
+// limiter is a token bucket per key (internal/limit: stale buckets are
+// evicted, never the whole map).
+type limiter = limit.Limiter
 
-type bucket struct {
-	tokens float64
-	last   time.Time
-}
+func newLimiter(burst int, refill time.Duration) *limiter { return limit.New(burst, refill) }
 
-func newLimiter(burst int, refill time.Duration) *limiter {
-	return &limiter{burst: float64(burst), refill: refill, b: map[string]*bucket{}}
-}
-
-func (l *limiter) allow(key string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	if len(l.b) > 10000 {
-		l.b = map[string]*bucket{}
-	}
-	b := l.b[key]
-	if b == nil {
-		b = &bucket{tokens: l.burst, last: now}
-		l.b[key] = b
-	}
-	b.tokens += float64(now.Sub(b.last)) / float64(l.refill)
-	if b.tokens > l.burst {
-		b.tokens = l.burst
-	}
-	b.last = now
-	if b.tokens < 1 {
-		return false
-	}
-	b.tokens--
-	return true
-}
+// LoginBackoff is the per-account backoff after wrong passwords; the XMPP
+// front door shares it, so guesses count against an account whichever way
+// they come.
+func (s *Server) LoginBackoff() *limit.Backoff { return s.fails }
 
 // --- discovery and health ---
 
@@ -458,7 +435,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"api":    s.cfg.PublicURL + "/v1",
 		"server": map[string]string{"name": "hcpd", "version": Version},
 		"domain": domain,
-		"limits": map[string]any{"group_size": s.st.Settings().GroupLimit, "upload_bytes": s.cfg.UploadMax},
+		"limits": map[string]any{"group_size": s.st.Settings().GroupLimit, "upload_bytes": s.cfg.UploadMax, "upload_quota_bytes": s.cfg.UploadQuota},
 	}
 	d["registration"] = s.st.Settings().Registration
 	profiles := []string{"core", "media", "search", "admin"}
@@ -483,6 +460,9 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 	d["third_party"] = map[string]any{"refused": true, "list_version": thirdparty.Version(), "hosts": len(thirdparty.All()), "warnings": s.thirdPartyWarnings()}
 	if s.cfg.Insecure {
 		d["insecure"] = true // clients should warn: test mode, no encryption
+	}
+	if st, _ := s.ProxyPinState(); st != "" {
+		d["tls"] = map[string]string{"proxy_pins": st} // spec §5.4: why a lock is red
 	}
 	writeJSON(w, 200, d)
 }

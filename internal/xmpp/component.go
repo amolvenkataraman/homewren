@@ -41,6 +41,7 @@ import (
 	"hcpd/internal/herr"
 	"hcpd/internal/hub"
 	"hcpd/internal/ids"
+	"hcpd/internal/limit"
 	"hcpd/internal/store"
 	"hcpd/internal/thirdparty"
 )
@@ -128,7 +129,9 @@ func (s *Server) serveComponent(ctx context.Context, nc net.Conn) {
 	}
 	x := &xconn{srv: s, nc: nc, rd: NewReader(nc)}
 	defer x.close()
-	nc.SetReadDeadline(time.Now().Add(30 * time.Second))
+	// Before the handshake: 30 s in all, small elements only (finding 3).
+	x.rd.SetMax(s.cfg.PreAuthStanza)
+	nc.SetReadDeadline(time.Now().Add(min(30*time.Second, s.cfg.PreAuthTime)))
 	hdr, err := x.rd.Next()
 	if err != nil || hdr.XMLName.Space != nsStream || hdr.Name() != "stream" {
 		return
@@ -159,7 +162,7 @@ func (s *Server) serveComponent(ctx context.Context, nc net.Conn) {
 		x.streamError("not-authorized", "send the handshake first")
 		return
 	}
-	if !s.limit.allow("component|" + host) {
+	if !s.limit.Allow("component|" + limit.IPKey(host)) {
 		x.streamError("policy-violation", "too many attempts, try again shortly")
 		return
 	}
@@ -178,6 +181,7 @@ func (s *Server) serveComponent(ctx context.Context, nc net.Conn) {
 	if x.writeString("<handshake/>") != nil {
 		return
 	}
+	x.rd.SetMax(0)
 	c := &compConn{xconn: x, b: ok, domain: dom, rooms: map[string]*compRoom{}, pending: map[string]func(*Element){}, asked: map[string]time.Time{},
 		echo: map[string]time.Time{}, bucket: newCompBucket(s.cfg.ComponentBurst, s.cfg.ComponentRate)}
 	c.run(ctx)
@@ -260,8 +264,11 @@ func (c *compConn) run(parent context.Context) {
 		logf("component %s disconnected", c.domain)
 	}()
 	c.advertise()
-	go c.loop()
-	go c.rejoin()
+	go func() {
+		defer catch("component "+c.domain+" events", func() { c.end("internal-server-error", "") })
+		c.loop()
+	}()
+	s.goSafe("component "+c.domain+" rejoin", c.rejoin)
 	for {
 		el, err := c.next()
 		if err != nil {
@@ -665,7 +672,7 @@ func (c *compConn) invited(p store.User, room, inviter string) {
 		r.inviter, r.byInvite = inviter, true
 	}
 	c.mu.Unlock()
-	go c.join(p, room, "")
+	c.goJoin(p, room, "")
 }
 
 // mayReach: p is the bridge's owner and their reach is open, so the
@@ -1392,7 +1399,7 @@ func (c *compConn) discoverRooms(p store.User) {
 		for _, it := range res.Child(nsDiscoIt, "query").Children {
 			j := parseJID(it.Get("jid"))
 			if it.Name() == "item" && j.local != "" && j.domain == c.domain && j.resource == "" && it.Get("node") == "" {
-				go c.join(p, j.bare(), it.Get("name"))
+				c.goJoin(p, j.bare(), it.Get("name"))
 			}
 		}
 	})
@@ -1400,6 +1407,15 @@ func (c *compConn) discoverRooms(p store.User) {
 }
 
 // --- the bridge's feed, out to the component ---
+
+// goJoin and goOpen run join and open in goroutines that survive a panic.
+func (c *compConn) goJoin(p store.User, room, title string) {
+	c.srv.goSafe("component "+c.domain+" join", func() { c.join(p, room, title) })
+}
+
+func (c *compConn) goOpen(d store.OpenRequest) {
+	c.srv.goSafe("component "+c.domain+" open", func() { c.open(d) })
+}
 
 func (c *compConn) wake() {
 	select {
@@ -1604,7 +1620,7 @@ func (ob *outBatch) relay(ev store.Event) error {
 			if json.Unmarshal(ev.Data, &d) != nil || time.Now().After(d.ExpiresAt) {
 				return nil
 			}
-			go c.open(d)
+			c.goOpen(d)
 		case "bridge.request":
 			// The person accepted a held portal: join its room now.
 			var d struct {
@@ -1618,7 +1634,7 @@ func (ob *outBatch) relay(ev store.Event) error {
 						c.mu.Lock()
 						r.state, r.tries = roomNone, 0
 						c.mu.Unlock()
-						go c.join(*owner, pr.target, "")
+						c.goJoin(*owner, pr.target, "")
 					}
 				}
 			}
@@ -1663,7 +1679,7 @@ func (ob *outBatch) relay(ev store.Event) error {
 		case roomFailed:
 			return errors.New(c.b.Name + " didn't let " + owner.DisplayName + " into this group")
 		}
-		go c.join(*owner, pr.target, "") // joins once; retries a stale attempt
+		c.goJoin(*owner, pr.target, "") // joins once; retries a stale attempt
 		return errWait
 	}
 	typ, from := "chat", c.personJID(*owner, false)
@@ -1871,7 +1887,7 @@ func (s *Server) componentRoute(ss *session, el *Element) bool {
 				fail("wait", "remote-server-timeout", b.Name+" isn't connected")
 				return true
 			}
-			go c.join(ss.user, to.bare(), "")
+			c.goJoin(ss.user, to.bare(), "")
 			fail("modify", "not-acceptable", "This group is mirrored as an HCP group: an invitation to it follows.")
 			return true
 		}

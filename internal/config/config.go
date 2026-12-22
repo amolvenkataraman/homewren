@@ -22,6 +22,7 @@ type Config struct {
 	AllowRegister  bool
 	GroupLimit     int
 	UploadMax      int64
+	UploadQuota    int64          // HCP_UPLOAD_QUOTA: bytes of files one account may hold (default 2 GiB; 0 = no cap)
 	AuthBurst      int            // login/register attempts per client address before rate limiting (refills one per 6 s)
 	CORSOrigins    []string       // web client origins allowed to call the API; "*" allows any (safe: auth is bearer tokens, no cookies)
 	TLSCert        string         // PEM certificate chain: serve TLS directly
@@ -87,6 +88,9 @@ type Config struct {
 	BridgeRate  float64
 }
 
+// DefaultUploadQuota is HCP_UPLOAD_QUOTA's default: 2 GiB per account.
+const DefaultUploadQuota = 2 << 30
+
 // Call timing defaults.
 const (
 	DefaultCallSweep       = time.Second
@@ -111,11 +115,17 @@ func FromEnv(insecure bool) (Config, error) {
 		Listen:        env("HCP_LISTEN", ":8443"),
 		DataDir:       env("HCP_DATA_DIR", "./data"),
 		PublicURL:     strings.TrimRight(os.Getenv("HCP_PUBLIC_URL"), "/"),
-		AllowRegister: true,
+		AllowRegister: false, // closed unless HCP_ALLOW_REGISTER=true (cmd/hcpd refuses it on a public URL otherwise)
 		GroupLimit:    50,
 		UploadMax:     26214400,
+		UploadQuota:   DefaultUploadQuota,
 		AuthBurst:     10,
 		CORSOrigins:   []string{"*"},
+	}
+	if c.Insecure && os.Getenv("HCP_LISTEN") == "" {
+		// Plain HTTP listens on the loopback only, unless HCP_LISTEN says
+		// otherwise on purpose (a LAN test setup sets HCP_LISTEN=0.0.0.0:8080).
+		c.Listen = "127.0.0.1:8443"
 	}
 	if v := os.Getenv("HCP_CORS_ORIGINS"); v != "" {
 		c.CORSOrigins = nil
@@ -162,7 +172,7 @@ func FromEnv(insecure bool) (Config, error) {
 		if c.Insecure {
 			scheme = "http"
 		}
-		_, port, _ := strings.Cut(c.Listen, ":")
+		port := c.Listen[strings.LastIndexByte(c.Listen, ':')+1:]
 		c.PublicURL = scheme + "://localhost:" + port
 	}
 	if !c.Insecure && !strings.HasPrefix(c.PublicURL, "https://") {
@@ -206,6 +216,11 @@ func FromEnv(insecure bool) (Config, error) {
 	if v := os.Getenv("HCP_UPLOAD_MAX"); v != "" {
 		if c.UploadMax, err = strconv.ParseInt(v, 10, 64); err != nil || c.UploadMax < 1 {
 			return c, fmt.Errorf("HCP_UPLOAD_MAX must be a positive integer")
+		}
+	}
+	if v := os.Getenv("HCP_UPLOAD_QUOTA"); v != "" {
+		if c.UploadQuota, err = strconv.ParseInt(v, 10, 64); err != nil || c.UploadQuota < 0 {
+			return c, fmt.Errorf("HCP_UPLOAD_QUOTA must be a number of bytes (0: no cap)")
 		}
 	}
 	if v := os.Getenv("HCP_BRIDGE_BURST"); v != "" {

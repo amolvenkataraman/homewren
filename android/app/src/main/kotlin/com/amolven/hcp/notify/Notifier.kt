@@ -118,6 +118,44 @@ class Notifier(private val context: Context) {
         }
     }
 
+    /**
+     * A reply from a notification that the server doesn't have yet: the conversation's notification becomes "Not
+     * sent: tap to retry", with the reply under it. Tapping retries with the same txn (no duplicate); the send also
+     * keeps retrying in the background, and this goes once it lands.
+     */
+    fun notSent(conv: String, title: String, text: String, txn: String) {
+        if (!allowed()) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED ||
+            Build.VERSION.SDK_INT < 33
+        ) {
+            manager.notify(idFor(conv), notSentNotification(conv, title, text, txn))
+        }
+    }
+
+    /** The "Not sent" notification itself (also drawn on the computer for review). */
+    fun notSentNotification(conv: String, title: String, text: String, txn: String): android.app.Notification {
+        val retry = PendingIntent.getBroadcast(
+            context, idFor(conv) + 2,
+            NotificationActions.retryIntent(context, conv, txn, text),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(context, MESSAGES)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(context, R.color.ic_launcher_background))
+            .setContentTitle(title)
+            .setContentText(NOT_SENT)
+            .setSubText("Your reply")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$NOT_SENT\n\u201C$text\u201D"))
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setSilent(true)
+            .setContentIntent(retry)
+            .setAutoCancel(false)
+            .addAction(NotificationCompat.Action.Builder(R.drawable.ic_notification, "Retry", retry).setShowsUserInterface(false).build())
+            .addAction(NotificationCompat.Action.Builder(R.drawable.ic_notification, "Open chat", openIntent(conv)).build())
+            .build()
+    }
+
     fun cancel(conv: String) = manager.cancel(idFor(conv))
 
     /** Every message notification (the connection's stays while its service runs). */
@@ -158,6 +196,7 @@ class Notifier(private val context: Context) {
     }
 
     companion object {
+        const val NOT_SENT = "Not sent: tap to retry"
         const val MESSAGES = "messages"
         const val MESSAGES_QUIET = "messages-quiet"
         const val CONNECTION = "connection"

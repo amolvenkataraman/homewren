@@ -7,6 +7,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"hcpd/internal/safe"
 )
 
 // room is one call's sessions and what they publish.
@@ -23,7 +25,11 @@ type room struct {
 
 func newRoom(s *SFU, id string) *room {
 	r := &room{sfu: s, id: id, people: map[string]*participant{}, stop: make(chan struct{})}
-	go r.tick()
+	go func() {
+		for safe.Run("call room "+id, r.tick) { // a panic restarts the tick
+			time.Sleep(time.Second)
+		}
+	}()
 	return r
 }
 
@@ -128,7 +134,10 @@ func (r *room) rosterChanged() {
 
 // presence tells hcpd who's connected (from the participant's goroutine).
 func (r *room) presence() {
-	go r.sfu.presence(r.id)
+	go func() {
+		defer safe.Recover("call presence")
+		r.sfu.presence(r.id)
+	}()
 }
 
 // tick runs the room's periodic work: active speakers (4×/s), and once a

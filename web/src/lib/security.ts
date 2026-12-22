@@ -50,16 +50,15 @@ export function worst(a: ConvLevel, b: ConvLevel): ConvLevel {
 type ConvLike = Partial<Pick<Conversation, 'federation' | 'members' | 'bridges'>> & { security?: ConvSecurity | null }
 
 /**
- * The conversation's own level. Without `security` (older servers): local
- * when federation is off and nobody is bridged, else secure. An unknown
- * level from a newer server reads as platform (not green, not alarming).
+ * The conversation's own level. Fails closed: without a `security` object
+ * (an older server, or a reply that lost it) nothing vouches for the chat, so
+ * it reads as platform ("Another network": yellow, never green). An unknown
+ * level from a newer server reads as platform too (not green, not alarming).
  */
 export function convLevel(c: ConvLike | null | undefined): ConvLevel {
-  if (!c) return 'secure'
-  const l = c.security?.level
+  const l = c?.security?.level
   if (l) return rank(l) >= 0 ? (l as ConvLevel) : 'platform'
-  const bridged = (c.members || []).some((m) => m.kind === 'bridged') || (c.bridges || []).length > 0
-  return c.federation === 'off' && !bridged ? 'local' : 'secure'
+  return 'platform'
 }
 
 /**
@@ -69,8 +68,8 @@ export function convLevel(c: ConvLike | null | undefined): ConvLevel {
  * operator chose it and it stays allowed); amber when the only third parties
  * keep TLS end to end; green otherwise.
  */
-export function accountLevel(a: { encrypted: boolean; mediaBad?: boolean; warnings: { level?: string }[] }): 'green' | 'amber' | 'red' {
-  if (!a.encrypted || a.mediaBad) return 'red'
+export function accountLevel(a: { encrypted: boolean; mediaBad?: boolean; pageInsecure?: boolean; warnings: { level?: string }[] }): 'green' | 'amber' | 'red' {
+  if (!a.encrypted || a.mediaBad || a.pageInsecure) return 'red'
   if (a.warnings.some((w) => w.level !== 'middleman')) return 'red'
   return a.warnings.length ? 'amber' : 'green'
 }
@@ -128,6 +127,19 @@ export function testModeWaived(origin: string | null | undefined, disc: { insecu
 /** Is the connection to the server encrypted, or covered by the loopback test-mode exception? */
 export function connectionSecure(origin: string, disc: { insecure?: boolean; api?: string } | null | undefined): boolean {
   return (origin.startsWith('https:') && !disc?.insecure) || testModeWaived(origin, disc)
+}
+
+/**
+ * Was this page itself delivered securely? The app's own code and the token
+ * it keeps are only as safe as the page: served over plain http from anything
+ * but a loopback address, anyone on the network could change the app and read
+ * every message, however well the server's connection is encrypted. Browsers
+ * call loopback http a secure context too; the hostname check covers browsers
+ * that don't (and tests, which have no window).
+ */
+export function pageSecure(page: { isSecureContext?: boolean; hostname?: string } | null | undefined): boolean {
+  if (!page) return true
+  return !!page.isSecureContext || isLoopbackHost(page.hostname || '')
 }
 
 /** The account's connection lock as a conversation level: green imposes nothing. */

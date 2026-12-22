@@ -6,6 +6,9 @@
 // network failure (or a 5xx) we retry with the same txn, which the server
 // deduplicates (spec §7, idempotent sends), until it lands or the user
 // discards it. Other errors mark the message as failed.
+//
+// Text sends are also kept in the outbox (outbox.ts) until they land, so a
+// reload or a closed tab resumes them with the same txn (resumeOutbox).
 
 import { api, ApiError, NetworkError, isRetryable } from './api'
 import {
@@ -25,6 +28,7 @@ import {
 } from './store'
 import type { Body, Conversation, FileRef, Message } from './types'
 import { makeBody, uuid } from './text'
+import { dropOutbox, loadOutbox, putOutbox, unsent, type OutboxItem } from './outbox'
 import { OPEN_TIMEOUT_MS, memberPath } from './bridges'
 
 const enc = encodeURIComponent
@@ -55,13 +59,69 @@ export function send(d: Draft) {
     attempt: 0,
   }
   addPending(p)
+  keep(p)
   void run(p)
+}
+
+/** Only persisted text sends go in the outbox (see outbox.ts). */
+function keepable(p: Pending): boolean {
+  return p.type === 'msg.text' && p.persist && !p.file
+}
+
+/** Write a pending text send to the outbox (again, with its current state). */
+function keep(p: Pending) {
+  if (!keepable(p) || p.done) return
+  const item: OutboxItem = { txn: p.txn, conv: p.conv, type: 'msg.text', body: p.body, reply_to: p.reply_to, sent: p.sent }
+  if (p.status === 'failed') {
+    item.failed = true
+    item.error = p.error
+  }
+  putOutbox(S.deviceId, item)
+}
+
+/**
+ * After bootstrap: put the outbox back on screen and resend what hadn't
+ * failed, with the same txn (the server returns the original message if it
+ * did arrive). Items whose conversation is gone, or that /sync already shows
+ * as sent from this device, are dropped.
+ */
+export function resumeOutbox() {
+  for (const it of loadOutbox(S.deviceId)) {
+    const e = S.convs.get(it.conv)
+    const arrived = e && [...e.msgs.values()].some((m) => m.txn === it.txn && m.from?.device === S.deviceId)
+    if (!e || arrived || e.pending.some((x) => x.txn === it.txn)) {
+      if (!e || arrived) dropOutbox(S.deviceId, it.txn)
+      continue
+    }
+    const p: Pending = {
+      txn: it.txn,
+      conv: it.conv,
+      type: 'msg.text',
+      body: it.body,
+      reply_to: it.reply_to,
+      persist: true,
+      sent: it.sent,
+      status: it.failed ? 'failed' : 'sending',
+      error: it.error,
+      attempt: 0,
+    }
+    addPending(p)
+    if (!it.failed) void run(p)
+  }
+}
+
+/** Sends still on their way (not refused ones): leaving the page now would drop files, and delay texts. */
+export function unsentCount(): number {
+  let n = 0
+  for (const e of S.convs.values()) n += unsent(e.pending)
+  return n
 }
 
 /** Retry a failed send now (same txn), or cut a retry wait short. */
 export function retry(p: Pending) {
   if (p.status === 'failed') {
     updatePending(p, { status: 'sending', error: undefined, attempt: 0 })
+    keep(p)
     void run(p)
   } else {
     p.wake?.()
@@ -101,6 +161,7 @@ async function run(p: Pending) {
       const again = isRetryable(err) && (err instanceof NetworkError || p.attempt < 5)
       if (!again) {
         updatePending(p, { status: 'failed', error: (err as Error).message })
+        keep(p)
         return
       }
       p.attempt++

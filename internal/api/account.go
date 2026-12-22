@@ -84,7 +84,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
-	if !s.limit.allow("pw:" + principal(r).User.ID) {
+	if !s.limit.Allow("pw:" + principal(r).User.ID) {
 		herr.Write(w, &herr.Error{Code: herr.RateLimited, Message: "too many attempts, try again shortly", RetryAfter: 6})
 		return
 	}
@@ -94,7 +94,12 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
-	if !auth.VerifyPassword(req.Old, hash) {
+	ok, err := auth.CheckPassword(req.Old, hash)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	if !ok {
 		// 403, not 401: the session is fine, and clients treat 401 as "token gone".
 		herr.Write(w, &herr.Error{Code: herr.AuthInvalid, Message: "the current password is wrong", HTTP: http.StatusForbidden})
 		return
@@ -104,12 +109,18 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nh, err := auth.HashPassword(req.New)
+	var revoked []string
 	if err == nil {
-		err = s.st.SetPassword(r.Context(), uid, nh)
+		// Every other session ends, XMPP ones too, as with an admin's reset:
+		// a stolen session must not outlive the password it came from.
+		revoked, err = s.st.ChangePassword(r.Context(), uid, nh, principal(r).DeviceID)
 	}
 	if err != nil {
 		herr.Write(w, err)
 		return
+	}
+	for _, d := range revoked {
+		s.hub.KillDevice(uid, d)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -259,6 +270,12 @@ func (s *Server) adminUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req store.SettingsUpdate
 	if err := readJSON(w, r, &req); err != nil {
 		herr.Write(w, err)
+		return
+	}
+	// A server others can reach opens sign-up only when its operator said so
+	// in the environment too (hcpd refuses to start otherwise).
+	if req.Registration != nil && *req.Registration == "open" && !s.cfg.AllowRegister && !s.cfg.Insecure && !store.LoopbackURL(s.cfg.PublicURL) {
+		herr.Write(w, herr.Forbiddenf("open registration on a public server needs HCP_ALLOW_REGISTER=true in the server's environment"))
 		return
 	}
 	st, err := s.st.UpdateSettings(r.Context(), req)

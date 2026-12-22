@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"hcpd/internal/api"
 	"hcpd/internal/config"
 	"hcpd/internal/fed"
 	"hcpd/internal/tlsbind"
@@ -190,5 +191,42 @@ func TestTLSBindingProxy(t *testing.T) {
 	seen.SPKI = "sha256/someoneElse="
 	if r := tlsbind.Check(st, key, seen); r != tlsbind.Terminated {
 		t.Fatalf("another key: %s", r)
+	}
+}
+
+// Finding 7: behind a proxy, discovery says whether the proxy's key is
+// pinned (tls.proxy_pins), so apps can explain a red lock.
+func TestProxyPinsInDiscovery(t *testing.T) {
+	caddy := httptest.NewTLSServer(http.NotFoundHandler())
+	defer caddy.Close()
+	certFile := filepath.Join(t.TempDir(), "caddy.crt")
+	os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caddy.Certificate().Raw}), 0o600)
+	for _, tc := range []struct {
+		files []string
+		want  string
+	}{
+		{nil, api.ProxyPinsMissing},
+		{[]string{filepath.Join(t.TempDir(), "missing.crt")}, api.ProxyPinsUnreadable},
+		{[]string{certFile}, api.ProxyPinsOK},
+	} {
+		e := newEnv(t, func(c *config.Config) {
+			c.Insecure = false
+			c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+			c.TLSProxyCerts = tc.files
+		})
+		var d struct {
+			TLS *struct {
+				ProxyPins string `json:"proxy_pins"`
+			} `json:"tls"`
+		}
+		if _, _, err := e.callH("GET", "/.well-known/hcp", "", map[string]string{"X-Forwarded-Proto": "https"}, nil, &d); err != nil {
+			t.Fatal(err)
+		}
+		if d.TLS == nil || d.TLS.ProxyPins != tc.want {
+			t.Errorf("%v: tls %+v, want proxy_pins %s", tc.files, d.TLS, tc.want)
+		}
+		if st, _ := e.api.ProxyPinState(); st != tc.want {
+			t.Errorf("%v: ProxyPinState %s", tc.files, st)
+		}
 	}
 }

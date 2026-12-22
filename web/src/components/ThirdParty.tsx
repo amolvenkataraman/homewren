@@ -21,7 +21,7 @@ import { S, useStore } from '../lib/store'
 import { ThirdPartyError, decrypts, normalizeHost, providerName, refused, type TpWarning } from '../lib/thirdparty'
 import { useWarnings } from '../lib/tpwarn'
 import { Icon, Modal, type IconName } from './ui'
-import { LEVEL_TEXT, accountLevel, connectionSecure, effectiveLevel, platformLabel, testModeWaived, type ConvLevel, type SecurityParty } from '../lib/security'
+import { LEVEL_TEXT, accountLevel, connectionSecure, effectiveLevel, pageSecure, platformLabel, testModeWaived, type ConvLevel, type SecurityParty } from '../lib/security'
 import type { Conversation } from '../lib/types'
 
 // ---------------------------------------------------------------------------
@@ -358,6 +358,8 @@ export interface LockState {
   server: { host: string; encrypted: boolean; loopback: boolean }
   media: { host: string; encrypted: boolean; refused: boolean } | null
   client: string
+  /** This page itself came over plain http from a non-loopback host: anyone on the network could change the app. */
+  pageInsecure: boolean
   warnings: TpWarning[]
 }
 
@@ -372,13 +374,23 @@ export function lockState(warnings: TpWarning[]): LockState {
   // Calls go to the server itself (spec §6.9): its media ports, DTLS-SRTP, no STUN or TURN.
   const media: LockState['media'] = disc?.profiles?.includes('calls') && host ? { host: new URL(origin).hostname, encrypted: true, refused: false } : null
   const mediaBad = !!media && (media.refused || !media.encrypted)
-  const level: LockLevel = accountLevel({ encrypted, mediaBad, warnings })
+  const pageInsecure = typeof window !== 'undefined' && !pageSecure({ isSecureContext: window.isSecureContext, hostname: location.hostname })
+  const level: LockLevel = accountLevel({ encrypted, mediaBad, pageInsecure, warnings })
   const gs = groupWarnings(warnings)
   const more = gs.length > 1 ? ` +${gs.length - 1}` : ''
   // Red only because a provider decrypts: name it ("Not secure · Cloudflare"); the open lock still says red.
-  const byProvider = level === 'red' && encrypted && !mediaBad
-  const label = level === 'green' ? 'Secure' : level === 'red' ? (byProvider ? `Not secure · ${gs[0].provider}${more}` : 'Not secure') : `Through ${gs[0].provider}${more}`
-  return { level, label, server: { host, encrypted, loopback }, media, client: location.host, warnings }
+  const byProvider = level === 'red' && encrypted && !mediaBad && !pageInsecure
+  const label =
+    level === 'green'
+      ? 'Secure'
+      : level === 'red'
+        ? pageInsecure
+          ? 'This page isn’t secure'
+          : byProvider
+            ? `Not secure · ${gs[0].provider}${more}`
+            : 'Not secure'
+        : `Through ${gs[0].provider}${more}`
+  return { level, label, server: { host, encrypted, loopback }, media, client: location.host, pageInsecure, warnings }
 }
 
 /**
@@ -538,13 +550,26 @@ function Parties({ st }: { st: LockState }) {
       ) : (
         <Party name="Media server (calls)" host="None" state="Calls are off on this server" />
       )}
-      <Party name="This app" host={st.client} state={`Served from here${tail('client')}`} />
+      <Party
+        name="This app"
+        host={st.client}
+        state={st.pageInsecure ? 'Served without encryption (plain http)' : `Served from here${tail('client')}`}
+        bad={st.pageInsecure}
+      />
     </dl>
   )
 }
 
 /** Why the account's lock is red: no encryption, an untrusted media server, or a provider that decrypts. */
 function RedWhy({ st }: { st: LockState }) {
+  if (st.pageInsecure) {
+    return (
+      <p className="mt-3 text-sm">
+        This page came from <strong className="font-semibold">{st.client}</strong> without encryption (plain http). Anyone on the network could change the app and read
+        your messages, however well your server is protected. Open the app over https.
+      </p>
+    )
+  }
   if (!st.server.encrypted) {
     return <p className="mt-3 text-sm">{st.server.host} runs without encryption (test mode). Anyone on the network can read your messages.</p>
   }

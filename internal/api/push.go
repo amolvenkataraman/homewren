@@ -14,6 +14,7 @@ import (
 
 	"hcpd/internal/herr"
 	"hcpd/internal/push"
+	"hcpd/internal/safe"
 	"hcpd/internal/store"
 )
 
@@ -83,7 +84,7 @@ func (s *Server) pushWorker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case j := <-s.pushQ:
-			s.deliver(ctx, j)
+			safe.Run("push delivery", func() { s.deliver(ctx, j) })
 		}
 	}
 }
@@ -110,6 +111,7 @@ func (s *Server) deliver(ctx context.Context, j pushJob) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
+			defer safe.Recover("push send")
 			sctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
 			gone, err := s.pusher.Send(sctx, push.Subscription{Endpoint: t.Endpoint, P256dh: t.P256dh, Auth: t.Auth}, payload, opts)

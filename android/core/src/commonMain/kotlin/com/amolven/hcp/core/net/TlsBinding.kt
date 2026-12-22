@@ -83,8 +83,13 @@ enum class TlsCheck {
     KeyChanged,
 }
 
-/** The check's result for the lock: [check], the pin it used, and the server's fingerprint to show. */
-data class TlsResult(val check: TlsCheck, val pin: TlsPin? = null, val fingerprint: String? = null) {
+/**
+ * The check's result for the lock: [check], the pin it used, and the server's fingerprint to show. [blocked]: the
+ * check couldn't run because the statement never arrived (an error status, or something that isn't a statement in
+ * its place), which is what a middlebox hiding from the check would do. The lock is then amber, never green. A
+ * network failure is not that, and leaves the last result.
+ */
+data class TlsResult(val check: TlsCheck, val pin: TlsPin? = null, val fingerprint: String? = null, val blocked: Boolean = false) {
     /** It can vouch that nothing decrypts: end to end, against a key the person verified. */
     val vouches: Boolean get() = check == TlsCheck.EndToEnd && pin?.verified == true
 }

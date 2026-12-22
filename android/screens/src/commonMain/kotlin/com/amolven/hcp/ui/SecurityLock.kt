@@ -129,7 +129,8 @@ fun SecurityContent(report: SecurityReport, refusalThirdParty: Boolean = true, r
         when (report.state) {
             LockState.Secure -> SecureSummary(server?.host ?: "your server")
             LockState.ThirdParty ->
-                if (report.warnings.isNotEmpty() && report.parties.none { it.userCa }) ThirdPartySheet(server?.host, report.warnings)
+                if (report.tlsBlocked && report.warnings.isEmpty() && report.parties.none { it.userCa }) TlsBlockedSummary(server?.host ?: "your server")
+                else if (report.warnings.isNotEmpty() && report.parties.none { it.userCa }) ThirdPartySheet(server?.host, report.warnings)
                 else ThirdPartyInPath(report.warnings, report.parties.filter { it.userCa }, readMoreOpen)
             LockState.NotSecure -> {
                 val refused = report.refusedHost
@@ -188,6 +189,22 @@ private fun ThirdPartySheet(own: String?, warnings: List<com.amolven.hcp.core.ap
     NText("Your server's operator chose this. You can keep chatting; it's shown as a warning.", style = Nilaya.type.meta, color = c.muted)
 }
 
+/**
+ * Amber because the phone's own TLS check was blocked: the server's signed statement of where TLS ends never arrived,
+ * so this phone can't say nobody in between decrypts.
+ */
+@Composable
+private fun TlsBlockedSummary(own: String) {
+    LockHeading(LockState.ThirdParty)
+    NText(
+        "This phone couldn't check the connection to $own: the server's signed statement of where encryption ends " +
+            "didn't arrive. Something in between may be hiding from the check. It's encrypted, but nothing vouches " +
+            "that only your server can read it.",
+        style = Nilaya.type.bodyLarge,
+    )
+    NText("If it stays like this, ask whoever runs your server.", style = Nilaya.type.meta, color = Nilaya.colors.muted)
+}
+
 /** The phone's own TLS check, and the server key's fingerprint to compare with the admin's screen. */
 @Composable
 private fun TlsLine(t: com.amolven.hcp.core.net.TlsResult) {
@@ -196,7 +213,7 @@ private fun TlsLine(t: com.amolven.hcp.core.net.TlsResult) {
         com.amolven.hcp.core.net.TlsCheck.ProxyPin -> "TLS ends at your server's own proxy"
         com.amolven.hcp.core.net.TlsCheck.Terminated -> "TLS ends before your server"
         com.amolven.hcp.core.net.TlsCheck.KeyChanged -> "server key changed"
-        com.amolven.hcp.core.net.TlsCheck.Unchecked -> "not checked"
+        com.amolven.hcp.core.net.TlsCheck.Unchecked -> if (t.blocked) "not checked, the statement was blocked" else "not checked"
     }
     val key = t.fingerprint?.let { " · key $it" + if (t.pin?.verified == true) " (verified)" else "" }.orEmpty()
     IconLine(NIcons.LkSecure, "Checked by this phone · $what$key", muted = true)

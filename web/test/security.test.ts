@@ -3,7 +3,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { LEVELS, accountLevel, convLevel, effectiveLevel, fromAccount, platformLabel, worst } from '../src/lib/security.ts'
+import { LEVELS, accountLevel, convLevel, effectiveLevel, fromAccount, pageSecure, platformLabel, worst } from '../src/lib/security.ts'
 
 test('precedence: red > amber > yellow > green > dark green', () => {
   assert.deepEqual(LEVELS, ['local', 'secure', 'platform', 'middleman', 'compromised'])
@@ -14,13 +14,17 @@ test('precedence: red > amber > yellow > green > dark green', () => {
   for (const a of LEVELS) for (const b of LEVELS) assert.equal(worst(a, b), worst(b, a))
 })
 
-test('without security: local when federation is off and nobody is bridged, else secure', () => {
-  assert.equal(convLevel({ federation: 'off', members: [] } as any), 'local')
-  assert.equal(convLevel({ federation: 'on', members: [] } as any), 'secure')
-  assert.equal(convLevel({ federation: 'locked', members: [] } as any), 'secure')
-  assert.equal(convLevel({ federation: 'off', members: [{ addr: 'whatsapp/+1', kind: 'bridged' }] } as any), 'secure')
-  assert.equal(convLevel({ federation: 'off', bridges: [{ net: 'whatsapp' }] } as any), 'secure')
-  assert.equal(convLevel(null), 'secure')
+test('without security: fails closed to platform, never green', () => {
+  assert.equal(convLevel({ federation: 'off', members: [] } as any), 'platform')
+  assert.equal(convLevel({ federation: 'on', members: [] } as any), 'platform')
+  assert.equal(convLevel({ federation: 'locked', members: [] } as any), 'platform')
+  assert.equal(convLevel({ federation: 'off', members: [{ addr: 'whatsapp/+1', kind: 'bridged' }] } as any), 'platform')
+  assert.equal(convLevel({ federation: 'off', security: null } as any), 'platform')
+  assert.equal(convLevel({ federation: 'off', security: {} } as any), 'platform')
+  assert.equal(convLevel(null), 'platform')
+  // The server's own word still counts.
+  assert.equal(convLevel({ federation: 'off', security: { level: 'local' } } as any), 'local')
+  assert.equal(convLevel({ federation: 'on', security: { level: 'secure' } } as any), 'secure')
 })
 
 test("the server's level wins; an unknown one reads as another network", () => {
@@ -30,7 +34,7 @@ test("the server's level wins; an unknown one reads as another network", () => {
 })
 
 test('the header shows the worst of the conversation and the account', () => {
-  const local = { federation: 'off', members: [] } as any
+  const local = { federation: 'off', members: [], security: { level: 'local' } } as any
   const xmpp = { security: { level: 'platform' } } as any
   // A green account adds nothing: a local chat stays dark green.
   assert.equal(fromAccount('green'), 'local')
@@ -62,4 +66,23 @@ test('the account lock: whatever decrypts is red, a tunnel that keeps TLS is amb
   assert.equal(accountLevel({ encrypted: true, mediaBad: true, warnings: [tailscale] }), 'red')
   // Red through a provider stays red in every conversation, local ones too.
   assert.equal(effectiveLevel({ federation: 'off', members: [] } as any, accountLevel({ encrypted: true, warnings: [cloudflare] })), 'compromised')
+})
+
+test('an insecure page turns the lock red, whatever the server connection', () => {
+  // Plain http from a LAN or public host: red, even with a perfect server connection.
+  assert.equal(pageSecure({ isSecureContext: false, hostname: 'app.example.org' }), false)
+  assert.equal(pageSecure({ isSecureContext: false, hostname: '192.168.1.10' }), false)
+  assert.equal(pageSecure({ isSecureContext: false, hostname: 'localhost.evil.com' }), false)
+  assert.equal(pageSecure({ isSecureContext: false, hostname: '0.0.0.0' }), false)
+  // https, or loopback http (a secure context in browsers; the hostname covers those that disagree).
+  assert.equal(pageSecure({ isSecureContext: true, hostname: 'app.example.org' }), true)
+  assert.equal(pageSecure({ isSecureContext: false, hostname: 'localhost' }), true)
+  assert.equal(pageSecure({ isSecureContext: false, hostname: '127.0.0.1' }), true)
+  assert.equal(pageSecure({ isSecureContext: false, hostname: '[::1]' }), true)
+  // No window (tests, workers): nothing to judge.
+  assert.equal(pageSecure(null), true)
+  assert.equal(accountLevel({ encrypted: true, pageInsecure: true, warnings: [] }), 'red')
+  assert.equal(accountLevel({ encrypted: true, pageInsecure: true, warnings: [{ level: 'middleman' }] }), 'red')
+  assert.equal(accountLevel({ encrypted: true, pageInsecure: false, warnings: [] }), 'green')
+  assert.equal(effectiveLevel({ security: { level: 'local' } } as any, accountLevel({ encrypted: true, pageInsecure: true, warnings: [] })), 'compromised')
 })

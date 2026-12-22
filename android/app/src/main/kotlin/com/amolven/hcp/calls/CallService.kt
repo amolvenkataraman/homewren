@@ -68,7 +68,6 @@ class CallService : Service() {
     private fun granted(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
     private fun wantedTypes(m: CallManager): Int {
-        if (Build.VERSION.SDK_INT < 29) return 0
         var t = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
         if (Build.VERSION.SDK_INT >= 30) {
             if (granted(Manifest.permission.RECORD_AUDIO)) t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE

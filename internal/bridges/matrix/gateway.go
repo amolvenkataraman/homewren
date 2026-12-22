@@ -706,6 +706,17 @@ func (g *Gateway) PollHCP(ctx context.Context, timeout int) error {
 		cursor = seq
 	}
 	events, next, err := g.hcp.Events(ctx, cursor, timeout)
+	if hcp.IsCode(err, "events.resync") {
+		// hcpd's events end before our position (it was restored from a
+		// backup, spec §8): follow again from its current seq. Nothing
+		// between exists there any more.
+		seq, serr := g.hcp.SyncSeq(ctx)
+		if serr != nil {
+			return serr
+		}
+		g.log.Warn("hcpd's event feed is behind the bridge's position (restored from a backup?): following again from its current seq", "was", cursor, "now", seq)
+		return g.st.SaveFeed(ctx, seq)
+	}
 	if err != nil {
 		return err
 	}
