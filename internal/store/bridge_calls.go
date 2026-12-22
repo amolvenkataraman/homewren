@@ -637,7 +637,11 @@ func (s *Store) insertCall(ctx context.Context, tx pgx.Tx, convID, device string
 
 // BridgeStartCall is an incoming call on one of the bridge's lines. When
 // the owner is already on a call it is logged as missed, and returned ended.
-func (s *Store) BridgeStartCall(ctx context.Context, b *Bridge, convID, line string) (*CallResult, error) {
+//
+// Nobody rings, and the call comes back already missed, when missed says
+// that it can't be taken, or when the portal waits in the owner's requests
+// (§6.10): the call and a voicemail are there for them to find.
+func (s *Store) BridgeStartCall(ctx context.Context, b *Bridge, convID, line string, missed bool) (*CallResult, error) {
 	if !b.CallsOK() {
 		return nil, herr.Forbiddenf("an admin hasn't allowed this bridge to carry calls")
 	}
@@ -645,9 +649,17 @@ func (s *Store) BridgeStartCall(ctx context.Context, b *Bridge, convID, line str
 	if l == nil {
 		return nil, herr.BadRequestf("line is one of the lines this bridge declared")
 	}
-	if ok, err := s.BridgeMayAct(ctx, b, convID, true); err != nil {
+	var hold *string
+	err := s.Pool.QueryRow(ctx, `SELECT om.hold FROM conversations c JOIN members om ON om.conv_id = c.id AND om.user_id = $3
+		WHERE c.id = $1 AND c.bridge_id = $2 AND om.left_seq IS NULL`, convID, b.ID, b.OwnerID).Scan(&hold)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, herr.NotFoundf("no such portal")
+	case err != nil:
 		return nil, err
-	} else if !ok {
+	case hold != nil && *hold == HoldRequest:
+		missed = true
+	case hold != nil: // declined: to the bridge it doesn't exist
 		return nil, herr.NotFoundf("no such portal")
 	}
 	remote, _, err := bridgedDirect(ctx, s.Pool, convID)
@@ -674,10 +686,12 @@ func (s *Store) BridgeStartCall(ctx context.Context, b *Bridge, convID, line str
 			Person: b.OwnerID, Remote: remote, RemoteState: RemoteCalling}); err != nil {
 			return err
 		}
-		if busy {
+		if busy || missed {
 			res.Started = false
 			return s.updateCall(ctx, tx, res.Call.ID, res, func(k *callRow) error {
-				k.br.RemoteState = RemoteBusy
+				if busy {
+					k.br.RemoteState = RemoteBusy
+				}
 				k.end(EndMissed, time.Now())
 				return nil
 			})
@@ -693,8 +707,17 @@ func (s *Store) CallByID(ctx context.Context, id string) (*Call, error) {
 	return s.loadCall(ctx, s.Pool, id)
 }
 
+// BridgeCall is a call in progress as its bridge's list has it: what is
+// needed to end it, and not who is talking with whom.
+type BridgeCall struct {
+	ID        string    `json:"id"`
+	State     string    `json:"state"`
+	Line      string    `json:"line"`
+	StartedAt time.Time `json:"started_at"`
+}
+
 // BridgeCalls lists the calls in progress a bridge carries.
-func (s *Store) BridgeCalls(ctx context.Context, b *Bridge) ([]*Call, error) {
+func (s *Store) BridgeCalls(ctx context.Context, b *Bridge) ([]BridgeCall, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT id FROM calls WHERE bridge_id=$1 AND state <> 'ended' ORDER BY id`, b.ID)
 	if err != nil {
 		return nil, err
@@ -704,13 +727,54 @@ func (s *Store) BridgeCalls(ctx context.Context, b *Bridge) ([]*Call, error) {
 		return nil, err
 	}
 	m, err := s.loadCalls(ctx, s.Pool, list)
-	out := []*Call{}
+	out := []BridgeCall{}
 	for _, id := range list {
-		if c := m[id]; c != nil {
-			out = append(out, c)
+		if c := m[id]; c != nil && c.Line != nil {
+			out = append(out, BridgeCall{c.ID, c.State, c.Line.ID, c.StartedAt})
 		}
 	}
 	return out, err
+}
+
+// withoutNumbers takes the far side out of a bridge's events about calls
+// that are over and weren't its owner's: it needed the number to dial, and
+// its feed isn't a log of whom the others call.
+func (s *Store) withoutNumbers(ctx context.Context, q querier, b *Bridge, evs []Event) error {
+	calls := map[int]*Call{}
+	var ids []string
+	for i, e := range evs {
+		var c Call
+		if strings.HasPrefix(e.Type, "call.") && json.Unmarshal(e.Data, &c) == nil && c.Remote != nil {
+			calls[i] = &c
+			ids = append(ids, c.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := q.Query(ctx, `SELECT id FROM calls WHERE id = ANY($1) AND state = 'ended' AND person IS DISTINCT FROM $2`, ids, b.OwnerID)
+	if err != nil {
+		return err
+	}
+	over, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for i, c := range calls {
+		if !slices.Contains(over, c.ID) {
+			continue
+		}
+		addr := c.Remote.Addr
+		c.Remote.Addr = ""
+		if c.By == addr {
+			c.By = ""
+		}
+		c.Participants = slices.DeleteFunc(c.Participants, func(a string) bool { return a == addr })
+		if evs[i].Data, err = json.Marshal(c); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func cleanReason(r string) string {

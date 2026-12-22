@@ -213,7 +213,8 @@ func (s *Server) bridgeStartCall(w http.ResponseWriter, r *http.Request, b *stor
 		return
 	}
 	var req struct {
-		Line string `json:"line"`
+		Line   string `json:"line"`
+		Missed bool   `json:"missed"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		herr.Write(w, err)
@@ -227,7 +228,7 @@ func (s *Server) bridgeStartCall(w http.ResponseWriter, r *http.Request, b *stor
 		herr.Write(w, &herr.Error{Code: herr.RateLimited, Message: "too many incoming calls", RetryAfter: int(bridgeCallRefill.Seconds())})
 		return
 	}
-	res, err := s.st.BridgeStartCall(r.Context(), b, r.PathValue("id"), req.Line)
+	res, err := s.st.BridgeStartCall(r.Context(), b, r.PathValue("id"), req.Line, req.Missed)
 	if err != nil {
 		herr.Write(w, err)
 		return

@@ -234,6 +234,18 @@ func TestBridgeCallIn(t *testing.T) {
 	l.bridgeRefused("POST", "/v1/bridge/conversations/"+g.ID+"/call", map[string]string{"line": "us"}, "not_found")
 }
 
+// wav uploads a short recording as the bridge.
+func (l *lineEnv) wav() string {
+	l.t.Helper()
+	wav := append([]byte("RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"), 0)
+	res, body := l.raw("POST", "/v1/media", l.b.token, strings.NewReader(string(wav)), "audio/wav")
+	var f struct{ ID, Mime string }
+	if err := json.Unmarshal(body, &f); err != nil || res.StatusCode > 201 {
+		l.t.Fatalf("upload: %d %s", res.StatusCode, body)
+	}
+	return f.ID
+}
+
 func TestBridgeVoicemail(t *testing.T) {
 	l := newLineEnv(t)
 	k := l.incoming()
@@ -247,13 +259,8 @@ func TestBridgeVoicemail(t *testing.T) {
 	if c := l.get(k.ID); *c.EndReason != "missed" {
 		t.Fatalf("after voicemail: %s", dump(c))
 	}
-	wav := append([]byte("RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"), 0)
-	res, body := l.raw("POST", "/v1/media", l.b.token, strings.NewReader(string(wav)), "audio/wav")
-	var f struct{ ID, Mime string }
-	if err := json.Unmarshal(body, &f); err != nil || res.StatusCode > 201 {
-		t.Fatalf("upload: %d %s", res.StatusCode, body)
-	}
-	msg := map[string]any{"txn": "vm:" + k.ID, "type": "msg.file", "files": []map[string]string{{"id": f.ID, "name": "voicemail.wav"}},
+	f := l.wav()
+	msg := map[string]any{"txn": "vm:" + k.ID, "type": "msg.file", "files": []map[string]string{{"id": f, "name": "voicemail.wav"}},
 		"origin": map[string]string{"net": "tel", "remote_id": "vm-1"}, "voicemail": map[string]any{"call": k.ID, "seconds": 7}}
 	var m, again store.Message
 	send := "/v1/conversations/" + l.portal.ID + "/messages"
@@ -503,5 +510,91 @@ func TestBridgeCallLimits(t *testing.T) {
 	}
 	if n >= 15 {
 		t.Fatal("no limit on incoming calls")
+	}
+}
+
+const caller = "tel/+16045550142"
+
+// A stranger whose first contact waits in Alice's requests: the call is
+// logged there as missed, the bridge can leave the voicemail with it, and
+// nothing rings. Once declined, there is no such portal.
+func TestBridgeCallFromStranger(t *testing.T) {
+	l := newLineEnv(t)
+	l.alice.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"tel": map[string]any{"strangers": "requests"}}}, nil)
+	l.b.putUser(caller, "+1 604 555 0142", "+16045550142")
+	var p store.Conversation
+	l.b.must("POST", "/v1/bridge/conversations", "", map[string]any{"type": "direct", "remote_id": "+16045550142", "members": []string{caller}, "invited_by": caller}, &p)
+	path := "/v1/bridge/conversations/" + p.ID + "/call"
+	var r callResp
+	l.b.must("POST", path, "", map[string]string{"line": "us"}, &r)
+	if !ended(r.Call) || *r.Call.EndReason != "missed" {
+		t.Fatalf("held: %s", dump(r.Call))
+	}
+	var evs eventsResp
+	l.alice.must("GET", "/v1/events?after=0", nil, &evs)
+	for _, ev := range evs.Events {
+		if strings.HasPrefix(ev.Type, "call.") {
+			t.Errorf("Alice's devices heard %s", ev.Type)
+		}
+	}
+	vm := l.wav()
+	l.b.must("POST", "/v1/conversations/"+p.ID+"/messages", caller, map[string]any{"txn": "vm1", "type": "msg.file",
+		"files": []any{map[string]any{"id": vm, "name": "Voicemail.wav", "mime": "audio/wav"}}, "voicemail": map[string]any{"call": r.Call.ID, "seconds": 1}}, nil)
+	var reqs []struct {
+		Conv    store.Conversation
+		Count   int
+		Preview []struct{ Text string }
+	}
+	l.alice.must("GET", "/v1/requests", nil, &reqs)
+	if len(reqs) != 1 || reqs[0].Count != 2 || !strings.Contains(dump(reqs[0].Preview), "issed") {
+		t.Fatalf("request: %s", dump(reqs))
+	}
+	l.alice.must("POST", "/v1/requests/"+p.ID+"/decline", nil, nil)
+	l.bridgeRefused("POST", path, map[string]string{"line": "us"}, "not_found")
+
+	// A call the bridge can't take (its line is full, say).
+	l.b.must("POST", "/v1/bridge/conversations/"+l.portal.ID+"/call", "", map[string]any{"line": "us", "missed": true}, &r)
+	if !ended(r.Call) || *r.Call.EndReason != "missed" {
+		t.Fatalf("missed: %s", dump(r.Call))
+	}
+	if n := l.alice.unread(l.portal.ID); n != 1 {
+		t.Errorf("unread %d", n)
+	}
+}
+
+// The bridge needs a number to dial it, and after that keeps no window on
+// whom the others on its line call.
+func TestBridgeForgetsNumbers(t *testing.T) {
+	l := newLineEnv(t)
+	l.allow(l.bob, 0)
+	conv := l.open(l.bob)
+	k := l.bob.startCall(conv.ID, "audio").Call
+	var live []map[string]any
+	l.b.must("GET", "/v1/bridge/calls", "", nil, &live)
+	if len(live) != 1 || live[0]["id"] != k.ID || live[0]["line"] != l.line() || strings.Contains(dump(live), "4155550123") || strings.Contains(dump(live), "bob") {
+		t.Errorf("calls: %s", dump(live))
+	}
+	numbers := func() (n, calls int) {
+		for _, e := range l.b.poll(0).Events {
+			if strings.HasPrefix(e.Type, "call.") {
+				calls++
+				n += strings.Count(string(e.Data), "4155550123")
+			}
+		}
+		return n, calls
+	}
+	if n, _ := numbers(); n == 0 {
+		t.Fatal("the bridge can't dial")
+	}
+	l.bob.must("POST", "/v1/calls/"+k.ID+"/leave", nil, nil)
+	l.wait(l.bob, k.ID, ended)
+	if n, calls := numbers(); n != 0 || calls == 0 {
+		t.Errorf("%d numbers in %d events", n, calls)
+	}
+	// Alice's own calls stay as they are.
+	k = l.incoming()
+	l.b.must("POST", "/v1/bridge/calls/"+k.ID+"/end", "", nil, nil)
+	if n, _ := numbers(); n == 0 {
+		t.Error("the owner's call lost its number")
 	}
 }

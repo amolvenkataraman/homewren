@@ -96,6 +96,11 @@ func (s *Store) EventsAfter(ctx context.Context, viewerID string, after int64, l
 			return nil, err
 		}
 	}
+	if b := s.BridgeOfUser(viewerID); b != nil {
+		if err := s.withoutNumbers(ctx, s.Pool, b, evs); err != nil {
+			return nil, err
+		}
+	}
 	return evs, s.hydrate(ctx, s.Pool, viewerID, evs)
 }
 
