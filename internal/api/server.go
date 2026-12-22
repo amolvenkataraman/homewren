@@ -60,6 +60,7 @@ type Server struct {
 	fed *fed.Service // nil: Federation profile off (federation.go)
 
 	bridgeLimit       *bridgeLimiter // Bridges profile: each bridge's request budget (bridges.go)
+	recordLimit       *limiter       // recordings each person may start (recording.go)
 	bridgeCallLimit   *limiter       // incoming calls each bridge may start (bridge_calls.go)
 	bridgeMissedLimit *limiter       // and those it may log that ring nobody
 	botLimit          *bridgeLimiter // Bots profile: each bot's sends per conversation (bots.go)
@@ -85,7 +86,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	}
 	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: newLimiter(burst, 6*time.Second), fails: limit.NewBackoff(), mux: http.NewServeMux(), closing: make(chan struct{}),
 		bridgeLimit: newBridgeLimiter(cfg.BridgeBurst, cfg.BridgeRate), botLimit: newBridgeLimiter(botBurst, botRate),
-		bridgeCallLimit: newLimiter(bridgeCallBurst, bridgeCallRefill), bridgeMissedLimit: newLimiter(bridgeMissedBurst, bridgeCallRefill)}
+		recordLimit: newLimiter(recordBurst, recordRefill), bridgeCallLimit: newLimiter(bridgeCallBurst, bridgeCallRefill), bridgeMissedLimit: newLimiter(bridgeMissedBurst, bridgeCallRefill)}
 	s.setFeatures()              // spec §2.1 (federation.go)
 	s.loadPresence()             // spec §6.12 (presence.go)
 	s.mirror = mirror.New(st, h) // works once RunMirror is called (mirror.go)

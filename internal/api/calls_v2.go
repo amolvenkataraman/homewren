@@ -43,6 +43,7 @@ type Media interface {
 	ConfirmRecording(callID, device, sid, id string) error
 	StopRecording(callID, id, reason, who string) bool
 	SetRecordingEnded(fn func(callID, id, reason, who string))
+	SetRecordingHeard(fn func(callID, id string, users []string))
 	UDPPort() int
 	TCPPort() int
 }
@@ -53,6 +54,7 @@ func (s *Server) EnableCalls(m Media) {
 	s.callWake = make(chan struct{}, 1)
 	m.SetPresence(s.callPresence)
 	m.SetRecordingEnded(s.recordingEnded)
+	m.SetRecordingHeard(s.recordingHeard)
 	s.setFeatures() // spec §2.1: calls
 }
 

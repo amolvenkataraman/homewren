@@ -31,6 +31,10 @@ const (
 	maxRecording  = 3 * time.Hour // about 43 MB
 	minFreeDisk   = 500 << 20     // a full disk would stop Postgres: stop recording long before
 	minRecordRoom = 1 << 20       // of the starter's quota: four minutes
+
+	// Each start sounds a tone on every device in the call.
+	recordBurst  = 3
+	recordRefill = time.Minute
 )
 
 // recordings are the ones in progress in this process, by id.
@@ -41,7 +45,7 @@ type recordings struct {
 
 type liveRecording struct {
 	file *os.File
-	rec  *callrec.Recorder // nil until it began
+	rec  *callrec.Recorder
 }
 
 func (r *recordings) put(id string, l *liveRecording) {
@@ -112,6 +116,9 @@ func (s *Server) record(ctx context.Context, callID string, me store.User, devic
 	if err != nil {
 		return nil, err
 	}
+	if !s.recordLimit.Allow(me.ID) {
+		return nil, &herr.Error{Code: herr.RateLimited, Message: "You've started recordings too often. Wait a minute.", RetryAfter: int(recordRefill.Seconds())}
+	}
 	by, id, since := s.media.Sessions(callID)[i].Addr, ids.New(ids.Recording), time.Now().UTC().Truncate(time.Millisecond)
 	if err := s.media.AskRecording(ctx, callID, sfu.Recording{ID: id, By: by, Since: since}); err != nil {
 		return nil, recordingError(err)
@@ -127,25 +134,29 @@ func (s *Server) record(ctx context.Context, callID string, me store.User, devic
 	if err != nil {
 		return fail(err)
 	}
-	live := &liveRecording{file: f}
-	s.recs.put(id, live)
-	res, err := s.st.BeginRecording(ctx, me, device, callID, id, since)
-	if err != nil {
-		s.recs.take(id)
-		f.Close()
-		os.Remove(f.Name())
-		return fail(err)
-	}
-	s.afterCall(ctx, res, nil)
-	live.rec, err = callrec.New(f, callrec.Options{MaxLength: maxRecording, MaxBytes: room,
+	rec, err := callrec.New(f, callrec.Options{MaxLength: maxRecording, MaxBytes: room,
 		DiskOK: func() bool {
 			free, ok := diskFree(s.cfg.DataDir)
 			return !ok || free >= minFreeDisk
 		},
 		OnLimit: func(reason string) { s.media.StopRecording(callID, id, reason, "") }})
-	if err == nil {
-		err = s.media.BeginRecording(callID, id, live.rec)
+	if err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return fail(err)
 	}
+	s.recs.put(id, &liveRecording{file: f, rec: rec})
+	res, err := s.st.BeginRecording(ctx, me, device, callID, id, since)
+	if err != nil {
+		if s.recs.take(id) != nil { // not ended by someone meanwhile
+			rec.Stop()
+			f.Close()
+			os.Remove(f.Name())
+		}
+		return fail(err)
+	}
+	s.afterCall(ctx, res, nil)
+	err = s.media.BeginRecording(callID, id, rec)
 	if err != nil { // the call ended this moment, or the file can't be written
 		s.media.StopRecording(callID, id, sfu.RecFailed, "")
 		s.recordingEnded(callID, id, sfu.RecFailed, "")
@@ -191,18 +202,31 @@ func (s *Server) stopRecording(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// recordingHeard: these people had a confirmed session while it was recorded.
+func (s *Server) recordingHeard(_, id string, users []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.st.RecordingHeard(ctx, id, users); err != nil {
+		log.Printf("calls: who recording %s is for: %v", id, err)
+	}
+}
+
 // recordingEnded: the media server ended a recording, for whatever reason.
 func (s *Server) recordingEnded(callID, id, reason, _ string) {
 	l := s.recs.take(id)
 	if l == nil {
 		return
 	}
-	var length time.Duration
-	if l.rec != nil {
-		length = l.rec.Stop()
-	}
+	length, later := l.rec.Stop(), false
 	if err := l.file.Close(); err != nil {
 		log.Printf("calls: recording %s: %v", id, err)
+	}
+	if l.rec.Failed() { // the end of the file may be anything
+		var err error
+		if length, err = callrec.Recover(s.disk.RecordingPath(id)); err != nil && !errors.Is(err, callrec.ErrEmpty) {
+			log.Printf("calls: recording %s broke off: %v", id, err)
+			later = true // the next start tries again
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -211,7 +235,9 @@ func (s *Server) recordingEnded(callID, id, reason, _ string) {
 	} else if e := herr.As(err); e == nil || e.Code != herr.NotFound {
 		log.Printf("calls: recording %s of %s (%s): %v", id, callID, reason, err)
 	}
-	s.keepRecording(ctx, id, length)
+	if !later {
+		s.keepRecording(ctx, id, length)
+	}
 }
 
 // keepRecording puts a finished file in the chat. When that fails the file

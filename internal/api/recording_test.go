@@ -111,6 +111,14 @@ func recCall(t *testing.T, e *env, m *sfu.SFU, conv store.Conversation, people .
 	return r
 }
 
+// waitOff is the notice that ended a recording, once it arrived: it comes
+// over the socket, which nothing orders against an answer over HTTP.
+func (p *mediaPeer) waitOff() (n recNotice) {
+	p.t.Helper()
+	mediaWait(p.t, "the end of the notice", 5*time.Second, func() bool { n = p.lastNotice(); return n.State == "off" })
+	return n
+}
+
 func (r *recRig) path() string { return "/v1/calls/" + r.call + "/recording" }
 
 func (c *client) recording(convID string) *store.Message {
@@ -161,8 +169,8 @@ func count(who [][]int, want ...int) (n int) {
 
 func TestRecordCall(t *testing.T) {
 	e, m := mediaEnv(t, func(c *config.Config) { c.CallEmptyGrace = 5 * time.Second })
-	alice, bob, charlie, dave := e.user("alice"), e.user("bob"), e.user("charlie"), e.user("dave")
-	r := recCall(t, e, m, alice.group("Family", bob, charlie, dave), alice, bob)
+	alice, bob, charlie, dave, erin := e.user("alice"), e.user("bob"), e.user("charlie"), e.user("dave"), e.user("erin")
+	r := recCall(t, e, m, alice.group("Family", bob, charlie, dave, erin), alice, bob)
 
 	// Only from a device in the call.
 	if st, err := charlie.call("POST", r.path(), nil, nil); st != 400 {
@@ -203,14 +211,17 @@ func TestRecordCall(t *testing.T) {
 	time.Sleep(2 * time.Second)
 
 	// Anyone in the call stops it, not only who started it.
+	// Dave says that he joins and never connects: that's not being in it.
+	dave.joinCall(r.call)
 	if st, _ := dave.call("DELETE", r.path(), nil, nil); st != 404 {
 		t.Fatalf("stopped from outside: %d", st)
 	}
 	alice.must("DELETE", r.path(), nil, nil)
 	msg := alice.waitRecording(r.conv.ID)
-	if n := pc.lastNotice(); n.State != "off" || n.Reason != "stopped" || n.Who != "alice" {
+	if n := pc.waitOff(); n.Reason != "stopped" || n.Who != "alice" {
 		t.Fatalf("notice: %+v", n)
 	}
+	erin.joinCall(r.call) // once it is over
 	if msg.From.Addr != "bob" || msg.Recording.Call != r.call || len(msg.Files) != 1 || msg.Files[0].Mime != "audio/ogg" {
 		t.Fatalf("message: %+v", msg)
 	}
@@ -232,16 +243,19 @@ func TestRecordCall(t *testing.T) {
 		t.Errorf("length %v, message says %d ms", length, ms)
 	}
 
-	// Dave wasn't in the call: he sees that there is one, and can't hear it.
-	if d := dave.recording(r.conv.ID); d == nil || d.Files != nil || d.Recording == nil {
-		t.Fatalf("dave sees %+v", d)
-	}
-	if res, _ := e.raw("GET", "/v1/media/"+msg.Files[0].ID, dave.token, nil, ""); res.StatusCode != 404 {
-		t.Fatalf("dave downloads: %d", res.StatusCode)
-	}
-	if _, err := dave.call("POST", "/v1/conversations/"+r.conv.ID+"/messages", map[string]any{"txn": "x", "type": "msg.file",
-		"files": []map[string]string{{"id": msg.Files[0].ID, "name": "a"}}}, nil); err == nil {
-		t.Fatal("dave could send it on")
+	// Dave and Erin weren't in the call: they see that there is one, and
+	// can't hear it.
+	for _, c := range []*client{dave, erin} {
+		if d := c.recording(r.conv.ID); d == nil || d.Files != nil || d.Recording == nil {
+			t.Errorf("%s sees %+v", c.user.Addr, d)
+		}
+		if res, _ := e.raw("GET", "/v1/media/"+msg.Files[0].ID, c.token, nil, ""); res.StatusCode != 404 {
+			t.Errorf("%s downloads: %d", c.user.Addr, res.StatusCode)
+		}
+		if _, err := c.call("POST", "/v1/conversations/"+r.conv.ID+"/messages", map[string]any{"txn": "x", "type": "msg.file",
+			"files": []map[string]string{{"id": msg.Files[0].ID, "name": "a"}}}, nil); err == nil {
+			t.Errorf("%s could send it on", c.user.Addr)
+		}
 	}
 
 	// Deleted like any message; the call still says it was recorded.
@@ -290,7 +304,7 @@ func TestRecordRefusals(t *testing.T) {
 	old.old = true
 	old.join()
 	_, who := alice.listen(alice.waitRecording(r.conv.ID))
-	if n := r.peers[0].lastNotice(); n.State != "off" || n.Reason != "unsupported" || n.Who != "charlie" {
+	if n := r.peers[0].waitOff(); n.Reason != "unsupported" || n.Who != "charlie" {
 		t.Fatalf("%+v", n)
 	}
 	if count(who, 0, 1) < 1 {
@@ -393,12 +407,13 @@ func TestRecordPhoneCall(t *testing.T) {
 	if st, err := alice.call("POST", path, nil, nil); st != 409 {
 		t.Fatalf("without the tone: %d %+v", st, err)
 	}
-	if n := far.lastNotice(); n.State != "off" {
-		t.Fatalf("%+v", n)
-	}
+	far.waitOff()
 	far.mediaPeer.mu.Lock()
 	far.mediaPeer.mute = false
 	far.mediaPeer.mu.Unlock()
+	// The admin leaves it to whoever started the call. The caller is on the
+	// phone: here that is Alice, who answered.
+	alice.must("PATCH", "/v1/admin/settings", map[string]string{"call_recording": "starter"}, nil)
 	alice.must("POST", path, nil, nil)
 	if n := far.lastNotice(); n.State != "on" || n.ToneEvery != 15 {
 		t.Fatalf("the bridge got %+v", n)
@@ -406,7 +421,7 @@ func TestRecordPhoneCall(t *testing.T) {
 	time.Sleep(1500 * time.Millisecond)
 	far.send(map[string]any{"op": "call.join", "call": k.Call.ID, "sid": far.sid, "codec": "G722", "notices": []string{"recording"}})
 	msg := alice.waitRecording(conv.ID)
-	if n := near.lastNotice(); n.Reason != "codec" {
+	if n := near.waitOff(); n.Reason != "codec" {
 		t.Fatalf("%+v", n)
 	}
 	if _, who := alice.listen(msg); count(who, 0)+count(who, 0, 2) < 2 {
@@ -419,5 +434,49 @@ func TestRecordPhoneCall(t *testing.T) {
 		if len(m.Files) > 0 {
 			t.Fatalf("the bridge got the recording: %+v", m)
 		}
+	}
+}
+
+// Every start sounds a tone on every device: nobody can do that all day.
+func TestRecordingStartsAreLimited(t *testing.T) {
+	e, m := mediaEnv(t, func(c *config.Config) { c.CallEmptyGrace = 5 * time.Second })
+	alice, bob := e.user("alice"), e.user("bob")
+	r := recCall(t, e, m, alice.direct(bob), alice, bob)
+	n := 0
+	for ; n < 10; n++ {
+		if _, err := alice.call("POST", r.path(), nil, nil); err != nil {
+			if err.Code != "rate_limited" {
+				t.Fatalf("%+v", err)
+			}
+			break
+		}
+		alice.must("DELETE", r.path(), nil, nil)
+		alice.waitCall(r.conv.ID, func(c store.Call) bool { return c.Recording == nil })
+	}
+	if n < 2 || n > 5 {
+		t.Fatalf("%d starts in a row", n)
+	}
+	bob.must("POST", r.path(), nil, nil) // his own allowance
+}
+
+// The disk dies under a recording: everyone is told, what there was is
+// kept, and the call goes on.
+func TestRecordingBreaks(t *testing.T) {
+	e, m := mediaEnv(t, func(c *config.Config) { c.CallEmptyGrace = 5 * time.Second })
+	alice, bob := e.user("alice"), e.user("bob")
+	r := recCall(t, e, m, alice.direct(bob), alice, bob)
+	alice.must("POST", r.path(), nil, nil)
+	time.Sleep(3200 * time.Millisecond)
+	e.api.BreakRecordings()
+	for _, p := range r.peers {
+		if n := p.waitOff(); n.Reason != "failed" {
+			t.Fatalf("%+v", n)
+		}
+	}
+	if length, who := bob.listen(bob.waitRecording(r.conv.ID)); length < 2*time.Second || count(who, 0, 1) < 3 {
+		t.Fatalf("%v %v", length, who)
+	}
+	if n := len(m.Connected(r.call)); n != 2 {
+		t.Fatalf("%d still in the call", n)
 	}
 }

@@ -39,17 +39,25 @@ type RecordingRef struct {
 	Seconds int    `json:"seconds"`
 }
 
-// inRecordedCall: message m isn't a recording, or the viewer ($1) was in the
-// call. Everyone in the chat sees that there is one; its sound is for the
-// people who were in the call.
-const inRecordedCall = `(m.recording IS NULL OR EXISTS (SELECT 1 FROM calls rk WHERE rk.id = m.recording->>'call'
-	AND ($1 = ANY(rk.joined) OR $1 = rk.caller_id)))`
+// inRecordedCall: message m isn't a recording, or the viewer ($1) had a
+// confirmed session in the call while it was recorded. Everyone in the chat
+// sees that there is one; its sound is for the people who were in it.
+const inRecordedCall = `(m.recording IS NULL OR $1 = m.sender_id OR $1 = ANY(coalesce(m.recording_people, '{}')))`
+
+// starter is who started the call. In a call from outside through a bridge
+// that is the person here who answered: the caller can't record anything.
+func (k *callRow) starter() string {
+	if k.br.Bridge != "" {
+		return k.br.Person
+	}
+	return k.CallerID
+}
 
 func (s *Store) mayRecord(k *callRow, me string) error {
 	switch how := s.Settings().CallRecording; {
 	case how == RecordOff:
 		return herr.Forbiddenf("Recording calls is turned off on this server.")
-	case how == RecordStarter && me != k.CallerID:
+	case how == RecordStarter && me != k.starter():
 		return herr.Forbiddenf("Only the person who started the call can record it.")
 	case k.State != CallActive:
 		return herr.BadRequestf("a call is recorded once it was answered, until it ends")
@@ -82,6 +90,13 @@ func (s *Store) BeginRecording(ctx context.Context, me User, deviceID, callID, r
 	})
 }
 
+// RecordingHeard adds to the people a recording is for. It is written as they
+// confirm, so that a crash doesn't lose it.
+func (s *Store) RecordingHeard(ctx context.Context, recID string, users []string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE call_recordings SET people = ARRAY(SELECT DISTINCT unnest(people || $2::text[])) WHERE id=$1`, recID, users)
+	return err
+}
+
 // RecordingOver takes the mark off the call (call.updated), if it's still there.
 func (s *Store) RecordingOver(ctx context.Context, callID, recID string) (*CallResult, error) {
 	return s.withCall(ctx, callID, "", func(_ pgx.Tx, k *callRow, _ string, _ *CallResult) error {
@@ -98,7 +113,7 @@ func (k *callRow) clearRecording() { k.RecID, k.RecBy, k.RecSince = "", "", nil 
 type PostedRecording struct {
 	Conv, MsgID, By string
 	N               int64
-	NotFor          []string // members who weren't in the call: nothing to notify them of
+	NotFor          []string // members it isn't for: nothing to notify them of
 }
 
 // PostRecording puts a finished recording in the call's chat, sent by the
@@ -115,7 +130,8 @@ func (s *Store) PostRecording(ctx context.Context, recID string, f media.Info, l
 	}
 	err = s.inConvTx(ctx, p.Conv, "", func(tx pgx.Tx, _ string) error {
 		var device string
-		if err := tx.QueryRow(ctx, `DELETE FROM call_recordings WHERE id=$1 RETURNING by_user, by_device`, recID).Scan(&p.By, &device); err != nil {
+		var people []string
+		if err := tx.QueryRow(ctx, `DELETE FROM call_recordings WHERE id=$1 RETURNING by_user, by_device, people`, recID).Scan(&p.By, &device, &people); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO files (id, mime, size) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, f.ID, f.Mime, f.Size); err != nil {
@@ -125,8 +141,7 @@ func (s *Store) PostRecording(ctx context.Context, recID string, f media.Info, l
 			ON CONFLICT (file_id, user_id) DO UPDATE SET created_at = now()`, f.ID, p.By); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT mb.user_id FROM members mb JOIN calls k ON k.id=$2
-			WHERE mb.conv_id=$1 AND mb.left_seq IS NULL AND NOT (mb.user_id = ANY(k.joined)) AND mb.user_id <> k.caller_id`, p.Conv, callID)
+		rows, err := tx.Query(ctx, `SELECT user_id FROM members WHERE conv_id=$1 AND left_seq IS NULL AND user_id <> $2 AND NOT (user_id = ANY($3))`, p.Conv, p.By, people)
 		if err != nil {
 			return err
 		}
@@ -150,9 +165,9 @@ func (s *Store) PostRecording(ctx context.Context, recID string, f media.Info, l
 		}
 		txn := "hcp.recording:" + recID
 		hash := sha256.Sum256([]byte(txn))
-		if _, err := tx.Exec(ctx, `INSERT INTO messages (id, conv_id, n, seq, sender_id, device_id, txn, txn_hash, type, body, fallback, files, recording)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'hcp.recording', NULL, $9, $10, $11)`,
-			p.MsgID, p.Conv, p.N, seq, p.By, device, txn, hash[:], "Call recording · "+FormatCallDuration(length), files, ref); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO messages (id, conv_id, n, seq, sender_id, device_id, txn, txn_hash, type, body, fallback, files, recording, recording_people)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'hcp.recording', NULL, $9, $10, $11, $12)`,
+			p.MsgID, p.Conv, p.N, seq, p.By, device, txn, hash[:], "Call recording · "+FormatCallDuration(length), files, ref, people); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO message_files (message_id, file_id) VALUES ($1, $2)`, p.MsgID, f.ID)
