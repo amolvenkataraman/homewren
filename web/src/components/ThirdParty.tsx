@@ -18,8 +18,7 @@
 import { useId, useState, type ReactNode } from 'react'
 import { currentRoute, getSession, lastServer } from '../lib/api'
 import { S, useStore } from '../lib/store'
-import type { LocalAddress } from '../lib/addresses'
-import { ThirdPartyError, decrypts, hostWarning, normalizeHost, providerName, refused, type TpWarning } from '../lib/thirdparty'
+import { ThirdPartyError, decrypts, normalizeHost, providerName, isUnknownVpn, refused, viaWarning, type TpWarning } from '../lib/thirdparty'
 import { useWarnings } from '../lib/tpwarn'
 import { Icon, Modal, type IconName } from './ui'
 import { LEVEL_TEXT, accountLevel, connectionSecure, effectiveLevel, pageSecure, platformLabel, testModeWaived, type ConvLevel, type SecurityParty } from '../lib/security'
@@ -274,14 +273,15 @@ const PASS = 'Your messages pass through a service you don’t control. It can s
 const PASS_RED = 'It decrypts the connection to your server, so it can read every message and change what passes through.'
 /** The one-line summary under the provider rows. */
 function passLine(list: TpWarning[]): string {
-  const red = groupWarnings(list).filter((g) => g.decrypts)
-  if (!red.length) return PASS
+  const gs = groupWarnings(list)
+  const red = gs.filter((g) => g.decrypts)
+  if (!red.length) return gs.length && gs.every((g) => isUnknownVpn(g.provider)) ? 'This address may be on a company’s VPN, which could see who connects and when, not what’s said.' : PASS
   return `${red.map((g) => g.provider).join(' and ')}: ${PASS_RED.charAt(0).toLowerCase()}${PASS_RED.slice(1)}`
 }
 
 function AmberMore({ list, clientOnly = false }: { list: TpWarning[]; clientOnly?: boolean }) {
   const gs = groupWarnings(list)
-  const whys = [...new Set(gs.flatMap((g) => g.whys))]
+  const whys = [...new Set(gs.flatMap((g) => (isUnknownVpn(g.provider) ? [] : g.whys)))]
   return (
     <div className="text-muted">
       <ul className="space-y-2.5">
@@ -289,7 +289,9 @@ function AmberMore({ list, clientOnly = false }: { list: TpWarning[]; clientOnly
           <Point key={g.provider} icon={g.decrypts ? 'lockOpen' : 'info'}>
             {g.decrypts
               ? `${g.provider} terminates TLS in front of your server: it can read every message, your password when you sign in, and every file.`
-              : `${g.provider} keeps the encryption end to end: it can see who connects, when and how much, not what’s said.`}
+              : isUnknownVpn(g.provider)
+                ? g.whys.join(' ')
+                : `${g.provider} keeps the encryption end to end: it can see who connects, when and how much, not what’s said.`}
             {g.detected.length > 0 && ` Your server saw its request headers (${g.detected.join(', ')}).`}
           </Point>
         ))}
@@ -368,17 +370,11 @@ export interface LockState {
   uncompared: boolean
 }
 
-/** The local address in use belongs to a company's VPN (Tailscale); a VPN of one's own is nobody else's. */
-function viaWarning(r: LocalAddress | null | undefined): TpWarning[] {
-  if (!r?.via) return []
-  const w = hostWarning('server', r.via)
-  return [w ? { ...w, host: new URL(r.url).hostname } : { about: 'server', host: new URL(r.url).hostname, listed: r.via, category: '', level: 'middleman', why: '' }]
-}
-
 export function lockState(about: TpWarning[]): LockState {
   const s = getSession()
   const route = currentRoute() || s?.local?.routes.find((r) => r.kind === 'pinned' && r.url === s.origin)
-  const warnings = [...about, ...viaWarning(route)]
+  const via = route && viaWarning(new URL(route.url).hostname, route.via, route.via_unknown)
+  const warnings = via && !about.some((w) => w.about === 'server' && w.host === via.host) ? [...about, via] : about
   const uncompared = !!route && !s?.local?.accepted[route.url]?.compared
   const disc = S.disc || s?.disc || null
   const origin = s?.origin || ''
@@ -512,7 +508,7 @@ function ConvLockSheet({ st, level, label, parties, onClose }: { st: LockState; 
           <div className="mt-4">
             <ProviderRows list={st.warnings} />
           </div>
-          <p className="mt-3 text-sm">{PASS}</p>
+          <p className="mt-3 text-sm">{passLine(st.warnings)}</p>
         </>
       ) : fromAccount && st.level === 'red' ? (
         <RedWhy st={st} />
@@ -620,7 +616,7 @@ function RedWhy({ st }: { st: LockState }) {
 }
 
 function LockSheet({ st, onClose }: { st: LockState; onClose: () => void }) {
-  const title = st.level === 'amber' && st.warnings.length ? 'Third party in the path' : st.label
+  const title = st.level === 'amber' && st.warnings.length && !st.warnings.every((w) => isUnknownVpn(providerName(w))) ? 'Third party in the path' : st.label
   return (
     <Modal open onClose={onClose} label="Connection security">
       <SheetHead level={st.level} title={title} onClose={onClose} />
@@ -636,7 +632,7 @@ function LockSheet({ st, onClose }: { st: LockState; onClose: () => void }) {
           <div className="mt-4">
             <ProviderRows list={st.warnings} />
           </div>
-          <p className="mt-3 text-sm">{PASS}</p>
+          <p className="mt-3 text-sm">{passLine(st.warnings)}</p>
         </>
       )}
       <ReadMore className="mt-3">

@@ -17,7 +17,7 @@
 // answered, on call.ended, or when we decline.
 
 import { api, getSession } from './api'
-import { S, changed, isMe, onCallEvent, onMyPresence, quiet } from './store'
+import { S, changed, isMe, onCallEvent, onMyPresence, quiet, serverNow } from './store'
 import { startRing, stopRing } from './ring'
 import { onCallSignal, sendCallOp } from './sync'
 import type { Call, Message } from './types'
@@ -346,7 +346,7 @@ const RING_FOR = 45_000
 function shouldRing(c: Call): boolean {
   if (c.state !== 'ringing' || isMe(c.by)) return false
   if (c.participants?.some((a) => isMe(a)) || c.declined?.some((a) => isMe(a))) return false
-  const age = Date.now() - Date.parse(c.started_at)
+  const age = serverNow() - Date.parse(c.started_at)
   return !(age > RING_FOR)
 }
 

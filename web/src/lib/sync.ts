@@ -196,7 +196,7 @@ function connectWS() {
     }
     switch (f?.op) {
       case 'events':
-        applyEvents(f.events as HcpEvent[], f.next)
+        applyEvents(f.events as HcpEvent[], f.next, f.now)
         if (!wsLive) {
           wsLive = true
           wsFails = 0
@@ -304,12 +304,12 @@ async function startPolling() {
     }
     pollAbort = new AbortController()
     try {
-      const r = await api<{ next: number; events: HcpEvent[] }>('GET', '/events', {
+      const r = await api<{ next: number; now?: string; events: HcpEvent[] }>('GET', '/events', {
         query: { after: S.lastSeq, timeout: 30 },
         signal: pollAbort.signal,
       })
       if (!polling) break
-      applyEvents(r.events, r.next)
+      applyEvents(r.events, r.next, r.now)
       setConn('polling')
       delay = 1000
     } catch (err) {

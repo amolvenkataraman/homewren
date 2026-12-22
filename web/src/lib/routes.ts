@@ -10,7 +10,7 @@
 // (GET /tls-binding) is signed by the key Chat holds.
 
 import { apiBase, currentRoute, getSession, saveSession, useRoute, api, ApiError } from './api'
-import { adopt, ready, verify, type AddressList, type LocalAddress, type Statement, type Verdict } from './addresses'
+import { adopt, newNonce, ready, verify, type AddressList, type LocalAddress, type Statement, type Verdict } from './addresses'
 import { serverOrigins } from './guard'
 
 const PROBE_MS = 4000
@@ -27,12 +27,13 @@ export function onMoved(fn: () => void, call: () => boolean) {
   inCall = call
 }
 
-async function statement(base: string): Promise<Statement | null> {
+/** Asks who answers there. Null: nothing did; an empty statement: something else than an HCP server. */
+async function statement(base: string, nonce: string): Promise<Statement | null> {
   const ctl = new AbortController()
   const t = setTimeout(() => ctl.abort(), PROBE_MS)
   try {
-    const res = await fetch(base + '/tls-binding', { cache: 'no-store', credentials: 'omit', signal: ctl.signal })
-    return res.ok ? ((await res.json()) as Statement) : {}
+    const res = await fetch(base + '/tls-binding?nonce=' + nonce, { cache: 'no-store', credentials: 'omit', signal: ctl.signal })
+    return res.ok ? ((await res.json().catch(() => ({}))) as Statement) : {}
   } catch {
     return null // nothing answered (or the browser doesn't accept its certificate)
   } finally {
@@ -48,18 +49,24 @@ export async function test(route: LocalAddress): Promise<Tested> {
   if (!key) return 'bad'
   // This page's policy was fixed before the address was known (guard.ts): it takes a reload to include it.
   if (!serverOrigins().includes(new URL(route.url).origin)) return 'reload'
-  const st = await statement(route.url + '/v1')
+  const nonce = newNonce()
+  const st = await statement(route.url + '/v1', nonce)
   if (!st) return 'unreachable'
-  return verify(st, key, new URL(route.url).host, Date.now() / 1000, route)
+  return verify(st, key, new URL(route.url).host, Date.now() / 1000, nonce, route)
 }
 
-/** The public address answers, and nothing there says it is another server. */
+/**
+ * This server itself answers at the public address. Any other answer (the
+ * 502 of a proxy that has lost it, a hotel's sign-in page) is no reason to
+ * leave a local address that works.
+ */
 async function publicWorks(): Promise<boolean> {
   const s = getSession()
-  if (!s) return false
-  const st = await statement(s.api)
-  if (!st) return false
-  return !s.local?.key || !st.key || st.key === s.local.key
+  if (!s?.local?.key) return false // no local address to choose from either
+  const nonce = newNonce()
+  const got = await verify(await statement(s.api, nonce), s.local.key, null, Date.now() / 1000, nonce)
+  // A browser that can't check the signature goes by the key it names.
+  return got === 'ok' || got === 'unsupported'
 }
 
 /**

@@ -459,8 +459,17 @@ export function applyReaction(convId: string, d: { message: string; key: string;
 // ---------------------------------------------------------------------------
 // Events (spec §8)
 
+let ahead = 0
+/** Now, by the server's clock, which `started_at` and the like are by. The two can be far apart: no internet, no time server. */
+export const serverNow = () => Date.now() + ahead
+function readClock(now?: string) {
+  const t = Date.parse(now || '')
+  ahead = Number.isNaN(t) ? 0 : t - Date.now()
+}
+
 /** Apply a batch from /events or a WebSocket "events" frame. */
-export function applyEvents(events: HcpEvent[] = [], next?: number) {
+export function applyEvents(events: HcpEvent[] = [], next?: number, now?: string) {
+  readClock(now)
   for (const ev of events) {
     if (typeof ev.seq === 'number' && ev.seq <= S.lastSeq) continue // already seen
     try {
@@ -748,9 +757,10 @@ export async function bootstrap(disc: Discovery, deviceId: string) {
   S.calls.clear()
   // Presence alongside: do not disturb must be known before a ringing call is.
   const presence = loadPresence()
-  const snap = await api<{ seq: number; conversations: Conversation[]; messages: Record<string, Message[]>; calls?: Call[] }>('GET', '/sync', {
+  const snap = await api<{ seq: number; now?: string; conversations: Conversation[]; messages: Record<string, Message[]>; calls?: Call[] }>('GET', '/sync', {
     query: { limit: 50 },
   })
+  readClock(snap.now)
   S.convs.clear()
   for (const c of snap.conversations || []) mergeConv(c)
   for (const [cid, list] of Object.entries(snap.messages || {})) {

@@ -253,6 +253,25 @@ export function hostWarning(about: TpWarning['about'], urlOrHost: string): TpWar
   return { about, host, listed: e.host, category: e.category, level: levelOf(e.category), why: categories[e.category]?.why || '' }
 }
 
+const UNKNOWN_VPN = 'an unknown VPN'
+/**
+ * The warning for a local address (spec §4.1) on a VPN that isn't, or may not
+ * be, the household's own: named on the list (whatever the server said), said
+ * by the server (`via`), or in the range Tailscale shares with others with
+ * nobody able to tell (`unknown`). Null for the LAN and a VPN of one's own.
+ */
+export function viaWarning(host: string, via?: string, unknown?: boolean): TpWarning | null {
+  const w = hostWarning('server', host) || (via ? hostWarning('server', via) : null)
+  if (w) return { ...w, host }
+  if (via) return { about: 'server', host, listed: via, category: '', level: 'middleman', why: '' }
+  if (!unknown) return null
+  return {
+    about: 'server', host, provider: UNKNOWN_VPN, category: '', level: 'middleman',
+    why: 'This address is in a range that VPN companies such as Tailscale use, and your server can’t tell whose VPN it is. A company’s VPN sees who connects and when. If your household runs the VPN itself, whoever runs the server can say so (HCP_LOCAL_VPN=own).',
+  }
+}
+export const isUnknownVpn = (provider: string) => provider === UNKNOWN_VPN
+
 // Names people know, for common list entries (and the server's proxy names).
 const PROVIDERS: [RegExp, string][] = [
   [/(^|\.)ts\.net$|^tailscale\b|(^|\.)tailscale\./, 'Tailscale'],

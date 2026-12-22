@@ -10,7 +10,7 @@ import { fingerprintOf, pairingCode, type LocalAddress } from '../lib/addresses'
 import { qr } from '../lib/qr'
 import { accept, forget, test, type Tested } from '../lib/routes'
 import { changed, useStore } from '../lib/store'
-import { providerOf } from '../lib/thirdparty'
+import { providerName, viaWarning } from '../lib/thirdparty'
 import { Icon, Spinner, toast } from './ui'
 
 const hostOf = (url: string) => new URL(url).host
@@ -84,7 +84,7 @@ export default function LocalAccess() {
 const PROBLEM: Record<Exclude<Tested, 'ok' | 'reload'>, string> = {
   unreachable: 'No answer. Open the address in a tab and accept the certificate first. If the browser asks whether Chat may reach devices on your local network, allow it.',
   other: 'Another server answers at this address, not yours. Chat won’t use it.',
-  bad: 'Whatever answers at this address couldn’t prove it is your server, or this computer’s clock is wrong. Chat won’t use it.',
+  bad: 'Whatever answers at this address couldn’t prove it is your server. Chat won’t use it.',
   unsupported: 'This browser is too old to check that it’s your server, so Chat won’t use the address. Update the browser.',
 }
 
@@ -96,6 +96,7 @@ function Pinned({ route, accepted }: { route: LocalAddress; accepted?: { cert: s
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<Tested | null>(null)
   const host = hostOf(route.url)
+  const via = viaWarning(new URL(route.url).hostname, route.via, route.via_unknown)
 
   async function run() {
     setBusy(true)
@@ -116,7 +117,7 @@ function Pinned({ route, accepted }: { route: LocalAddress; accepted?: { cert: s
           <span className="block truncate font-medium">{host}</span>
           <span className="block text-xs text-muted">
             {ok ? (accepted.compared ? 'Ready in this browser' : 'Ready in this browser, certificate not compared') : 'Not set up in this browser'}
-            {route.via ? ` · through ${providerOf(route.via)}` : ''}
+            {via ? ` · through ${providerName(via)}` : ''}
           </span>
         </span>
         {ok ? (
@@ -197,7 +198,7 @@ function Pairing({ url, serverKey }: { url: string; serverKey: string }) {
         <path d={path} fill="#000" />
       </svg>
       <div className="min-w-0 flex-1">
-        <p>On the phone, scan this with the camera, or copy the code and paste it as the server address. Then sign in as usual.</p>
+        <p>On the phone, scan this with the camera and compare your server’s code below, or copy this one and paste it as the server address. Then sign in as usual.</p>
         <p className="mt-2 max-h-24 select-all overflow-y-auto break-all rounded-lg bg-raised px-2.5 py-2 font-mono text-xs">{text}</p>
         <button type="button" className="btn-secondary mt-2" onClick={copy}>
           <Icon name="copy" className="size-4" /> Copy
