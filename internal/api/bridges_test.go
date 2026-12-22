@@ -920,6 +920,25 @@ func TestB9Status(t *testing.T) {
 	if st["message"] != m.ID || st["status"] != "failed" || st["bridge"] != b.bridge.ID || st["reason"] != "Missing Access" {
 		t.Fatalf("msg.status %+v in %v", st, types(r.Events))
 	}
+	// The message keeps it for its sender, until a later "sent".
+	undelivered := func(c *client) *string {
+		var page struct{ Messages []store.Message }
+		c.must("GET", "/v1/conversations/"+m.Conv+"/messages", nil, &page)
+		for _, x := range page.Messages {
+			if x.ID == m.ID {
+				return x.Undelivered
+			}
+		}
+		t.Fatal("no message")
+		return nil
+	}
+	if u := undelivered(alice); u == nil || *u != "Missing Access" {
+		t.Fatalf("undelivered %v", u)
+	}
+	b.must("POST", "/v1/bridge/messages/"+m.ID+"/status", "", map[string]any{"status": "sent"}, nil)
+	if u := undelivered(alice); u != nil {
+		t.Fatalf("undelivered %q after sent", *u)
+	}
 	_, err := b.call("POST", "/v1/bridge/messages/"+m.ID+"/status", "", map[string]any{"status": "lost"}, nil)
 	errCode(t, err, "bad_request")
 	// Not for messages it can't see.

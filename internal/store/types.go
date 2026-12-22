@@ -159,6 +159,8 @@ type Message struct {
 	Interaction *InteractionRef `json:"interaction,omitempty"`
 	Private     bool            `json:"private,omitempty"`
 	Voicemail   *Voicemail      `json:"voicemail,omitempty"`
+	// Undelivered: why a bridge couldn't deliver it; only for its sender.
+	Undelivered *string `json:"undelivered,omitempty"`
 }
 
 // Call is a call in a conversation (spec §6.9).

@@ -1564,6 +1564,16 @@ func (s *Store) MessageStatus(ctx context.Context, b *Bridge, msgID, status stri
 		if err := s.setMessageRemote(ctx, tx, b, convID, msgID, remoteID); err != nil {
 			return err
 		}
+		var undelivered *string
+		if status == "failed" {
+			undelivered = new(string)
+			if reason != nil {
+				undelivered = reason
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE messages SET undelivered=$2 WHERE id=$1 AND NOT deleted`, msgID, undelivered); err != nil {
+			return err
+		}
 		var err error
 		seq, err = appendEvent(ctx, tx, &convID, nil, "msg.status", struct {
 			Message string  `json:"message"`

@@ -203,6 +203,11 @@
       "type": "boolean",
       "description": "A private bot answer, delivered only to the invoker and never stored (§11.7)"
     },
+    "undelivered": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "Only for its sender: a bridge couldn't deliver it, and why (may be empty; §10.4)"
+    },
     "voicemail": {
       "type": "object",
       "description": "The one audio file is a message left when this call went unanswered (§6.5)",
