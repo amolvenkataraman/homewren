@@ -11,6 +11,7 @@ import com.amolven.hcp.core.api.Message
 import com.amolven.hcp.core.api.Ts
 import com.amolven.hcp.core.cache.Cache
 import com.amolven.hcp.core.calls.Calls
+import com.amolven.hcp.core.calls.Recordings
 import com.amolven.hcp.core.state.ChatStore
 import com.amolven.hcp.core.state.NotificationTracker
 import kotlinx.datetime.Instant
@@ -162,6 +163,33 @@ class CallsTest {
         tracker.message(e, theirs.copy(id = "m_miss", n = 901), "msg.new")
         val thread = tracker.drain().single().second!!
         assertEquals("Missed voice call", thread.lines.last().text)
+    }
+
+    // ---------------------------------------------------------------- recording
+
+    @Test
+    fun `a call that was recorded says so for good`() {
+        val c = call(state = "ended", ended = "2026-12-14T19:03:00Z", reason = "hangup")
+        val plain = Calls.line(row(c), ::isMe).text
+        assertEquals("$plain · Recorded", Calls.line(row(c.copy(recorded = true)), ::isMe).text)
+    }
+
+    @Test
+    fun `who may record, and what everyone reads about it`() {
+        val c = call(by = "bob", state = "active")
+        assertTrue(Recordings.mayRecord("anyone", c, ::isMe))
+        assertFalse(Recordings.mayRecord("starter", c, ::isMe))
+        assertTrue(Recordings.mayRecord("starter", c.copy(by = "asha"), ::isMe))
+        assertFalse(Recordings.mayRecord("off", c, ::isMe))
+        assertFalse(Recordings.mayRecord(null, c, ::isMe)) // an older server
+        assertFalse(Recordings.mayRecord("anyone", c.copy(state = "ringing"), ::isMe))
+        val name = { a: String -> a.replaceFirstChar { it.uppercase() } }
+        assertNull(Recordings.before(c, ::isMe, name))
+        assertEquals("Being recorded by Bob", Recordings.before(c.copy(recording = com.amolven.hcp.core.api.CallRecording("bob")), ::isMe, name))
+        assertEquals("started by you", Recordings.startedBy("asha", ::isMe, name))
+        assertEquals("Bob stopped the recording", Recordings.ended("stopped", "bob", ::isMe, name))
+        assertNull(Recordings.ended("ended", null, ::isMe, name))
+        for (r in listOf("unsupported", "unconfirmed", "max_length", "quota", "disk", "codec", "transfer", "failed", "new")) assertTrue(Recordings.ended(r, "bob", ::isMe, name)!!.contains("ecording"))
     }
 
     // ---------------------------------------------------------------- voicemail

@@ -252,15 +252,21 @@ interface VoicePlayer {
 
 val LocalVoicePlayer = staticCompositionLocalOf<VoicePlayer?> { null }
 
+/** A dot in a ring: a call recording. */
+@Composable
+internal fun RecordGlyph(tint: Color) {
+    Box(Modifier.size(16.dp).border(1.5.dp, tint, CircleShape), contentAlignment = Alignment.Center) { Box(Modifier.size(7.dp).clip(CircleShape).background(tint)) }
+}
+
 /** A voicemail ([seconds] long, as the server says) or another audio file: play, where it is, how long. */
 @Composable
-fun VoiceMessageRow(f: FileRef, seconds: Int?, voicemail: Boolean, fg: Color, onOut: Boolean) {
+fun VoiceMessageRow(f: FileRef, seconds: Int?, voicemail: Boolean, fg: Color, onOut: Boolean, recording: Boolean = false) {
     val c = Nilaya.colors
     val player = LocalVoicePlayer.current
     val now = player?.now?.collectAsState()?.value?.takeIf { it.id == f.id } ?: VoicePlayer.Now()
     val length = now.lengthMs.takeIf { it > 0 } ?: f.durationMs ?: ((seconds ?: 0) * 1000L)
     val fraction = if (length > 0) (now.atMs.toFloat() / length).coerceIn(0f, 1f) else 0f
-    val what = if (voicemail) "voicemail" else "audio"
+    val what = if (voicemail) "voicemail" else if (recording) "call recording" else "audio"
     var width by remember { mutableStateOf(1) }
     Row(
         modifier = Modifier.widthIn(min = 240.dp).padding(horizontal = 10.dp, vertical = 8.dp),
@@ -276,7 +282,8 @@ fun VoiceMessageRow(f: FileRef, seconds: Int?, voicemail: Boolean, fg: Color, on
         Column(modifier = Modifier.weight(1f, fill = false).widthIn(min = 150.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (voicemail) NIcon(NIcons.Voicemail, tint = fg, size = 18.dp)
-                NText(if (voicemail) "Voicemail" else f.name ?: "Audio", style = Nilaya.type.bodyStrong, color = fg, maxLines = 1, modifier = Modifier.weight(1f))
+                if (recording) RecordGlyph(fg)
+                NText(if (voicemail) "Voicemail" else if (recording) "Call recording" else f.name ?: "Audio", style = Nilaya.type.bodyStrong, color = fg, maxLines = 1, modifier = Modifier.weight(1f))
                 val at = if (now.playing || now.atMs > 0) Phone.length((now.atMs / 1000).toInt()) + " / " else ""
                 NText(at + Phone.length(((length + 500) / 1000).toInt()), style = Nilaya.type.meta, color = fg.copy(alpha = 0.85f), maxLines = 1)
             }

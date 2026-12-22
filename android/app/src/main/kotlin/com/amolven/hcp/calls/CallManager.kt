@@ -12,6 +12,7 @@ import com.amolven.hcp.core.api.Hcp
 import com.amolven.hcp.core.api.Phone
 import com.amolven.hcp.core.api.userMessage
 import com.amolven.hcp.core.calls.Calls
+import com.amolven.hcp.core.calls.Recordings
 import com.amolven.hcp.session.Chat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +24,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import org.webrtc.EglBase
 
 /**
@@ -58,6 +62,12 @@ class CallManager(private val context: Context, private val chat: Chat) {
         val outcomeLine: String? = null,
         /** Dial-pad keys pressed in this call. */
         val keys: String = "",
+        /** The call is being recorded, by whom: shown until the server says it's over, also while we're offline (§6.9). */
+        val recording: Recordings.Mark? = null,
+        /** Why the last recording ended, for a moment. */
+        val recordingNote: String? = null,
+        /** Asked to record; everyone is being told. */
+        val recordingBusy: Boolean = false,
     ) {
         val active: Boolean get() = phase == Phase.Connecting || phase == Phase.Outgoing || phase == Phase.Live
     }
@@ -379,6 +389,7 @@ class CallManager(private val context: Context, private val chat: Chat) {
         val m = CallMedia(
             context, j.call.id, sync, store.deviceId, { store.me?.addr },
             onChange = { onMedia() },
+            onRecording = { f -> onRecording(f) },
             onClosed = { reason -> onClosed(reason) },
             onFailed = { message -> if (media != null) hangUp(tell = false, outcome = "Disconnected: $message") },
         )
@@ -446,6 +457,63 @@ class CallManager(private val context: Context, private val chat: Chat) {
 
     /** Whether anyone's camera is on (picture-in-picture is for video calls). */
     fun anyVideo(): Boolean = people().any { it.first.cameraOn }
+
+    // ---------------------------------------------------------------- being recorded (§6.9)
+
+    private var told = ""
+    private var telling: Job? = null
+    private var noteGone: Job? = null
+
+    /**
+     * `call.recording`. The server records nothing until this device confirms, so confirming is a promise: the tone
+     * was played and the mark is up (call screen, mini bar and the ongoing call's notification all follow [state]).
+     * Not confirmed, the server asks again every two seconds.
+     */
+    private fun onRecording(f: JsonObject) {
+        fun text(k: String) = f[k]?.jsonPrimitive?.contentOrNull
+        val id = text("id") ?: return
+        val s = _state.value
+        if (text("state") == "off") {
+            if (s.recording?.id != id) return
+            telling?.cancel()
+            set(s.copy(recording = null, recordingNote = Recordings.ended(text("reason"), text("who"), store::isMe, store::personName)))
+            ringer.recordingTone(start = false)
+            noteGone?.cancel()
+            noteGone = main.launch {
+                delay(8_000)
+                set(_state.value.copy(recordingNote = null))
+            }
+            return
+        }
+        if (s.recording?.id != id) set(s.copy(recording = Recordings.Mark(id, text("by").orEmpty()), recordingNote = null))
+        val m = media ?: return
+        if (told == id) return m.confirmRecording(id)
+        if (telling?.isActive == true) return
+        telling = main.launch {
+            if (!ringer.recordingTone(start = true)) return@launch
+            delay(Ringer.RECORDING_TONE_MS)
+            told = id
+            if (media === m && _state.value.recording?.id == id) m.confirmRecording(id)
+        }
+    }
+
+    /** Whether to offer to record this call. */
+    fun canRecord(): Boolean = _state.value.phase == Phase.Live && Recordings.mayRecord(store.discovery?.calls?.recording, _state.value.call, store::isMe)
+
+    /** Records the call, or stops (anyone in it may). */
+    fun toggleRecording() {
+        val s = _state.value
+        val id = s.call?.id ?: return
+        val api = chat.session?.api ?: return
+        if (s.recordingBusy) return
+        val stop = s.recording != null
+        set(s.copy(recordingBusy = !stop, warning = null))
+        main.launch {
+            val e = runCatching { if (stop) api.stopRecording(id) else api.startRecording(id) }.exceptionOrNull()
+            if (_state.value.call?.id != id) return@launch
+            set(_state.value.copy(recordingBusy = false, warning = e?.userMessage(chat.saved?.host ?: "the server") ?: _state.value.warning))
+        }
+    }
 
     // ---------------------------------------------------------------- calls through a bridge (§10.11)
 

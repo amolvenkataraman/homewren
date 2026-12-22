@@ -67,10 +67,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.amolven.hcp.core.calls.Calls
+import com.amolven.hcp.core.calls.Recordings
 import com.amolven.hcp.session.Chat
 import com.amolven.hcp.ui.PersonAvatar
 import com.amolven.hcp.ui.SheetOverlay
@@ -198,6 +200,7 @@ private fun Incoming(chat: Chat, s: CallManager.State, onDecline: () -> Unit, on
         lock = { SecurityLockPill(chat) },
         onDecline = onDecline,
         onAnswer = onAnswer,
+        recorded = Recordings.before(call, chat.store::isMe, chat.store::personName),
         onReply = if (chat.session != null && chat.store.entry(call.conv)?.info?.callsOnly != true) { { replying = true } } else null,
     )
     if (replying) {
@@ -273,6 +276,7 @@ internal fun IncomingLayout(
     onAnswer: (video: Boolean) -> Unit,
     tint: Color = Color(0xFF7B3FA0),
     onReply: (() -> Unit)? = null,
+    recorded: String? = null,
 ) {
     Box(
         modifier = Modifier.fillMaxSize().background(CallBg)
@@ -287,6 +291,12 @@ internal fun IncomingLayout(
             avatar()
             NText(name, style = Nilaya.type.display.copy(textAlign = TextAlign.Center), color = White, maxLines = 2, modifier = Modifier.padding(top = 20.dp))
             NText(subtitle, style = Nilaya.type.bodyLarge.copy(textAlign = TextAlign.Center), color = Dim, modifier = Modifier.padding(top = 6.dp))
+            recorded?.let {
+                Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RecordDot()
+                    NText(it, style = Nilaya.type.bodyStrong, color = White)
+                }
+            }
             Spacer(Modifier.weight(1f))
             if (video) {
                 Pill(NIcons.Phone, "Answer without video", { onAnswer(false) })
@@ -424,6 +434,10 @@ private fun InCall(chat: Chat, s: CallManager.State, activity: CallActivity) {
 
     BackHandler { if (!activity.enterPipIfVideo()) activity.finish() }
 
+    val recording = RecordingControls(
+        by = s.recording?.let { Recordings.startedBy(it.by, store::isMe, store::personName) }, note = s.recordingNote, busy = s.recordingBusy,
+        onToggle = if (s.recording != null || m.canRecord()) { { m.toggleRecording() } } else null,
+    )
     val group = e?.isGroup == true
     if (group) {
         GroupCallLayout(
@@ -434,7 +448,7 @@ private fun InCall(chat: Chat, s: CallManager.State, activity: CallActivity) {
             onMinimize = { if (!activity.enterPipIfVideo()) activity.finish() },
             onMore = { endMenu = true },
             onMic = { m.toggleMic() }, onCamera = { m.toggleCamera() }, onFlip = { m.switchCamera() },
-            onAudio = { audioSheet = true }, onHangUp = { m.hangUp() },
+            onAudio = { audioSheet = true }, onHangUp = { m.hangUp() }, recording = recording,
         )
     } else {
         val other = list.firstOrNull { !it.local }
@@ -479,7 +493,7 @@ private fun InCall(chat: Chat, s: CallManager.State, activity: CallActivity) {
             micOn = micOn, camOn = camOn, audio = audioRoute(selected),
             onMinimize = { if (!activity.enterPipIfVideo()) activity.finish() },
             onMic = { m.toggleMic() }, onCamera = { m.toggleCamera() }, onFlip = { m.switchCamera() },
-            onAudio = { audioSheet = true }, onHangUp = { m.hangUp() },
+            onAudio = { audioSheet = true }, onHangUp = { m.hangUp() }, recording = recording,
             onLeaveMessage = if (s.phase == CallManager.Phase.Outgoing && s.call?.takesVoicemail == true) { {
                 m.leaveMessage()
                 openChat(activity, s.conv)
@@ -621,6 +635,62 @@ internal fun TransferChoices(people: List<String>, name: (String) -> String, onP
     }
 }
 
+/** What a call shows and offers about recording it (§6.9). */
+internal data class RecordingControls(
+    /** "started by Alice" while it is recorded. */
+    val by: String? = null,
+    /** Why the last one ended. */
+    val note: String? = null,
+    val busy: Boolean = false,
+    /** Record or stop; null when this server doesn't let us. */
+    val onToggle: (() -> Unit)? = null,
+)
+
+@Composable
+private fun RecordDot(size: Dp = 10.dp) {
+    Box(Modifier.size(size).clip(CircleShape).background(Color(0xFFEF4444)))
+}
+
+/** The mark: on every view of the call for as long as it is recorded; nothing hides it. */
+@Composable
+private fun RecordingMark(r: RecordingControls, modifier: Modifier = Modifier) {
+    if (r.by == null && r.note == null) return
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Assertive },
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        if (r.by != null) Row(
+            modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xFF450A0A)).border(1.dp, Color(0x99EF4444), RoundedCornerShape(20.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            RecordDot()
+            NText("Recording · ${r.by}", style = Nilaya.type.bodyStrong, color = White, maxLines = 2)
+        } else NText(
+            r.note!!, style = Nilaya.type.body.copy(textAlign = TextAlign.Center), color = White,
+            modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xE025303C)).padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/** Record, or stop: anyone in the call may stop it. */
+@Composable
+private fun RecordPill(r: RecordingControls, modifier: Modifier = Modifier) {
+    val toggle = r.onToggle ?: return
+    Row(
+        modifier = modifier.height(48.dp).clip(CircleShape).background(if (r.by != null && !r.busy) On else TileBg)
+            .clickable(role = Role.Button, onClick = toggle).padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        RecordDot(12.dp)
+        NText(
+            if (r.busy) "Telling everyone…" else if (r.by != null) "Stop recording" else "Record", style = Nilaya.type.button,
+            color = if (r.by != null && !r.busy) OnInk else White, maxLines = 1,
+        )
+    }
+}
+
 /** The scrims that keep white text and controls readable over video. */
 private val TopScrim = Brush.verticalGradient(listOf(Color(0x8C000000), Color.Transparent))
 private val BottomScrim = Brush.verticalGradient(listOf(Color.Transparent, Color(0x66000000)))
@@ -655,6 +725,7 @@ internal fun OneToOneLayout(
     onHangUp: () -> Unit,
     phone: PhoneControls? = null,
     onLeaveMessage: (() -> Unit)? = null,
+    recording: RecordingControls = RecordingControls(),
 ) {
     if (remoteVideo == null) {
         Box(Modifier.fillMaxSize().background(CallBg)) {
@@ -670,12 +741,13 @@ internal fun OneToOneLayout(
                     Spacer(Modifier.weight(1f))
                     lock()
                 }
+                RecordingMark(recording)
                 if (phone?.keypad == true) {
                     KeypadCall(name, status, warning, phone, micOn, onMic, onHangUp)
                     return@Column
                 }
                 run {
-                    Spacer(Modifier.height(if (phone != null) 40.dp else 72.dp))
+                    Spacer(Modifier.height(if (phone != null) (if (recording.by != null) 16.dp else 40.dp) else if (recording.by != null) 34.dp else 72.dp))
                     avatar()
                 }
                 NText(name, style = Nilaya.type.display.copy(textAlign = TextAlign.Center), color = White, maxLines = 2, modifier = Modifier.padding(top = 20.dp, start = 24.dp, end = 24.dp))
@@ -687,6 +759,7 @@ internal fun OneToOneLayout(
                 warning?.let { NText(it, style = Nilaya.type.meta, color = Amber, modifier = Modifier.padding(top = 8.dp, start = 24.dp, end = 24.dp)) }
                 phone?.note?.let { TransferNote(it, phone) }
                 Spacer(Modifier.weight(1f))
+                RecordPill(recording, Modifier.padding(bottom = 16.dp))
                 if (phone != null) {
                     PhoneRows(phone, audio, micOn, onAudio, onMic, onHangUp)
                     return@Column
@@ -717,7 +790,12 @@ internal fun OneToOneLayout(
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "Show or hide the controls", onClick = onTap),
     ) {
         remoteVideo()
-        if (selfVideo != null) SelfPip(selfVideo, raised = controlsVisible)
+        if (selfVideo != null) SelfPip(selfVideo, raised = controlsVisible, marked = recording.by != null || recording.note != null)
+        // Outside what fades: the mark stays when the controls go.
+        RecordingMark(
+            recording,
+            Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(top = 64.dp),
+        )
         AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopStart)) {
             Column(
                 Modifier.fillMaxWidth().background(TopScrim)
@@ -745,12 +823,15 @@ internal fun OneToOneLayout(
                     .padding(top = 24.dp, bottom = 20.dp),
                 contentAlignment = Alignment.Center,
             ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                RecordPill(recording)
                 CallBar {
                     BarButton(Glyph.Icon(NIcons.Flip), "Flip camera", onClick = onFlip)
                     BarButton(Glyph.Icon(if (camOn) NIcons.Video else NIcons.VideoOff), if (camOn) "Turn camera off" else "Turn camera on", selected = !camOn, onClick = onCamera)
                     BarButton(Glyph.Icon(if (micOn) NIcons.Mic else NIcons.MicOff), if (micOn) "Mute" else "Unmute", selected = !micOn, onClick = onMic)
                     BarButton(Glyph.Icon(audio.icon), "Audio: ${audio.name}", onClick = onAudio)
                     BarButton(Glyph.HangUp, "Hang up", fill = Red, onClick = onHangUp)
+                }
                 }
             }
         }
@@ -759,12 +840,12 @@ internal fun OneToOneLayout(
 
 /** Your own camera, small in a corner: drag it anywhere, and it settles in the nearest corner. */
 @Composable
-private fun BoxScope.SelfPip(content: @Composable BoxScope.() -> Unit, raised: Boolean = true) {
+private fun BoxScope.SelfPip(content: @Composable BoxScope.() -> Unit, raised: Boolean = true, marked: Boolean = false) {
     val density = LocalDensity.current
     val margin = with(density) { 12.dp.toPx() }
     val bars = WindowInsets.safeDrawing
-    val top = with(density) { (if (raised) 68.dp else 12.dp).toPx() } + bars.getTop(density)
-    val bottom = with(density) { (if (raised) 108.dp else 12.dp).toPx() } + bars.getBottom(density)
+    val top = with(density) { (if (marked) 116.dp else if (raised) 68.dp else 12.dp).toPx() } + bars.getTop(density)
+    val bottom = with(density) { (if (raised) 172.dp else 12.dp).toPx() } + bars.getBottom(density)
     var area by remember { mutableStateOf(IntSize.Zero) }
     var pip by remember { mutableStateOf(IntSize.Zero) }
     // Which corner (0 top-right, 1 top-left, 2 bottom-left, 3 bottom-right) and where a drag has it now.
@@ -906,6 +987,7 @@ internal fun <T> GroupCallLayout(
     onFlip: () -> Unit,
     onAudio: () -> Unit,
     onHangUp: () -> Unit,
+    recording: RecordingControls = RecordingControls(),
 ) {
     Column(modifier = Modifier.fillMaxSize().background(CallBg).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -923,6 +1005,7 @@ internal fun <T> GroupCallLayout(
             }
         }
         warning?.let { NText(it, style = Nilaya.type.meta, color = Amber, modifier = Modifier.padding(horizontal = 16.dp)) }
+        RecordingMark(recording, Modifier.padding(top = 4.dp, bottom = 4.dp))
 
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
             val cols = when {
@@ -943,10 +1026,12 @@ internal fun <T> GroupCallLayout(
             }
         }
 
-        Box(
+        Column(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 16.dp),
-            contentAlignment = Alignment.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            RecordPill(recording, Modifier.padding(top = 8.dp))
             CallBar {
                 BarButton(Glyph.Icon(if (micOn) NIcons.Mic else NIcons.MicOff), if (micOn) "Mute" else "Unmute", selected = !micOn, onClick = onMic)
                 BarButton(Glyph.Icon(if (camOn) NIcons.Video else NIcons.VideoOff), if (camOn) "Turn camera off" else "Turn camera on", selected = !camOn, onClick = onCamera)
@@ -1063,5 +1148,21 @@ private fun PipView(chat: Chat) {
     val s by m.state.collectAsState()
     val list = remember(rv, s.conv) { tiles(chat, s.conv) }
     val main = list.firstOrNull { !it.local && it.p.cameraOn } ?: list.firstOrNull { !it.local } ?: list.firstOrNull() ?: return
-    Tile(chat, s.conv, main, Modifier.fillMaxSize().aspectRatio(3f / 4f).alpha(1f))
+    PipLayout(recorded = s.recording != null) { Tile(chat, s.conv, main, Modifier.fillMaxSize().aspectRatio(3f / 4f).alpha(1f)) }
+}
+
+/** The small window: the video, and "Rec" on it while the call is recorded. */
+@Composable
+internal fun PipLayout(recorded: Boolean, content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize()) {
+        content()
+        if (recorded) Row(
+            modifier = Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF450A0A)).padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            RecordDot(8.dp)
+            NText("Rec", style = Nilaya.type.meta, color = White, maxLines = 1)
+        }
+    }
 }

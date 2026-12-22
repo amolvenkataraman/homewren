@@ -80,12 +80,13 @@ object Calls {
         val iDeclined = c.declined.any(isMe)
         val started = Times.parse(c.startedAt)?.toEpochMilliseconds()
         val ended = Times.parse(c.endedAt)?.toEpochMilliseconds()
+        val rec = if (c.recorded) " · Recorded" else ""
         if (caller) Phone.failure(c)?.let { return Line("$kindCap · ${it.removeSuffix(".")}", false) }
         // Passed on: whoever took it has the rest in their own log.
         c.transfer?.takeIf { it.state == "sent" || it.state == "done" }?.let { t ->
             val from = Times.parse(c.answeredAt)?.toEpochMilliseconds() ?: started
             val length = if (from != null && ended != null) " · ${duration(ended - from)}" else ""
-            return Line("$kindCap$length · Passed to ${nameOf(t.to)}", false)
+            return Line("$kindCap$length · Passed to ${nameOf(t.to)}$rec", false)
         }
         return when (c.endReason) {
             "failed" -> Line("$kindCap failed", false)
@@ -105,7 +106,7 @@ object Calls {
             }
             else -> {
                 val from = Times.parse(c.answeredAt)?.toEpochMilliseconds() ?: started
-                if (from != null && ended != null) Line("$kindCap · ${duration(ended - from)}", false) else Line(kindCap, false)
+                if (from != null && ended != null) Line("$kindCap · ${duration(ended - from)}$rec", false) else Line(kindCap + rec, false)
             }
         }
     }

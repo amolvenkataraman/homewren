@@ -197,6 +197,7 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
     val text = when {
         m.deleted -> null
         m.body?.text?.isNotEmpty() == true -> m.body
+        m.isRecording -> null
         m.type != Message.TYPE_TEXT && m.type != Message.TYPE_FILE -> m.fallback?.let { Body(it) }
         else -> null
     }
@@ -260,8 +261,17 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                         item.quote?.let { q -> QuoteBlock(q, onOut, onClick = { m.replyTo?.let(handler::jump) }) }
                         images.forEach { f -> InlineImage(m, f, RoundedCornerShape(16.dp), handler) }
                         others.forEach { f ->
-                            if (f.isAudio && f.url != null) VoiceMessageRow(f, m.voicemail?.seconds, voicemail = m.voicemail != null, fg = fg, onOut = onOut)
+                            if (f.isAudio && f.url != null) VoiceMessageRow(f, m.voicemail?.seconds, voicemail = m.voicemail != null, fg = fg, onOut = onOut, recording = m.isRecording)
                             else FileRow(f, fg, onOut, onClick = { handler.openFile(f) })
+                        }
+                        if (m.isRecording && others.isEmpty()) Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(Modifier.padding(top = 3.dp)) { RecordGlyph(fg) }
+                            Column {
+                                NText(m.fallback ?: "Call recording", style = Nilaya.type.bodyStrong, color = fg)
+                                NText("Only people who were in the call can play it.", style = Nilaya.type.meta, color = fg.copy(alpha = 0.85f))
+                            }
                         }
                         if (text != null) {
                             BasicText(

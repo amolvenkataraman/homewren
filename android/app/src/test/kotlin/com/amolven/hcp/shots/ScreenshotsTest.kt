@@ -669,6 +669,32 @@ class ScreenshotsTest {
             chat.store.updateMe(chat.store.me!!.copy(voicemail = true))
             Insets { AccountScreen(chat, nav()) }
         }
+        val on = com.amolven.hcp.calls.RecordingControls(by = "started by Alice", onToggle = {})
+        val off = com.amolven.hcp.calls.RecordingControls(note = "Bob stopped the recording", onToggle = {})
+        for ((name, r) in listOf("on" to on, "off" to off)) {
+            shot("records-call-voice-$name", call = true) { OneToOne(video = false, controls = true, lock = lock, recording = r) }
+            shot("records-call-group-$name", call = true) { Group(lock, r) }
+        }
+        shot("records-call-voice-font130-360dp", width = 360, fontScale = 1.3f, call = true) { OneToOne(video = false, controls = true, lock = lock, recording = on) }
+        shot("records-call-video", call = true) { OneToOne(video = true, controls = true, lock = lock, recording = on) }
+        shot("records-call-video-hidden", call = true) { OneToOne(video = true, controls = false, lock = lock, recording = on) }
+        shot("records-call-pip", call = true) { com.amolven.hcp.calls.PipLayout(true) { Camera("Bob", Color(0xFF4A5D73), Color(0xFF1F2733)) } }
+        shot("records-call-incoming", call = true) {
+            IncomingLayout("Alice", "Voice call · Family", video = false, avatar = { PersonAvatar("Alice", null, null, size = 120.dp) }, lock = lock, onDecline = {}, onAnswer = {}, onReply = {}, recorded = "Being recorded by Alice")
+        }
+        val recRows = listOf(
+            row(1, "alice", "18:00", "hcp.call", """"call":{"id":"k_2","conv":"c_vm","kind":"audio","by":"alice","state":"ended","started_at":"2026-12-14T18:00:00Z","answered_at":"2026-12-14T18:00:05Z","ended_at":"2026-12-14T18:12:00Z","end_reason":"hangup","recorded":true}"""),
+            row(2, "alice", "18:12", "hcp.recording", """"fallback":"Call recording · 11 min","recording":{"call":"k_2","seconds":684},"files":[{"id":"f_2","name":"Call recording.ogg","size":2700000,"mime":"audio/ogg","duration_ms":684000,"url":"https://chat.alice.home/v1/media/f_2"}]"""),
+            row(3, "bob", "18:40", "hcp.recording", """"fallback":"Call recording · 2 min","recording":{"call":"k_3","seconds":120}"""),
+        )
+        val chat2 = chat(home, homeMedia, data = snapshotOf(
+            """{"seq":40,"conversations":[{"id":"c_vm","type":"direct","title":null,"host":null,"federation":"off","history":"joined","features":["files","calls","reactions","replies"],
+                "members":[${member("alice", "Alice", 3, true)},${member("bob", "Bob", 3)}],"last_n":3,"created_at":"2026-12-01T10:00:00Z"}],"messages":{"c_vm":[${recRows.joinToString(",")}]}}""",
+        ))
+        val bar: @Composable () -> Unit = { CallBarLayout("Charlie", "0:42", video = false, recording = "Recording, started by Alice", onClick = {}) }
+        for ((suffix, light) in listOf("light" to true, "dark" to false)) shot("records-call-chat-$suffix", light = light) {
+            androidx.compose.runtime.CompositionLocalProvider(com.amolven.hcp.ui.LocalCallBar provides bar) { Insets { ChatScreen(chat2, nav(), "c_vm", null) } }
+        }
     }
 
     /**
@@ -1487,7 +1513,7 @@ class ScreenshotsTest {
     }
 
     @Composable
-    private fun OneToOne(video: Boolean, controls: Boolean, lock: @Composable () -> Unit) {
+    private fun OneToOne(video: Boolean, controls: Boolean, lock: @Composable () -> Unit, recording: com.amolven.hcp.calls.RecordingControls = com.amolven.hcp.calls.RecordingControls()) {
         OneToOneLayout(
             name = "Charlie", status = if (video) "4:12" else "0:42", warning = null, lock = lock,
             avatar = { PersonAvatar("Charlie", null, null, size = 160.dp) },
@@ -1496,14 +1522,14 @@ class ScreenshotsTest {
             controlsVisible = controls, onTap = {},
             micOn = true, camOn = video,
             audio = if (video) AudioRoute(NIcons.Speaker, "Speaker", "") else AudioRoute(NIcons.Bluetooth, "Pixel Buds Pro", ""),
-            onMinimize = {}, onMic = {}, onCamera = {}, onFlip = {}, onAudio = {}, onHangUp = {},
+            onMinimize = {}, onMic = {}, onCamera = {}, onFlip = {}, onAudio = {}, onHangUp = {}, recording = recording,
         )
     }
 
     private data class Person(val name: String, val muted: Boolean, val speaking: Boolean)
 
     @Composable
-    private fun Group(lock: @Composable () -> Unit) {
+    private fun Group(lock: @Composable () -> Unit, recording: com.amolven.hcp.calls.RecordingControls = com.amolven.hcp.calls.RecordingControls()) {
         val people = listOf("Charlie", "Bob", "Dave", "You")
         val tiles = people.mapIndexed { i, n -> Person(n, muted = n == "Bob", speaking = i == 0) }
         GroupCallLayout(
@@ -1515,7 +1541,7 @@ class ScreenshotsTest {
                 }
             },
             micOn = true, camOn = true, audio = AudioRoute(NIcons.Speaker, "Speaker", ""), canEnd = true,
-            onMinimize = {}, onMore = {}, onMic = {}, onCamera = {}, onFlip = {}, onAudio = {}, onHangUp = {},
+            onMinimize = {}, onMore = {}, onMic = {}, onCamera = {}, onFlip = {}, onAudio = {}, onHangUp = {}, recording = recording,
         )
     }
 

@@ -38,6 +38,8 @@ data class CallsInfo(
     val v: Int = 1,
     val udp: Int? = null,
     val tcp: Int? = null,
+    /** Who may record a call: `anyone` in it, its `starter`, `off`; null on servers without it. */
+    val recording: String? = null,
     /** Version 1 only (withdrawn): a separate media server. Never set by a v2 server. */
     @SerialName("media_url") val mediaUrl: String? = null,
 )
@@ -286,6 +288,9 @@ data class Call(
     @SerialName("end_reason") val endReason: String? = null,
     /** The caller may leave a message: nobody answered (yet), and the person called takes them (§6.9). */
     @SerialName("takes_voicemail") val takesVoicemail: Boolean = false,
+    /** Being recorded now; [recorded] stays once it was, also when the file is deleted (§6.9). */
+    val recording: CallRecording? = null,
+    val recorded: Boolean = false,
     // Only in a call through a bridge (§10.11, Phone.kt):
     val line: CallLine? = null,
     val remote: CallRemote? = null,
@@ -300,6 +305,14 @@ data class Call(
     val ringing: Boolean get() = state == "ringing"
     val ended: Boolean get() = state == "ended"
 }
+
+/** A recording in progress: who started it and when. */
+@Serializable
+data class CallRecording(val by: String = "", val since: String? = null)
+
+/** On `hcp.recording` messages: the call it is a recording of. */
+@Serializable
+data class RecordingOf(val call: String = "", val seconds: Int = 0)
 
 /** How this device's media goes (§6.9, Calls profile v2): through the server itself, with no ICE servers at all. */
 @Serializable
@@ -333,16 +346,20 @@ data class Message(
     val call: Call? = null,
     /** A message left when this call wasn't answered (§6.5). */
     val voicemail: Voicemail? = null,
+    /** On `hcp.recording` messages (§6.9). Without [files]: we weren't in that call. */
+    val recording: RecordingOf? = null,
     /** Only on our own: a bridge couldn't deliver it, and why (may be empty, §10.4). */
     val undelivered: String? = null,
 ) {
     val ephemeral: Boolean get() = !persist
     val isCall: Boolean get() = type == TYPE_CALL
+    val isRecording: Boolean get() = type == TYPE_RECORDING
 
     companion object {
         const val TYPE_TEXT = "msg.text"
         const val TYPE_FILE = "msg.file"
         const val TYPE_CALL = "hcp.call"
+        const val TYPE_RECORDING = "hcp.recording"
     }
 }
 

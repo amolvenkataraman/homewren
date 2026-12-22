@@ -179,12 +179,16 @@ private fun JoinCallBar(chat: Chat, conv: String, starter: CallStarter) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         NIcon(if (call.video) NIcons.Video else NIcons.Phone, tint = c.accent)
+        val recorded = com.amolven.hcp.core.calls.Recordings.before(call, chat.store::isMe, chat.store::personName)
+        Column(modifier = Modifier.weight(1f)) {
         NText(
             if (call.voicemail) "Leaving a voicemail…"
             else if (call.bridged) "Phone call" + if (call.ringing) " · ringing" else ""
             else (if (call.video) "Video call" else "Voice call") + if (who > 0) " · $who in the call" else " · ringing",
-            modifier = Modifier.weight(1f), maxLines = 1,
+            maxLines = 1,
         )
+        recorded?.let { NText("● $it", style = Nilaya.type.meta, color = c.danger, maxLines = 2) }
+        }
         NButton(if (call.voicemail) "Pick up" else "Join", onClick = { starter.join(call) }, enabled = !cs.active)
     }
 }

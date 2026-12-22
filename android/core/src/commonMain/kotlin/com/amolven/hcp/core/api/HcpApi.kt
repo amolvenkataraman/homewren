@@ -429,6 +429,11 @@ class HcpApi(
     /** Answer, rejoin, or join from another device. */
     suspend fun joinCall(id: String): CallJoin = call(HttpMethod.Post, "/calls/${enc(id)}/join", null, CallJoin.serializer())
 
+    /** Records the call; returns once everyone in it was told (§6.9). */
+    suspend fun startRecording(id: String) = exec(HttpMethod.Post, "/calls/${enc(id)}/recording", null)
+
+    suspend fun stopRecording(id: String) = exec(HttpMethod.Delete, "/calls/${enc(id)}/recording", null)
+
     suspend fun declineCall(id: String) = exec(HttpMethod.Post, "/calls/${enc(id)}/decline", null)
 
     /** A hint that this device hung up; the media server's report is what counts. */

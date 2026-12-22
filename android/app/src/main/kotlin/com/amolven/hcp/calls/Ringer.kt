@@ -28,7 +28,9 @@ import com.amolven.hcp.R
 import com.amolven.hcp.core.api.Call
 import com.amolven.hcp.core.api.Phone
 import com.amolven.hcp.session.Chat
+import com.amolven.hcp.core.calls.Recordings
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -114,7 +116,7 @@ class Ringer(private val context: Context) {
             .setSmallIcon(R.drawable.ic_notification)
             .setStyle(NotificationCompat.CallStyle.forIncomingCall(person(caller, icon), decline, answer).setIsVideo(c.video))
             .setContentTitle(caller.name)
-            .setContentText((caller.title ?: via(chat, c))?.let { "$what · $it" } ?: what)
+            .setContentText(listOfNotNull(what, caller.title ?: via(chat, c), Recordings.before(c, chat.store::isMe, chat.store::personName)).joinToString(" · "))
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -148,12 +150,14 @@ class Ringer(private val context: Context) {
             CallManager.Phase.Connecting -> "Connecting…"
             CallManager.Phase.Outgoing -> c?.takeIf { it.bridged }?.let(Phone::remoteText) ?: "Ringing…"
             else -> if (video) "Video call" else "Voice call"
-        }
+        }.let { kind -> s.recording?.let { "● Recording, " + Recordings.startedBy(it.by, chat.store::isMe, chat.store::personName) } ?: kind }
         return NotificationCompat.Builder(context, ONGOING)
             .setSmallIcon(R.drawable.ic_notification)
             .setStyle(NotificationCompat.CallStyle.forOngoingCall(person, hangUp).setIsVideo(video))
             .setContentTitle(title)
             .setContentText(status)
+            // On the lock screen too: whoever holds the phone sees that the call is recorded (§6.9).
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setOngoing(true)
             .setSilent(true)
@@ -178,7 +182,27 @@ class Ringer(private val context: Context) {
         tone = null
     }
 
+    /**
+     * The tone for a recording that starts (or ends, once and lower), in the call's own audio so it comes out where
+     * the call does. False when the phone couldn't play it: then nobody was told (§6.9).
+     */
+    fun recordingTone(start: Boolean): Boolean {
+        val t = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 85) }.getOrNull() ?: return false
+        val played = runCatching { t.startTone(if (start) ToneGenerator.TONE_PROP_PROMPT else ToneGenerator.TONE_PROP_NACK, 250) }.getOrDefault(false)
+        scope.launch {
+            delay(350)
+            if (start && played) {
+                runCatching { t.startTone(ToneGenerator.TONE_PROP_PROMPT, 250) }
+                delay(350)
+            }
+            runCatching { t.release() }
+        }
+        return played
+    }
+
     companion object {
+        /** How long [recordingTone] sounds at the start. */
+        const val RECORDING_TONE_MS = 650L
         const val RING = "calls"
         const val ONGOING = "call_ongoing"
         const val INCOMING_ID = 2

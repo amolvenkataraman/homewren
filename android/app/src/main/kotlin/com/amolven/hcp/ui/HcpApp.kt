@@ -141,12 +141,13 @@ private fun QuietCallBanner(chat: Chat) {
     val e = chat.store.entry(c.conv)
     val title = e?.let(chat.store::title) ?: "Someone"
     val text = if (e?.isGroup == true) "${if (c.video) "Video" else "Voice"} call in $title" else "$title is calling"
-    QuietCallBannerLayout(text, c.video, onJoin = { starter.join(c) }, onDismiss = { chat.callManager.dismissQuiet() })
+    val recorded = com.amolven.hcp.core.calls.Recordings.before(c, chat.store::isMe, chat.store::personName)
+    QuietCallBannerLayout(text, c.video, onJoin = { starter.join(c) }, onDismiss = { chat.callManager.dismissQuiet() }, recorded = recorded)
 }
 
 /** The quiet call banner's look: the call, "Do not disturb · not ringing", Join and close (also rendered for review). */
 @Composable
-internal fun QuietCallBannerLayout(text: String, video: Boolean, onJoin: () -> Unit, onDismiss: () -> Unit) {
+internal fun QuietCallBannerLayout(text: String, video: Boolean, onJoin: () -> Unit, onDismiss: () -> Unit, recorded: String? = null) {
     val c = Nilaya.colors
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 4.dp).clip(RoundedCornerShape(16.dp))
@@ -158,6 +159,7 @@ internal fun QuietCallBannerLayout(text: String, video: Boolean, onJoin: () -> U
         Column(modifier = Modifier.weight(1f)) {
             NText(text, style = Nilaya.type.bodyStrong, maxLines = 1)
             NText("Do not disturb · not ringing", style = Nilaya.type.meta, color = c.muted, maxLines = 1)
+            recorded?.let { NText("● $it", style = Nilaya.type.meta, color = c.danger, maxLines = 1) }
         }
         NButton("Join", onClick = onJoin)
         com.amolven.nilaya.ui.NIconButton(NIcons.Close, "Dismiss", onClick = onDismiss, tint = c.muted)
@@ -187,6 +189,7 @@ private fun CallBar(chat: Chat) {
     val micOn = remember(rv) { chat.callManager.micOn() }
     CallBarLayout(
         title, status, video = s.kind == "video", micOn = micOn,
+        recording = s.recording?.let { "Recording, " + com.amolven.hcp.core.calls.Recordings.startedBy(it.by, chat.store::isMe, chat.store::personName) }, note = s.recordingNote,
         onMic = { chat.callManager.toggleMic() }, onEnd = { chat.callManager.hangUp() },
     ) { context.startActivity(CallActivity.intent(context)) }
 }
@@ -203,6 +206,8 @@ internal fun CallBarLayout(
     micOn: Boolean = true,
     onMic: () -> Unit = {},
     onEnd: () -> Unit = {},
+    recording: String? = null,
+    note: String? = null,
     onClick: () -> Unit,
 ) {
     val c = Nilaya.colors
@@ -217,7 +222,14 @@ internal fun CallBarLayout(
         NIcon(if (video) NIcons.Video else NIcons.Phone, tint = c.onAccentSoft, size = 20.dp)
         Column(modifier = Modifier.weight(1f)) {
             NText("Call with $title · $status", style = Nilaya.type.bodyStrong, color = c.onAccentSoft, maxLines = 1)
-            NText("Tap to return", style = Nilaya.type.meta, color = c.onAccentSoft, maxLines = 1)
+            // Being recorded matters more than how to go back (§6.9).
+            if (recording != null) Row(
+                modifier = Modifier.padding(top = 2.dp).clip(CircleShape).background(Color(0xFF450A0A)).padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                NText(recording, style = Nilaya.type.meta, color = Color.White, maxLines = 1)
+            } else NText(note ?: "Tap to return", style = Nilaya.type.meta, color = c.onAccentSoft, maxLines = 1)
         }
         Box(
             modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Switch, onClickLabel = if (micOn) "Mute" else "Unmute", onClick = onMic),

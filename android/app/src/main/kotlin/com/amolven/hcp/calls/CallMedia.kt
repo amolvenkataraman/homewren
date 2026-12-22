@@ -2,6 +2,7 @@ package com.amolven.hcp.calls
 
 import android.content.Context
 import com.amolven.hcp.core.api.Hcp
+import com.amolven.hcp.core.calls.Recordings
 import com.amolven.hcp.core.sync.SyncEngine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -117,6 +120,7 @@ class CallMedia(
     private val myDevice: String,
     private val myAddr: () -> String?,
     private val onChange: () -> Unit,
+    private val onRecording: (JsonObject) -> Unit,
     private val onClosed: (reason: String) -> Unit,
     private val onFailed: (message: String) -> Unit,
 ) {
@@ -168,7 +172,7 @@ class CallMedia(
             if (video && !openCamera()) warning = "Couldn't use the camera."
         }
         cameraOn = camera != null
-        if (!sync.sendCall(op("call.join"))) throw IOException("calls need a live connection to your server")
+        if (!join()) throw IOException("calls need a live connection to your server")
         withTimeoutOrNull(20_000) { connected.await() } ?: throw IOException("your server didn't answer the call setup")
         sendMute()
         return warning
@@ -195,6 +199,7 @@ class CallMedia(
                 speakers = f["speakers"]?.let { Hcp.json.decodeFromJsonElement(ListSerializer(String.serializer()), it) }.orEmpty()
                 onChange()
             }
+            "call.recording" -> onRecording(f)
             "call.closed" -> onClosed(f["reason"]?.jsonPrimitive?.content ?: "ended")
             "error" -> {
                 val msg = (f["error"] as? JsonObject)?.get("message")?.jsonPrimitive?.content ?: "The call failed."
@@ -209,7 +214,15 @@ class CallMedia(
 
     /** The WebSocket is back: re-attach (the server re-sends what we missed). */
     fun rejoin() {
-        if (!closed) sync.sendCall(op("call.join"))
+        if (!closed) join()
+    }
+
+    /** `notices`: this app tells its person when the call is recorded (§6.9). */
+    private fun join() = sync.sendCall(op("call.join") { put("notices", JsonArray(listOf(JsonPrimitive(Recordings.NOTICE)))) })
+
+    /** Our person heard the tone and has the mark on screen: the server may record. */
+    fun confirmRecording(id: String) {
+        if (!closed) sync.sendCall(op("call.recording_ok") { put("id", id) })
     }
 
     private suspend fun answer(sdp: String) {
