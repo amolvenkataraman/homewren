@@ -90,6 +90,11 @@ type peer struct {
 
 func newPeer(t *testing.T, s *SFU, call, name string, nets ...webrtc.NetworkType) *peer {
 	t.Helper()
+	return newPeerWith(t, s, call, name, true, true, nets...)
+}
+
+func newPeerWith(t *testing.T, s *SFU, call, name string, audio, video bool, nets ...webrtc.NetworkType) *peer {
+	t.Helper()
 	if len(nets) == 0 {
 		nets = []webrtc.NetworkType{webrtc.NetworkTypeUDP4}
 	}
@@ -114,7 +119,10 @@ func newPeer(t *testing.T, s *SFU, call, name string, nets ...webrtc.NetworkType
 		got: map[string]*atomic.Int64{}, stopSend: make(chan struct{})}
 	p.audio, _ = webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, "mic", name)
 	p.video, _ = webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000}, "camera", name)
-	for _, tr := range []*webrtc.TrackLocalStaticRTP{p.audio, p.video} {
+	for i, tr := range []*webrtc.TrackLocalStaticRTP{p.audio, p.video} {
+		if i == 0 && !audio || i == 1 && !video {
+			continue
+		}
 		snd, err := pc.AddTrack(tr)
 		if err != nil {
 			t.Fatal(err)

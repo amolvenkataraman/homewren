@@ -149,6 +149,7 @@ type SFU struct {
 	ips        []net.IP
 	bridged    *webrtc.API // for calls through a bridge: the phone codecs too
 	linked     *webrtc.API // for media links to other servers (link.go)
+	apps       *webrtc.API // for XMPP apps (app.go)
 	candidates []string    // "udp 192.168.1.10:7882", for the log and discovery
 
 	// onPresence is called (on its own goroutine) when the set of connected
@@ -200,7 +201,7 @@ func New(cfg Config, presence func(callID string)) (*SFU, error) {
 		s.tcp = tl
 		s.tcpMux = webrtc.NewICETCPMux(nil, tl, 32)
 	}
-	s.udpMux = webrtc.NewICEUDPMux(nil, uc)
+	s.udpMux = webrtc.NewICEUDPMux(nil, &stunConn{PacketConn: uc})
 	s.v4only = network == "udp4"
 	if err := s.build(ips); err != nil {
 		s.closePorts()
@@ -280,6 +281,10 @@ func (s *SFU) build(all []net.IP) error {
 	if err != nil {
 		return err
 	}
+	apps, err := s.appAPI(ips, port)
+	if err != nil {
+		return err
+	}
 	api, err := newAPI(se, false)
 	if err != nil {
 		return err
@@ -288,7 +293,7 @@ func (s *SFU) build(all []net.IP) error {
 	if err != nil {
 		return err
 	}
-	s.api, s.bridged, s.linked = api, bridged, linked
+	s.api, s.bridged, s.linked, s.apps = api, bridged, linked, apps
 	s.ips, s.candidates = ips, candidates
 	return nil
 }
@@ -446,11 +451,24 @@ func (s *SFU) Join(callID string, who Who, sid string, sig Signal) error {
 	if err != nil {
 		return err
 	}
+	if err := s.place(callID, p); err != nil {
+		p.discard()
+		return err
+	}
+	if who.Bridged {
+		p.preferCodec(p.room.useCodec(who.Codec))
+	}
+	p.room.added(p)
+	p.start()
+	return nil
+}
 
+// place puts a new session in its call's room, within the limits.
+func (s *SFU) place(callID string, p *participant) error {
+	who := p.who
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		p.discard()
 		return ErrClosed
 	}
 	// Limits: count sessions, not counting one of this device's that's going.
@@ -471,7 +489,6 @@ func (s *SFU) Join(callID string, who Who, sid string, sig Signal) error {
 	}
 	if total >= s.cfg.MaxSessions || mine >= s.cfg.MaxPerUser || inCall >= s.cfg.MaxPerCall {
 		s.mu.Unlock()
-		p.discard()
 		return ErrLimit
 	}
 	r := s.rooms[callID]
@@ -485,7 +502,6 @@ func (s *SFU) Join(callID string, who Who, sid string, sig Signal) error {
 			if prev := r.people[who.Device]; prev != nil {
 				r.mu.Unlock()
 				s.mu.Unlock()
-				p.discard()
 				return ErrLimit // a concurrent join from the same device won
 			}
 			r.people[who.Device] = p
@@ -500,12 +516,6 @@ func (s *SFU) Join(callID string, who Who, sid string, sig Signal) error {
 	}
 	p.room = r
 	s.mu.Unlock()
-	if who.Bridged {
-		p.preferCodec(r.useCodec(who.Codec))
-	}
-
-	r.added(p)
-	p.start()
 	return nil
 }
 

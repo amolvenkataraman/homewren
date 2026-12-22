@@ -57,6 +57,9 @@ type participant struct {
 
 	// Under room.mu: this session said its person knows about the room's
 	// recording, and when it was asked (recording.go).
+	app  *appLeg // an XMPP app (app.go)
+	made time.Time
+
 	recOK    bool
 	recAsked time.Time
 }
@@ -219,7 +222,7 @@ func (p *participant) trackMapLocked() map[string]TrackInfo {
 func (p *participant) negotiate() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.closed || p.link != nil {
+	if p.closed || p.link != nil || p.app != nil {
 		return
 	}
 	if p.offering {
@@ -331,7 +334,11 @@ func (p *participant) onTrack(remote *webrtc.TrackRemote, recv *webrtc.RTPReceiv
 	if src < 0 || remote.Kind() != p.pubTx[src].Kind() {
 		return // only the three publish transceivers carry media in
 	}
-	u := newUpTrack(p, src, remote, recv)
+	p.takeTrack(src, newUpTrack(p, src, remote, recv))
+}
+
+// takeTrack publishes a track of p's in the room.
+func (p *participant) takeTrack(src int, u *upTrack) {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -354,6 +361,10 @@ func (p *participant) onTrack(remote *webrtc.TrackRemote, recv *webrtc.RTPReceiv
 // subscribe gives this participant u: a free slot of its kind, or a new one
 // (which needs a new offer).
 func (p *participant) subscribe(u *upTrack) {
+	if p.app != nil {
+		p.fill()
+		return
+	}
 	p.mu.Lock()
 	if p.closed || p.link != nil { // their server gets it over the link
 		p.mu.Unlock()
@@ -412,6 +423,9 @@ func (p *participant) unsubscribe(u *upTrack) {
 			u.removeSub(d)
 		}
 	}
+	if p.app != nil {
+		p.fill()
+	}
 }
 
 // clearPub forgets a published track that ended.
@@ -446,7 +460,7 @@ func (p *participant) discard() {
 	p.mu.Lock()
 	p.closed = true
 	p.mu.Unlock()
-	go p.pc.Close()
+	go p.closePCs()
 }
 
 // close ends the session: tells the client (unless it asked), closes the
@@ -470,7 +484,7 @@ func (p *participant) close(reason string) {
 		sig.Send(frame(closedFrame{Op: "call.closed", Call: p.room.id, SID: p.sid, Reason: reason}))
 	}
 	if p.pc != nil {
-		go p.pc.Close() // can take a moment (DTLS close_notify); nothing waits for it
+		go p.closePCs() // can take a moment (DTLS close_notify); nothing waits for it
 	}
 	p.room.remove(p)
 	if was {
@@ -486,9 +500,10 @@ func (p *participant) secondTick(now time.Time) {
 	giveUp := p.offering && p.offerSDP != "" && now.Sub(p.offerAt) >= offerGiveUp
 	gone := p.sig == nil && !p.detachedAt.IsZero() && now.Sub(p.detachedAt) >= detachGiveUp
 	offer := p.offerSDP
+	late := p.app != nil && !p.connected && now.Sub(p.made) >= appSetup
 	p.mu.Unlock()
 	switch {
-	case giveUp || gone:
+	case giveUp || gone || late:
 		p.close(ReasonFailed)
 		return
 	case resend:
@@ -522,7 +537,7 @@ func (p *participant) sendTarget() {
 	var ssrcs []uint32
 	total := 0.0
 	for _, u := range p.published() {
-		if p.link != nil { // each track for itself: their server passes it on
+		if p.link != nil || p.app != nil { // each track for itself: their server passes it on
 			if ssrc := u.ssrc.Load(); ssrc != 0 && u.kind == webrtc.RTPCodecTypeVideo {
 				_ = u.pc.WriteRTCP([]rtcp.Packet{&rtcp.ReceiverEstimatedMaximumBitrate{
 					Bitrate: float32(float64(targets[u.source]) * u.downFactor()), SSRCs: []uint32{ssrc}}})

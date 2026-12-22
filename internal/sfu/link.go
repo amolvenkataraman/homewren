@@ -115,6 +115,11 @@ type linkFrame struct {
 
 // linkAPI is the engine of links: full ICE, UDP only, on the shared port.
 func (s *SFU) linkAPI(ips []net.IP, port int) (*webrtc.API, error) {
+	return newAPI(s.fullICE(ips, port), false, markURI)
+}
+
+// fullICE: host candidates on the shared media port, and checks of our own.
+func (s *SFU) fullICE(ips []net.IP, port int) webrtc.SettingEngine {
 	se := webrtc.SettingEngine{}
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	se.SetICETimeouts(5*time.Second, 10*time.Second, 2*time.Second)
@@ -123,7 +128,7 @@ func (s *SFU) linkAPI(ips []net.IP, port int) (*webrtc.API, error) {
 	se.SetSRTPProtectionProfiles(0x0007, 0x0001)
 	se.SetICEUDPMux(&fixedMux{UDPMux: s.udpMux, addrs: udpAddrs(ips, port)})
 	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
-	return newAPI(se, false, markURI)
+	return se
 }
 
 func (s *SFU) newLink(opt LinkOptions, host bool) (*link, error) {

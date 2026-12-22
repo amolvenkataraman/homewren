@@ -201,6 +201,10 @@ func (r *room) rosterChanged() {
 		people = append(people, p.rosterEntry())
 	}
 	for _, p := range ps {
+		if p.app != nil {
+			p.fill() // the camera or the screen, whichever is on
+			continue
+		}
 		p.send(frame(rosterFrame{Op: "call.roster", Call: r.id, SID: p.sid, People: people, Tracks: p.trackMap()}))
 	}
 	for _, l := range r.linkList() {
@@ -303,6 +307,9 @@ func (r *room) speakersTick(now time.Time) {
 		return
 	}
 	for _, p := range r.list() {
+		if p.app != nil {
+			continue
+		}
 		p.send(frame(speakersFrame{Op: "call.speakers", Call: r.id, SID: p.sid, Speakers: list}))
 	}
 }
