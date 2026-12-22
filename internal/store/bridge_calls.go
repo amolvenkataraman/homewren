@@ -641,7 +641,9 @@ func (s *Store) insertCall(ctx context.Context, tx pgx.Tx, convID, device string
 // Nobody rings, and the call comes back already missed, when missed says
 // that it can't be taken, or when the portal waits in the owner's requests
 // (§6.10): the call and a voicemail are there for them to find.
-func (s *Store) BridgeStartCall(ctx context.Context, b *Bridge, convID, line string, missed bool) (*CallResult, error) {
+// allow is asked, before anything is written, whether there may be another
+// call that rings, or another that is only logged.
+func (s *Store) BridgeStartCall(ctx context.Context, b *Bridge, convID, line string, missed bool, allow func(rings bool) error) (*CallResult, error) {
 	if !b.CallsOK() {
 		return nil, herr.Forbiddenf("an admin hasn't allowed this bridge to carry calls")
 	}
@@ -680,6 +682,9 @@ func (s *Store) BridgeStartCall(ctx context.Context, b *Bridge, convID, line str
 		}
 		busy, err := onACall(ctx, tx, b.OwnerID, "")
 		if err != nil {
+			return err
+		}
+		if err := allow(!busy && !missed); err != nil {
 			return err
 		}
 		if res, err = s.insertCall(ctx, tx, convID, b.DeviceID, &bridgeCall{Bridge: b.ID, Line: l.ID, Label: l.Label,
