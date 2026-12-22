@@ -166,6 +166,20 @@ export async function closeNotifications(tag?: string) {
   for (const n of await reg.getNotifications(tag ? { tag } : undefined).catch(() => [])) n.close()
 }
 
+/** Is a notification with this tag still up? */
+async function showing(tag: string): Promise<boolean> {
+  if (pageNotes.has(tag)) return true
+  const reg = await registration()
+  return !!reg && (await reg.getNotifications({ tag }).catch(() => [])).length > 0
+}
+
+/** The unread missed call a voicemail was left for. */
+export function missedCallOf(e: Entry, m: Message): Message | undefined {
+  if (!m.voicemail) return undefined
+  for (const x of e.msgs.values()) if (x.call?.id === m.voicemail.call && !x.deleted && x.n > myReadN(e)) return x
+  return undefined
+}
+
 /** Is the user looking at Chat right now? */
 function inFront(): boolean {
   return document.visibilityState === 'visible' && document.hasFocus()
@@ -232,8 +246,12 @@ export async function notifyMessage(conv: Entry | undefined, m: Message) {
     e = S.convs.get(m.conv)
   }
   const n = e && messageNotice(e, m, inFront())
-  if (!n) return
-  await show(n.title, { body: n.body, tag: m.conv, renotify: true, icon: ICON, badge: ICON, data: { conv: m.conv } })
+  if (!e || !n) return
+  // A voicemail joins the missed call's notification, if that is still up:
+  // one alert, not two (§6.9).
+  const missed = missedCallOf(e, m)
+  const joins = !!missed && (await showing(m.conv))
+  await show(n.title, { body: joins ? `${callText(missed).text} · ${n.body}` : n.body, tag: m.conv, renotify: !joins, icon: ICON, badge: ICON, data: { conv: m.conv } })
 }
 
 onNewMessage((m) => {

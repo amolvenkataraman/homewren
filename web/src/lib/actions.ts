@@ -40,6 +40,8 @@ export interface Draft {
   persist: boolean
   file?: File
   previewUrl?: string
+  /** The unanswered call this audio message was left for (§6.9). */
+  voicemail?: { call: string; seconds: number }
 }
 
 export function send(d: Draft) {
@@ -55,6 +57,7 @@ export function send(d: Draft) {
     file: d.file,
     fileName: d.file?.name,
     previewUrl: d.previewUrl,
+    voicemail: d.voicemail,
     status: 'sending',
     attempt: 0,
   }
@@ -144,6 +147,7 @@ async function run(p: Pending) {
       if (p.body) payload.body = p.body
       if (p.reply_to) payload.reply_to = p.reply_to
       if (p.fileRef) payload.files = [p.fileRef]
+      if (p.voicemail) payload.voicemail = p.voicemail
       if (!p.persist) payload.persist = false
       const m = await api<Message>('POST', `/conversations/${enc(p.conv)}/messages`, { body: payload })
       if (p.done) return

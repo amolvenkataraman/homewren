@@ -21,6 +21,7 @@ import { S, changed, isMe, onCallEvent, onMyPresence, personName, quiet, serverN
 import { startRing, stopRing } from './ring'
 import { onCallSignal, sendCallOp } from './sync'
 import { failure, isBridged } from './phone'
+import { callTookOver, mayLeave, offerVoicemail, startVoicemail } from './voicemail'
 import type { Call, Message } from './types'
 
 export type Phase = 'idle' | 'incoming' | 'connecting' | 'outgoing' | 'live'
@@ -347,6 +348,9 @@ function reset() {
 
 const RING_FOR = 45_000
 
+/** The call this device started, until someone answers or we hang up. */
+let calling = ''
+
 /**
  * Should this device ring for a call? Not for our own calls (from any of
  * our devices), not once we're in it on another device or declined it, and
@@ -376,6 +380,7 @@ onCallEvent((type, c) => {
     C.call = c
     C.conv = c.conv
     C.kind = c.kind
+    callTookOver() // a message being recorded waits
     startRing('incoming')
     emit()
     return
@@ -383,6 +388,17 @@ onCallEvent((type, c) => {
   if (C.quietCall?.id === c.id) {
     C.quietCall = type === 'call.ended' || c.participants.some((a) => isMe(a)) || c.declined?.some((a) => isMe(a)) ? null : c
     emit()
+  }
+  // Nobody answered a call from this device: offer to leave a message
+  // (§6.9). Not tied to C.call: the media may have closed just before.
+  if (type === 'call.ended' && c.id === calling) {
+    calling = ''
+    if (c.end_reason === 'missed' || c.end_reason === 'declined')
+      void Promise.resolve(C.call?.id === c.id ? hangUp(false) : undefined).then(() => {
+        if (C.phase !== 'idle' || !mayLeave(c)) return
+        C.ended = null // the offer says it
+        offerVoicemail(c)
+      })
   }
   if (!C.call || C.call.id !== c.id) return
   C.call = c
@@ -422,6 +438,7 @@ function goLive() {
   stopRing()
   void keepAwake()
   C.phase = 'live'
+  calling = ''
   C.since ||= Date.now()
   emit()
 }
@@ -433,6 +450,7 @@ type Joined = { call: Call; media: { v: number; ice_servers: unknown[] } }
 /** Start a call in a conversation, or join the one in progress there. */
 export async function startCall(conv: string, kind: Call['kind'], line?: string) {
   if (C.phase !== 'idle') throw new Error('You’re already in a call.')
+  callTookOver()
   C.phase = 'connecting'
   C.conv = conv
   C.kind = kind
@@ -441,6 +459,7 @@ export async function startCall(conv: string, kind: Call['kind'], line?: string)
     const r = await api<Joined>('POST', `/conversations/${enc(conv)}/call`, { body: { kind, ...(line ? { line } : {}) } })
     C.call = r.call
     C.kind = r.call.kind
+    if (isMe(r.call.by) && r.call.state === 'ringing') calling = r.call.id
     await connect(r, r.call.kind === 'video')
     // Events may have come meanwhile: C.call is the newest word (or null: it ended).
     const now = C.call as Call | null
@@ -467,6 +486,7 @@ export async function startCall(conv: string, kind: Call['kind'], line?: string)
 /** Join a call that's ringing here, or rejoin one in progress. */
 export async function accept(withVideo: boolean, call: Call | null = C.call) {
   if (!call) return
+  callTookOver()
   stopRing()
   C.phase = 'connecting'
   C.call = call
@@ -520,9 +540,19 @@ export async function decline() {
   if (id) await api('POST', `/calls/${enc(id)}/decline`).catch(() => {})
 }
 
+/** They aren't answering: hang up and leave a message instead (§6.9). */
+export async function leaveMessage() {
+  const c = C.call
+  if (!c || C.phase !== 'outgoing') return
+  await hangUp()
+  C.ended = null
+  await startVoicemail(c)
+}
+
 /** Leave the call (and tell the server, unless it already ended). */
 export async function hangUp(tell = true) {
   const id = C.call?.id
+  if (tell) calling = '' // our own doing
   await teardown()
   reset()
   if (tell && id) await api('POST', `/calls/${enc(id)}/leave`).catch(() => {})
@@ -531,6 +561,7 @@ export async function hangUp(tell = true) {
 /** Joining failed (no microphone, no connection…): leave on the server too. */
 async function failed() {
   const id = C.call?.id
+  calling = ''
   await teardown()
   reset()
   if (id) await api('POST', `/calls/${enc(id)}/leave`).catch(() => {})

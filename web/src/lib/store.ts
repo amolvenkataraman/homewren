@@ -34,6 +34,7 @@ export interface Pending {
   file?: File
   fileName?: string
   previewUrl?: string
+  voicemail?: { call: string; seconds: number }
   fileRef?: { id: string; name?: string }
   status: 'sending' | 'retrying' | 'failed'
   error?: string

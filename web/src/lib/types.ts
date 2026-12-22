@@ -40,6 +40,8 @@ export interface User {
   admin?: boolean
   /** Only on GET /me: how far this account's conversations may reach (§6.10). */
   reach?: Reach
+  /** Only on GET /me: people may leave me a message when I don't answer (§6.9). */
+  voicemail?: boolean
   /** person (absent), bot (§11) or bridged (§10). */
   kind?: 'person' | 'bot' | 'bridged'
   /** A bot: its owner, what it reads and the hosts it says it reaches (§11.1). */
@@ -185,6 +187,8 @@ export interface Call {
   // Members who declined, by address (spec §6.9).
   declined?: string[]
   end_reason: null | 'hangup' | 'declined' | 'missed' | 'failed'
+  /** Nobody answered, and the person called lets the caller leave a message (§6.9). */
+  takes_voicemail?: boolean
   // Only in a call through a bridge (§10.11):
   line?: { id: string; label: string }
   remote?: { addr: string; state: RemoteState; reason?: string }

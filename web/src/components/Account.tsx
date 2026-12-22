@@ -13,6 +13,8 @@ import { useWarnings } from '../lib/tpwarn'
 import { WarnDetails } from './ThirdParty'
 import WhoCanMessage from './ContactRules'
 import StatusSharing from './StatusSharing'
+import { VoicemailSwitch } from './Voicemail'
+import { callsAvailable } from '../lib/call'
 import { MyBridges } from './Bridges'
 import LocalAccess from './LocalAccess'
 import { fmtListTime } from '../lib/text'
@@ -50,6 +52,11 @@ export default function AccountDialog({
           <StatusSharing />
         </Section>
         <Notifications />
+        {S.me?.voicemail !== undefined && callsAvailable() && (
+          <Section title="Calls">
+            <VoicemailSwitch />
+          </Section>
+        )}
         <Section title="Who can message you">
           <WhoCanMessage />
         </Section>

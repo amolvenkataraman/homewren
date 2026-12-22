@@ -24,6 +24,8 @@ import { clearOutbox } from './lib/outbox'
 import { dismissUpdate, onUpdateChange, updateAvailable } from './lib/update'
 import { ConfirmHost, Icon, Spinner, Toaster, ViewerHost, toast } from './components/ui'
 import { CallBar, IncomingCall, QuietCall } from './components/Call'
+import { VoicemailHost } from './components/Voicemail'
+import { cancelVoicemail } from './lib/voicemail'
 import { PhoneCall } from './components/PhoneCall'
 import Login from './components/Login'
 import Sidebar from './components/Sidebar'
@@ -66,6 +68,7 @@ export default function App() {
   // Wipe everything local and go back to the login screen.
   const wipe = useCallback((note: string) => {
     void hangUp(false)
+    cancelVoicemail()
     stopSync()
     // Unsent texts belong to this device's session; they can't go out after it.
     clearOutbox(getSession()?.deviceId || S.deviceId)
@@ -321,6 +324,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       <IncomingCall onOpen={open} />
       <QuietCall onOpen={open} />
       <PhoneCall onReturn={open} />
+      <VoicemailHost />
       <ViewerHost />
       <Toaster />
       <ConfirmHost />

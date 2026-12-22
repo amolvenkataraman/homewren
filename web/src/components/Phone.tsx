@@ -331,14 +331,18 @@ export function TransferBar() {
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
 export function VoiceMessage({ f, seconds, voicemail, mine }: { f: FileRef; seconds?: number; voicemail?: boolean; mine: boolean }) {
+  const url = safeMediaUrl(f.url)
+  if (!url) return null
+  return <AudioRow url={url} seconds={seconds} name={voicemail ? 'Voicemail' : f.name || 'Audio'} what={voicemail ? 'voicemail' : 'audio'} mine={mine} />
+}
+
+/** Play, where it is, how long. `what` names it to screen readers. */
+export function AudioRow({ url, seconds, name, what, mine, wide }: { url: string; seconds?: number; name: string; what: string; mine?: boolean; wide?: boolean }) {
   const el = useRef<HTMLAudioElement>(null)
   const [playing, setPlaying] = useState(false)
   const [at, setAt] = useState(0)
   const [len, setLen] = useState(seconds || 0)
   const [failed, setFailed] = useState(false)
-  const url = safeMediaUrl(f.url)
-  if (!url) return null
-  const name = voicemail ? 'Voicemail' : f.name || 'Audio'
   const toggle = () => {
     const a = el.current
     if (!a) return
@@ -346,13 +350,13 @@ export function VoiceMessage({ f, seconds, voicemail, mine }: { f: FileRef; seco
     else a.pause()
   }
   return (
-    <div className="flex w-64 max-w-full items-center gap-3 py-1">
-      <button type="button" onClick={toggle} aria-label={`${playing ? 'Pause' : 'Play'} ${voicemail ? 'voicemail' : 'audio'}`} className={`inline-flex size-11 shrink-0 items-center justify-center rounded-full ${mine ? 'bg-white/20 hover:bg-white/30' : 'bg-accent text-white hover:opacity-90'}`}>
+    <div className={`flex ${wide ? 'w-full' : 'w-64'} max-w-full items-center gap-3 py-1`}>
+      <button type="button" onClick={toggle} aria-label={`${playing ? 'Pause' : 'Play'} ${what}`} className={`inline-flex size-11 shrink-0 items-center justify-center rounded-full ${mine ? 'bg-white/20 hover:bg-white/30' : 'bg-accent text-white hover:opacity-90'}`}>
         <Icon name={playing ? 'pause' : 'play'} />
       </button>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 text-sm font-medium">
-          {voicemail && <Icon name="voicemail" className="size-4" />}
+          {what !== 'audio' && <Icon name="voicemail" className="size-4" />}
           <span className="truncate">{name}</span>
           <span className="ml-auto text-xs font-normal tabular-nums opacity-80">{playing || at ? `${clock(at)} / ${clock(len)}` : clock(len)}</span>
         </span>

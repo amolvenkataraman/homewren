@@ -19,6 +19,7 @@ import {
   C,
   canPickSpeaker,
   hangUp,
+  leaveMessage,
   localPeer,
   participantAddr,
   participants,
@@ -33,6 +34,7 @@ import type { Peer } from '../lib/call'
 import { S, avatarOf, convTitle, isMe, others, useStore } from '../lib/store'
 import { RoundButton, VideoView, callStatus, duration, inCall, labelsFor, useNow } from './Call'
 import { SecurityLock } from './ThirdParty'
+import { mayLeave } from '../lib/voicemail'
 import { Avatar, Icon, showError } from './ui'
 import { usePhone } from './usePhone'
 import { isBridged } from '../lib/phone'
@@ -198,6 +200,7 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
             ) : (
               <RoundButton size="lg" label="Video" icon="video" tone="plain" onClick={act(toggleCamera)} />
             )}
+            {C.phase === 'outgoing' && mayLeave(C.call) && <RoundButton size="lg" label="Message" icon="voicemail" tone="plain" onClick={act(leaveMessage)} />}
           </>
         )}
       </div>

@@ -14,6 +14,7 @@ import {
   checkCall,
   decline,
   hangUp,
+  leaveMessage,
   participantAddr,
   participants,
   setMinimized,
@@ -27,6 +28,7 @@ import {
 import type { Peer } from '../lib/call'
 import { S, avatarOf, changed, convTitle, isMe, nameIn, personName, useStore } from '../lib/store'
 import { fmtTime } from '../lib/text'
+import { mayLeave, rowOffers, startVoicemail } from '../lib/voicemail'
 import { ringNotification } from '../lib/notify'
 import type { Call, Message } from '../lib/types'
 import { Avatar, Icon, showError, type IconName } from './ui'
@@ -327,6 +329,7 @@ export function CallStage() {
         {!bridged && <RoundButton small label={lp?.isCameraEnabled ? 'Camera off' : 'Camera on'} icon={lp?.isCameraEnabled ? 'video' : 'videoOff'} tone={lp?.isCameraEnabled ? 'plain' : 'on'} pressed={!lp?.isCameraEnabled} onClick={act(toggleCamera)} />}
         {lp?.isCameraEnabled && C.cameras > 1 && <RoundButton small label="Switch" icon="switchCam" tone="plain" onClick={act(switchCamera)} />}
         {!bridged && canShareScreen() && <RoundButton small label={lp?.isScreenShareEnabled ? 'Stop sharing' : 'Share screen'} icon="screen" tone={lp?.isScreenShareEnabled ? 'on' : 'plain'} pressed={!!lp?.isScreenShareEnabled} onClick={act(toggleScreen)} />}
+        {C.phase === 'outgoing' && mayLeave(C.call) && <RoundButton small label="Leave a message" icon="voicemail" tone="plain" onClick={act(leaveMessage)} />}
         <RoundButton small label={bridged ? 'Hang up' : 'Leave'} icon="phoneOff" tone="red" onClick={act(() => hangUp())} />
       </div>
       <TransferDialog open={xfer} onClose={() => setXfer(false)} />
@@ -472,6 +475,8 @@ export function CallLogRow({ m }: { m: Message }) {
   const call = m.call
   const kind = call?.kind === 'video' ? 'video' : 'audio'
   const { text, missed } = callText(m)
+  const e = S.convs.get(m.conv)
+  const offer = rowOffers(e, m, !!call && isMe(call.by)) && C.phase === 'idle'
   const unanswered = !!call && call.end_reason !== 'hangup'
   const icon: IconName = unanswered ? 'phoneOff' : kind === 'video' ? 'video' : 'phone'
   return (
@@ -480,15 +485,22 @@ export function CallLogRow({ m }: { m: Message }) {
         <Icon name={icon} className={`size-4 shrink-0 ${missed ? 'text-red-600 dark:text-red-400' : 'text-muted'}`} />
         <span className={`truncate ${missed ? 'font-medium text-red-700 dark:text-red-300' : ''}`}>{m.deleted ? 'Call' : text}</span>
         <span className="shrink-0 text-xs text-muted">{fmtTime(m.ts.recv)}</span>
-        {callsAvailable() && has(S.convs.get(m.conv)?.info, 'calls') && !m.deleted ? (
-          <button
-            type="button"
-            disabled={C.phase !== 'idle'}
-            onClick={() => startCall(m.conv, kind).catch(showError)}
-            className="inline-flex min-h-8 items-center rounded-full px-2.5 text-xs font-semibold text-accent hover:bg-accent-soft disabled:opacity-50 dark:text-[#8db4ff]"
-          >
-            Call back
-          </button>
+        {callsAvailable() && has(e?.info, 'calls') && !m.deleted ? (
+          <>
+            {offer && (
+              <button type="button" onClick={() => void startVoicemail(call!)} className="inline-flex min-h-8 items-center whitespace-nowrap rounded-full px-2.5 text-xs font-semibold text-accent hover:bg-accent-soft dark:text-[#8db4ff]">
+                Leave a message
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={C.phase !== 'idle'}
+              onClick={() => startCall(m.conv, kind).catch(showError)}
+              className={`${offer ? 'hidden sm:inline-flex' : 'inline-flex'} min-h-8 items-center whitespace-nowrap rounded-full px-2.5 text-xs font-semibold text-accent hover:bg-accent-soft disabled:opacity-50 dark:text-[#8db4ff]`}
+            >
+              {call && isMe(call.by) ? 'Call again' : 'Call back'}
+            </button>
+          </>
         ) : (
           <span className="w-2" />
         )}

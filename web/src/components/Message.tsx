@@ -407,7 +407,7 @@ export function PendingRow({
         {p.previewUrl && <img src={p.previewUrl} alt="" className="mb-1 max-h-60 rounded-xl" />}
         {!p.previewUrl && p.fileName && (
           <span className="flex items-center gap-2">
-            <Icon name="file" className="size-4" /> {p.fileName}
+            <Icon name={p.voicemail ? 'voicemail' : 'file'} className="size-4" /> {p.voicemail ? 'Voicemail' : p.fileName}
           </span>
         )}
         {p.body?.text && <div className="whitespace-pre-wrap break-words">{p.body.text}</div>}
