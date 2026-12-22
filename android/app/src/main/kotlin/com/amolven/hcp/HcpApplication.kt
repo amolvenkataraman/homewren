@@ -6,7 +6,7 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.amolven.hcp.session.Chat
-import com.amolven.hcp.session.Http
+import com.amolven.hcp.session.Reach
 import okio.Path.Companion.toOkioPath
 
 class HcpApplication : Application() {
@@ -18,7 +18,7 @@ class HcpApplication : Application() {
         // served, so requests key their caches by file id and variant (see ui/Images.kt), not by URL.
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context)
-                .components { add(OkHttpNetworkFetcherFactory(callFactory = { Http.okhttp })) }
+                .components { add(OkHttpNetworkFetcherFactory(callFactory = { Reach.files })) }
                 .diskCache {
                     DiskCache.Builder().directory(context.cacheDir.resolve("images").toOkioPath())
                         .maxSizePercent(0.02).minimumMaxSizeBytes(64L shl 20).maximumMaxSizeBytes(512L shl 20)

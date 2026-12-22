@@ -16,13 +16,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) openConv.value = intent?.getStringExtra(EXTRA_CONV)
+        if (savedInstanceState == null) {
+            openConv.value = intent?.getStringExtra(EXTRA_CONV)
+            pairing(intent)
+        }
         showApp { HcpApp(Chat.get(this), openConv) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra(EXTRA_CONV)?.let { openConv.value = it }
+        pairing(intent)
+    }
+
+    private fun pairing(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) intent.dataString?.let { Chat.get(this).offerPairing(it) }
     }
 
     override fun onStart() {

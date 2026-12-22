@@ -579,6 +579,11 @@ class ScreenshotsTest {
             presence()
             return
         }
+        // HCP_SHOTS_ONLY=local: just the local access renders (local-*.png).
+        if (System.getenv("HCP_SHOTS_ONLY") == "local") {
+            localAccess()
+            return
+        }
         // HCP_SHOTS_ONLY=builtin: just the built-in bridge renders (android-*.png).
         if (System.getenv("HCP_SHOTS_ONLY") == "builtin") {
             builtinBridges()
@@ -602,6 +607,45 @@ class ScreenshotsTest {
         phones()
         presence()
         builtinBridges()
+        localAccess()
+    }
+
+    /**
+     * Works without internet (spec §4.1): the settings page (at home, away, the VPN in the way, a server without it),
+     * the lock's sheet at home, signing in at an address with its own certificate, and comparing the code.
+     */
+    private fun localAccess() {
+        val chat = chat(home, homeMedia)
+        // A made-up key: 32 bytes of the letter B.
+        val pin = com.amolven.hcp.core.net.TlsPin("ed25519:QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI")
+        val lan = com.amolven.hcp.core.net.LocalRoute("pinned", "https://192.168.1.10:8443", spki = listOf("sha256/x"))
+        val vpn = com.amolven.hcp.core.net.LocalRoute("public_cert", home, connect = "10.8.0.1:443")
+        val saved = session(home, homeMedia).copy(tlsPin = pin, routes = listOf(lan, vpn))
+        val atHome = com.amolven.hcp.core.net.ReachState(true, "192.168.1.10:8443")
+        val code = com.amolven.hcp.session.Ed25519.fingerprint(pin.key)!!
+        for ((suffix, light) in listOf("dark" to false, "light" to true)) {
+            chat.showForReview(saved, reach = atHome)
+            shot("local-settings-$suffix", light = light) { Insets { AccountScreen(chat, nav()) } }
+            shot("local-page-home-$suffix", light = light) { Insets { AccountScreen(chat, nav(), start = "local") } }
+            shot("local-lock-$suffix", light = light) { Sheet({ App(chat) }) { SecurityContent(chat.security()!!, localAt = atHome.at) } }
+            shot("local-signin-$suffix", light = light) {
+                Insets {
+                    Column(Modifier.fillMaxSize().background(Nilaya.colors.bg).padding(16.dp)) {
+                        com.amolven.hcp.ui.OwnCertificateCard("192.168.1.10:8443", busy = false, onCheck = {})
+                    }
+                }
+                com.amolven.hcp.ui.CompareCodeDialog("192.168.1.10:8443", code, {}, {}, {})
+            }
+        }
+        chat.showForReview(saved)
+        shot("local-page-away-font130-360dp", width = 360, fontScale = 1.3f) { Insets { AccountScreen(chat, nav(), start = "local") } }
+        chat.showForReview(session(home, homeMedia).copy(tlsPin = pin))
+        shot("local-page-none", light = true) { Insets { AccountScreen(chat, nav(), start = "local") } }
+        chat.showForReview(session(home, homeMedia))
+        chat.showForReview(saved, conn = ConnState.Offline, vpnBlocks = true)
+        shot("local-vpn-blocks") { App(chat) }
+        shot("local-page-vpn-blocks", light = true) { Insets { AccountScreen(chat, nav(), start = "local") } }
+        chat.showForReview(session(home, homeMedia))
     }
 
     /**

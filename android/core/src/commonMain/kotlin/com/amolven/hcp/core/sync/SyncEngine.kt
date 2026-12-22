@@ -18,6 +18,7 @@ import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -122,6 +123,20 @@ class SyncEngine(
         if (!live) kicks.trySend(Unit)
     }
 
+    @Volatile private var attempt: Job? = null
+    @Volatile private var moved = false
+
+    /**
+     * The app moved to another of the server's addresses ([HcpApi.endpoint], §4.1): drop the connection, live or
+     * not, and connect there at once, from the same lastSeq.
+     */
+    fun reconnect() {
+        if (!running) return
+        moved = true
+        attempt?.cancel()
+        kicks.trySend(Unit)
+    }
+
     /**
      * Calls (§6.9, Calls profile v2): media is negotiated on this socket. [callFrames] gets every `call.*` frame and
      * every `error` frame about a call; [onLive] runs whenever the socket becomes live again, so a call's media
@@ -170,8 +185,10 @@ class SyncEngine(
         var backoff = 1_000L
         while (currentCoroutineContext().isActive) {
             if (poller == null) _state.value = ConnState.Connecting
+            moved = false
             val wasLive = try {
-                connectOnce()
+                // In a job of its own, so that [reconnect] can end it whatever it is waiting for.
+                coroutineScope { async { connectOnce() }.also { attempt = it }.await() }
             } catch (e: CancellationException) {
                 if (!currentCoroutineContext().isActive) throw e
                 false // the socket's own scope was cancelled (closed under us): just a failed connection
@@ -184,7 +201,10 @@ class SyncEngine(
                 _state.value = ConnState.Offline
                 return
             }
-            if (wasLive) {
+            if (moved) {
+                fails = 0
+                kicks.trySend(Unit)
+            } else if (wasLive) {
                 fails = 0
                 backoff = 1_000L
             } else {
@@ -201,7 +221,8 @@ class SyncEngine(
 
     /** One WebSocket connection, until it closes. True if it ever became live (first events frame received). */
     private suspend fun connectOnce(): Boolean {
-        val ws = api.http.webSocketSession(api.webSocketUrl) {
+        val at = api.endpoint
+        val ws = at.http.webSocketSession(com.amolven.hcp.core.api.ServerAddress.webSocketUrl(at.base)) {
             timeout { requestTimeoutMillis = Long.MAX_VALUE }
         }
         var becameLive = false

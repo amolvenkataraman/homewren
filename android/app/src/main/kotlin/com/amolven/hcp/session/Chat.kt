@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -20,6 +22,7 @@ import com.amolven.hcp.core.api.HcpApi
 import com.amolven.hcp.core.api.HcpException
 import com.amolven.hcp.core.api.Message
 import com.amolven.hcp.core.api.ServerAddress
+import com.amolven.hcp.core.api.UntrustedCertificateException
 import com.amolven.hcp.core.api.userMessage
 import com.amolven.hcp.core.cache.Cache
 import com.amolven.hcp.core.state.ChatListener
@@ -36,8 +39,12 @@ import com.amolven.hcp.core.net.SecurityReport
 import com.amolven.hcp.core.net.TlsBinding
 import com.amolven.hcp.core.net.TlsPin
 import com.amolven.hcp.core.net.TlsResult
-import com.amolven.hcp.core.net.TlsSeen
-import com.amolven.hcp.core.net.TlsStatement
+import com.amolven.hcp.core.net.AddressList
+import com.amolven.hcp.core.net.LocalRoute
+import com.amolven.hcp.core.net.PairingCode
+import com.amolven.hcp.core.net.ReachState
+import com.amolven.hcp.core.net.Routes
+import com.amolven.hcp.core.net.ServerIdentity
 import com.amolven.hcp.core.net.isThirdPartyRefusal
 import com.amolven.hcp.core.sync.ChatSession
 import com.amolven.hcp.ui.ChatHost
@@ -47,6 +54,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -92,7 +100,7 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
      * computer (app/src/test/.../shots). Never called by the app.
      */
     @androidx.annotation.VisibleForTesting
-    internal fun showForReview(s: SavedSession?, refusal: String? = null, thirdParty: Boolean = true, conn: ConnState = ConnState.Live, tls: TlsResult? = null) {
+    internal fun showForReview(s: SavedSession?, refusal: String? = null, thirdParty: Boolean = true, conn: ConnState = ConnState.Live, tls: TlsResult? = null, reach: ReachState? = null, vpnBlocks: Boolean = false) {
         _conn.value = conn
         _tls.value = tls
         saved = s
@@ -106,6 +114,8 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
         store.setIdentity(s.user, s.deviceId, s.discovery)
         // A session that is never started: nothing syncs, and with the allowlist empty no request could leave anyway.
         HostAllowlist.app.clear()
+        _reach.value = reach ?: if (vpnBlocks) null else ReachState(false, s.host)
+        _vpnBlocks.value = vpnBlocks
         session = ChatSession(HcpApi(Http.ktor, s.api, s.token), store, CoroutineScope(SupervisorJob()), main, onAuthError = {}, host = s.host)
     }
 
@@ -145,8 +155,11 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
     override val thirdPartyWarnings: List<ThirdPartyWarning>
         get() {
             val s = saved ?: return emptyList()
-            return ThirdPartyWarnings.of(s.origin, s.api, store.discovery ?: s.discovery, HostAllowlist.app.mediaUrls)
+            return ThirdPartyWarnings.of(s.origin, s.api, store.discovery ?: s.discovery, HostAllowlist.app.mediaUrls) + viaWarning()
         }
+
+    /** The local address in use is on a company's VPN (Tailscale); a VPN of one's own is nobody else's. */
+    private fun viaWarning(): List<ThirdPartyWarning> = listOfNotNull(_reach.value?.let { ThirdPartyWarnings.via(it.via, it.at) })
 
     override val userCaHosts: StateFlow<Set<String>> get() = TlsObserver.userCaHosts
 
@@ -155,7 +168,7 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
         val s = saved ?: return null
         return SecurityLock.of(
             s.origin, s.api, store.discovery ?: s.discovery, HostAllowlist.app.mediaUrls, TlsObserver.userCaHosts.value, refusal,
-            refusalThirdParty = refusalThirdParty, tls = _tls.value,
+            refusalThirdParty = refusalThirdParty, tls = _tls.value, local = _reach.value?.local == true, extra = viaWarning(),
         )
     }
 
@@ -171,48 +184,39 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
      */
     private suspend fun checkTls() {
         val s = withContext(main) { saved } ?: return
-        var blocked = false
-        val got = withContext(Dispatchers.IO) {
+        val way = Reach.way ?: return
+        // A local address was checked before the app moved there (Reach.probe), against the same key.
+        if (way.route != null) {
+            withContext(main) { if (saved?.token == s.token && Reach.way === way) _tls.value = way.tls }
+            return
+        }
+        val asked = withContext(Dispatchers.IO) {
             try {
-                Http.okhttp.newCall(okhttp3.Request.Builder().url(s.api.trimEnd('/') + "/tls-binding").build()).execute().use { res ->
-                    val st = if (res.isSuccessful) {
-                        val body = res.body?.string().orEmpty() // a dropped connection here throws, and isn't "blocked"
-                        runCatching { com.amolven.hcp.core.api.Hcp.json.decodeFromString(TlsStatement.serializer(), body) }.getOrNull()
-                    } else {
-                        null
-                    }
-                    if (st == null) {
-                        blocked = true
-                        return@use null
-                    }
-                    // This phone's side of that very connection (spec §5.4): the host it asked, the TLS version,
-                    // binding and leaf pin (none of them for plain HTTP), and its clock.
-                    val url = res.request.url
-                    val host = if (url.port == okhttp3.HttpUrl.defaultPort(url.scheme)) url.host else "${url.host}:${url.port}"
-                    st to TlsSeen(host, res.header(TlsObserver.LOCAL_TLS), res.header(TlsObserver.LOCAL_BINDING),
-                        res.header(TlsObserver.LOCAL_SPKI), System.currentTimeMillis() / 1000)
-                }
+                Reach.ask(way.client, way.api)
             } catch (e: java.io.IOException) {
                 null // offline or the connection dropped: try again on the next reconnect
             }
-        }
-        if (got == null) {
-            if (blocked) withContext(main) {
-                if (saved?.token == s.token) _tls.value = TlsResult(com.amolven.hcp.core.net.TlsCheck.Unchecked, s.tlsPin, s.tlsPin?.fingerprint, blocked = true)
+        } ?: return
+        val st = asked.statement
+        if (st == null) {
+            withContext(main) {
+                if (saved?.token == s.token && Reach.way === way) {
+                    _tls.value = TlsResult(com.amolven.hcp.core.net.TlsCheck.Unchecked, s.tlsPin, s.tlsPin?.fingerprint, blocked = true)
+                }
             }
             return
         }
-        val (st, seen) = got
-        val pin = s.tlsPin ?: TlsPin(st.key, st.fingerprint, verified = false).takeIf { st.key.startsWith("ed25519:") } ?: return
+        val seen = asked.seen
+        val pin = s.tlsPin ?: TlsPin(st.key, Ed25519.fingerprint(st.key) ?: st.fingerprint, verified = false).takeIf { st.key.startsWith("ed25519:") } ?: return
         val result = TlsBinding.check(st, pin, Ed25519::verify, seen)
         withContext(main) {
             if (saved?.token != s.token) return@withContext // signed out or in elsewhere meanwhile
-            if (s.tlsPin == null) {
-                val pinned = s.copy(tlsPin = pin)
+            if (saved?.tlsPin == null) {
+                val pinned = (saved ?: s).copy(tlsPin = pin)
                 sessions.save(pinned)
                 saved = pinned
             }
-            _tls.value = result
+            if (Reach.way === way) _tls.value = result
         }
     }
 
@@ -287,19 +291,86 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
         val address = ServerAddress.parse(input) ?: throw IllegalArgumentException("That doesn't look like a server address.")
         // Before sign-in the only host this app may contact is the one typed (HostAllowlist).
         if (saved == null) HostAllowlist.app.beforeSignIn(address.origin)
-        return HcpApi.discover(Http.ktor, address)
+        confirmed(address)?.let { return HcpApi.discover(it.ktor, address) }
+        return try {
+            HcpApi.discover(Http.ktor, address)
+        } catch (e: java.io.IOException) {
+            // Its certificate isn't from an authority: nothing was sent, and the screen offers to check who it is.
+            if (generateSequence<Throwable>(e) { it.cause }.take(8).any { it is java.security.cert.CertificateException || it is javax.net.ssl.SSLPeerUnverifiedException }) {
+                throw UntrustedCertificateException(address.host, e)
+            }
+            throw e
+        }
+    }
+
+    // A server with its own certificate (spec §4.1), before sign-in: who it is, once the person or a pairing code
+    // vouched for its key. In memory only, for that one address.
+    private var trusted: ServerIdentity? = null
+
+    override suspend fun identify(input: String): ServerIdentity {
+        val address = ServerAddress.parse(input)?.takeIf { !it.plainHttp } ?: throw IllegalArgumentException("That doesn't look like a server address.")
+        if (saved == null) HostAllowlist.app.beforeSignIn(address.origin)
+        return Reach.identify(address.origin)
+    }
+
+    override fun trust(identity: ServerIdentity?) {
+        trusted = identity
+    }
+
+    override var pairing by mutableStateOf<String?>(null)
+        private set
+
+    /** A pairing code opened from the camera app or a link: it fills in the sign-in screen, while signed out. */
+    fun offerPairing(code: String) {
+        if (saved == null && PairingCode.isOne(code)) pairing = code.trim()
+        else if (saved != null) NNotices.show("Already signed in. Sign out first to use a pairing code.")
+    }
+
+    override fun pairingTaken() {
+        pairing = null
+    }
+
+    /**
+     * Reads a pairing code (§4.1): the server at its address has to prove it holds the code's key. An address with a
+     * normal certificate is held to the same key.
+     */
+    override suspend fun pair(code: String): ServerIdentity {
+        val c = PairingCode.parse(code) ?: throw IllegalArgumentException("That pairing code isn't complete. Copy it again, all of it.")
+        val fingerprint = Ed25519.fingerprint(c.key) ?: throw IllegalArgumentException("That pairing code isn't complete. Copy it again, all of it.")
+        if (saved == null) HostAllowlist.app.beforeSignIn(c.url)
+        val api = try {
+            discover(c.url).api
+        } catch (e: UntrustedCertificateException) {
+            return Reach.identify(c.url, c.key).also { trusted = it }
+        }
+        val asked = withContext(Dispatchers.IO) { Reach.ask(Http.okhttp, api) }
+        val check = TlsBinding.check(asked.statement, TlsPin(c.key, fingerprint, verified = true), Ed25519::verify, asked.seen).check
+        if (asked.statement == null || check == com.amolven.hcp.core.net.TlsCheck.KeyChanged || check == com.amolven.hcp.core.net.TlsCheck.Terminated) {
+            throw NotVerifiedException("The server at ${c.url.substringAfter("://")} isn't the one this pairing code is for, or something in between decrypts the connection.")
+        }
+        return ServerIdentity(c.url, c.key, fingerprint, "").also { trusted = it }
+    }
+
+    /** The checked way to a server with its own certificate that the person vouched for; null for any other. */
+    private suspend fun confirmed(address: ServerAddress): Way? {
+        val t = trusted?.takeIf { it.origin == address.origin && it.spki.isNotEmpty() } ?: return null
+        return Reach.probe(LocalRoute(LocalRoute.PINNED, t.origin, spki = listOf(t.spki)), TlsPin(t.key, t.fingerprint, verified = true)) ?: throw NotVerifiedException()
     }
 
     /** Signs in (registering first when [register]); the password is sent and forgotten. Throws with words for people. */
     override suspend fun signIn(input: String, username: String, password: String, register: Boolean, displayName: String?) {
         val address = ServerAddress.parse(input) ?: throw IllegalArgumentException("That doesn't look like a server address.")
         HostAllowlist.app.beforeSignIn(address.origin)
-        val disc = HcpApi.discover(Http.ktor, address)
-        val anon = HcpApi.anonymous(Http.ktor, disc.api)
+        val way = confirmed(address)
+        val http = way?.ktor ?: Http.ktor
+        val disc = HcpApi.discover(http, address)
+        val anon = HcpApi.anonymous(http, disc.api)
         val name = username.trim().lowercase()
         if (register) anon.register(name, password, displayName?.trim())
         val login = anon.login(name, password, deviceName())
-        val s = SavedSession(address.origin, disc.api, login.token, login.device.id, name, login.user, disc)
+        val pin = trusted?.takeIf { it.origin == address.origin }?.let { TlsPin(it.key, it.fingerprint, verified = true) }
+        val s = SavedSession(address.origin, disc.api, login.token, login.device.id, name, login.user, disc, pin, listOfNotNull(way?.route))
+        trusted = null
         withContext(main) {
             wipeLocal()
             sessions.save(s)
@@ -348,6 +419,8 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
 
     private fun wipeLocal(endSessionLater: Boolean = false) {
         _tls.value = null
+        _reach.value = null
+        Reach.way = null
         session?.sync?.stop()
         scope?.cancel()
         scope = null
@@ -378,11 +451,16 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
 
     private fun start(s: SavedSession) {
         // From here on: this server's origins (HostAllowlist). Calls' media goes to the same server (§6.9 v2).
-        HostAllowlist.app.signedIn(s.origin, s.api)
+        allow(s)
+        Reach.publicApi = s.api
+        // With several addresses (§4.1), nothing goes anywhere until one of them has been checked.
+        val first = if (s.routes.isEmpty()) Reach.publicWay(s.origin, s.api) else null
+        Reach.way = first
+        _reach.value = first?.let { ReachState(false, it.shown) }
         val sc = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope = sc
         val api = HcpApi(
-            Http.ktor, s.api, s.token,
+            if (first == null) nowhere else Http.ktor, s.api, s.token,
             onSignedOut = { handler.post { signedOutOnServer() } },
             onRefused = { e ->
                 handler.post {
@@ -400,7 +478,12 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
                 // §5.4: the server's third-party list, after sign-in and on every reconnect; and where TLS ends.
                 if (it == ConnState.Live && was != ConnState.Live) {
                     launch { checkRefused(cs) }
-                    launch { checkTls() }
+                    launch {
+                        checkTls()
+                        refreshAddresses(cs)
+                    }
+                } else if (it != ConnState.Live && was == ConnState.Live) {
+                    withContext(main) { if (!saved?.routes.isNullOrEmpty()) repick() }
                 }
                 was = it
             }
@@ -413,10 +496,13 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
                 unplaced = (unplaced + outbox?.sends.orEmpty()).distinctBy { it.txn }
                 outboxLoaded = true
             }
+            if (s.routes.isNotEmpty()) findWay()
+            launch { watchWay() }
             // The server's current discovery document: test mode, limits, domain.
             launch {
-                runCatching { HcpApi.discover(Http.ktor, ServerAddress(s.origin)) }.getOrNull()?.let { d ->
-                    withContext(main) { store.updateDiscovery(d.copy(api = s.api)) }
+                val at = Reach.way ?: return@launch
+                runCatching { HcpApi.discover(at.ktor, ServerAddress(at.origin)) }.getOrNull()?.let { d ->
+                    withContext(main) { store.updateDiscovery(d.copy(api = saved?.api ?: s.api)) }
                 }
             }
             if (ensureReady(cs)) {
@@ -427,6 +513,147 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
             }
         }
     }
+
+    // ---------------------------------------------------------------- local access (spec §4.1)
+
+    private val _reach = MutableStateFlow<ReachState?>(null)
+
+    /** The address in use; null while no address works. */
+    override val reach: StateFlow<ReachState?> get() = _reach
+
+    private val _vpnBlocks = MutableStateFlow(false)
+
+    /** Nothing answers, and the VPN (or "Block connections without VPN") forbade going straight to the Wi-Fi. */
+    override val vpnBlocks: StateFlow<Boolean> get() = _vpnBlocks
+
+    /** Between addresses: requests fail at once and are retried once an address has been checked. */
+    private val nowhere by lazy {
+        Reach.ktor(
+            Http.okhttp.newBuilder().dispatcher(okhttp3.Dispatcher())
+                .apply { interceptors().add(0, okhttp3.Interceptor { throw java.io.IOException("No checked way to the server right now.") }) }.build(),
+        )
+    }
+
+    private var picking: Job? = null
+
+    /** The Wi-Fi network the app holds for local addresses, even one without internet that isn't the default. */
+    @Volatile private var wifi: Network? = null
+    private var wifiCallback: ConnectivityManager.NetworkCallback? = null
+
+    private fun allow(s: SavedSession) = HostAllowlist.app.signedIn(s.origin, s.api, *s.routes.map { it.url }.toTypedArray())
+
+    /**
+     * The networks worth trying local addresses on: the default one when it can be local (Wi-Fi, Ethernet, a VPN), and
+     * the held Wi-Fi when the system prefers another (mobile data, because the Wi-Fi has no internet).
+     */
+    private fun localNetworks(): List<Network?> {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
+        val active = cm.activeNetwork
+        val caps = active?.let(cm::getNetworkCapabilities)
+        val near = caps != null && LOCAL_TRANSPORTS.any(caps::hasTransport)
+        return buildList {
+            wifi?.let { if (it != active) add(it) } // past a VPN or mobile data, straight onto the Wi-Fi: tried first
+            if (near) add(null)
+        }
+    }
+
+    /** Looks for the best address again (soon, once): the network changed, or the connection dropped. */
+    private fun repick() {
+        val s = saved ?: return
+        val sc = scope ?: return
+        if (s.routes.isEmpty()) {
+            session?.sync?.kick()
+            return
+        }
+        // A call that works stays where it is: moving would interrupt it.
+        if (_conn.value == ConnState.Live && callManager.state.value.phase != CallManager.Phase.Idle) return
+        picking?.cancel()
+        picking = sc.launch {
+            delay(300) // a network coming up says so several times
+            findWay()
+        }
+    }
+
+    private suspend fun findWay() {
+        val s = withContext(main) { saved } ?: return
+        val found = Reach.pick(s, localNetworks())
+        withContext(main) { if (saved?.token == s.token) use(found) else found?.let { if (it.route != null) it.drop() } }
+    }
+
+    /** Moves the session to [way]: same token, same position in the events, same sends still on their way (§4.1). */
+    private fun use(way: Way?) {
+        val cs = session ?: return
+        val s = saved ?: return
+        val now = Reach.way
+        _vpnBlocks.value = way == null && Reach.forbidden
+        if (way == null) {
+            // Nothing answers. A live connection stays; otherwise nothing is sent until an address has been checked.
+            if (_conn.value == ConnState.Live || now == null) return
+            Reach.way = null
+            _reach.value = null
+            cs.api.endpoint = HcpApi.Endpoint(nowhere, s.api)
+            now.drop()
+            return
+        }
+        if (now != null && now.route == way.route && now.network == way.network) {
+            if (way.route != null) way.drop() // the same address again: keep the client and its connections
+            cs.sync.kick()
+            return
+        }
+        Reach.way = way
+        _reach.value = ReachState(way.route != null, way.shown, way.route?.via)
+        _tls.value = way.tls
+        cs.api.endpoint = HcpApi.Endpoint(way.ktor, way.api)
+        now?.drop()
+        cs.sync.reconnect()
+    }
+
+    /**
+     * While nothing works, look again now and then (each look is a few packets); on the public address with the app on
+     * screen, see every few minutes whether a local one is back.
+     */
+    private suspend fun watchWay() {
+        var ticks = 0
+        while (true) {
+            delay(5_000)
+            ticks++
+            withContext(main) {
+                if (saved?.routes.isNullOrEmpty() || holders.isEmpty() || picking?.isActive == true) return@withContext
+                val live = _conn.value == ConnState.Live
+                if (!live && (foreground || ticks % 6 == 0)) repick()
+                else if (live && foreground && _reach.value?.local == false && ticks % 36 == 0 && localNetworks().isNotEmpty()) repick()
+            }
+        }
+    }
+
+    /** Reads the server's addresses (§4.1) after each connect and keeps them, for the next time the internet is down. */
+    private suspend fun refreshAddresses(cs: ChatSession) {
+        val list = try {
+            cs.api.addresses()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HcpException) {
+            if (e.status == 404) null else return // null: a server without local access
+        } catch (e: Exception) {
+            return
+        }
+        withContext(main) {
+            val s = saved ?: return@withContext
+            val pin = s.tlsPin ?: return@withContext
+            if (session !== cs) return@withContext
+            val next = adopt(s, list ?: AddressList(key = pin.key))
+            if (next == s) return@withContext
+            sessions.save(next)
+            saved = next
+            allow(next)
+            Reach.publicApi = next.api
+            updateConnection()
+            holdWifi()
+            if (_reach.value?.local != true) repick()
+        }
+    }
+
+    // ---------------------------------------------------------------- loading and connecting
 
     /** A first sync when there's no cache, retried until it works or the session ends. */
     private suspend fun ensureReady(cs: ChatSession): Boolean {
@@ -452,6 +679,7 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
     fun hold(tag: String) {
         holders += tag
         updateConnection()
+        if (_reach.value?.local != true && !saved?.routes.isNullOrEmpty()) repick()
         session?.sync?.kick()
     }
 
@@ -489,13 +717,51 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                handler.post { session?.sync?.kick() }
+                handler.post { repick() }
+            }
+
+            override fun onLost(network: Network) {
+                handler.post { if (!saved?.routes.isNullOrEmpty()) repick() }
             }
         }
         runCatching { cm.registerDefaultNetworkCallback(cb) }.onSuccess { networkCallback = cb }
+        holdWifi()
+    }
+
+    /**
+     * Keeps Wi-Fi up for the server's local addresses (§4.1): asks Android for a Wi-Fi network without requiring that
+     * it has internet, so it stays connected and usable by this app while everything else uses mobile data. Only while
+     * the app is connected to a server that has local addresses.
+     */
+    private fun holdWifi() {
+        if (networkCallback == null || saved?.routes.isNullOrEmpty()) return letWifiGo()
+        if (wifiCallback != null) return
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                wifi = network
+                handler.post { repick() }
+            }
+
+            override fun onLost(network: Network) {
+                if (wifi == network) wifi = null
+                handler.post { repick() }
+            }
+        }
+        val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+        runCatching { cm.requestNetwork(request, cb) }.onSuccess { wifiCallback = cb }
+    }
+
+    private fun letWifiGo() {
+        val cb = wifiCallback ?: return
+        wifiCallback = null
+        wifi = null
+        runCatching { context.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
     }
 
     private fun unregisterNetwork() {
+        letWifiGo()
         val cb = networkCallback ?: return
         networkCallback = null
         runCatching { context.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
@@ -711,6 +977,21 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
     override fun onCallEvent(event: Event) = callManager.onCallEvent(event)
 
     companion object {
+        private val LOCAL_TRANSPORTS = listOf(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_ETHERNET, NetworkCapabilities.TRANSPORT_VPN)
+
+        /**
+         * [s] with the addresses the server just listed. Signed in at a local address (no internet that day): its
+         * public address becomes the session's, and the local one stays as one of its local addresses.
+         */
+        internal fun adopt(s: SavedSession, list: AddressList): SavedSession {
+            val pub = list.public?.let(ServerAddress::parse)?.takeIf { !it.plainHttp }
+            val api = list.api?.trimEnd('/')
+            val move = pub != null && api != null && ServerAddress.parse(api)?.origin == pub.origin &&
+                list.key == s.tlsPin?.key && list.addresses.any { it.pinned && it.url == s.origin }
+            val at = if (move) s.copy(origin = pub!!.origin, api = api!!) else s
+            return at.copy(routes = Routes.usable(list, s.tlsPin, at.origin))
+        }
+
         @SuppressLint("StaticFieldLeak") // the application context
         @Volatile private var instance: Chat? = null
 

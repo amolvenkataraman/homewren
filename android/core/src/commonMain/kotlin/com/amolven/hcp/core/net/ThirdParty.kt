@@ -211,6 +211,20 @@ object ThirdPartyWarnings {
         return out.distinctBy { it.about to (it.host ?: it.provider) }
     }
 
+    /**
+     * The warning for a local address on a company's VPN (§4.1 `via`): amber for Tailscale and the like. Null for the
+     * LAN and a VPN of one's own. An entry the app doesn't know is still a third party.
+     */
+    fun via(host: String?, at: String, list: ThirdPartyList = ThirdPartyList.app): ThirdPartyWarning? {
+        if (host.isNullOrBlank()) return null
+        val e = list.warning(host)
+        val category = e?.category.orEmpty()
+        return ThirdPartyWarning(
+            about = "server", host = at, listed = host, provider = Providers.name(host), category = category,
+            level = if (e == null) HostCategory.MIDDLEMAN else list.level(category), why = list.why(category),
+        )
+    }
+
     /** One short line about a warning: "Through Tailscale · laptop.tail1234.ts.net", "Calls through AWS · …". */
     fun line(w: ThirdPartyWarning): String {
         val through = when {

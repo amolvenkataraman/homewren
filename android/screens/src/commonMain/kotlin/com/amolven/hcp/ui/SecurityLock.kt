@@ -116,13 +116,16 @@ fun SecurityLockIcon(state: LockState, modifier: Modifier = Modifier, onClick: (
 @Composable
 fun SecuritySheet(chat: ChatHost, report: SecurityReport, onDismiss: () -> Unit) {
     SheetOverlay(onDismiss) {
-        LockSheetFrame(onLevels = null, onDismiss = onDismiss) { SecurityContent(report, chat.refusalThirdParty) }
+        LockSheetFrame(onLevels = null, onDismiss = onDismiss) {
+            val reach by chat.reach.collectAsState()
+            SecurityContent(report, chat.refusalThirdParty, localAt = reach?.takeIf { it.local }?.at)
+        }
     }
 }
 
 /** The sheet's body without the sheet (also rendered on the computer for review). */
 @Composable
-fun SecurityContent(report: SecurityReport, refusalThirdParty: Boolean = true, readMoreOpen: Boolean = false) {
+fun SecurityContent(report: SecurityReport, refusalThirdParty: Boolean = true, readMoreOpen: Boolean = false, localAt: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         val server = report.parties.firstOrNull { it.role == "server" }
         val detail = report.problems.joinToString("\n").ifBlank { null }
@@ -147,6 +150,7 @@ fun SecurityContent(report: SecurityReport, refusalThirdParty: Boolean = true, r
             val media = report.parties.filter { it.role == "media" }
             if (media.isEmpty()) IconLine(NIcons.Phone, "Calls · off on this server", muted = true)
             media.forEach { PartyLine(NIcons.Phone, it) }
+            localAt?.let { IconLine(NIcons.Home, "Connected at home now, straight to $it", muted = true) }
             report.tls?.let { TlsLine(it) }
         }
     }

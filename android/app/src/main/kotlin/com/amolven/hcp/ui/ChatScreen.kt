@@ -718,7 +718,7 @@ private suspend fun savePhoto(context: android.content.Context, f: FileRef): Boo
         val item = resolver.insert(android.provider.MediaStore.Images.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
             ?: return@runCatching false
         try {
-            com.amolven.hcp.session.Http.okhttp.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
+            com.amolven.hcp.session.Reach.files.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
                 if (!r.isSuccessful) error("HTTP ${r.code}")
                 resolver.openOutputStream(item)?.use { out -> r.body!!.byteStream().copyTo(out) } ?: error("no stream")
             }

@@ -14,6 +14,13 @@ class HcpException(val status: Int, val code: String, message: String) : Excepti
 /** The request never got an HTTP answer: offline, DNS, refused, timed out. */
 class HcpNetworkException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
+/**
+ * The server's certificate isn't from an authority this phone trusts: a home server's own one, or something else
+ * answering. Never "continue anyway": the person can check who it is (§4.1).
+ */
+class UntrustedCertificateException(host: String, cause: Throwable? = null) :
+    IOException("$host uses its own certificate, which no authority vouches for.", cause)
+
 /** A failure that is about not reaching the server, rather than the server saying no. */
 val Throwable.isNetwork: Boolean get() = this is IOException && this !is com.amolven.hcp.core.net.ForeignHostException
 
@@ -34,6 +41,7 @@ fun Throwable.userMessage(host: String): String = when (this) {
     is com.amolven.hcp.core.net.ThirdPartyHostException -> "This app refuses third parties, so it didn't contact ${com.amolven.hcp.core.net.redact(url)} (${entry.category})."
     is com.amolven.hcp.core.net.ForeignHostException -> "This app only talks to your own server, so it refused to contact another one (${com.amolven.hcp.core.net.redact(url)})."
     is kotlinx.serialization.SerializationException -> "$host sent something this app doesn't understand. The app or the server may need updating."
+    is UntrustedCertificateException -> message.orEmpty()
     is IOException -> "Couldn't reach $host. Check your connection."
     else -> message ?: "Something went wrong (${this::class.simpleName})."
 }

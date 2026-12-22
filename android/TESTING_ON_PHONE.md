@@ -348,6 +348,18 @@ compare; things to look at:
 - [ ] Switch Wi-Fi to mobile data: it reconnects by itself.
 - [ ] Airplane mode, force-stop the app, open it: it opens at once with the saved chats.
 
+## No internet at home
+
+Needs a server with local access on (docs/11-LOCAL-ACCESS.md) and a phone that opened the app since. None of this has
+been checked on a real phone yet.
+
+1. Unplug the router's internet cable, keep the Wi-Fi. Within some seconds the lock sheet says "Connected at home now".
+   Send, receive, open a photo, make a call. Repeat with mobile data on: the app must stay on the Wi-Fi.
+2. Repeat with WireGuard on, routing only the VPN's addresses, then with a tunnel that carries everything: the app
+   should say that the VPN is in the way instead of only "offline".
+3. During a call, turn the VPN off and on: the call goes on after some seconds or ends with a message.
+4. Sign out, and sign in to `<LAN address>:8443`: the app shows the server's code to compare. Then with a pairing code.
+
 ## Looks
 
 What the renders on the computer can't prove; check these on the phone itself (screenshots into the scratchpad's

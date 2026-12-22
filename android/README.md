@@ -256,6 +256,11 @@ HCP_RELEASE_KEY_PASSWORD=…
 The build never makes a key. `versionCode` is `HCP_VERSION_CODE` if set, else the number of commits on HEAD; each
 release must have a higher one than the last, or phones refuse the update.
 
+A server's own certificate at a home address (spec §4.1) is the one exception to the system's CAs: the app pins its
+public key, learned from the server over a trusted connection, from a pairing code, or after the person compared the
+server's code. There is no "accept anyway". Account › Works without internet shows the addresses; docs/11-LOCAL-ACCESS.md
+has the server side.
+
 ## De-Googled phones
 
 Nothing needs Google Play services. Background delivery is the app's own foreground connection to your server (a
