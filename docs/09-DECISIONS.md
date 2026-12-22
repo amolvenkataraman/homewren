@@ -2,6 +2,17 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-22: phone numbers, fixes after a second review
+
+| Problem | Decision |
+|---|---|
+| After a crash in a call the bridge couldn't start, so the call was never ended | The lines start by themselves, before and without hcpd. A server that refuses the bridge stops it only once the phone company has confirmed every hangup. Tested by killing the bridge in a call, with hcpd up, down, refusing and answering nonsense; the bridge's types are checked against a real hcpd |
+| Robocalls kept real calls from ringing | Ringing and only-logged calls have separate limits in hcpd (spec §10.11). The bridge logs missed calls from a queue on disk, waits while a call is about to ring, and merges one number's calls within ten minutes. The entry doesn't say how many there were |
+| A cut-short write made the state file unreadable | It is taken back before the next one. A damaged file is read as far as possible, a copy is kept, and the owner is told, above all when a call may be among what is lost |
+| Session timers cut healthy calls | If nobody is named, whoever asked for the timer refreshes. If the other side should and doesn't, the bridge does. A timer that runs out ends a call only after 30 s without audio |
+| One note for every refused text | One a day for each reason |
+| Usage dated ahead by a wrong clock counted until that date | It is moved to today and counts once |
+
 ## 2026-12-22: phone numbers, fixes after an independent review
 
 | Problem | Decision |
