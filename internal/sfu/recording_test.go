@@ -232,6 +232,21 @@ func TestRecordingEnds(t *testing.T) {
 	for _, p := range ps {
 		p.told("off", false)
 	}
+	// Bob is offline when the next one ends: he hears of it when he is back.
+	begin(t, s, h, ps...)
+	s.Detach(ps[1].sig)
+	s.StopRecording("k_rec", "r1", RecStopped, "alice")
+	<-ends
+	ps[0].told("off", false)
+	if len(ps[1].notices) != 0 {
+		t.Fatal("bob was reached offline")
+	}
+	if err := ps[1].join(); err != nil {
+		t.Fatal(err)
+	}
+	if f := ps[1].told("off", false); f.ID != "r1" || f.Who != "alice" {
+		t.Fatalf("%+v", f)
+	}
 	begin(t, s, h, ps...)
 	s.CloseCall("k_rec", ReasonEnded)
 	if e := <-ends; e.reason != RecEnded {

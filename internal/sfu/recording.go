@@ -84,6 +84,10 @@ type recordingFrame struct {
 	Who       string     `json:"who,omitempty"`
 }
 
+func (r *room) overFrame(p *participant, rec *recording) []byte {
+	return frame(recordingFrame{Op: "call.recording", Call: r.id, SID: p.sid, ID: rec.ID, State: "off", By: rec.By, Reason: rec.reason, Who: rec.who})
+}
+
 func (r *room) recordingFrame(p *participant, rec *recording) []byte {
 	f := recordingFrame{Op: "call.recording", Call: r.id, SID: p.sid, ID: rec.ID, State: "on", By: rec.By, Since: &rec.Since}
 	if p.who.Carrier {
@@ -242,9 +246,12 @@ func (r *room) gateLocked() {
 // notice; the gate is closed until it confirms.
 func (r *room) tellRecording(p *participant) {
 	r.mu.Lock()
-	rec := r.rec
+	rec, over := r.rec, r.lastRec
 	if rec == nil || r.people[p.who.Device] != p {
 		r.mu.Unlock()
+		if over != nil && p.who.Notices {
+			p.send(r.overFrame(p, over)) // it may have ended while they were away
+		}
 		return
 	}
 	p.recOK, p.recAsked = false, time.Now()
@@ -299,7 +306,7 @@ func (r *room) stopRecording(id, reason, who string) bool {
 		r.mu.Unlock()
 		return false
 	}
-	r.rec = nil
+	r.rec, r.lastRec = nil, rec
 	r.tap.Store(nil)
 	rec.reason, rec.who = reason, who
 	close(rec.ended)
@@ -307,7 +314,7 @@ func (r *room) stopRecording(id, reason, who string) bool {
 	r.mu.Unlock()
 	for _, p := range r.list() {
 		if p.who.Notices {
-			p.send(frame(recordingFrame{Op: "call.recording", Call: r.id, SID: p.sid, ID: rec.ID, State: "off", By: rec.By, Reason: reason, Who: who}))
+			p.send(r.overFrame(p, rec))
 		}
 	}
 	if began {

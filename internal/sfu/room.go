@@ -24,6 +24,7 @@ type room struct {
 	stopped  bool
 	codec    string // the one audio codec of a call through a bridge
 	rec      *recording
+	lastRec  *recording // the one that ended last: told to who was away then
 	ticks    int
 
 	// tap is the recorder while every session has confirmed the recording,
