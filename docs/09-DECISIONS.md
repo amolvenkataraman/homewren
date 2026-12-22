@@ -2,6 +2,14 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-22: calls with XMPP apps (owner)
+The owner asked for XMPP calls after calls between HCP servers. Household XMPP apps first; spec §14.14; `internal/xmpp/jingle.go`, `internal/sfu/app.go`.
+- **The server is the other end of every call**, so XMPP and HCP apps mix freely, and what is written, pushed and allowed is the same code (`internal/api/xmpp_calls.go` uses the HTTP handlers).
+- **Full ICE for these apps.** When the server calls an app, the app is the controlled side. Against ICE-lite, neither would choose a path.
+- **The media port answers "which address do you see me at?"** This is the one part of STUN hcpd speaks, only on the port it has open anyway. The reason is privacy: Dino and Monal otherwise ask their makers' servers. Dino ignores private addresses, so on a LAN- or VPN-only server it still asks `stun.dino.im`. Conversations asks nobody.
+- **mDNS stays off**, and names in candidates are refused.
+- **Checked against the apps' source code, not yet against the apps.**
+
 ## 2026-12-22: calls between servers (owner)
 The owner asked for calls between HCP servers. Spec §12.11; migration 0043; `internal/sfu/link.go`, `internal/api/fed_calls.go`, `internal/store/fed_calls.go`.
 - **Each person stays on their own server**, and each server has one media link to the call's host. Apps needed no change, and no phone ever learns another household's address.

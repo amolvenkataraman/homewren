@@ -280,6 +280,11 @@ func (ss *session) deliver(evs []store.Event) {
 			el := ss.bare2(c, who)
 			el.Add(r, E("urn:xmpp:hints", "store"))
 			ss.route(c, who, "", el)
+		case "call.started", "call.updated", "call.ended":
+			var k store.Call
+			if json.Unmarshal(ev.Data, &k) == nil {
+				ss.callEvent(ev.Type, &k, c)
+			}
 		case "conv.updated":
 			if c.Type == "group" && ss.joined(c.ID) {
 				ss.send(ss.subject(c))

@@ -22,6 +22,10 @@ func (ss *session) handleMessage(el *Element) {
 	if typ == "error" {
 		return
 	}
+	if m := el.ChildNS(nsJMI); m != nil && to.domain == s.cfg.Domain && to.local != "" && ss.callsOK() {
+		ss.callMessage(el, m, to)
+		return
+	}
 	if encrypted(el) {
 		ss.msgErr(el, "modify", "not-acceptable",
 			"This server does not accept end-to-end encrypted messages (OMEMO or OpenPGP): it keeps your household's history readable to its members. Turn encryption off for this chat to send.")
@@ -50,19 +54,7 @@ func (ss *session) handleMessage(el *Element) {
 			ss.msgErr(el, "cancel", "not-acceptable", "messages to yourself are not supported")
 			return
 		}
-		if _, err := s.st.UserByLocalpart(ss.ctx, lp); err != nil {
-			ss.msgErr(el, "cancel", "item-not-found", "")
-			return
-		}
-		// Someone on a bridged network is reached through a portal the
-		// person's own bridge opened (spec §10.5): an existing direct chat,
-		// or none.
-		if ids.IsBridgedForm(lp) {
-			if id, err := s.st.ExistingDirect(ss.ctx, ss.user, lp); err != nil || id == "" {
-				ss.msgErr(el, "cancel", "not-allowed", "open the chat with "+lp+" from an HCP app first (New chat)")
-				return
-			}
-		} else if err := s.st.CheckPeopleInclude(ss.ctx, ss.user, "", []string{lp}); err != nil {
+		if err := ss.mayWrite(lp); err != nil {
 			ss.storeErr(el, err)
 			return
 		}
@@ -72,15 +64,11 @@ func (ss *session) handleMessage(el *Element) {
 				return
 			}
 		}
-		c, created, _, err := s.st.CreateConversation(ss.ctx, ss.user, "direct", []string{lp}, nil)
+		id, err := ss.directWith(lp)
+		if err == nil {
+			conv, err = s.st.ConvBrief(ss.ctx, id)
+		}
 		if err != nil {
-			ss.storeErr(el, err)
-			return
-		}
-		if created {
-			s.wake(ss.ctx, c.ID)
-		}
-		if conv, err = s.st.ConvBrief(ss.ctx, c.ID); err != nil {
 			ss.storeErr(el, err)
 			return
 		}
@@ -95,6 +83,35 @@ func (ss *session) handleMessage(el *Element) {
 		return
 	}
 	ss.messageTo(el, conv)
+}
+
+// mayWrite: this person may write to (or call) someone on this server.
+func (ss *session) mayWrite(lp string) error {
+	s := ss.srv
+	if _, err := s.st.UserByLocalpart(ss.ctx, lp); err != nil {
+		return herr.NotFoundf("")
+	}
+	// Someone on a bridged network is reached through a portal the person's
+	// own bridge opened (spec §10.5): an existing direct chat, or none.
+	if ids.IsBridgedForm(lp) {
+		if id, err := s.st.ExistingDirect(ss.ctx, ss.user, lp); err != nil || id == "" {
+			return &herr.Error{Code: "not_allowed", HTTP: 403, Message: "open the chat with " + lp + " from an HCP app first (New chat)"}
+		}
+		return nil
+	}
+	return s.st.CheckPeopleInclude(ss.ctx, ss.user, "", []string{lp})
+}
+
+// directWith is the direct conversation with someone here, made if needed.
+func (ss *session) directWith(lp string) (string, error) {
+	c, created, _, err := ss.srv.st.CreateConversation(ss.ctx, ss.user, "direct", []string{lp}, nil)
+	if err != nil {
+		return "", err
+	}
+	if created {
+		ss.srv.wake(ss.ctx, c.ID)
+	}
+	return c.ID, nil
 }
 
 func hasContent(el *Element) bool {

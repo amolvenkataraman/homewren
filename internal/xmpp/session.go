@@ -48,6 +48,9 @@ type session struct {
 	// stanzas as its users, so sends are the bridge's.
 	comp *compCtx
 
+	jmu   sync.Mutex
+	calls map[string]*jcall // this app's calls, by call id (jingle.go)
+
 	// Stream management.
 	smOn      bool
 	smID      string
@@ -287,6 +290,7 @@ func (ss *session) end(cond, text string) {
 		}
 	}
 	ss.srv.unregister(ss)
+	ss.dropCalls()
 	ss.srv.hub.Unsubscribe(ss.sub)
 	ss.cancel()
 	if wasAvailable {

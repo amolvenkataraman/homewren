@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package xmpp_test
+
+import (
+	"context"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/pion/ice/v4"
+	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
+
+	"hcpd/internal/sfu"
+	"hcpd/internal/store"
+	"hcpd/internal/xmpp"
+)
+
+// Calls with XMPP apps (spec §14.14). The apps are real XMPP connections
+// that speak Jingle, with Pion for their sound and picture.
+
+const (
+	jmiNS  = "urn:xmpp:jingle-message:0"
+	jinNS  = "urn:xmpp:jingle:1"
+	rtpNS  = "urn:xmpp:jingle:apps:rtp:1"
+	callID = "0b1f8f0e-7c1c-4a44-9e39-5d2f6f1d2a01"
+)
+
+func newCallEnv(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t)
+	m, err := sfu.New(sfu.Config{UDP: "127.0.0.1:0", IPs: []string{"127.0.0.1"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.api.EnableCalls(m)
+	e.xs.Calls = e.api.XMPPCalls()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.api.RunCalls(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done; m.Close() })
+	return e
+}
+
+// phone is an XMPP app in a call.
+type phone struct {
+	*xc
+	video, split bool
+	sid          string
+	pcs          []*webrtc.PeerConnection
+	audioIn      atomic.Int64
+	videoIn      atomic.Int64
+	names        []string
+}
+
+func (e *env) phone(user, res, caps string, video, split bool) *phone {
+	e.t.Helper()
+	p := &phone{xc: e.login(user, res), video: video, split: split, names: []string{"audio", "video"}}
+	p.iq("set", "", `<enable xmlns='urn:xmpp:carbons:2'/>`)
+	p.sendf(`<presence><c xmlns='http://jabber.org/protocol/caps' hash='sha-1' node='%s' ver='x'/></presence>`, caps)
+	return p
+}
+
+// media opens the app's connections and starts sending.
+func (p *phone) media() {
+	p.t.Helper()
+	kinds := []string{webrtc.MimeTypeOpus}
+	if p.video {
+		kinds = append(kinds, webrtc.MimeTypeVP8)
+	}
+	for i, mime := range kinds {
+		if i == 0 || p.split {
+			se := webrtc.SettingEngine{}
+			se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
+			se.SetIncludeLoopbackCandidate(true)
+			se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+			me := &webrtc.MediaEngine{}
+			if err := me.RegisterDefaultCodecs(); err != nil {
+				p.t.Fatal(err)
+			}
+			pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(se), webrtc.WithMediaEngine(me)).NewPeerConnection(webrtc.Configuration{})
+			if err != nil {
+				p.t.Fatal(err)
+			}
+			p.t.Cleanup(func() { pc.Close() })
+			pc.OnTrack(func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+				n := &p.audioIn
+				if tr.Kind() == webrtc.RTPCodecTypeVideo {
+					n = &p.videoIn
+				}
+				for {
+					if _, _, err := tr.ReadRTP(); err != nil {
+						return
+					}
+					n.Add(1)
+				}
+			})
+			p.pcs = append(p.pcs, pc)
+		}
+		tr, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: mime}, "t"+p.names[i], "app")
+		if err != nil {
+			p.t.Fatal(err)
+		}
+		if _, err := p.pcs[len(p.pcs)-1].AddTrack(tr); err != nil {
+			p.t.Fatal(err)
+		}
+		done := make(chan struct{})
+		p.t.Cleanup(func() { close(done) })
+		go func() {
+			tick := time.NewTicker(20 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-tick.C:
+					_ = tr.WriteSample(media.Sample{Data: make([]byte, 200), Duration: 20 * time.Millisecond}) // zeros: a VP8 keyframe
+				}
+			}
+		}()
+	}
+}
+
+func (p *phone) describe(answer bool) []string {
+	p.t.Helper()
+	var out []string
+	for _, pc := range p.pcs {
+		var d webrtc.SessionDescription
+		var err error
+		if answer {
+			d, err = pc.CreateAnswer(nil)
+		} else {
+			d, err = pc.CreateOffer(nil)
+		}
+		if err != nil {
+			p.t.Fatal(err)
+		}
+		ready := webrtc.GatheringCompletePromise(pc)
+		if err := pc.SetLocalDescription(d); err != nil {
+			p.t.Fatal(err)
+		}
+		<-ready
+		out = append(out, pc.LocalDescription().SDP)
+	}
+	return out
+}
+
+func (p *phone) apply(typ webrtc.SDPType, j *xmpp.Element, initiator bool, mids ...string) {
+	p.t.Helper()
+	texts, bundled, err := xmpp.JingleToSDP(j, initiator, mids...)
+	if err != nil {
+		p.t.Fatalf("%v: %s", err, j)
+	}
+	if p.video && bundled == p.split {
+		p.t.Errorf("bundled %v for an app that splits: %v", bundled, p.split)
+	}
+	for i, pc := range p.pcs {
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: typ, SDP: texts[i]}); err != nil {
+			p.t.Fatalf("%v\n%s", err, texts[i])
+		}
+	}
+}
+
+func (p *phone) jingle(peer, action, inner string) {
+	p.t.Helper()
+	if r := p.iq("set", peer, `<jingle xmlns='`+jinNS+`' action='`+action+`' sid='`+p.sid+`'>`+inner+`</jingle>`); r.Get("type") != "result" {
+		p.t.Fatalf("%s: %s", action, r)
+	}
+}
+
+func (p *phone) propose(to string) {
+	p.t.Helper()
+	d := `<description xmlns='` + rtpNS + `' media='audio'/>`
+	if p.video {
+		d += `<description xmlns='` + rtpNS + `' media='video'/>`
+	}
+	p.sendf(`<message type='chat' to='%s' id='m1'><propose xmlns='%s' id='%s'>%s</propose><store xmlns='urn:xmpp:hints'/></message>`, to, jmiNS, p.sid, d)
+}
+
+func (p *phone) say(to, what string) {
+	p.t.Helper()
+	p.sendf(`<message type='chat' to='%s' id='m2'><%s xmlns='%s' id='%s'/><store xmlns='urn:xmpp:hints'/></message>`, to, what, jmiNS, p.sid)
+}
+
+// hear waits for a message of the call's initiation from the server.
+func (p *phone) hear(what string) *xmpp.Element {
+	p.t.Helper()
+	return p.expect(what, func(el *xmpp.Element) bool {
+		m := el.Child(jmiNS, what)
+		return el.Name() == "message" && m != nil && (p.sid == "" || m.Get("id") == p.sid)
+	})
+}
+
+// jin waits for a Jingle request and answers it.
+func (p *phone) jin(action string) *xmpp.Element {
+	p.t.Helper()
+	el := p.expect(action, func(el *xmpp.Element) bool {
+		j := el.Child(jinNS, "jingle")
+		return el.Name() == "iq" && j != nil && j.Get("action") == action
+	})
+	p.sendf(`<iq type='result' to='%s' id='%s'/>`, el.Get("from"), el.Get("id"))
+	return el.Child(jinNS, "jingle")
+}
+
+// start is the app's session after "proceed".
+func (p *phone) start(peer string) {
+	p.t.Helper()
+	p.media()
+	inner, err := xmpp.SDPToJingle(p.describe(false), p.contents(), !p.split)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	p.jingle(peer, "session-initiate", inner)
+	p.apply(webrtc.SDPTypeAnswer, p.jin("session-accept"), false, p.mids()...)
+}
+
+func (p *phone) contents() []string {
+	if p.video {
+		return p.names
+	}
+	return p.names[:1]
+}
+
+// mids are Pion's own, whatever the app calls its contents.
+func (p *phone) mids() []string {
+	switch {
+	case p.split:
+		return []string{"0", "0"}
+	case p.video:
+		return []string{"0", "1"}
+	}
+	return []string{"0"}
+}
+
+// pickUp answers a ringing app: proceed, then the server's session.
+func (p *phone) pickUp(peer string) {
+	p.t.Helper()
+	p.say(peer, "proceed")
+	j := p.jin("session-initiate")
+	if j.Get("sid") != p.sid {
+		p.t.Fatalf("session %s, rang as %s", j.Get("sid"), p.sid)
+	}
+	p.media()
+	p.apply(webrtc.SDPTypeOffer, j, true)
+	inner, err := xmpp.SDPToJingle(p.describe(true), []string{"0", "1"}[:len(p.contents())], !p.split)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	p.jingle(peer, "session-accept", inner)
+}
+
+func (p *phone) hears() bool { return p.audioIn.Load() > 50 && (!p.video || p.videoIn.Load() > 50) }
+
+func (h *hcp) lastCall(conv string) *store.Call {
+	h.e.t.Helper()
+	ms := h.history(conv)
+	for i := len(ms) - 1; i >= 0; i-- {
+		if ms[i].Call != nil {
+			return ms[i].Call
+		}
+	}
+	return nil
+}
+
+func (h *hcp) current(conv string) *store.Call {
+	var c *store.Call
+	h.call("GET", "/v1/conversations/"+conv+"/call", nil, &c)
+	return c
+}
+
+// Two XMPP apps call each other through the server: every mix of apps that
+// bundle and ones that don't, with and without a picture.
+func TestJingleCall(t *testing.T) {
+	for _, x := range []struct {
+		name                  string
+		video, splitA, splitB bool
+	}{
+		{"voice", false, false, false},
+		{"video", true, false, false},
+		{"video from Dino", true, true, false},
+		{"video to Dino", true, false, true},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			e := newCallEnv(t)
+			alice := e.user("alice")
+			e.user("bob")
+			conv := alice.direct("bob").ID
+			caps := func(split bool) string {
+				if split {
+					return "https://dino.im"
+				}
+				return "https://conversations.im"
+			}
+			a, b := e.phone("alice", "a1", caps(x.splitA), x.video, x.splitA), e.phone("bob", "b1", caps(x.splitB), x.video, x.splitB)
+			b2 := e.phone("bob", "b2", "https://conversations.im", x.video, false)
+			a.sid = callID
+			a.propose("bob@" + domain)
+			if m := a.hear("ringing"); m.Get("from") != "bob@"+domain+"/hcp" || m.Get("to") != a.jid {
+				t.Fatalf("ringing: %s", m)
+			}
+			in := b.hear("propose")
+			if in.Get("from") != "alice@"+domain+"/hcp" {
+				t.Fatalf("rings from %s", in)
+			}
+			if n := strings.Count(in.String(), "<description"); n != map[bool]int{false: 1, true: 2}[x.video] {
+				t.Fatalf("offers: %s", in)
+			}
+			b.sid = in.Child(jmiNS, "propose").Get("id")
+			b2.sid = b.sid
+			b2.hear("propose")
+			b.pickUp("alice@" + domain + "/hcp")
+			// Bob's other app hears that he answered, as a carbon of his own message.
+			b2.expect("answered elsewhere", func(el *xmpp.Element) bool {
+				return el.Child("urn:xmpp:carbons:2", "sent") != nil && strings.Contains(el.String(), "<proceed")
+			})
+			if m := a.hear("proceed"); m.Get("from") != "bob@"+domain+"/hcp" {
+				t.Fatalf("proceed: %s", m)
+			}
+			a.start("bob@" + domain + "/hcp")
+			waitFor(t, "sound and picture both ways", func() bool { return a.hears() && b.hears() })
+			waitFor(t, "both in the call", func() bool {
+				c := alice.current(conv)
+				return c != nil && c.State == "active" && len(c.Participants) == 2
+			})
+			// One hangs up: the other app is told, and the call is over.
+			a.jingle("bob@"+domain+"/hcp", "session-terminate", `<reason><success/></reason>`)
+			b.jin("session-terminate")
+			waitFor(t, "the log entry", func() bool {
+				c := alice.lastCall(conv)
+				return c != nil && c.State == "ended" && *c.EndReason == "hangup"
+			})
+		})
+	}
+}
+
+// XMPP and HCP apps ring each other; declining, giving up and answering in
+// another app reach the XMPP app.
+func TestJingleWithHCPApps(t *testing.T) {
+	e := newCallEnv(t)
+	alice, bob := e.user("alice"), e.user("bob")
+	conv := alice.direct("bob").ID
+	a := e.phone("alice", "a1", "https://conversations.im", false, false)
+	call := func(h *hcp, verb string) {
+		t.Helper()
+		c := h.current(conv)
+		if c == nil {
+			t.Fatal("no call")
+		}
+		if code := h.call("POST", "/v1/calls/"+c.ID+"/"+verb, nil, nil); code >= 300 {
+			t.Fatalf("%s: %d", verb, code)
+		}
+	}
+	ended := func(reason string) {
+		t.Helper()
+		waitFor(t, "ended "+reason, func() bool {
+			c := alice.lastCall(conv)
+			return alice.current(conv) == nil && c != nil && *c.EndReason == reason
+		})
+	}
+
+	// Bob declines in an HCP app.
+	a.sid = "call-0001"
+	a.propose("bob@" + domain)
+	a.hear("ringing")
+	call(bob, "decline")
+	a.hear("reject")
+	ended("declined")
+
+	// Alice gives up.
+	a.sid = "call-0002"
+	a.propose("bob@" + domain)
+	a.hear("ringing")
+	a.say("bob@"+domain, "retract")
+	ended("missed")
+
+	// Bob answers and hangs up before the session is set up.
+	a.sid = "call-0003"
+	a.propose("bob@" + domain)
+	a.hear("ringing")
+	call(bob, "join")
+	a.hear("proceed")
+	call(bob, "leave")
+	a.hear("finish")
+	ended("hangup")
+
+	// Bob calls from an HCP app: Alice declines, then he gives up, then she answers in an HCP app.
+	ring := func() {
+		t.Helper()
+		a.sid = ""
+		if code := bob.call("POST", "/v1/conversations/"+conv+"/call", map[string]string{"kind": "audio"}, nil); code != 200 {
+			t.Fatalf("start: %d", code)
+		}
+		a.sid = a.hear("propose").Child(jmiNS, "propose").Get("id")
+	}
+	ring()
+	a.say("bob@"+domain+"/hcp", "reject")
+	ended("declined")
+	ring()
+	call(bob, "end")
+	a.hear("retract")
+	ended("missed")
+	ring()
+	call(alice, "join")
+	a.expect("answered elsewhere", func(el *xmpp.Element) bool {
+		return el.Child("urn:xmpp:carbons:2", "sent") != nil && strings.Contains(el.String(), "<proceed")
+	})
+	call(bob, "end")
+	ended("hangup")
+
+	// An app that disappears doesn't leave a call ringing.
+	a.sid = "call-0004"
+	a.propose("bob@" + domain)
+	a.hear("ringing")
+	a.send(`</stream:stream>`)
+	a.nc.Close()
+	ended("missed")
+}
+
+// What the other end can't be, and what apps look for.
+func TestJingleRefused(t *testing.T) {
+	e := newCallEnv(t)
+	e.user("alice")
+	e.user("bob")
+	a := e.phone("alice", "a1", "https://conversations.im", false, false)
+	peer := "bob@" + domain + "/hcp"
+	if q := a.iq("get", peer, `<query xmlns='http://jabber.org/protocol/disco#info'/>`); !strings.Contains(q.String(), jinNS) || !strings.Contains(q.String(), jmiNS) {
+		t.Errorf("features: %s", q)
+	}
+	if q := a.iq("get", domain, `<services xmlns='urn:xmpp:extdisco:2'/>`); !strings.Contains(q.String(), `type="stun"`) || !strings.Contains(q.String(), "127.0.0.1") {
+		t.Errorf("services: %s", q)
+	}
+	// Unknown people, no sound, an unknown session.
+	a.sid = "call-0001"
+	a.propose("zed@" + domain)
+	a.hear("reject")
+	a.sendf(`<message type='chat' to='bob@%s' id='m1'><propose xmlns='%s' id='%s'><description xmlns='%s' media='video'/></propose></message>`, domain, jmiNS, a.sid, rtpNS)
+	a.hear("reject")
+	if r := a.iq("set", peer, `<jingle xmlns='`+jinNS+`' action='session-terminate' sid='nope-1'/>`); !strings.Contains(r.String(), "unknown-session") {
+		t.Errorf("unknown session: %s", r)
+	}
+	// Without a fingerprint it wouldn't be encrypted: refused, and nobody rings.
+	a.jingle(peer, "session-initiate", `<content creator='initiator' name='voice'><description xmlns='`+rtpNS+`' media='audio'><payload-type id='111' name='opus' clockrate='48000' channels='2'/></description><transport xmlns='urn:xmpp:jingle:transports:ice-udp:1' ufrag='abcd' pwd='abcdabcdabcdabcdabcdab'/></content>`)
+	a.jin("session-terminate")
+}

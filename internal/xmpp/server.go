@@ -109,6 +109,7 @@ type Server struct {
 	backoff *limit.Backoff
 	linkKey []byte
 	OnMsg   OnMessage
+	Calls   Calls // nil: no calls (jingle.go)
 
 	mu       sync.Mutex
 	sessions map[string]map[*session]struct{} // by user id: bound sessions (attached or waiting to resume)

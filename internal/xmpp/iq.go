@@ -84,6 +84,9 @@ func (ss *session) handleIQ(iq *Element) {
 		ss.noteRemote(to)
 		s.sendRemote(iq)
 		return
+	case to.local != "" && q.NS() == nsJingle && q.Name() == "jingle" && typ == "set" && ss.callsOK():
+		ss.jingleIQ(iq, q, to)
+		return
 	case to.local != "" && to.user() != ss.user.Addr:
 		ss.contactIQ(iq, q, to)
 		return
@@ -111,7 +114,11 @@ func (ss *session) handleIQ(iq *Element) {
 		} else if account {
 			ss.result(iq, accountInfo(ss.srv.cfg.S2S && !ss.remote))
 		} else {
-			ss.result(iq, serverInfo(ss.srv.cfg.S2S))
+			info := serverInfo(ss.srv.cfg.S2S)
+			if ss.callsOK() {
+				features(info, nsExtDisco)
+			}
+			ss.result(iq, info)
 		}
 	case nsDiscoIt + " query":
 		if account {
@@ -144,6 +151,12 @@ func (ss *session) handleIQ(iq *Element) {
 		ss.privateIQ(iq, q)
 	case nsPush + " enable", nsPush + " disable":
 		ss.pushIQ(iq, q)
+	case nsExtDisco + " services":
+		if account || !ss.callsOK() {
+			ss.iqErr(iq, "cancel", "service-unavailable", "")
+		} else {
+			ss.result(iq, ss.srv.addressServices(q.Get("type")))
+		}
 	case nsVersion + " query":
 		ss.result(iq, E(nsVersion, "query").Add(E(nsVersion, "name").T("hcpd")))
 	case nsBlocking + " blocklist", nsBlocking + " block", nsBlocking + " unblock":
@@ -178,6 +191,14 @@ func (ss *session) contactIQ(iq, q *Element, to jid) {
 	case nsDiscoI + " query":
 		if to.resource == "" {
 			ss.result(iq, accountInfo(ss.srv.cfg.S2S && !ss.remote))
+			return
+		}
+		if to.resource == presenceRes && ss.callsOK() {
+			info := callInfo()
+			if n := q.Get("node"); n != "" {
+				info.Set("node", n)
+			}
+			ss.result(iq, info)
 			return
 		}
 	case nsPing + " ping":

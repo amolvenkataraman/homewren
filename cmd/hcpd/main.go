@@ -312,6 +312,9 @@ func startXMPP(ctx context.Context, cfg config.Config, certs *tlscert.Loader, st
 		return err
 	}
 	xs.OnMsg = apiSrv.QueueMessagePush
+	if c := apiSrv.XMPPCalls(); c != nil {
+		xs.Calls = c
+	}
 	xs.UseMirror(apiSrv.Mirror())
 	if cfg.XMPPS2S {
 		// HCP apps can start chats with XMPP addresses nobody here knows yet.
