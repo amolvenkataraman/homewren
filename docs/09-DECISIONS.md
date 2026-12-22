@@ -2,6 +2,14 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-22: voicemail for calls here (owner)
+The owner asked for voicemail "both for in-platform calls and for VOIP numbers". Phone numbers had it (the bridge records); calls here now do too.
+- **The caller's device records, not the server.** The person who speaks presses record, hears it back and sends it, so it is an ordinary audio message with a mark and needs no media machinery. The server only checks that the mark is true: the caller of that unanswered call, to someone who takes messages.
+- **WAV, 16-bit, 16 kHz, mono.** Browsers' own recorders each write something else (WebM, Ogg or MP4), and not all of those play on every phone. WAV is written without a codec on every client and plays everywhere, iOS included. Three minutes is 5.8 MB, well under the upload limit, and the phone bridge's voicemail already is WAV.
+- **Offered when it helps, not when it nags:** after a declined or unanswered call, and as a button while it rings (which is what helps when someone is away). A caller who hangs up isn't asked; the call's row in the chat still offers it.
+- **One alert for the callee.** The voicemail joins the missed call's notification without a second sound.
+- **People may turn it off** ("Voicemail" in settings). It is on by default, because anyone who can call can already send a message.
+
 ## 2026-12-22: phone numbers, fixes after an independent review
 
 | Problem | Decision |

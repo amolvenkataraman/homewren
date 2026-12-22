@@ -86,6 +86,10 @@
         "failed"
       ]
     },
+    "takes_voicemail": {
+      "const": true,
+      "description": "Nobody has answered, and the caller may leave a message (§6.9, Voicemail). Absent otherwise."
+    },
     "line": {
       "type": "object",
       "description": "Only in a call through a bridge (§10.11): the line it uses.",

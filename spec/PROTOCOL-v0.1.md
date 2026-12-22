@@ -177,7 +177,7 @@ Web clients run on their own origins, so servers MUST support CORS on every endp
 - WebSocket clients send `{"op":"auth","token":…}` as the first frame (preferred), or pass `?token=`.
 - A disabled account can't log in (`auth.disabled`), and disabling one revokes all its tokens.
 - **Revoked sessions.** When a device's token is revoked (logout, `DELETE /me/devices/{id}`, an admin disabling the account or setting a new password), the server closes that device's WebSocket with code `1008` and reason `session revoked`, and answers every later request with `401 auth.required`. There is no event for it. The client then wipes its local data and returns to sign-in.
-- **Your account:** `PATCH /me` `{display_name?, avatar?}` (avatar: a file id you uploaded, or `null`); `POST /me/password` `{old, new}` (ends every other session of the account); `GET /me/devices` lists your devices `{id, name, created_at, last_seen, current, platform}`; `DELETE /me/devices/{id}` revokes one.
+- **Your account:** `PATCH /me` `{display_name?, avatar?, voicemail?}` (avatar: a file id you uploaded, or `null`; `voicemail`: whether people here may leave you a message when you don't answer, §6.9, `true` until you turn it off; `GET /me` has it); `POST /me/password` `{old, new}` (ends every other session of the account); `GET /me/devices` lists your devices `{id, name, created_at, last_seen, current, platform}`; `DELETE /me/devices/{id}` revokes one.
 
 ### 5.4 Third parties
 Principle 10 is enforced with a shared list and two actions.
@@ -362,7 +362,7 @@ Rules:
 - `ts.recv` is authoritative; `ts.sent` is the client's claim.
 - `origin` is set on bridged messages: `{ "net": "tel" | "xmpp" | "matrix" | "whatsapp" | …, "remote_id": "…", "remote_from": "…", "line": "+91…", "imported": true }` (`imported` only on backfilled messages, §10.4).
 - A bot's messages may carry `actions` (buttons, §11.6), and its answers to commands carry `interaction` `{id, by, command?}` (§11.7). A private answer is an ephemeral message with `private: true`, delivered only to the person who asked.
-- `voicemail` `{call, seconds}` marks a `msg.file` with one audio file as left when that call, in the same conversation, went unanswered. Bridges set it (§10.11); servers MAY offer it for their own calls later. Apps show it with the missed call.
+- `voicemail` `{call, seconds}` marks a `msg.file` with one audio file as left when that call, in the same conversation, went unanswered. Bridges set it (§10.11), and so do apps for calls here (§6.9, Voicemail). Apps show it with the missed call.
 - **Ephemeral messages** (`persist: false`) are delivered to the conversation's devices connected over WebSocket (except the sending device) and are never stored, returned by history or search, or numbered (`n: 0`). In v0.1 they MUST NOT carry `files` (`bad_request`), because an uploaded file is already stored. `txn` still applies, held in memory for a short window (the reference server keeps it 2 minutes): a retry within it returns the original message (`200`) without delivering it again, and the same `txn` with other content gives `conflict.txn`.
 - **Edits** (sender only) replace `body` and set `edited: true`. The server keeps earlier bodies as revisions, which clients can't read.
 - **Deleting** (sender or an owner) purges the content: the server MUST discard `body`, `fallback`, `files`, `reactions` and every revision, and returns a tombstone (`deleted: true`, with those fields absent). Deleted means gone, not hidden.
@@ -408,7 +408,7 @@ A call belongs to a conversation and has at most one at a time. Media never goes
   "declined": ["carol"],
   "end_reason": null | "hangup" | "declined" | "missed" | "failed" }
 ```
-A call through a bridge also has `line`, `remote` and, once transferred, `transfer` or `transferred_from` (§10.11).
+`takes_voicemail: true` is there while, and after, nobody answered a call whose caller may leave a message (Voicemail, below). A call through a bridge also has `line`, `remote` and, once transferred, `transfer` or `transferred_from` (§10.11).
 
 `participants` are the members whose media is connected to the server right now, by address, each once even when a member is connected from several devices. `declined` lists the members who declined. `ringing`: started, nobody else has joined yet. `active`: someone other than the caller has joined (two or more people have been connected).
 
@@ -464,6 +464,12 @@ Errors come as the WebSocket's `error` frame (§8) with `call` and `sid` added: 
 **Call log.** Every call that ends adds a message to the conversation's history: type `hcp.call`, no `body` (the field is absent), a `fallback`, and the Call as it ended under `call`. It is a normal message sent from the caller (from the device that started the call): numbered, delivered with `msg.new`, found by search through its `fallback`, deletable by the caller or an owner (which removes `call` too), and not editable. It never carries `txn`.
 - The fallback is generic: "Voice call · 3 min", "Video call · 1 h 5 min", "Missed voice call", "Declined video call", "Call failed". Clients SHOULD word call rows from `call` and `by` for the viewer: for a missed call the caller sees, say, "No answer" where the others see "Missed call".
 - **Unread:** the message counts as read for the caller and for every member who joined or declined (their `read_n` moves to it, with `read.updated`), so it is unread only for members who missed the call. For the same reason its message push (§6.7) goes only to those members.
+
+**Voicemail.** When a direct call between two people here goes unanswered, the caller may leave a message. The caller's own device records it and sends it to the same conversation as any other file: a `msg.file` with one audio file and `voicemail: {call, seconds}` (§6.5). So the limits, blocks and contact rules of any message apply, and nothing is recorded by the server.
+- `takes_voicemail` on the Call says whether the person called takes messages: theirs to turn off (`PATCH /me` `{voicemail: false}`). It is absent for group calls, answered calls, calls through a bridge (which has its own voicemail, §10.11), people on other servers, and someone held (§6.10).
+- The server refuses `voicemail` from anyone but the call's caller, and while the call is still going (`bad_request`), and when the person called doesn't take messages (`forbidden`).
+- Clients SHOULD offer it when the call is declined or goes unanswered, and while it still rings (hanging up first, since a call that ended is what a message belongs to). They MUST have the microphone on only while a recording screen says so, let the person listen, record again and discard, and stop at 3 minutes. The file SHOULD be WAV, 16-bit PCM, 16 kHz, mono: every client can write it without a codec and every platform plays it.
+- The callee has a missed call and then a message. Clients SHOULD show them as one notification and alert once.
 
 **Push.** `call.started` sends a push to the other members' devices: `{"v":1,"type":"call","conv":"c_…","call":"k_…","kind":"video"}`. A client then shows a full-screen incoming-call screen (checking `GET /conversations/{id}/call` first: pushes may arrive out of order). `{"v":1,"type":"call.ended","conv":"c_…","call":"k_…"}` goes to a user's other devices when they answer or decline on one, and to every member's devices except the caller's when the call ends, so phones stop ringing. Both have `Urgency: high`, `TTL: 45`, and a `Topic` per call rather than per conversation (derived from the call id as in §6.7), so a phone that was offline gets only the latest of the two.
 
@@ -568,7 +574,7 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `POST /auth/login` | `{username, password, device_name?, platform?}` | `{token, device, user}`. `platform` is `mobile`, `desktop` or `web` (§6.12) |
 | `POST /auth/logout` | | `204` |
 | `GET /me` | | User, plus `admin` |
-| `PATCH /me` | `{display_name?, avatar?}` | User |
+| `PATCH /me` | `{display_name?, avatar?, voicemail?}` | User |
 | `POST /me/password` | `{old, new}` | `204`; every other session of the account ends (its devices are revoked, XMPP sessions included), as after an admin's reset; a wrong `old` is `403` `auth.invalid` |
 | `GET /me/devices` | | `[{id, name, created_at, last_seen, current, platform}]` (`platform`: as declared at login, or `null`) |
 | `DELETE /me/devices/{id}` | | `204` |
