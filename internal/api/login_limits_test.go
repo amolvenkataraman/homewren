@@ -64,7 +64,12 @@ func TestLoginAccountBackoff(t *testing.T) {
 		}
 		return out
 	}
-	known, unknown := run("alice"), run("zed")
+	known := run("alice")
+	// Even the right password waits now. (At once: the first wait is short, and hashing is slow on a busy machine.)
+	if _, err := loginFrom(e, "198.51.100.200", "alice", "password-alice"); err == nil || err.Code != "rate_limited" || !strings.Contains(err.Msg, "retry_after 1") && !strings.Contains(err.Msg, "retry_after 2") {
+		t.Fatalf("right password during backoff: %+v", err)
+	}
+	unknown := run("zed")
 	want := []string{}
 	for i := 0; i < limit.BackoffFree+1; i++ {
 		want = append(want, "401 auth.invalid")
@@ -75,10 +80,6 @@ func TestLoginAccountBackoff(t *testing.T) {
 	}
 	if strings.Join(unknown, ",") != strings.Join(known, ",") {
 		t.Fatalf("unknown account answered differently: %v vs %v", unknown, known)
-	}
-	// Even the right password waits now.
-	if _, err := loginFrom(e, "198.51.100.200", "alice", "password-alice"); err == nil || err.Code != "rate_limited" || !strings.Contains(err.Msg, "retry_after 1") && !strings.Contains(err.Msg, "retry_after 2") {
-		t.Fatalf("right password during backoff: %+v", err)
 	}
 	// Bob is unaffected.
 	e.register("bob")
