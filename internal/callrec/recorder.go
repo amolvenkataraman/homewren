@@ -7,12 +7,14 @@
 package callrec
 
 import (
+	"bytes"
 	"encoding/binary"
 	"io"
 	"math"
 	"math/rand/v2"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/opus"
@@ -58,23 +60,50 @@ type Options struct {
 	OnLimit   func(reason string)
 }
 
+// The call must never wait for its recording. Packet only puts a copy in a
+// queue; one goroutine of the recorder's own decodes, mixes, encodes and
+// writes. When that falls behind (a slow disk) the queue waits, and what
+// doesn't fit is missing from the file, never from the call.
+const (
+	maxQueue     = 6000 // packets: 10 s of a dozen people
+	maxPerSource = 600  // of one person, so nobody can push the others out
+	maxPacket    = 1500
+)
+
 // Recorder is one recording in progress.
 type Recorder struct {
-	opt   Options
-	start time.Time
-	enc   *opus.Encoder
-	ogg   *oggWriter
-	sync  func() error
+	opt    Options
+	start  time.Time
+	full   atomic.Bool // it has ended: nothing more goes in
+	failed atomic.Bool
 
-	mu      sync.Mutex
+	mu      sync.Mutex // held only to queue and to take the queue
+	in      []arrival
+	waiting map[any]int
+
+	// The rest belongs to the recorder's goroutine (to anyone once done).
+	enc     *opus.Encoder
+	ogg     *oggWriter
+	sync    func() error
+	syncing atomic.Bool
 	sources map[any]*source
 	pos     int64 // samples mixed so far
-	full    string
+	decoded int64 // samples decoded, of everyone
+	pcm     [frameLen * 2]byte
+	pkt     [1500]byte
 
 	quit, done chan struct{}
 	once       sync.Once
-	pcm        [frameLen * 2]byte
-	pkt        [1500]byte
+}
+
+// arrival is a packet as it came from the call.
+type arrival struct {
+	src     any
+	pt      uint8
+	seq     uint16
+	ts      uint32
+	payload []byte
+	at      time.Time
 }
 
 // New starts a recording into w, whose first page is written at once.
@@ -102,7 +131,8 @@ func newRecorder(w io.Writer, o Options, start time.Time) (*Recorder, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Recorder{opt: o, start: start, enc: enc, ogg: ogg, sources: map[any]*source{}, quit: make(chan struct{}), done: make(chan struct{})}
+	r := &Recorder{opt: o, start: start, enc: enc, ogg: ogg, waiting: map[any]int{}, sources: map[any]*source{},
+		quit: make(chan struct{}), done: make(chan struct{})}
 	if s, ok := w.(interface{ Sync() error }); ok {
 		r.sync = s.Sync
 	}
@@ -112,18 +142,18 @@ func newRecorder(w io.Writer, o Options, start time.Time) (*Recorder, error) {
 func samples(d time.Duration) int64 { return int64(d) * rate / int64(time.Second) }
 
 // Packet is one RTP packet of a person's sound (src tells streams apart).
+// It never waits. The packets of a recording are the ones given before Stop.
 func (r *Recorder) Packet(src any, pt uint8, seq uint16, ts uint32, payload []byte, now time.Time) {
-	if pt != ptOpus && pt != ptPCMU && pt != ptPCMA || len(payload) == 0 {
+	if pt != ptOpus && pt != ptPCMU && pt != ptPCMA || len(payload) == 0 || len(payload) > maxPacket || r.full.Load() {
 		return
 	}
+	p := arrival{src, pt, seq, ts, bytes.Clone(payload), now}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	s := r.sources[src]
-	if s == nil {
-		s = &source{}
-		r.sources[src] = s
+	if len(r.in) < maxQueue && r.waiting[src] < maxPerSource {
+		r.in = append(r.in, p)
+		r.waiting[src]++
 	}
-	s.add(pt, seq, ts, payload, samples(now.Sub(r.start)))
+	r.mu.Unlock()
 }
 
 func (r *Recorder) run() {
@@ -132,30 +162,46 @@ func (r *Recorder) run() {
 	for {
 		select {
 		case <-r.quit:
-			r.mixTo(time.Now())
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			if r.full != LimitFailed {
-				_ = r.ogg.flush(flagLast)
+			now := time.Now()
+			r.step(now)
+			r.mixTo(now)
+			if !r.failed.Load() {
+				if r.ogg.flush(flagLast) != nil {
+					r.limit(LimitFailed)
+				}
 			}
 			return
-		case now := <-t.C:
-			r.mixTo(now.Add(-lag))
+		case <-t.C:
+			r.step(time.Now())
 		}
 	}
 }
 
+// step works off what came in until now. Packets are taken in at the moment
+// they arrived, however late that is, so a recorder that fell behind makes
+// the same file.
+func (r *Recorder) step(now time.Time) {
+	r.mu.Lock()
+	in := r.in
+	r.in = nil
+	clear(r.waiting)
+	r.mu.Unlock()
+	for _, p := range in {
+		r.mixTo(p.at.Add(-lag))
+		s := r.sources[p.src]
+		if s == nil {
+			s = &source{credit: maxCredit}
+			r.sources[p.src] = s
+		}
+		s.add(p.pt, p.seq, p.ts, p.payload, samples(p.at.Sub(r.start)))
+	}
+	r.mixTo(now.Add(-lag))
+}
+
 // mixTo writes the call up to a moment.
 func (r *Recorder) mixTo(at time.Time) {
-	for end := samples(at.Sub(r.start)); ; {
-		r.mu.Lock()
-		if r.full != "" || r.pos+frameLen > end {
-			r.mu.Unlock()
-			return
-		}
-		why := r.frame()
-		r.mu.Unlock()
-		if why != "" {
+	for end := samples(at.Sub(r.start)); !r.full.Load() && r.pos+frameLen <= end; {
+		if why := r.frame(); why != "" {
 			r.limit(why)
 		}
 	}
@@ -165,9 +211,11 @@ func (r *Recorder) mixTo(at time.Time) {
 func (r *Recorder) frame() (limit string) {
 	var mix [frameLen]int32
 	for k, s := range r.sources {
+		before := s.decoded
 		if !s.mix(&mix, r.pos) {
 			delete(r.sources, k) // silent for long: a new stream if it speaks again
 		}
+		r.decoded += s.decoded - before
 	}
 	for i, v := range mix {
 		binary.LittleEndian.PutUint16(r.pcm[2*i:], uint16(soft(v)))
@@ -186,8 +234,8 @@ func (r *Recorder) frame() (limit string) {
 	case r.opt.MaxBytes > 0 && r.ogg.written >= r.opt.MaxBytes:
 		return LimitQuota
 	case r.pos%(10*rate) == 0:
-		if r.sync != nil {
-			go r.sync()
+		if r.sync != nil && r.syncing.CompareAndSwap(false, true) {
+			go func() { defer r.syncing.Store(false); _ = r.sync() }()
 		}
 		if r.opt.DiskOK != nil && !r.opt.DiskOK() {
 			return LimitDisk
@@ -197,22 +245,22 @@ func (r *Recorder) frame() (limit string) {
 }
 
 func (r *Recorder) limit(why string) {
-	r.mu.Lock()
-	first := r.full == ""
-	r.full = why
-	r.mu.Unlock()
-	if first && r.opt.OnLimit != nil {
+	if why == LimitFailed {
+		r.failed.Store(true)
+	}
+	if !r.full.Swap(true) && r.opt.OnLimit != nil {
 		go r.opt.OnLimit(why)
 	}
 }
+
+// Failed: it couldn't go on. What the file holds then is for Recover to say.
+func (r *Recorder) Failed() bool { return r.failed.Load() }
 
 // Stop ends the recording and returns how much was recorded. The file is
 // complete when it returns; closing it is the caller's.
 func (r *Recorder) Stop() time.Duration {
 	r.once.Do(func() { close(r.quit) })
 	<-r.done
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	return time.Duration(r.pos) * time.Second / rate
 }
 
@@ -242,6 +290,22 @@ type source struct {
 	end     int64
 	lastSeq uint16
 	heard   int64
+	decoded int64 // samples decoded, concealed ones too
+	credit  int64 // samples that may still be decoded
+}
+
+// maxCredit is how far a stream's decoding may run ahead of the clock: its
+// packets can overlap, and only a stream made to cost work does that much.
+const maxCredit = rate / 2
+
+// afford says whether n more samples may be decoded.
+func (s *source) afford(n int) bool {
+	if int64(n) > s.credit {
+		return false
+	}
+	s.credit -= int64(n)
+	s.decoded += int64(n)
+	return true
 }
 
 type packet struct {
@@ -264,7 +328,7 @@ func (s *source) add(pt uint8, seq uint16, ts uint32, data []byte, now int64) {
 		pos = s.pos + int64(int32(ts-s.ts))*scale
 		if int16(seq-s.seq) <= 0 { // late or sent again
 			if len(s.queue) < maxWait {
-				s.insert(packet{pt, seq, pos, append([]byte(nil), data...)})
+				s.insert(packet{pt, seq, pos, data})
 			}
 			return
 		}
@@ -276,7 +340,7 @@ func (s *source) add(pt uint8, seq uint16, ts uint32, data []byte, now int64) {
 	}
 	s.started, s.seq, s.ts, s.pos, s.next = true, seq, ts, pos, pos+dur
 	if len(s.queue) < maxWait {
-		s.insert(packet{pt, seq, pos, append([]byte(nil), data...)})
+		s.insert(packet{pt, seq, pos, data})
 	}
 }
 
@@ -292,6 +356,7 @@ func (s *source) insert(p packet) {
 
 // mix adds this person's 20 ms at pos; false when there was nothing for long.
 func (s *source) mix(out *[frameLen]int32, pos int64) bool {
+	s.credit = min(s.credit+frameLen, maxCredit)
 	for len(s.queue) > 0 && s.queue[0].pos < pos+frameLen {
 		p := s.queue[0]
 		s.queue = s.queue[1:]
@@ -321,9 +386,12 @@ func (s *source) decode(p packet, mixed int64) {
 	if p.pos+int64(n) <= s.end { // too late, or overlapping
 		return
 	}
+	if !s.afford(n) {
+		return
+	}
 	if gap := p.pos - s.end; gap > 0 {
 		fill := make([]int16, gap)
-		if lost := p.seq - s.lastSeq - 1; p.pt == ptOpus && s.dec != nil && lost > 0 && lost < 1000 && gap <= maxFill && gap%frameLen == 0 {
+		if lost := p.seq - s.lastSeq - 1; p.pt == ptOpus && s.dec != nil && lost > 0 && lost < 1000 && gap <= maxFill && gap%frameLen == 0 && s.afford(int(gap)) {
 			for i := 0; i < len(fill); i += frameLen {
 				if s.dec.DecodePLC(fill[i:i+frameLen]) != nil {
 					clear(fill[i : i+frameLen])

@@ -80,7 +80,7 @@ func play(r *Recorder, t0 time.Time, length time.Duration, pk []sent) {
 			r.Packet(pk[0].src, pk[0].pt, pk[0].seq, pk[0].ts, pk[0].p, pk[0].at)
 			pk = pk[1:]
 		}
-		r.mixTo(now.Add(-lag))
+		r.step(now)
 	}
 	r.mixTo(t0.Add(length))
 	_ = r.ogg.flush(flagLast)
