@@ -51,6 +51,7 @@ type HCPD struct {
 	media     map[string]mediaItem
 	statuses  []Status
 	presence  map[string]string // bridged addr → state, as the bridge reported it
+	ownerPres string            // what the bridge may know of its owner (SetOwnerPresence)
 	down      bool              // answer every request with 503 (SetDown)
 }
 
@@ -139,6 +140,24 @@ func NewHCPD(t testing.TB, owner string) *HCPD {
 		}
 		h.presence[r.PathValue("addr")] = req.State
 		w.WriteHeader(204)
+	}))
+	mux.HandleFunc("GET "+v+"/bridge/owner/presence", h.auth(func(w http.ResponseWriter, r *http.Request) {
+		known := r.URL.Query().Get("known")
+		secs, _ := strconv.Atoi(r.URL.Query().Get("timeout"))
+		// h.auth holds h.mu; it is let go while waiting, as in feed.
+		for end := time.Now().Add(time.Duration(secs) * time.Second); ; {
+			st := h.ownerPres
+			if st == "" {
+				st = "offline"
+			}
+			if st != known || time.Now().After(end) || r.Context().Err() != nil {
+				writeJSON(w, 200, map[string]string{"state": st})
+				return
+			}
+			h.mu.Unlock()
+			time.Sleep(10 * time.Millisecond)
+			h.mu.Lock()
+		}
 	}))
 	mux.HandleFunc("GET "+v+"/bridge/users/{addr}", h.auth(h.getUser))
 	mux.HandleFunc("GET "+v+"/bridge/users", h.auth(h.userByRemote))
@@ -1238,6 +1257,13 @@ func (h *HCPD) download(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", mi.ctype)
 	_, _ = w.Write(mi.data)
+}
+
+// SetOwnerPresence sets what the bridge may know of its owner's status.
+func (h *HCPD) SetOwnerPresence(state string) {
+	h.mu.Lock()
+	h.ownerPres = state
+	h.mu.Unlock()
 }
 
 // Presence returns a bridged person's state as the bridge reported it.

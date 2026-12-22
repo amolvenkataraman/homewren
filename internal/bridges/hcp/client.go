@@ -371,3 +371,14 @@ func (c *Client) PutPresence(ctx context.Context, addr, state string, mobile boo
 	}
 	return c.do(ctx, http.MethodPut, "/bridge/users/"+esc(addr)+"/presence", "", body, nil)
 }
+
+// OwnerPresence is the owner's status as far as this bridge may know it
+// (§10.3): online, idle, dnd or offline. With known, it answers once the
+// state differs from it, or after timeout seconds.
+func (c *Client) OwnerPresence(ctx context.Context, known string, timeout int) (string, error) {
+	var out struct {
+		State string `json:"state"`
+	}
+	err := c.do(ctx, http.MethodGet, "/bridge/owner/presence?known="+url.QueryEscape(known)+"&timeout="+strconv.Itoa(min(max(timeout, 0), 55)), "", nil, &out)
+	return out.State, err
+}

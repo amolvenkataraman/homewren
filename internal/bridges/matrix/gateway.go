@@ -120,6 +120,7 @@ type Gateway struct {
 	botChats map[string]bool // conversation → it is the owner's chat with botUser
 	blocked  *hcp.BlockedList
 	pres     presenceCache // bridged people's presence (presence.go)
+	show     ownerShow     // the owner's, on Matrix (presence_out.go)
 }
 
 type account struct {
@@ -583,7 +584,9 @@ func (g *Gateway) SyncOnce(ctx context.Context, timeout time.Duration) error {
 	if since == "" {
 		filter = initialFilter
 	}
-	resp, err := a.cli.SyncRequest(ctx, int(timeout.Milliseconds()), since, filter, false, event.PresenceOffline)
+	said := g.syncPresence()
+	resp, err := a.cli.SyncRequest(ctx, int(timeout.Milliseconds()), since, filter, false, said)
+	g.afterSync(ctx, a, said)
 	if err != nil {
 		if errors.Is(err, mautrix.MUnknownToken) {
 			_ = g.st.SetProblem(ctx, a.cli.DeviceID.String(), "Matrix signed this device out. Log in again in Settings › Bridges.")
@@ -634,6 +637,9 @@ func (g *Gateway) process(ctx context.Context, a *account, resp *mautrix.RespSyn
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8)
 	for roomID, rd := range rooms.Join {
+		if g.st.Portal(roomID.String()) == nil && hasMembership(rd) {
+			g.roomsChanged()
+		}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {
@@ -658,6 +664,17 @@ func (g *Gateway) process(ctx context.Context, a *account, resp *mautrix.RespSyn
 		g.dispatch(ctx, a, roomID, rd.Timeline.Events, event.SourceLeave|event.SourceTimeline)
 	}
 	return nil
+}
+
+func hasMembership(rd *mautrix.SyncJoinedRoom) bool {
+	for _, evs := range [][]*event.Event{rd.State.Events, rd.Timeline.Events} {
+		for _, e := range evs {
+			if e.Type.Type == event.StateMember.Type {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // dispatch hands a room's events to the syncer's handlers in order, as
@@ -823,7 +840,8 @@ func (g *Gateway) Run(ctx context.Context) error {
 			backoff = time.Second
 		}
 	}
-	wg.Add(3)
+	wg.Add(4)
+	go loop("owner status", func() error { return g.ShowOwner(ctx, int(g.cfg.SyncTimeout.Seconds())) })
 	go loop("matrix", func() error { return g.SyncOnce(ctx, g.cfg.SyncTimeout) })
 	go loop("hcp", func() error { return g.PollHCP(ctx, int(g.cfg.SyncTimeout.Seconds())) })
 	go func() {

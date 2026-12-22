@@ -54,8 +54,8 @@ func shareable(level string) bool {
 
 const (
 	whyOff  = "You turned sharing off."
-	whyLock = "Its lock is worse than yellow."
-	whyChat = "A chat there has a lock worse than yellow, and this network shows your status to everyone you share a chat with."
+	whyLock = "Its lock is amber or red."
+	whyChat = "One chat there has an amber or red lock, and this network shows your status in every chat."
 )
 
 // StatusSharing works out where a person's status may go now.
@@ -181,7 +181,7 @@ func (s *Store) StatusSharing(ctx context.Context, userID string) (*Sharing, err
 		case !out.Enabled:
 			sc.Why = whyOff
 		case len(sc.To) == 0:
-			sc.Why = "No one there can be told: the server doesn't take statuses, or your chats' locks or contact rules don't allow it."
+			sc.Why = "That server doesn't take statuses, or your chats and contact rules there don't allow it."
 		}
 		if !sc.Shared {
 			sc.To = nil

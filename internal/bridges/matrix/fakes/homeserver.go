@@ -60,6 +60,14 @@ type Homeserver struct {
 	otks     map[string]map[string]map[string]json.RawMessage
 	xsigning map[string]map[string]json.RawMessage // user → master/self_signing/user_signing
 	acctData map[string]map[string]json.RawMessage
+	shown    []string // PUT presence bodies
+}
+
+// Shown lists the presence bodies clients set, in order.
+func (hs *Homeserver) Shown() []string {
+	hs.mu.Lock()
+	defer hs.mu.Unlock()
+	return append([]string(nil), hs.shown...)
 }
 
 type session struct{ user, device string }
@@ -125,6 +133,24 @@ func New(name string) *Homeserver {
 	mux.HandleFunc("POST "+c+"/login", hs.login)
 	mux.HandleFunc("GET "+c+"/account/whoami", hs.auth(hs.whoami))
 	mux.HandleFunc("GET "+c+"/sync", hs.auth(hs.sync))
+	mux.HandleFunc("GET "+c+"/joined_rooms", hs.auth(func(w http.ResponseWriter, r *http.Request, s session) {
+		hs.mu.Lock()
+		defer hs.mu.Unlock()
+		ids := []string{}
+		for id, rm := range hs.rooms {
+			if rm.members[s.user] == "join" {
+				ids = append(ids, id)
+			}
+		}
+		writeJSON(w, 200, map[string]any{"joined_rooms": ids})
+	}))
+	mux.HandleFunc("PUT "+c+"/presence/{user}/status", hs.auth(func(w http.ResponseWriter, r *http.Request, s session) {
+		b, _ := io.ReadAll(r.Body)
+		hs.mu.Lock()
+		defer hs.mu.Unlock()
+		hs.shown = append(hs.shown, string(b))
+		writeJSON(w, 200, map[string]any{})
+	}))
 	mux.HandleFunc("POST "+c+"/createRoom", hs.auth(hs.createRoom))
 	mux.HandleFunc("POST "+c+"/rooms/{room}/invite", hs.auth(hs.membership("invite")))
 	mux.HandleFunc("POST "+c+"/rooms/{room}/kick", hs.auth(hs.membership("kick")))

@@ -741,7 +741,7 @@ func (s *Store) Prune(ctx context.Context) error {
 		sql  string
 		args []any
 	}{
-		{`DELETE FROM marks WHERE bridge_id=$1 AND kind <> 'invite' AND at < now() - $2::interval`, []any{s.bridge, interval(markKeep)}},
+		{`DELETE FROM marks WHERE bridge_id=$1 AND kind NOT IN ('invite', 'presence') AND at < now() - $2::interval`, []any{s.bridge, interval(markKeep)}},
 		{`DELETE FROM marks WHERE bridge_id=$1 AND kind = 'echo' AND at < now() - interval '1 day'`, []any{s.bridge}},
 		{`DELETE FROM links WHERE bridge_id=$1 AND at < now() - $2::interval`, []any{s.bridge, interval(linkKeep)}},
 		{`DELETE FROM links WHERE bridge_id=$1 AND event_id IN (SELECT event_id FROM links WHERE bridge_id=$1 ORDER BY at DESC OFFSET $2)`, []any{s.bridge, linkCap}},

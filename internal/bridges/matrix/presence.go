@@ -2,11 +2,11 @@
 
 package matrix
 
-// Presence comes in, never goes out (spec §6.12, §10.3). Matrix m.presence
+// Presence coming in (spec §6.12, §10.3; the owner's own going out is
+// presence_out.go). Matrix m.presence
 // for the people in the owner's portals becomes their state in HCP:
 // online → online, unavailable → idle, offline → offline (status_msg is
-// ignored). The owner's own device syncs with set_presence=offline, so
-// nothing about anyone in HCP reaches Matrix. Many homeservers have
+// ignored). Many homeservers have
 // presence off: then nothing arrives, and HCP shows nothing for them.
 //
 // hcpd forgets a report after hub.BridgedTTL (10 minutes), so the bridge

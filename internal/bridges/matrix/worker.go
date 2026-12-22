@@ -315,6 +315,9 @@ func (w *worker) stop(bridge string) {
 	case <-time.After(15 * time.Second):
 		w.log.Warn("a Matrix bridge didn't stop in time", "bridge", bridge)
 	}
+	octx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	r.gw.ShowOffline(octx)
+	cancel()
 	r.gw.Close()
 }
 
