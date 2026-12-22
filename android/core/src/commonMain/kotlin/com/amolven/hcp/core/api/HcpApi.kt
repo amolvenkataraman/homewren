@@ -137,10 +137,11 @@ class HcpApi(
     suspend fun me(): User = call(HttpMethod.Get, "/me", null, User.serializer())
 
     /** Changes the display name and/or the avatar; [avatar] = [JsonNull] removes it, null leaves it alone. */
-    suspend fun updateMe(displayName: String? = null, avatar: JsonElement? = null): User =
+    suspend fun updateMe(displayName: String? = null, avatar: JsonElement? = null, voicemail: Boolean? = null): User =
         call(HttpMethod.Patch, "/me", JsonObject(buildMap {
             if (displayName != null) put("display_name", JsonPrimitive(displayName))
             if (avatar != null) put("avatar", avatar)
+            if (voicemail != null) put("voicemail", JsonPrimitive(voicemail))
         }), User.serializer())
 
     suspend fun changePassword(old: String, new: String) =

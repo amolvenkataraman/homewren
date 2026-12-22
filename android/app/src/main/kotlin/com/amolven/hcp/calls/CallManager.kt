@@ -172,7 +172,12 @@ class CallManager(private val context: Context, private val chat: Chat) {
                 dismissed += c.id
                 stopRinging()
             }
-            Phase.Connecting, Phase.Outgoing, Phase.Live -> hangUp(tell = false, outcome = endedWords(c, s.phase))
+            Phase.Connecting, Phase.Outgoing, Phase.Live -> {
+                val mine = s.phase != Phase.Live && store.isMe(c.by)
+                hangUp(tell = false, outcome = endedWords(c, s.phase))
+                // Nobody answered: offer to leave a message (§6.9).
+                if (mine && c.takesVoicemail && (c.endReason == "missed" || c.endReason == "declined")) chat.voicemail.offer(c)
+            }
             Phase.Idle -> {}
         }
     }
@@ -188,6 +193,7 @@ class CallManager(private val context: Context, private val chat: Chat) {
     }
 
     private fun ring(c: Call, now: Long) {
+        chat.voicemail.callTookOver()
         set(State(Phase.Incoming, c, c.conv, c.kind))
         ringer.showIncoming(chat, c)
         ringTimeout?.cancel()
@@ -227,6 +233,7 @@ class CallManager(private val context: Context, private val chat: Chat) {
         if (_state.value.active) return
         if (_state.value.phase == Phase.Incoming) stopRinging()
         val api = chat.session?.api ?: return
+        chat.voicemail.callTookOver()
         set(State(Phase.Connecting, null, conv, kind))
         CallService.start(context)
         noteFullScreenIntent()
@@ -265,6 +272,7 @@ class CallManager(private val context: Context, private val chat: Chat) {
         dismissed += call.id
         ringTimeout?.cancel()
         ringer.cancelIncoming()
+        chat.voicemail.callTookOver()
         set(State(Phase.Connecting, call, call.conv, call.kind))
         CallService.start(context)
         main.launch {
@@ -303,6 +311,15 @@ class CallManager(private val context: Context, private val chat: Chat) {
         val ended = outcome ?: "Call ended".takeIf { s.phase == Phase.Live }
         val words = if (ended == "Call ended" && s.phase == Phase.Live && s.since > 0) "Call ended · ${Calls.clock(System.currentTimeMillis() - s.since)}" else ended
         set(State(outcome = words, outcomeTitle = store.entry(s.conv)?.let(store::title), outcomeConv = s.conv.ifEmpty { null }, outcomeKind = s.kind, outcomeLine = s.call?.line?.id))
+    }
+
+    /** They aren't answering: hangs up and records a message instead (§6.9). */
+    fun leaveMessage() {
+        val c = _state.value.call ?: return
+        if (_state.value.phase != Phase.Outgoing || !c.takesVoicemail) return
+        hangUp()
+        clearOutcome()
+        chat.voicemail.begin(c)
     }
 
     /** Ends the call for everyone (the caller, or an owner of a group). */
@@ -403,7 +420,12 @@ class CallManager(private val context: Context, private val chat: Chat) {
     private fun onClosed(reason: String) {
         if (media == null) return
         when (reason) {
-            "ended" -> hangUp(tell = false, outcome = _state.value.call?.let { endedWords(it, _state.value.phase) } ?: "Call ended")
+            // The `call.ended` event says why; it may come just after.
+            "ended" -> main.launch {
+                val id = _state.value.call?.id
+                if (_state.value.phase == Phase.Outgoing) delay(700)
+                if (id != null && _state.value.call?.id == id) hangUp(tell = false, outcome = _state.value.call?.let { endedWords(it, _state.value.phase) } ?: "Call ended")
+            }
             "removed" -> hangUp(tell = false, outcome = "You're no longer in this chat")
             "limit" -> hangUp(tell = false, outcome = "The call is full")
             else -> hangUp(tell = false, outcome = "Disconnected")

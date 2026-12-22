@@ -28,6 +28,8 @@ data class Pending(
     val previewUri: String? = null,
     val previewIsImage: Boolean = false,
     val fileRef: FileRef? = null,
+    /** The unanswered call this file is a message for (§6.9). */
+    val voicemail: com.amolven.hcp.core.api.Voicemail? = null,
     val status: Status = Status.Sending,
     val error: String? = null,
     val attempt: Int = 0,

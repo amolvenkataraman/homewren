@@ -599,6 +599,11 @@ class ScreenshotsTest {
             phoneLines()
             return
         }
+        // HCP_SHOTS_ONLY=records: leaving a voicemail, and call recording (records-*.png).
+        if (System.getenv("HCP_SHOTS_ONLY") == "records") {
+            callRecords()
+            return
+        }
         chats()
         external()
         // The lock's sheets before the levels: the third-party explanation shows only until it has been read.
@@ -614,6 +619,56 @@ class ScreenshotsTest {
         builtinBridges()
         localAccess()
         phoneLines()
+        callRecords()
+    }
+
+    /** Leaving a message after an unanswered call (§6.9), and calls being recorded. */
+    private fun callRecords() {
+        val lock: @Composable () -> Unit = { LockPill(LockState.Secure) }
+        val avatar: @Composable () -> Unit = { PersonAvatar("Bob", null, null, size = 128.dp) }
+        val call = com.amolven.hcp.core.api.Call("k_1", "c_vm", by = "alice", state = "ended", endReason = "missed", takesVoicemail = true)
+        fun row(n: Int, from: String, at: String, type: String, rest: String) =
+            """{"id":"m_v$n","conv":"c_vm","n":$n,"from":{"addr":"$from","device":"d_x"},"ts":{"recv":"2026-12-14T$at:00Z"},"type":"$type",$rest,
+                "reply_to":null,"persist":true,"origin":null,"edited":false,"deleted":false,"reactions":{}}"""
+        fun missed(id: String, by: String, at: String) = """"call":{"id":"$id","conv":"c_vm","kind":"audio","by":"$by","state":"ended","started_at":"2026-12-14T$at:00Z",
+            "ended_at":"2026-12-14T$at:45Z","end_reason":"missed","takes_voicemail":true}"""
+        val rows = listOf(
+            row(1, "alice", "17:02", "msg.text", """"body":{"text":"Are you home for dinner?"}"""),
+            row(2, "bob", "17:20", "hcp.call", missed("k_0", "bob", "17:20")),
+            row(3, "bob", "17:21", "msg.file", """"voicemail":{"call":"k_0","seconds":14},"files":[{"id":"f_1","name":"Voicemail.wav","size":448044,"mime":"audio/wav","url":"https://chat.alice.home/v1/media/f_1"}]"""),
+            row(4, "alice", "17:40", "hcp.call", missed("k_1", "alice", "17:40")),
+        )
+        val chat = chat(home, homeMedia, data = snapshotOf(
+            """{"seq":40,"conversations":[{"id":"c_vm","type":"direct","title":null,"host":null,"federation":"off","history":"joined","features":["files","calls","reactions","replies"],
+                "members":[${member("alice", "Alice", 4, true)},${member("bob", "Bob", 4)}],"last_n":4,"created_at":"2026-12-01T10:00:00Z"}],"messages":{"c_vm":[${rows.joinToString(",")}]}}""",
+        ))
+        val levels = List(24) { 0.15f + 0.7f * kotlin.math.abs(kotlin.math.sin(it * 0.9f)) }
+        val rec = com.amolven.hcp.calls.VoicemailRecorder.Phase.Recording
+        val review = com.amolven.hcp.calls.VoicemailRecorder.Phase.Review
+        fun vm(phase: com.amolven.hcp.calls.VoicemailRecorder.Phase, note: String? = null) =
+            com.amolven.hcp.calls.VoicemailRecorder.State(phase, call, 14.2f, levels, note)
+        @Composable fun Dialog(s: com.amolven.hcp.calls.VoicemailRecorder.State) {
+            App(chat, "c_vm")
+            com.amolven.hcp.ui.VoicemailLayout(s, "Bob", player = {
+                com.amolven.hcp.ui.VoiceMessageRow(com.amolven.hcp.core.api.FileRef(id = "x", name = "Voicemail", durationMs = 14_200), 14, true, Nilaya.colors.fg, false)
+            })
+        }
+        for ((suffix, light) in listOf("light" to true, "dark" to false)) {
+            shot("records-vm-chat-$suffix", light = light) { App(chat, "c_vm") }
+            shot("records-vm-recording-$suffix", light = light) { Dialog(vm(rec)) }
+            shot("records-vm-review-$suffix", light = light) { Dialog(vm(review)) }
+        }
+        shot("records-vm-chat-font130-360dp", width = 360, fontScale = 1.3f) { App(chat, "c_vm") }
+        shot("records-vm-review-font130-360dp", width = 360, fontScale = 1.3f) { Dialog(vm(review)) }
+        shot("records-vm-offer", light = true) { Dialog(vm(com.amolven.hcp.calls.VoicemailRecorder.Phase.Offer)) }
+        shot("records-vm-ringing", call = true) {
+            OneToOneLayout("Bob", "Ringing…", null, lock, avatar, null, null, true, {}, true, false, AudioRoute(NIcons.Phone, "Phone", ""), {}, {}, {}, {}, {}, {}, onLeaveMessage = {})
+        }
+        shot("records-vm-ended", call = true) { CallEndedLayout("Bob", "No answer", avatar = avatar, onCallAgain = {}, onMessage = {}, onClose = {}, onLeaveMessage = {}) }
+        shot("records-vm-settings", light = true) {
+            chat.store.updateMe(chat.store.me!!.copy(voicemail = true))
+            Insets { AccountScreen(chat, nav()) }
+        }
     }
 
     /**

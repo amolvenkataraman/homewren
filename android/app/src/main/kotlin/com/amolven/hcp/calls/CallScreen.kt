@@ -116,10 +116,16 @@ fun CallScreen(chat: Chat, activity: CallActivity, answer: MutableState<Boolean?
             CallManager.Phase.Idle -> {
                 // "Call ended" stays 4 s (§4.7 ca-ended); touching it keeps it until a button is tapped.
                 var held by remember(s.outcome) { mutableStateOf(false) }
-                val close = { m.clearOutcome(); activity.finish() }
-                LaunchedEffect(s.outcome, held) {
+                val voicemail by chat.voicemail.state.collectAsState()
+                val offered = voicemail.phase == VoicemailRecorder.Phase.Offer
+                val close = {
+                    m.clearOutcome()
+                    if (offered) chat.voicemail.cancel()
+                    activity.finish()
+                }
+                LaunchedEffect(s.outcome, held, offered) {
                     if (held) return@LaunchedEffect
-                    if (s.outcome != null) delay(if (s.outcomeTitle != null) 4_000 else 1_500)
+                    if (s.outcome != null) delay(if (offered) 10_000 else if (s.outcomeTitle != null) 4_000 else 1_500)
                     close()
                 }
                 s.outcome?.let { words ->
@@ -137,14 +143,16 @@ fun CallScreen(chat: Chat, activity: CallActivity, answer: MutableState<Boolean?
                             } } else null,
                             onMessage = if (chat.store.entry(conv)?.info?.callsOnly == true) null else { {
                                 m.clearOutcome()
-                                activity.startActivity(
-                                    android.content.Intent(activity, com.amolven.hcp.MainActivity::class.java)
-                                        .putExtra(com.amolven.hcp.MainActivity.EXTRA_CONV, conv)
-                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                                )
+                                openChat(activity, conv)
                                 activity.finish()
                             } },
                             onClose = close,
+                            onLeaveMessage = if (offered) { {
+                                m.clearOutcome()
+                                voicemail.call?.let(chat.voicemail::begin)
+                                openChat(activity, conv)
+                                activity.finish()
+                            } } else null,
                         )
                     }
                 }
@@ -157,6 +165,13 @@ fun CallScreen(chat: Chat, activity: CallActivity, answer: MutableState<Boolean?
         }
     }
 }
+
+/** The app itself, at [conv]. */
+private fun openChat(activity: CallActivity, conv: String) = activity.startActivity(
+    android.content.Intent(activity, com.amolven.hcp.MainActivity::class.java)
+        .putExtra(com.amolven.hcp.MainActivity.EXTRA_CONV, conv)
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
+)
 
 @Composable
 private fun Centered(text: String) {
@@ -274,27 +289,10 @@ internal fun IncomingLayout(
             NText(subtitle, style = Nilaya.type.bodyLarge.copy(textAlign = TextAlign.Center), color = Dim, modifier = Modifier.padding(top = 6.dp))
             Spacer(Modifier.weight(1f))
             if (video) {
-                Row(
-                    modifier = Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(Color(0x14FFFFFF))
-                        .clickable(role = Role.Button, onClick = { onAnswer(false) }).padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    NIcon(NIcons.Phone, tint = White, size = 18.dp)
-                    NText("Answer without video", style = Nilaya.type.button, color = White, maxLines = 1)
-                }
+                Pill(NIcons.Phone, "Answer without video", { onAnswer(false) })
                 Spacer(Modifier.height(28.dp))
             } else if (onReply != null) {
-                // §4.7 ca-incoming-voice: a 40 dp pill (white at 8%) 28 dp above the answer row.
-                Row(
-                    modifier = Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(Color(0x14FFFFFF))
-                        .clickable(role = Role.Button, onClick = onReply).padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    NIcon(NIcons.Chat, tint = White, size = 18.dp)
-                    NText("Reply with a message", style = Nilaya.type.button, color = White, maxLines = 1)
-                }
+                Pill(NIcons.Chat, "Reply with a message", onReply)
                 Spacer(Modifier.height(28.dp))
             }
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
@@ -303,6 +301,20 @@ internal fun IncomingLayout(
             }
             Spacer(Modifier.height(32.dp))
         }
+    }
+}
+
+/** A 40 dp pill (white at 8%) above a row of call buttons. */
+@Composable
+private fun Pill(icon: NIcons, text: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(Color(0x14FFFFFF))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        NIcon(icon, tint = White, size = 18.dp)
+        NText(text, style = Nilaya.type.button, color = White, maxLines = 1)
     }
 }
 
@@ -468,6 +480,11 @@ private fun InCall(chat: Chat, s: CallManager.State, activity: CallActivity) {
             onMinimize = { if (!activity.enterPipIfVideo()) activity.finish() },
             onMic = { m.toggleMic() }, onCamera = { m.toggleCamera() }, onFlip = { m.switchCamera() },
             onAudio = { audioSheet = true }, onHangUp = { m.hangUp() },
+            onLeaveMessage = if (s.phase == CallManager.Phase.Outgoing && s.call?.takesVoicemail == true) { {
+                m.leaveMessage()
+                openChat(activity, s.conv)
+                activity.finish()
+            } } else null,
         )
         if (passing) SheetOverlay(onDismiss = { passing = false }) {
             TransferChoices(targets, store::personName) { to, mode ->
@@ -637,6 +654,7 @@ internal fun OneToOneLayout(
     onAudio: () -> Unit,
     onHangUp: () -> Unit,
     phone: PhoneControls? = null,
+    onLeaveMessage: (() -> Unit)? = null,
 ) {
     if (remoteVideo == null) {
         Box(Modifier.fillMaxSize().background(CallBg)) {
@@ -672,6 +690,10 @@ internal fun OneToOneLayout(
                 if (phone != null) {
                     PhoneRows(phone, audio, micOn, onAudio, onMic, onHangUp)
                     return@Column
+                }
+                onLeaveMessage?.let {
+                    Pill(NIcons.Voicemail, "Leave a message", it)
+                    Spacer(Modifier.height(28.dp))
                 }
                 // One row of controls in a soft container (§4.7 ca-voice): route · Video · Mute · End.
                 Row(
@@ -820,6 +842,7 @@ internal fun CallEndedLayout(
     onCallAgain: (() -> Unit)? = null,
     onMessage: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
+    onLeaveMessage: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().background(CallBg).windowInsetsPadding(WindowInsets.safeDrawing),
@@ -833,6 +856,10 @@ internal fun CallEndedLayout(
             NText(words, style = Nilaya.type.bodyLarge, color = Dim, modifier = Modifier.padding(top = 8.dp))
         }
         Spacer(Modifier.weight(1f))
+        onLeaveMessage?.let {
+            Pill(NIcons.Voicemail, "Leave a message", it)
+            Spacer(Modifier.height(28.dp))
+        }
         if (onCallAgain != null || onMessage != null || onClose != null) {
             Row(modifier = Modifier.padding(bottom = 40.dp), horizontalArrangement = Arrangement.spacedBy(36.dp)) {
                 onCallAgain?.let { EndedButton(NIcons.Phone, "Call again", it) }

@@ -12,6 +12,7 @@ import com.amolven.hcp.core.text.Texts
  *   is already read (an old event replayed after reconnecting);
  * - edits change the line, deletes remove it;
  * - our read marker moving (here or on another device, `read.updated`) removes the lines it covers;
+ * - a voicemail joins the missed call it was left for: one line and one alert, not two (§6.9);
  * - only missed calls notify among call log messages; disappearing messages say only that one came, so their
  *   text is never kept in the notification shade.
  *
@@ -26,9 +27,12 @@ class NotificationTracker(private val store: ChatStore) {
         val text: String,
         val at: Long,
         val ephemeral: Boolean,
+        /** The missed call this line is about. */
+        val call: String? = null,
     )
 
-    data class Thread(val conv: String, val title: String, val group: Boolean, val lines: List<Line>)
+    /** [update]: the news joined a line already shown, so no new alert. */
+    data class Thread(val conv: String, val title: String, val group: Boolean, val lines: List<Line>, val update: Boolean = false)
 
     /** The conversation on screen right now (app in front, chat open), or null. */
     var onScreen: String? = null
@@ -39,6 +43,8 @@ class NotificationTracker(private val store: ChatStore) {
 
     private val threads = LinkedHashMap<String, MutableList<Line>>()
     private val dirty = LinkedHashSet<String>()
+    /** Conversations with news that calls for an alert since the last [drain]. */
+    private val alerts = HashSet<String>()
 
     fun message(e: Entry, m: Message, kind: String) {
         val lines = threads[e.id]
@@ -59,12 +65,19 @@ class NotificationTracker(private val store: ChatStore) {
         if (m.isCall && !Calls.line(m, store::isMe).missed) return
         val list = threads.getOrPut(e.id) { mutableListOf() }
         if (list.any { it.id == m.id }) return
+        val joined = m.voicemail?.let { v -> list.indexOfFirst { it.call != null && it.call == v.call } } ?: -1
+        if (joined >= 0) {
+            list[joined] = list[joined].copy(id = m.id, n = m.n, text = "${list[joined].text} · ${text(m)}", call = null)
+            dirty += e.id
+            return
+        }
         list += Line(
             id = m.id, n = m.n, senderAddr = m.from.addr, senderName = store.nameIn(e, m.from.addr), text = text(m),
-            at = if (m.persist) com.amolven.hcp.core.text.Times.millis(m.ts.recv) else store.arrivedAt(e, m), ephemeral = !m.persist,
+            at = if (m.persist) com.amolven.hcp.core.text.Times.millis(m.ts.recv) else store.arrivedAt(e, m), ephemeral = !m.persist, call = m.call?.id,
         )
         while (list.size > MAX_LINES) list.removeAt(0)
         dirty += e.id
+        alerts += e.id
     }
 
     /** Our read marker in [conv] is now [n]: everything up to it is read, and disappearing lines go too. */
@@ -91,8 +104,9 @@ class NotificationTracker(private val store: ChatStore) {
 
     /** Conversations whose notification changed since the last call: the thread to show, or null to cancel. */
     fun drain(): List<Pair<String, Thread?>> {
-        val out = dirty.map { it to thread(it) }
+        val out = dirty.map { it to thread(it)?.copy(update = it !in alerts) }
         dirty.clear()
+        alerts.clear()
         for ((conv, t) in out) if (t == null) threads.remove(conv)
         return out
     }

@@ -94,6 +94,8 @@ data class MessageItem(
     val callLine: Calls.Line? = null,
     /** Whether a call row offers Call back (the server has calls, and we're not in one). */
     val canCallBack: Boolean = false,
+    /** Whether a call row offers to leave a message (my unanswered call, §6.9). */
+    val canLeaveMessage: Boolean = false,
     /** Whether this chat takes reactions (`features`): without, existing ones show but can't be tapped. */
     val canReact: Boolean = true,
     /** The sender's network beside their name in an external group ("XMPP"), or null. */
@@ -111,6 +113,7 @@ interface MessageHandler {
     fun openFile(file: FileRef)
     fun refresh(m: Message)
     fun callBack(m: Message)
+    fun leaveMessage(m: Message) {}
     /** Where a bubble is on screen, so the actions overlay can draw it again in place. */
     fun placed(id: String, bounds: androidx.compose.ui.geometry.Rect) {}
 }
@@ -174,7 +177,7 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
     val row = item.row
     val m = row.message
     if (m.isCall) {
-        CallLogView(m, item.time, item.callLine ?: Calls.Line(m.fallback ?: "Call", false), if (item.canCallBack) { { handler.callBack(m) } } else null)
+        CallLogView(m, item.time, item.callLine ?: Calls.Line(m.fallback ?: "Call", false), if (item.canCallBack) { { handler.callBack(m) } } else null, if (item.canLeaveMessage) { { handler.leaveMessage(m) } } else null)
         return
     }
     val c = Nilaya.colors
@@ -414,16 +417,18 @@ private fun FileRow(f: FileRef, fg: Color, onOut: Boolean, onClick: () -> Unit) 
 
 /**
  * A call log row (`hcp.call`, §6.9): centred, worded for the viewer ("Voice call · No answer" for the caller,
- * "Missed voice call" in red for those who missed it), with Call back.
+ * "Missed voice call" in red for those who missed it), with Call back or, for my own unanswered call,
+ * Leave a message.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun CallLogView(m: Message, time: String, line: Calls.Line, onCallBack: (() -> Unit)?) {
+fun CallLogView(m: Message, time: String, line: Calls.Line, onCallBack: (() -> Unit)?, onLeaveMessage: (() -> Unit)? = null) {
     val c = Nilaya.colors
     val tint = if (line.missed) c.danger else c.muted
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+    androidx.compose.foundation.layout.FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
             modifier = Modifier.clip(RoundedCornerShape(50)).background(c.surface2).padding(horizontal = 12.dp, vertical = 6.dp)
@@ -435,13 +440,19 @@ fun CallLogView(m: Message, time: String, line: Calls.Line, onCallBack: (() -> U
             NText(line.text, style = Nilaya.type.meta, color = if (line.missed) c.danger else c.fg, maxLines = 1)
             NMeta(time, maxLines = 1)
         }
-        if (onCallBack != null) {
-            Box(
-                modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.border, RoundedCornerShape(50))
-                    .clickable(role = Role.Button, onClick = onCallBack).padding(horizontal = 12.dp, vertical = 6.dp),
-            ) { NText("Call back", style = Nilaya.type.meta, color = c.accent, maxLines = 1) }
-        }
+        if (onLeaveMessage != null) RowAction("Leave a message", onLeaveMessage)
+        else if (onCallBack != null) RowAction("Call back", onCallBack)
     }
+}
+
+/** A small outlined button beside a call log row. */
+@Composable
+private fun RowAction(text: String, onClick: () -> Unit) {
+    val c = Nilaya.colors
+    Box(
+        modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.border, RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+    ) { NText(text, style = Nilaya.type.meta, color = c.accent, maxLines = 1) }
 }
 
 /** Our message on its way: shown at once, retried with the same txn. The meta line says Sending, or Not sent. */
@@ -473,8 +484,8 @@ fun PendingView(row: Timeline.PendingRow, maxWidth: Dp, onRetry: () -> Unit, onD
                     Box(
                         modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center,
-                    ) { NIcon(NIcons.File, tint = fg) }
-                    NText(p.fileName.orEmpty(), style = Nilaya.type.bodyLargeStrong, color = fg, maxLines = 1)
+                    ) { NIcon(if (p.voicemail != null) NIcons.Voicemail else NIcons.File, tint = fg) }
+                    NText(p.voicemail?.let { "Voicemail · ${com.amolven.hcp.core.api.Phone.length(it.seconds)}" } ?: p.fileName.orEmpty(), style = Nilaya.type.bodyLargeStrong, color = fg, maxLines = 1)
                 }
             }
             p.text?.let {

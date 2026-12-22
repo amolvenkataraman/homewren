@@ -152,6 +152,8 @@ data class User(
     val admin: Boolean = false,
     /** `GET /me` only: how far this account's conversations may reach, set by an admin (§6.10, [Reaches]). */
     val reach: String? = null,
+    /** `GET /me` only: people here may leave me a message when I don't answer (§6.9); null from an older server. */
+    val voicemail: Boolean? = null,
     /** `person`, `bot` (§11) or `bridged` (§10). */
     val kind: String = "person",
     /** A bridged person: their network and how they're known there (§10.3). */
@@ -282,6 +284,8 @@ data class Call(
     /** Members who declined (§6.9). */
     val declined: List<String> = emptyList(),
     @SerialName("end_reason") val endReason: String? = null,
+    /** The caller may leave a message: nobody answered (yet), and the person called takes them (§6.9). */
+    @SerialName("takes_voicemail") val takesVoicemail: Boolean = false,
     // Only in a call through a bridge (§10.11, Phone.kt):
     val line: CallLine? = null,
     val remote: CallRemote? = null,

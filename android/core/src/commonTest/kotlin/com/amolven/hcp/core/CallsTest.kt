@@ -1,5 +1,7 @@
 package com.amolven.hcp.core
 
+import com.amolven.hcp.core.calls.Voicemails
+import com.amolven.hcp.core.api.Voicemail
 import com.amolven.hcp.core.api.Call
 import com.amolven.hcp.core.api.CallJoin
 import com.amolven.hcp.core.api.Event
@@ -160,6 +162,54 @@ class CallsTest {
         tracker.message(e, theirs.copy(id = "m_miss", n = 901), "msg.new")
         val thread = tracker.drain().single().second!!
         assertEquals("Missed voice call", thread.lines.last().text)
+    }
+
+    // ---------------------------------------------------------------- voicemail
+
+    @Test
+    fun `a voicemail joins its missed call's notification without a second alert`() {
+        val r = Recorded.load()
+        val (store, _) = recordedStore(r)
+        val e = store.entry(r.direct)!!
+        val tracker = NotificationTracker(store)
+        val missed = row(call(by = r.bob, state = "ended", ended = "2026-12-14T19:00:45Z", reason = "missed", conv = r.direct)).copy(id = "m_miss", n = 901, conv = r.direct, from = From(r.bob))
+        val left = Message("m_vm", r.direct, 902, From(r.bob), type = Message.TYPE_FILE, voicemail = Voicemail(missed.call!!.id, 14))
+        tracker.message(e, missed, "msg.new")
+        assertFalse(tracker.drain().single().second!!.update)
+        tracker.message(e, left, "msg.new")
+        val joined = tracker.drain().single().second!!
+        assertTrue(joined.update)
+        assertEquals(listOf("Missed voice call · Voicemail · 0:14"), joined.lines.map { it.text })
+        // Read or cleared meanwhile: the voicemail is news of its own.
+        tracker.clear(r.direct)
+        tracker.drain()
+        tracker.message(e, left, "msg.new")
+        assertFalse(tracker.drain().single().second!!.update)
+    }
+
+    @Test
+    fun `only my newest unanswered call offers to leave a message`() {
+        val r = Recorded.load()
+        val (store, _) = recordedStore(r)
+        val e = store.entry(r.direct)!!
+        val c = call(by = r.asha, state = "ended", ended = "2026-12-14T19:00:45Z", reason = "missed", conv = r.direct).copy(takesVoicemail = true)
+        val mine = row(c).copy(id = "m_c", n = 901, conv = r.direct, from = From(r.asha))
+        assertTrue(Voicemails.offers(e, mine, store::isMe))
+        assertFalse(Voicemails.offers(e, mine.copy(call = c.copy(takesVoicemail = false)), store::isMe))
+        assertFalse(Voicemails.offers(e, mine.copy(call = c.copy(by = r.bob)), store::isMe))
+        store.upsertMessage(Message("m_vm", r.direct, 902, From(r.asha), type = Message.TYPE_FILE, voicemail = Voicemail(c.id, 14)))
+        assertFalse(Voicemails.offers(store.entry(r.direct)!!, mine, store::isMe))
+    }
+
+    @Test
+    fun `a WAV header and levels`() {
+        val h = Voicemails.wavHeader(32_000)
+        assertEquals("RIFF", h.decodeToString(0, 4))
+        assertEquals("WAVEfmt ", h.decodeToString(8, 16))
+        fun int(at: Int) = (0..3).sumOf { (h[at + it].toInt() and 0xff) shl (8 * it) }
+        assertEquals(listOf(32_036, 16_000, 32_000, 32_000), listOf(int(4), int(24), int(28), int(40)))
+        assertEquals(0f, Voicemails.level(ShortArray(10), 10))
+        assertTrue(Voicemails.level(ShortArray(10) { 16_000 }, 10) > 0.8f)
     }
 
     // ---------------------------------------------------------------- participants

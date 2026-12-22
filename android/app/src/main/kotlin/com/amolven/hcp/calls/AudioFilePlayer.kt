@@ -31,6 +31,8 @@ class AudioFilePlayer(private val context: Context, private val inCall: () -> Bo
     private var player: MediaPlayer? = null
     private var loading: Job? = null
     private var ticks: Job? = null
+    /** A recording made here and not sent yet: its file, by the id it's played under. */
+    private var own: Pair<String, File>? = null
     private val dir get() = File(context.cacheDir, "voice")
     private val manager get() = context.getSystemService(AudioManager::class.java)
     private val focus by lazy {
@@ -48,6 +50,18 @@ class AudioFilePlayer(private val context: Context, private val inCall: () -> Bo
         load(file)
     }
 
+    /** The file to play for [id], already on the phone (null: none any more). */
+    fun local(id: String, file: File?) {
+        stop()
+        own = file?.let { id to it }
+    }
+
+    /** Stops and forgets what is loaded. */
+    fun stop() {
+        release()
+        now.value = VoicePlayer.Now()
+    }
+
     override fun seek(file: FileRef, fraction: Float) {
         val p = player ?: return
         if (now.value.id != file.id) return
@@ -57,11 +71,12 @@ class AudioFilePlayer(private val context: Context, private val inCall: () -> Bo
 
     private fun load(file: FileRef) {
         release()
-        val url = file.url ?: return
+        val here = own?.takeIf { it.first == file.id }?.second
+        val url = if (here != null) "" else file.url ?: return
         now.value = VoicePlayer.Now(file.id, loading = true)
         loading = main.launch {
             try {
-                val local = withContext(Dispatchers.IO) { fetch(url) }
+                val local = here ?: withContext(Dispatchers.IO) { fetch(url) }
                 val p = MediaPlayer()
                 player = p
                 p.setAudioAttributes(ATTRIBUTES)

@@ -95,6 +95,9 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
     /** Plays voicemail and other audio files in the chats. */
     val voicePlayer = com.amolven.hcp.calls.AudioFilePlayer(context) { callManager.state.value.active }
 
+    /** Leaving a message after a call here wasn't answered (§6.9). */
+    val voicemail = com.amolven.hcp.calls.VoicemailRecorder(context, this)
+
     var saved by mutableStateOf(sessions.load())
         private set
 
@@ -444,6 +447,7 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
         store.reset()
         tracker.clearAll()
         callManager.shutdown()
+        voicemail.wipe()
         notifier.cancelAll()
         written.clear()
         outboxLoaded = false

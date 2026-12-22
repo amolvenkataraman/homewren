@@ -96,7 +96,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 
 /** Starts a call (asking for the microphone and camera first) and opens the call screen. */
-class CallStarter(private val chat: Chat, private val context: Context, private val ask: (Boolean, (CallGrants) -> Unit) -> Unit) {
+class CallStarter(internal val chat: Chat, private val context: Context, private val ask: (Boolean, (CallGrants) -> Unit) -> Unit) {
     /** [line]: which line a call through a bridge goes over; null takes the one used last in that chat (§10.11). */
     fun start(conv: String, kind: String, line: String? = null) {
         val video = kind == "video"
@@ -106,6 +106,8 @@ class CallStarter(private val chat: Chat, private val context: Context, private 
         }
     }
 
+    internal fun withMicrophone(then: () -> Unit) = ask(false) { then() }
+
     fun join(call: Call) {
         ask(call.video) { g ->
             chat.callManager.join(call, video = call.video && g.camera)
@@ -113,6 +115,9 @@ class CallStarter(private val chat: Chat, private val context: Context, private 
         }
     }
 }
+
+/** Records a message for the person who didn't answer [call] (§6.9). */
+fun CallStarter.leaveMessage(call: Call) = withMicrophone { chat.voicemail.begin(call) }
 
 @Composable
 fun rememberCallStarter(chat: Chat): CallStarter {
@@ -389,6 +394,9 @@ private fun ChatScreenBody(chat: Chat, nav: Nav, conv: String, jumpTo: String?, 
         override fun callBack(m: Message) {
             starter.start(conv, m.call?.kind ?: "audio")
         }
+        override fun leaveMessage(m: Message) {
+            m.call?.let(starter::leaveMessage)
+        }
         override fun placed(id: String, bounds: androidx.compose.ui.geometry.Rect) {
             bubbles[id] = bounds
         }
@@ -621,6 +629,7 @@ private fun messageItem(
         group = e.isGroup,
         callLine = if (m.isCall) Calls.line(m, store::isMe, store::personName) else null,
         canCallBack = m.isCall && canCall && !m.deleted && e.info.has(Feature.Calls),
+        canLeaveMessage = m.isCall && canCall && com.amolven.hcp.core.calls.Voicemails.offers(e, m, store::isMe),
         canReact = e.info.has(Feature.Reactions),
         nameTag = if (e.isGroup && e.info.external) member?.let { e.info.memberNetwork(it) }?.let { Networks.label(it) } else null,
         network = if (e.info.external && !store.isMe(m.from.addr)) member?.let { e.info.memberNetwork(it) } else null,

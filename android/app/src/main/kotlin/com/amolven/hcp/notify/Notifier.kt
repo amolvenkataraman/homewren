@@ -105,7 +105,7 @@ class Notifier(private val context: Context) {
             .setSilent(quiet)
             .setContentIntent(openIntent(thread.conv))
             .setAutoCancel(true)
-            .setOnlyAlertOnce(replied != null)
+            .setOnlyAlertOnce(replied != null || thread.update)
             .setWhen(thread.lines.lastOrNull()?.at ?: System.currentTimeMillis())
             .setShowWhen(true)
             .addAction(reply)

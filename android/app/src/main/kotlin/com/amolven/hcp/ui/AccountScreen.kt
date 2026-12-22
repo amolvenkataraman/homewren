@@ -325,6 +325,13 @@ fun AccountScreen(
                             NListRow("Message requests", meta = "${store.requests.size} waiting", icon = NIcons.Chat, trailing = { NChevron() }, onClick = { page = "requests" })
                         }
                         NListRow("Notifications", meta = if (background) "Stay connected" else "Only while the app is open", icon = NIcons.Bell, trailing = { NChevron() }, onClick = { page = "notifications" })
+                        me?.voicemail?.let { on ->
+                            com.amolven.nilaya.ui.NSwitchRow(
+                                "Voicemail", checked = on, icon = NIcons.Voicemail, enabled = !busy && cs != null,
+                                meta = if (on) "People here can leave a message when you don’t answer" else "People here can’t leave a message when you don’t answer",
+                                onChange = { v -> act { store.updateMe(cs!!.api.updateMe(voicemail = v)) } },
+                            )
+                        }
                         NListRow(
                             "Works without internet",
                             meta = when {

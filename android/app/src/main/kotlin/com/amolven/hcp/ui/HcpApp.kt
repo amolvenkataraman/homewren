@@ -95,6 +95,7 @@ private fun SignedIn(chat: Chat, openConv: MutableState<String?>) {
         openConv.value = null
     }
     AskForNotifications(chat)
+    VoicemailDialog(chat)
     chat.saved?.let { ThirdPartyWarningOnce(chat, it.origin) }
     BackHandler(enabled = stack.size > 1) { nav.pop() }
 

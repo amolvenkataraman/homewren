@@ -237,6 +237,7 @@ class ChatSession(
         upload: Upload? = null,
         previewUri: String? = null,
         previewIsImage: Boolean = false,
+        voicemail: com.amolven.hcp.core.api.Voicemail? = null,
         txn: String = Texts.newTxn(),
     ): Job? {
         val trimmed = text.trim()
@@ -245,7 +246,7 @@ class ChatSession(
         val p = Pending(
             txn = txn, conv = conv, type = if (upload != null) Message.TYPE_FILE else Message.TYPE_TEXT,
             text = trimmed.ifEmpty { null }, replyTo = replyTo, persist = persist, sent = now().toString(),
-            upload = upload, previewUri = previewUri, previewIsImage = previewIsImage,
+            upload = upload, previewUri = previewUri, previewIsImage = previewIsImage, voicemail = voicemail,
         )
         store.addPending(p)
         return run(conv, txn)
@@ -323,6 +324,7 @@ class ChatSession(
                                 put("id", ref.id)
                                 ref.name?.let { put("name", it) }
                             })))
+                            p.voicemail?.let { put("voicemail", buildJsonObject { put("call", it.call); put("seconds", it.seconds) }) }
                             if (!p.persist) put("persist", false)
                         }
                         val m = api.send(conv, payload)

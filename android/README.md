@@ -134,6 +134,10 @@ skipped.
   sensor, picture-in-picture for video, and a green bar in the app while a call runs on another screen. The call runs
   in its own foreground service (phoneCall, microphone, camera) with Hang up on its notification. Call rows are worded
   for the reader ("Voice call · No answer", "You declined a voice call", "Missed voice call", "Video call · 5 s").
+- **Voicemail:** when a call here isn't answered or is declined, and while it still rings, you can leave a message: record
+  (three minutes at most), listen, redo, discard or send (`calls/VoicemailRecorder.kt`, WAV at 16 kHz). The microphone is on
+  only while that dialog is on screen. The missed call and its voicemail are one notification with one sound. Settings ›
+  Voicemail turns off being left messages.
 - **Offline:** the last sync (conversations and their 50 latest messages) is kept as small JSON files in the app's
   no-backup storage, so the app opens instantly and works read-only offline. Sends wait and retry with the same
   `txn`, so a retry never sends twice.
