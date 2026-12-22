@@ -46,8 +46,14 @@ func loopbackHost(h string) bool {
 type Dialer struct {
 	AllowLoopback bool
 	Resolver      *net.Resolver
-	d             net.Dialer
+
+	dial func(ctx context.Context, network, addr string) (net.Conn, error) // tests; nil: a net.Dialer
 }
+
+const (
+	dialTimeout = 30 * time.Second       // one address
+	dialStagger = 250 * time.Millisecond // between addresses (RFC 8305)
+)
 
 // DialContext dials addr after checking every address it resolves to.
 func (d *Dialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -70,26 +76,106 @@ func (d *Dialer) DialContext(ctx context.Context, network, addr string) (net.Con
 			return nil, err
 		}
 	}
-	var firstErr error
-	for _, ip := range ips {
-		ip = ip.Unmap()
+	var addrs []string
+	var refused error
+	for _, ip := range interleave(ips) {
 		if !d.allowed(ip) {
-			if firstErr == nil {
-				firstErr = fmt.Errorf("%s resolves to %s, which a bridge may not reach", host, ip)
+			if refused == nil {
+				refused = fmt.Errorf("%s resolves to %s, which a bridge may not reach", host, ip)
 			}
 			continue
 		}
-		d.d.Timeout = 30 * time.Second
-		c, err := d.d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-		if err == nil {
-			return c, nil
-		}
-		if firstErr == nil {
-			firstErr = err
+		addrs = append(addrs, net.JoinHostPort(ip.String(), port))
+	}
+	switch {
+	case len(addrs) > 0:
+		return d.race(ctx, network, addrs)
+	case refused != nil:
+		return nil, refused
+	}
+	return nil, fmt.Errorf("%s has no address", host)
+}
+
+// interleave orders addresses for race: the resolver's order, with IPv6 and
+// IPv4 taking turns.
+func interleave(ips []netip.Addr) []netip.Addr {
+	var first, second []netip.Addr
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		if len(first) == 0 || ip.Is4() == first[0].Is4() {
+			first = append(first, ip)
+		} else {
+			second = append(second, ip)
 		}
 	}
-	if firstErr == nil {
-		firstErr = fmt.Errorf("%s has no address", host)
+	out := make([]netip.Addr, 0, len(ips))
+	for i := range max(len(first), len(second)) {
+		if i < len(first) {
+			out = append(out, first[i])
+		}
+		if i < len(second) {
+			out = append(out, second[i])
+		}
+	}
+	return out
+}
+
+// race connects to the first address that answers, starting the next one
+// when an attempt fails or has taken dialStagger (Happy Eyeballs, RFC 8305).
+// One at a time, a network whose IPv6 goes nowhere cost 30 seconds per IPv6
+// address on every new connection.
+func (d *Dialer) race(ctx context.Context, network string, addrs []string) (net.Conn, error) {
+	dial := d.dial
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: dialTimeout}).DialContext
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // stops the attempts that lost
+	type result struct {
+		c   net.Conn
+		err error
+	}
+	results := make(chan result, len(addrs))
+	next, running := 0, 0
+	start := func() {
+		addr := addrs[next]
+		next++
+		running++
+		go func() {
+			c, err := dial(ctx, network, addr)
+			results <- result{c, err}
+		}()
+	}
+	start()
+	t := time.NewTicker(dialStagger)
+	defer t.Stop()
+	var firstErr error
+	for running > 0 {
+		select {
+		case <-t.C:
+			if next < len(addrs) {
+				start()
+			}
+		case r := <-results:
+			running--
+			if r.err == nil {
+				go func(n int) { // close any that connected at the same moment
+					for range n {
+						if l := <-results; l.c != nil {
+							_ = l.c.Close()
+						}
+					}
+				}(running)
+				return r.c, nil
+			}
+			if firstErr == nil {
+				firstErr = r.err
+			}
+			if next < len(addrs) {
+				start()
+				t.Reset(dialStagger)
+			}
+		}
 	}
 	return nil, firstErr
 }
