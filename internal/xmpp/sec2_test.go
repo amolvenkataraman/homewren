@@ -122,12 +122,11 @@ func TestSEC2_ComponentRevokedGrant(t *testing.T) {
 	fc.expect("the message", bodyIs("before"))
 	x := e.login("bob", "phone")
 	x.send(`<presence><show>away</show></presence>`)
-	fc.expect("Bob's presence", func(el *xmpp.Element) bool {
-		return el.Name() == "presence" && el.Get("to") == tgDomain && el.Get("type") == ""
-	})
+	// Telegram's lock is red, so the gateway never learns Bob's status (§6.12).
+	fc.quiet(400*time.Millisecond, func(el *xmpp.Element) bool { return el.Name() == "presence" && el.Get("to") == tgDomain })
 
 	// The owner's reach drops below open: the gateway forgets them at once
-	// (offline), and their presence no longer goes to it.
+	// (offline).
 	setReach(t, alice, "bob", "verified")
 	fc.expect("Bob offline for the gateway", func(el *xmpp.Element) bool {
 		return el.Name() == "presence" && el.Get("type") == "unavailable" && strings.HasPrefix(el.Get("from"), "bob@")

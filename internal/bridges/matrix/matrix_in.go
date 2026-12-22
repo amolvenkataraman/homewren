@@ -267,7 +267,12 @@ func (g *Gateway) onInvite(ctx context.Context, a *account, room id.RoomID, inv 
 		if p.Request != "" {
 			return nil
 		}
-		_, err := a.cli.JoinRoomByID(ctx, room) // our join arrives in the timeline and adds the member
+		done, err := g.joining(ctx, a)
+		if err != nil {
+			return err
+		}
+		defer done()
+		_, err = a.cli.JoinRoomByID(ctx, room) // our join arrives in the timeline and adds the member
 		return err
 	}
 	ghost, err := g.ensureGhost(ctx, nil, room, id.UserID(inv.Inviter), "")
@@ -313,6 +318,11 @@ func (g *Gateway) onInvite(ctx context.Context, a *account, room id.RoomID, inv 
 // the portal's lock.
 func (g *Gateway) joinPortal(ctx context.Context, a *account, p *Portal) error {
 	room := id.RoomID(p.RoomID)
+	done, err := g.joining(ctx, a) // offline until the room's servers are reported
+	if err != nil {
+		return err
+	}
+	defer done()
 	if _, err := a.cli.JoinRoomByID(ctx, room); err != nil {
 		return err
 	}

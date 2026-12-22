@@ -233,6 +233,7 @@ func (g *Gateway) Logout(ctx context.Context) error {
 	defer g.mu.Unlock()
 	a := g.account()
 	if a != nil {
+		g.ShowOffline(ctx)
 		if _, err := a.cli.Logout(ctx); err != nil && !errors.Is(err, mautrix.MUnknownToken) {
 			if unreachable(err) {
 				return fmt.Errorf("the Matrix homeserver can't be reached, so the device is still logged in: %w", err)

@@ -294,7 +294,12 @@ func (w *worker) runBridge(ctx context.Context, m *bridgehost.Msg) (err error) {
 	if err := g.Start(ctx, Creds{AccessToken: acct.AccessToken, PickleKey: acct.PickleKey}); err != nil {
 		return err
 	}
-	return g.Run(ctx)
+	err = g.Run(ctx)
+	// Stopping: the account shows nothing for its owner any more (§6.12).
+	octx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	g.ShowOffline(octx)
+	return err
 }
 
 func sameStart(a, b *bridgehost.Msg) bool {

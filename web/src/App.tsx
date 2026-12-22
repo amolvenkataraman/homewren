@@ -297,7 +297,10 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       <UpdateBar />
       <CallBar current={entry ? conv : null} onReturn={open} />
       <NotifyHint />
-      <div className="flex min-h-0 flex-1">
+      {/* Clipped, not hidden: the details panel starts its slide past the right
+          edge, and that must never make the page scroll sideways (a hidden
+          overflow can still be scrolled by focus()). tools/web-panel-check.mjs */}
+      <div className="flex min-h-0 flex-1 overflow-x-clip">
         <aside
           className={`${entry ? 'hidden sm:flex' : 'flex'} w-full shrink-0 flex-col border-line bg-rail sm:w-80 sm:border-r lg:w-[22rem]`}
           aria-label="Conversations"

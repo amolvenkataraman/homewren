@@ -93,6 +93,7 @@ type compConn struct {
 	pending map[string]func(*Element) // iqs the server sent, by id
 	asked   map[string]time.Time      // iqs people's apps sent the gateway, by full JID|id
 	echo    map[string]time.Time      // actions applied from the gateway, not to relay back
+	told    string                    // the owner's state as last sent (presence.go)
 	ended   bool
 }
 
@@ -269,6 +270,7 @@ func (c *compConn) run(parent context.Context) {
 		c.loop()
 	}()
 	s.goSafe("component "+c.domain+" rejoin", c.rejoin)
+	s.goSafe("component "+c.domain+" owner presence", c.greet)
 	for {
 		el, err := c.next()
 		if err != nil {
@@ -1525,6 +1527,7 @@ func byOwnerAddr(s *Server, owner *store.User, addr string) bool {
 func (c *compConn) forget(p store.User) {
 	c.send(E(nsClient, "presence", "type", "unavailable", "from", c.personJID(p, false), "to", c.domain))
 	c.mu.Lock()
+	c.told = hub.Offline
 	var leave []*compRoom
 	for k, r := range c.rooms {
 		if r.owner.ID == p.ID {
@@ -1901,25 +1904,6 @@ func (s *Server) componentRoute(ss *session, el *Element) bool {
 	}
 	c.send(el) // the gateway's own commands, registration, disco, chat states
 	return true
-}
-
-// presenceToComponents sends a person's presence to the gateways they
-// allowed (a gateway may show it on the network).
-func (s *Server) presenceToComponents(ss *session, p *Element) {
-	if ss.remote {
-		return
-	}
-	s.compMu.Lock()
-	list := make([]*compConn, 0, len(s.comps))
-	for _, c := range s.comps {
-		list = append(list, c)
-	}
-	s.compMu.Unlock()
-	for _, c := range list {
-		if s.st.IsOwner(ss.user.ID, c.b.ID) && s.reachOpen(ss.ctx, ss.user.ID) {
-			c.send(copyPresence(p, ss.full, c.domain))
-		}
-	}
 }
 
 // compJID is the JID a component's bridged user has on the gateway's

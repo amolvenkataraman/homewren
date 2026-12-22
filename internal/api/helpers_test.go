@@ -24,6 +24,7 @@ import (
 	"hcpd/internal/config"
 	"hcpd/internal/hub"
 	"hcpd/internal/media"
+	"hcpd/internal/mirror"
 	"hcpd/internal/store"
 	"hcpd/migrations"
 )
@@ -93,6 +94,13 @@ func testHub() *hub.Hub {
 	return h
 }
 
+// runMirror runs a server's status mirror (spec §6.12) with short timings.
+func runMirror(ctx context.Context, a *api.Server) {
+	a.Mirror().SetTimings(mirror.Timings{Settle: 10 * time.Millisecond, Recheck: 100 * time.Millisecond, Sweep: 500 * time.Millisecond,
+		Refresh: time.Minute, Retry: 100 * time.Millisecond, GiveUp: time.Minute, Cleanup: time.Hour})
+	go a.Mirror().Run(ctx)
+}
+
 func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 	t.Helper()
 	ctx := context.Background()
@@ -131,7 +139,10 @@ func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 	e.hub = testHub()
 	e.api = api.New(e.cfg, st, e.hub, disk)
 	e.srv.Config.Handler = e.api
+	mctx, stopMirror := context.WithCancel(ctx)
+	runMirror(mctx, e.api)
 	t.Cleanup(func() {
+		stopMirror()
 		e.srv.CloseClientConnections()
 		e.srv.Close()
 		pool.Close()

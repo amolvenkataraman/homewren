@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// presence.ts: online, away, do not disturb, offline (spec §6.12), among the
-// people on this server only. Pure rules, no React and no network, so they
+// presence.ts: online, away, do not disturb, offline (spec §6.12). Pure rules, no React and no network, so they
 // are easy to test (test/presence.test.ts); store.ts keeps the live state
 // and sync.ts talks to the server.
 //
 // The server sends a snapshot when a socket starts watching (any presence
 // op) and then one event per change. People on this server who aren't listed
 // are offline. Bridged people (`matrix/bob:example.org`) show a state only
-// while their bridge reports one: unlisted, they show nothing, not offline.
-// Everyone else (bots, other people's bridges, people on other servers) has
-// no presence at all: apps show nothing for them, never "offline".
+// while their bridge reports one, and people on other HCP servers only while
+// their server does: unlisted, they show nothing, not offline. Everyone else
+// (bots, other people's bridges, XMPP contacts elsewhere) has no presence at
+// all: apps show nothing for them, never "offline".
 
+import { LEVEL_TEXT, type ConvLevel } from './security.ts'
 import type { BridgeObj, Conversation, Member, User } from './types'
 
 export type PresenceState = 'online' | 'idle' | 'dnd' | 'offline'
@@ -146,13 +147,22 @@ export function isBridgedPerson(w: Who, domain?: string | null): boolean {
   return w.kind === 'bridged' || BRIDGED_RE.test(addr)
 }
 
+/** Someone on another HCP server (`bob@b.example`): their server may tell ours their status. */
+export function isRemoteHcp(w: Who, domain?: string | null): boolean {
+  if (w.kind && w.kind !== 'person') return false
+  if (w.network && w.network !== 'hcp') return false
+  const addr = presenceKey(w.addr, domain)
+  return addr.includes('@') && !addr.includes(':') && !BRIDGED_RE.test(addr)
+}
+
 /**
  * A person's presence as shown: null when they have none; offline when not
- * listed. A bridged person shows only what their bridge reported (§6.12),
+ * listed. A bridged person shows only what their bridge reported (§6.12), and
+ * someone on another HCP server only what their server did,
  * and nothing (not offline) when it reported nothing.
  */
 export function presenceOf(model: PresenceModel, w: Who, myAddr: string | null | undefined, domain?: string | null): Presence | null {
-  if (isBridgedPerson(w, domain)) return model.people.get(presenceKey(w.addr, domain)) || null
+  if (isBridgedPerson(w, domain) || isRemoteHcp(w, domain)) return model.people.get(presenceKey(w.addr, domain)) || null
   if (!hasPresence(w, myAddr, domain)) return null
   const key = presenceKey(w.addr, domain)
   if (myAddr && key === presenceKey(myAddr, domain)) return model.me ? myShown(model.me) : null
@@ -201,6 +211,35 @@ export function bridgeRunningText(running: boolean): string {
 }
 
 // ---------------------------------------------------------------------------
+// My status outside this server (GET /me/status-sharing)
+
+export interface ShareConn {
+  kind: 'hcp' | 'xmpp' | 'bridge'
+  name: string
+  net?: string
+  level: string
+  shared: boolean
+  why?: string
+}
+
+export interface Sharing {
+  enabled: boolean
+  connections: ShareConn[]
+}
+
+/** A lock level from the wire; one this app doesn't know reads as the worst. */
+export function asLevel(l: string): ConvLevel {
+  return l in LEVEL_TEXT ? (l as ConvLevel) : 'compromised'
+}
+
+/** Under a connection: whether my status goes there, or why not. */
+export function shareNote(c: ShareConn): string {
+  if (!c.shared) return `Not shown. ${c.why || ''}`.trim()
+  if (c.kind === 'bridge') return 'Shown on your account there.'
+  return 'Shown to people there you have a chat with.'
+}
+
+// ---------------------------------------------------------------------------
 // Choosing a status
 
 export const STATUS_CHOICES: { status: Status; label: string; about?: string }[] = [
@@ -211,7 +250,7 @@ export const STATUS_CHOICES: { status: Status; label: string; about?: string }[]
     label: 'Do not disturb',
     about: 'No notification sounds or pop-ups; calls show in the app without ringing. Mentions still count as unread.',
   },
-  { status: 'invisible', label: 'Invisible', about: 'You’ll appear offline, but you can still use HCP as usual.' },
+  { status: 'invisible', label: 'Invisible', about: 'You’ll appear offline to everyone, here and on other servers, but you can still use HCP as usual.' },
 ]
 
 export interface UntilChoice {

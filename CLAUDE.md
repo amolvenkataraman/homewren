@@ -20,6 +20,7 @@ internal/store            all SQL; one file per aggregate (users, convs, message
 internal/auth             password hashing, sessions/tokens, middleware
 internal/api              HTTP handlers, JSON in/out, error mapping
 internal/hub              in-memory fan-out of new events to open WebSockets and long-polls
+internal/mirror           people's status outside this server (spec §6.12): decided by store.StatusSharing, yellow lock or better
 internal/media            content-addressed blob storage on disk
 web/                      the separate PWA web client (React + Tailwind, Vite); not part of the Go build
 internal/localaccess      local access (spec §4.1): LAN and VPN addresses, the local listener's own certificate

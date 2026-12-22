@@ -2,7 +2,11 @@
 
 package hub
 
-import "time"
+import (
+	"maps"
+	"strings"
+	"time"
+)
 
 // Bridged people's presence (spec §6.12, §10.3). A bridge reports what its
 // network says about the people it brings in (PUT /bridge/users/{addr}/
@@ -10,8 +14,9 @@ import "time"
 // household members who share a portal with that person (the audience the
 // API computes) and the bridge's owner. A report expires to offline after
 // a TTL unless refreshed, and when the bridge's own feed goes offline,
-// because networks miss "went offline" events. Nothing about anyone's
-// presence goes out to a network.
+// because networks miss "went offline" events. People on other HCP servers
+// (§12.10) work the same way, with their server as the reporter. What goes
+// out is internal/mirror's business, not this file's.
 
 // BridgedTTL is how long a bridged person's reported state lasts without a
 // refresh.
@@ -43,10 +48,12 @@ func (p *Presence) SetBridged(id PresenceIdent, bridgeID, bridgeUser string, v V
 		v.Mobile = false
 	}
 	r.view, r.bridgeUser = v, bridgeUser
+	was := r.audience
 	r.audience = map[string]bool{}
 	for _, a := range audience {
 		r.audience[a] = true
 	}
+	u.audDirty = u.audDirty || !maps.Equal(was, r.audience)
 	if r.ttl != nil {
 		r.ttl.Stop()
 	}
@@ -68,6 +75,25 @@ func (p *Presence) dropBridged(userID, bridgeID string) {
 	}
 	delete(u.bridged, bridgeID)
 	p.schedule(u)
+}
+
+// DropSource ends every report from a peer (source, and source|viewer): it
+// was removed or paused.
+func (p *Presence) DropSource(source string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, u := range p.users {
+		for k, r := range u.bridged {
+			if k != source && !strings.HasPrefix(k, source+"|") {
+				continue
+			}
+			if r.ttl != nil {
+				r.ttl.Stop()
+			}
+			delete(u.bridged, k)
+			p.schedule(u)
+		}
+	}
 }
 
 // bridgeOffline drops every report from a bridge whose own user went

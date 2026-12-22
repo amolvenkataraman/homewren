@@ -2,6 +2,7 @@ package com.amolven.hcp.core.state
 
 import com.amolven.hcp.core.api.Bridges
 import com.amolven.hcp.core.api.Hcp
+import com.amolven.hcp.core.net.ConvLevel
 import com.amolven.hcp.core.text.DateNames
 import com.amolven.hcp.core.text.Times
 import kotlinx.datetime.DateTimeUnit
@@ -51,8 +52,8 @@ data class PushPayload(
 }
 
 /**
- * What an avatar's indicator shows. People without presence (bots, other servers) get none, and so do bridged people
- * whose bridge hasn't reported them.
+ * What an avatar's indicator shows. People without presence (bots, XMPP contacts elsewhere) get none, and so do
+ * bridged people and people on other HCP servers nobody has reported.
  */
 enum class PresenceState(val label: String) {
     Online("online"),
@@ -139,6 +140,14 @@ object Presence {
         return kind == "bridged" || Bridges.isBridgedAddr(a)
     }
 
+    /** Someone on another HCP server (`bob@b.example`): they show a state only while their server tells ours one. */
+    fun remoteHcp(addr: String?, kind: String? = "person", network: String? = null, domain: String?): Boolean {
+        val a = addr?.trim().orEmpty()
+        if ((kind ?: "person") != "person" || (network ?: "hcp") != "hcp") return false
+        if ('@' !in a || ':' in a || a.startsWith("*") || Bridges.isBridgedAddr(a)) return false
+        return domain == null || !a.substringAfterLast('@').equals(domain.trim(), ignoreCase = true)
+    }
+
     /** "Bob, away": the avatar's spoken name. */
     fun describe(name: String, state: PresenceState?): String = if (state == null) name else "$name, ${state.label}"
 
@@ -190,6 +199,35 @@ object Presence {
 
     /** Do not disturb: no sounds or pop-ups, calls don't ring. From your status, or your combined state. */
     fun quiet(me: PresenceInfo?, now: Instant): Boolean = me != null && (me.state == "dnd" || ownStatus(me, now) == OwnStatus.Dnd)
+}
+
+/**
+ * Whether your status also shows on other servers and networks, and where (`GET`/`PUT /me/status-sharing`, §6.12).
+ * The server never sends it over an amber or red lock, whatever [enabled] says.
+ */
+@Serializable
+data class StatusSharing(val enabled: Boolean = true, val connections: List<ShareConnection> = emptyList())
+
+/** One server or bridge you're connected to: its lock, whether your status goes there, and if not, [why]. */
+@Serializable
+data class ShareConnection(
+    val kind: String = "",
+    val name: String = "",
+    val net: String? = null,
+    val level: String = "",
+    val shared: Boolean = false,
+    val why: String? = null,
+) {
+    /** Its lock; a level this app doesn't know reads as the worst. */
+    val lock: ConvLevel get() = ConvLevel.entries.firstOrNull { it.wire == level } ?: ConvLevel.Compromised
+
+    /** Whether the status goes there, or why not. */
+    val note: String
+        get() = when {
+            !shared -> listOfNotNull("Not shown.", why?.ifBlank { null }).joinToString(" ")
+            kind == "bridge" -> "Shown on your account there."
+            else -> "Shown to people there you have a chat with."
+        }
 }
 
 /** Everyone's presence, keyed by canonical address. A snapshot replaces it all. */

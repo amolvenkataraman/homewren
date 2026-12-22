@@ -79,6 +79,7 @@ type pUser struct {
 
 	bridged  map[string]*bridgedReport // a bridged person: reports by bridge id (presence_bridged.go)
 	audience map[string]bool           // a bridged person: who saw the last change
+	audDirty bool                      // a bridged person: the audience changed, not (only) the state
 }
 
 // PresenceSession is one connected device: a WebSocket, an XMPP session, or
@@ -110,6 +111,17 @@ type Presence struct {
 	linger   time.Duration // going offline waits this long (reconnects)
 	pollHold time.Duration // a long-poll feed counts this long after a poll ends
 	now      func() time.Time
+
+	onShown func(PresenceIdent) // SetOnShown
+}
+
+// SetOnShown sets a function told when what others see of a person changed
+// (after the debounce; never for bridges' users or people from elsewhere).
+// It is called with the presence lock held: it must not call back.
+func (p *Presence) SetOnShown(fn func(PresenceIdent)) {
+	p.mu.Lock()
+	p.onShown = fn
+	p.mu.Unlock()
 }
 
 func newPresence(h *Hub) *Presence {
@@ -376,7 +388,7 @@ func (p *Presence) compute(u *pUser) View {
 // person would go offline (a reconnect within it changes nothing).
 func (p *Presence) schedule(u *pUser) {
 	v := p.compute(u)
-	if v == u.shown {
+	if v == u.shown && !u.audDirty {
 		return
 	}
 	now := p.now()
@@ -414,17 +426,31 @@ func (p *Presence) fire(userID string) {
 		}
 	}
 	if u.bridged != nil {
-		// A bridged person: to the audience, and to whoever saw the last
-		// change (so a lost audience sees them go offline).
-		aud := u.audienceOf()
+		// A bridged person, or one on another server: a change goes to the
+		// audience, the current state to whoever joined it, and offline to
+		// whoever is no longer in it.
+		aud, lost, joined := u.audienceOf(), map[string]bool{}, map[string]bool{}
 		for a := range u.audience {
-			aud[a] = true
+			if !aud[a] {
+				lost[a] = true
+			}
 		}
 		if v != u.shown {
-			u.shown = v
-			p.h.presenceAudience(aud, eventFrame("presence", Person{Addr: u.Addr, View: v}))
+			joined = aud
+		} else {
+			for a := range aud {
+				if !u.audience[a] {
+					joined[a] = true
+				}
+			}
 		}
-		u.audience = u.audienceOf()
+		if len(joined) > 0 {
+			p.h.presenceAudience(joined, eventFrame("presence", Person{Addr: u.Addr, View: v}))
+		}
+		if len(lost) > 0 && u.shown.State != Offline {
+			p.h.presenceAudience(lost, eventFrame("presence", Person{Addr: u.Addr, View: View{State: Offline}}))
+		}
+		u.shown, u.audience, u.audDirty = v, aud, false
 		if len(u.bridged) == 0 {
 			u.bridged = nil
 		}
@@ -435,6 +461,9 @@ func (p *Presence) fire(userID string) {
 		u.shown = v
 		others := eventFrame("presence", Person{Addr: u.Addr, View: v})
 		p.h.presenceFanout(u.ID, u.Owner, others, eventFrame("presence", p.selfLocked(u)))
+		if u.Owner == "" && p.onShown != nil {
+			p.onShown(u.PresenceIdent)
+		}
 		if u.Owner != "" && v.State == Offline {
 			p.bridgeOffline(u.ID) // a bridge stopped: its reports end (presence_bridged.go)
 		}

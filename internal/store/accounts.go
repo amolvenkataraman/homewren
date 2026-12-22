@@ -253,6 +253,7 @@ type AdminUserUpdate struct {
 // devices whose sessions ended (so the caller closes their connections).
 // Disabling, or setting a new password, ends every session of the account.
 func (s *Store) AdminUpdateUser(ctx context.Context, addr string, u AdminUserUpdate) (AdminUser, []string, error) {
+	defer s.shareChanged()
 	lp, ok := s.localpartOf(addr)
 	if !ok {
 		return AdminUser{}, nil, herr.NotFoundf("no such user")

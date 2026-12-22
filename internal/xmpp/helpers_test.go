@@ -32,6 +32,7 @@ import (
 	"hcpd/internal/config"
 	"hcpd/internal/hub"
 	"hcpd/internal/media"
+	"hcpd/internal/mirror"
 	"hcpd/internal/store"
 	"hcpd/internal/xmpp"
 	"hcpd/migrations"
@@ -166,6 +167,10 @@ func newEnvFor(t *testing.T, dom string, cert tls.Certificate, opts ...func(*xmp
 		t.Fatal(err)
 	}
 	e.xs.OnMsg = a.QueueMessagePush
+	a.Mirror().SetTimings(mirror.Timings{Settle: 10 * time.Millisecond, Recheck: 100 * time.Millisecond, Sweep: 500 * time.Millisecond,
+		Refresh: time.Minute, Retry: 100 * time.Millisecond, GiveUp: time.Minute, Cleanup: time.Hour})
+	e.xs.UseMirror(a.Mirror())
+	go a.Mirror().Run(ctx)
 	a.Mount("PUT /v1/xmpp-upload/{slot}/{name}", e.xs.UploadHandler())
 	a.Mount("GET /v1/xmpp-upload/{slot}/{name}", e.xs.UploadHandler())
 	e.srv.Config.Handler = a

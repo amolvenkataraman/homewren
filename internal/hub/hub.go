@@ -5,7 +5,10 @@
 // never stored. The database stays the source of truth: a wake only says "look".
 package hub
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // Sub is one waiting connection or long-poll.
 type Sub struct {
@@ -25,7 +28,13 @@ type Hub struct {
 
 	// Presence is everyone's presence, in memory only (spec §6.12).
 	Presence *Presence
+
+	onWake atomic.Pointer[func()] // SetOnWake
 }
+
+// SetOnWake sets a function called whenever events committed. It must not
+// block or call back into the hub.
+func (h *Hub) SetOnWake(fn func()) { h.onWake.Store(&fn) }
 
 func New() *Hub {
 	h := &Hub{subs: map[string]map[*Sub]struct{}{}, viewers: map[*Sub]struct{}{}}
@@ -63,6 +72,9 @@ func (h *Hub) Unsubscribe(s *Sub) {
 
 // Wake tells every connection of these users to check for new events.
 func (h *Hub) Wake(users ...string) {
+	if fn := h.onWake.Load(); fn != nil {
+		(*fn)()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, u := range users {

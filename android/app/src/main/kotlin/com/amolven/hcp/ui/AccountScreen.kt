@@ -179,7 +179,7 @@ fun AccountScreen(
                 when (page) {
                     "notifications" -> "Notifications"; "devices" -> "Devices"; "about" -> "About"
                     "local" -> "Works without internet"
-                    "who" -> "Who can message me"; "requests" -> "Message requests"; "reach" -> "People's reach"; "adminBridges" -> "Bridges on this server"
+                    "who" -> "Who can message me"; "status" -> "Your status"; "requests" -> "Message requests"; "reach" -> "People's reach"; "adminBridges" -> "Bridges on this server"
                     else -> "Settings"
                 },
                 onBack = { if (page != start) page = if (page == "adminBridges") bridgesFrom else "main" else nav.pop() },
@@ -238,6 +238,7 @@ fun AccountScreen(
                     }
                     // Reach, contact rules and requests (spec §6.10): ReachSettings.kt.
                     "who" -> WhoCanMessagePage(cs, host)
+                    "status" -> StatusSharingPage(cs, host)
                     "requests" -> RequestsPage(chat, host, onOpen = { nav.openChat(it) })
                     "reach" -> PeopleReachPage(cs, host, onBridges = { bridgesFrom = "reach"; page = "adminBridges" })
                     "adminBridges" -> AdminBridgesPage(cs, host)
@@ -333,6 +334,7 @@ fun AccountScreen(
                             },
                             icon = NIcons.Home, trailing = { NChevron() }, onClick = { page = "local" },
                         )
+                        NListRow("Your status", meta = "Where people see you're online", icon = NIcons.Eye, trailing = { NChevron() }, onClick = { page = "status" })
                         NListRow("Who can message me", meta = "People outside your household", icon = NIcons.Shield, trailing = { NChevron() }, onClick = { page = "who" })
                         NListRow("Bridges", meta = "Chat with people on Matrix, Discord, WhatsApp…", icon = NIcons.NetBridge, trailing = { NChevron() }, onClick = { nav.push(Route.Bridges) })
                         if (me?.admin == true) {

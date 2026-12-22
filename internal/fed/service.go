@@ -811,6 +811,24 @@ type Info struct {
 	Features []string `json:"features"`
 }
 
+// SendPresence tells a peer its people's friends' statuses (spec §12.10).
+// The caller retries; a server that doesn't take them (404) has no business
+// being asked again until it says so in /fed/info.
+func (f *Service) SendPresence(ctx context.Context, domain string, body []byte) error {
+	p, err := f.usablePeer(ctx, domain)
+	if err != nil {
+		return err
+	}
+	res, err := f.Do(ctx, p, "POST", "/fed/presence", body, nil)
+	if err != nil {
+		return err
+	}
+	if res.Status == http.StatusNotFound {
+		return nil
+	}
+	return res.Err()
+}
+
 // refreshInfo learns a peer's version and federated features.
 func (f *Service) refreshInfo(ctx context.Context, p store.FedPeer) error {
 	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)

@@ -542,6 +542,7 @@ func validNetwork(n string) bool { return netRE.MatchString(n) }
 
 // SetContactRules changes a person's rules per network.
 func (s *Store) SetContactRules(ctx context.Context, userID string, in map[string]RuleUpdate) error {
+	defer s.shareChanged()
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		for network, u := range in {
 			if !validNetwork(network) {
@@ -615,6 +616,7 @@ func cleanMatch(network, match string) (string, error) {
 
 // AllowContact adds an allowlist entry (idempotent).
 func (s *Store) AllowContact(ctx context.Context, userID, network, match string) error {
+	defer s.shareChanged()
 	m, err := cleanMatch(network, match)
 	if err != nil {
 		return err
@@ -632,6 +634,7 @@ func (s *Store) AllowContact(ctx context.Context, userID, network, match string)
 
 // DisallowContact removes an allowlist entry.
 func (s *Store) DisallowContact(ctx context.Context, userID, network, match string) error {
+	defer s.shareChanged()
 	m, err := cleanMatch(network, match)
 	if err != nil {
 		return err
@@ -1224,6 +1227,7 @@ func (s *Store) SetReach(ctx context.Context, tx pgx.Tx, userID, reach string) (
 	if fn := s.reachChanged.Load(); fn != nil {
 		(*fn)(userID, reach)
 	}
+	s.shareChanged()
 	return s.leaveOutOfReach(ctx, tx, userID)
 }
 

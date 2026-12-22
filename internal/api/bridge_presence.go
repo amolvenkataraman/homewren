@@ -15,8 +15,8 @@ import (
 // (spec §10.3, §6.12). It is kept in memory only, debounced like people's,
 // expires after hub.BridgedTTL unless refreshed and when the bridge's feed
 // stops, and goes only to the owner and the household members who share a
-// portal with that person. Presence only comes in: nothing about HCP
-// people's presence goes out to a network.
+// portal with that person. The other way, a bridge may learn its owner's
+// status only: bridgeOwnerPresence (mirror.go).
 func (s *Server) bridgePresence(w http.ResponseWriter, r *http.Request, b *store.Bridge) {
 	var req struct {
 		State  string `json:"state"`

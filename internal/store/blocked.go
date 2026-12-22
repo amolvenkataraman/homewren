@@ -29,6 +29,7 @@ func (s *Store) LoadBlockedHosts(ctx context.Context) error {
 		return err
 	}
 	thirdparty.SetCustom(es)
+	s.shareChanged()
 	return nil
 }
 

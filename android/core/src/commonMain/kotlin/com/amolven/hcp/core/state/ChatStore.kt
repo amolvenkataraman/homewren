@@ -581,11 +581,12 @@ class ChatStore(
 
     /**
      * What [addr]'s avatar shows; null (nothing) for those without presence, or before the server has said. A bridged
-     * person shows only a state their bridge reported (§6.12): unknown is nothing, never offline.
+     * person shows only a state their bridge reported (§6.12), someone on another HCP server only one their server did:
+     * unknown is nothing, never offline.
      */
     fun presenceOf(addr: String?, kind: String? = "person", network: String? = null): PresenceState? {
         if (!presence.known) return null
-        if (Presence.bridgedPerson(addr, kind, discovery?.domain)) {
+        if (Presence.bridgedPerson(addr, kind, discovery?.domain) || Presence.remoteHcp(addr, kind, network, discovery?.domain)) {
             return presence[canon(addr)]?.takeIf { it.state != "offline" }?.let { PresenceState.of(it) }
         }
         if (!Presence.has(addr, kind, network, me?.addr, discovery?.domain)) return null

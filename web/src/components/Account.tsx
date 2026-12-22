@@ -12,6 +12,7 @@ import { LIST_VERSION, customCount, effectiveList, listVersion, onListChange } f
 import { useWarnings } from '../lib/tpwarn'
 import { WarnDetails } from './ThirdParty'
 import WhoCanMessage from './ContactRules'
+import StatusSharing from './StatusSharing'
 import { MyBridges } from './Bridges'
 import LocalAccess from './LocalAccess'
 import { fmtListTime } from '../lib/text'
@@ -45,6 +46,9 @@ export default function AccountDialog({
       </div>
       <div className="mt-4 max-h-[calc(100dvh-9rem)] space-y-7 overflow-y-auto pr-1">
         <Profile />
+        <Section title="Your status">
+          <StatusSharing />
+        </Section>
         <Notifications />
         <Section title="Who can message you">
           <WhoCanMessage />

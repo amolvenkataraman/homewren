@@ -473,7 +473,12 @@ func (g *Gateway) ensureJoined(ctx context.Context, p *Portal, a *account) error
 			return nil
 		}
 	}
-	_, err := a.cli.JoinRoomByID(ctx, id.RoomID(p.RoomID))
+	done, err := g.joining(ctx, a)
+	if err != nil {
+		return err
+	}
+	defer done()
+	_, err = a.cli.JoinRoomByID(ctx, id.RoomID(p.RoomID))
 	return err
 }
 

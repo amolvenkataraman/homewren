@@ -31,7 +31,9 @@ export default function InfoPanel({ convId, onClose }: { convId: string; onClose
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   useEffect(() => {
-    ref.current?.focus()
+    // Without scrolling to it: the panel is still sliding in from past the right
+    // edge, and following it there pushed the conversation list off the left.
+    ref.current?.focus({ preventScroll: true })
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape' && !document.querySelector('dialog[open]')) closeRef.current()
     }

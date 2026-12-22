@@ -219,5 +219,18 @@ Presence profile (spec §6.12; `TestP1…TestP6` in `internal/api/presence_test.
 - **P6. Quiet pushes:** a person in do not disturb gets pushes with `quiet: true` and normal urgency, others unchanged, and normal pushes again after.
 - **A52b. XMPP:** XMPP `away`/`xa`, `dnd`, CSI inactive and unavailable map to idle, dnd, idle and offline for HCP apps; HCP activity and chosen status reach XMPP apps from `<user>@<domain>/hcp`, and probes are answered with it.
 
+Status outside the server (spec §6.12, §10.3, §12.10, §14.3; `TestMS1…TestMS7` in `internal/api/mirror_test.go`, `TestMX1`/`TestMX2` in `internal/xmpp/mirror_test.go`, `TestOwnerPresenceOut…` in `internal/bridges/matrix/presence_out_test.go`):
+
+- **MS1. States:** online, idle, dnd and offline reach a paired server; invisible sends the same as offline.
+- **MS2. The lock worsens:** a proxy seen in front of the peer (amber or red) gets one `offline` and nothing after.
+- **MS3. Never over red:** a connection that is red from the start never gets anything; nor does a chat with a bad path.
+- **MS4. The switch and strangers:** switching off sends `offline` once; no accepted chat, no status.
+- **MS5. Retry and stop:** a failed send is repeated with the latest state; stopping the server says offline.
+- **MS6. Between two servers:** Bob sees Alice's status, only people in a chat with her do, and a server can't report anyone else's people.
+- **MS7. Bridges:** a bridge learns its owner's status only if its lock allows it.
+- **MX1. XMPP contacts elsewhere** see the combined presence from the resource `hcp`; invisible is `unavailable`; the switch works.
+- **MX2. Gateways:** a yellow gateway gets its owner's combined presence, a red one never.
+- **Matrix:** states map to `online`, `unavailable` and `offline`; a room with a listed server silences it; stopping, and starting after a crash, says offline.
+
 ## Definition of done
 All acceptance tests pass, `go vet` and `go test ./...` are clean, `docker compose up` (or `podman-compose up` on the dev laptop) starts a working server from scratch, and the README says how to run it.

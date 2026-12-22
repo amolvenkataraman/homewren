@@ -58,7 +58,8 @@ func newFedServerMode(t *testing.T, domain, mode string) *fedServer {
 // database, as a restarted process would.
 func (f *fedServer) start(mode string) {
 	f.t.Helper()
-	if f.stop != nil {
+	again := f.stop != nil
+	if again {
 		f.stop()
 		time.Sleep(100 * time.Millisecond)
 		f.api = api.New(f.cfg, f.st, testHub(), f.disk)
@@ -68,6 +69,9 @@ func (f *fedServer) start(mode string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	f.stop = cancel
 	f.t.Cleanup(cancel)
+	if again {
+		runMirror(ctx, f.api)
+	}
 	err := f.api.EnableFederation(ctx, api.FedOptions{Mode: mode, URL: f.tls.URL + "/v1", RootCAs: f.roots,
 		PollTimeout: 2 * time.Second, DiscoveryURL: func(d string) string { return f.disc[d] },
 		OpenAllowPrivate: true}) // test servers listen on 127.0.0.1

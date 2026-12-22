@@ -165,10 +165,10 @@ func TestXS1ServerToServerExternal(t *testing.T) {
 	if v.Get("type") != "result" || v.Child("vcard-temp", "vCard").ChildText("", "FN") != "Bob" {
 		t.Fatalf("remote vCard: %s", v)
 	}
-	// Presence: Alice's available presence reaches Bob, her chat partner.
+	// Presence: Alice's combined presence reaches Bob, her chat partner.
 	ca.send(`<presence><show>away</show></presence>`)
 	cb.expect("alice's presence", func(el *xmpp.Element) bool {
-		return el.Name() == "presence" && strings.HasPrefix(el.Get("from"), "alice@alpha.test/") && el.ChildText("", "show") == "away"
+		return el.Name() == "presence" && el.Get("from") == "alice@alpha.test/hcp" && el.ChildText("", "show") == "away"
 	})
 }
 
