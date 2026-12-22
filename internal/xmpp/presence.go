@@ -3,10 +3,13 @@
 package xmpp
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 
 	"hcpd/internal/hub"
+	"hcpd/internal/mirror"
+	"hcpd/internal/store"
 )
 
 // Presence among the server's people (spec §6.12, §14.3). An XMPP session
@@ -15,7 +18,8 @@ import (
 // state indication of inactive is idle too. <presence type="unavailable"/>
 // while connected hides the session. What other XMPP apps here see of a
 // person is their combined presence from every device, HCP apps included,
-// from the resource "hcp" (presenceRes); nothing of it leaves the server.
+// from the resource "hcp" (presenceRes). So is what contacts on other
+// servers and gateways get, when they may know it (internal/mirror).
 
 // presenceRes is the resource a person's combined presence comes from.
 const presenceRes = "hcp"
@@ -79,7 +83,6 @@ func (ss *session) presenceEvent(typ string, data json.RawMessage) {
 			return
 		}
 		if d.Addr == ss.user.Addr {
-			ss.noteSelf(d.Status)
 			return
 		}
 		if personAddr(d.Addr) {
@@ -90,7 +93,6 @@ func (ss *session) presenceEvent(typ string, data json.RawMessage) {
 		if json.Unmarshal(data, &snap) != nil {
 			return
 		}
-		ss.noteSelf(snap.Me.Status)
 		for _, p := range snap.People {
 			if personAddr(p.Addr) {
 				ss.send(ss.srv.presenceStanza(p.Addr, p.View, ss.full))
@@ -99,37 +101,137 @@ func (ss *session) presenceEvent(typ string, data json.RawMessage) {
 	}
 }
 
-// noteSelf follows the person's chosen status: becoming invisible, or
-// visible again, re-sends this session's presence to contacts on other
-// servers (unavailable while invisible).
-func (ss *session) noteSelf(status string) {
-	inv := status == hub.StatusInvisible
-	ss.mu.Lock()
-	changed := inv != ss.invisible
-	ss.invisible = inv
-	p, avail := ss.presence, ss.available
-	ss.mu.Unlock()
-	if changed && avail && p != nil {
-		ss.remotePresence(p)
+// --- outside this server (spec §6.12, §14.3) ---
+
+// UseMirror lets people's status go to contacts on other XMPP servers and to
+// gateways, as far as m allows. Without it, none does.
+func (s *Server) UseMirror(m *mirror.Mirror) {
+	s.mirror.Store(m)
+	if s.cfg.S2S {
+		m.SetSender(store.ShareXMPP, s.sendStatuses)
+	}
+	m.SetBridgeHook(func(bridgeID, state string) {
+		s.compMu.Lock()
+		var c *compConn
+		for _, x := range s.comps {
+			if x.b.ID == bridgeID {
+				c = x
+			}
+		}
+		s.compMu.Unlock()
+		if c != nil {
+			c.ownerPresence(state)
+		}
+	})
+}
+
+// sendStatuses delivers combined presence to contacts at one domain.
+func (s *Server) sendStatuses(ctx context.Context, domain string, sts []mirror.Status) error {
+	if err := s.ensurePeer(ctx, domain); err != nil {
+		return err
+	}
+	for _, st := range sts {
+		s.sendRemote(s.presenceStanza(st.As, hub.View{State: st.State}, st.To))
+	}
+	return nil
+}
+
+// tellAgain sends a contact elsewhere the person's current presence, if they
+// may know it: their server asked, or an app addressed them.
+func (s *Server) tellAgain(ctx context.Context, u store.User, bare string) {
+	if m := s.mirror.Load(); m != nil {
+		m.Again(ctx, store.ShareXMPP, u.ID, u.Addr, bare)
 	}
 }
 
-// remotePresence sends this session's own presence to contacts on other XMPP
-// servers who share a chat with the person (as before presence existed), or
-// unavailable while the person is invisible. The combined presence never
-// goes there.
-func (ss *session) remotePresence(p *Element) {
-	if !ss.srv.cfg.S2S || ss.remote {
+// visible reports whether a contact elsewhere may know the person is here.
+func (s *Server) visible(ctx context.Context, userID, bare string) bool {
+	m := s.mirror.Load()
+	return m != nil && m.Visible(ctx, store.ShareXMPP, userID, bare)
+}
+
+// directed handles an app's own presence to an address on another server.
+// Rooms there get it (joining one is the person's own doing), and so do
+// subscription requests. A contact gets what the server says of the person,
+// never this app's own word: it doesn't know about their other devices, or
+// that they chose to be invisible.
+func (ss *session) directed(el *Element, to jid) {
+	s := ss.srv
+	typ, bare := el.Get("type"), to.bare()
+	ss.mu.Lock()
+	room := ss.farRooms[bare]
+	if el.Child(nsMUC, "x") != nil && typ == "" && to.resource != "" {
+		if ss.farRooms == nil {
+			ss.farRooms = map[string]bool{}
+		}
+		ss.farRooms[bare], room = true, true
+	}
+	if room && typ == "unavailable" {
+		delete(ss.farRooms, bare)
+	}
+	ss.mu.Unlock()
+	switch typ {
+	case "", "unavailable":
+		if !room {
+			s.tellAgain(ss.ctx, ss.user, bare)
+			return
+		}
+		if st, _ := s.hub.Presence.Status(ss.user.ID); st == hub.StatusInvisible {
+			// In the room, but nothing about how they are.
+			kept := el.Children[:0:0]
+			for _, c := range el.Children {
+				if n := c.Name(); n != "show" && n != "status" && n != "priority" {
+					kept = append(kept, c)
+				}
+			}
+			el.Children = kept
+		}
+	}
+	ss.noteRemote(to)
+	s.sendRemote(el)
+}
+
+// inFarRoom reports whether an app of the person's joined a room elsewhere.
+func (s *Server) inFarRoom(userID, bare string) bool {
+	for _, ss := range s.sessionsOf(userID) {
+		ss.mu.Lock()
+		in := ss.farRooms[bare]
+		ss.mu.Unlock()
+		if in {
+			return true
+		}
+	}
+	return false
+}
+
+// appPush: a push (XEP-0357) from a server this person's rules let in, to
+// an account that is a push app server. Not while they are invisible.
+func (s *Server) appPush(userID string, iq *Element, from jid) bool {
+	st, _ := s.hub.Presence.Status(userID)
+	return from.local == "" && iq.Get("type") == "set" && iq.Child(nsPubSub, "pubsub") != nil && st != hub.StatusInvisible
+}
+
+// ownerPresence tells a gateway its owner's combined presence, when it
+// changed and only as far as its lock allows (offline otherwise).
+func (c *compConn) ownerPresence(state string) {
+	b := c.srv.st.BridgeByID(c.b.ID)
+	if b == nil || b.Owner == nil {
 		return
 	}
-	if st, _ := ss.srv.hub.Presence.Status(ss.user.ID); st == hub.StatusInvisible && p.Get("type") == "" {
-		p = E(nsClient, "presence", "type", "unavailable")
+	c.mu.Lock()
+	same := c.told == state || (c.told == "" && state == hub.Offline)
+	c.told = state
+	c.mu.Unlock()
+	if !same {
+		c.send(c.srv.presenceStanza(c.srv.localpartOfAddr(*b.Owner), hub.View{State: state}, c.domain))
 	}
-	partners, err := ss.srv.st.XMPPRemotePartners(ss.ctx, ss.user.ID)
-	if err != nil {
-		return
-	}
-	for _, a := range partners {
-		ss.srv.sendRemote(copyPresence(p, ss.full, a))
+}
+
+// greet tells a gateway that just connected its owner's presence.
+func (c *compConn) greet() {
+	if m := c.srv.mirror.Load(); m != nil {
+		if st, err := m.Owner(c.ctx, c.srv.st.BridgeByID(c.b.ID)); err == nil {
+			c.ownerPresence(st)
+		}
 	}
 }

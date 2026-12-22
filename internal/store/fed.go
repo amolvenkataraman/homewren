@@ -121,6 +121,7 @@ func (s *Store) SetFedPeerStatus(ctx context.Context, domain, status string) err
 		return herr.BadRequestf(`status is "paired" or "disabled"`)
 	}
 	tag, err := s.Pool.Exec(ctx, `UPDATE fed_peers SET status=$2 WHERE domain=$1`, domain, status)
+	s.shareChanged()
 	if err == nil && tag.RowsAffected() == 0 {
 		return herr.NotFoundf("no such peer")
 	}
@@ -130,6 +131,7 @@ func (s *Store) SetFedPeerStatus(ctx context.Context, domain, status string) err
 // DeleteFedPeer forgets a peer. Replicas of its conversations stay, frozen.
 func (s *Store) DeleteFedPeer(ctx context.Context, domain string) error {
 	tag, err := s.Pool.Exec(ctx, `DELETE FROM fed_peers WHERE domain=$1`, domain)
+	s.shareChanged()
 	if err == nil && tag.RowsAffected() == 0 {
 		return herr.NotFoundf("no such peer")
 	}
@@ -199,6 +201,7 @@ func (s *Store) retierDomain(ctx context.Context, domain string, change func(tx 
 		}
 		return nil
 	})
+	s.shareChanged()
 	if err == nil && len(updated) > 0 {
 		if fn := s.convsUpdated.Load(); fn != nil && *fn != nil {
 			(*fn)(updated)
@@ -207,14 +210,25 @@ func (s *Store) retierDomain(ctx context.Context, domain string, change func(tx 
 	return err
 }
 
-// SetFedPeerVia records a third-party proxy seen in front of a peer ("" for none).
+// SetFedPeerVia records a third-party proxy seen in front of a peer ("" for
+// none). It changes the lock, so conversations there get conv.updated.
 func (s *Store) SetFedPeerVia(ctx context.Context, domain, via string) error {
 	var v *string
 	if via != "" {
 		v = &via
 	}
-	_, err := s.Pool.Exec(ctx, `UPDATE fed_peers SET via=$2 WHERE domain=$1 AND via IS DISTINCT FROM $2`, domain, v)
-	return err
+	var changed bool
+	err := s.Pool.QueryRow(ctx, `SELECT via IS DISTINCT FROM $2 FROM fed_peers WHERE domain=$1`, domain, v).Scan(&changed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil || !changed {
+		return err
+	}
+	return s.retierDomain(ctx, domain, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE fed_peers SET via=$2 WHERE domain=$1`, domain, v)
+		return err
+	})
 }
 
 // FedPeerResult records the outcome of a pull.
@@ -606,6 +620,7 @@ const (
 	FeatSearch        = "search"         // server-side search (optional; this server only)
 	FeatCalls         = "calls"          // voice and video calls (optional, Calls profile)
 	FeatBots          = "bots"           // bots (optional, Bots profile)
+	FeatPresence      = "presence"       // between servers only (GET /fed/info): takes POST /fed/presence (§12.10)
 )
 
 // BaseFeatures every HCP server implements (Core and Media).
@@ -707,8 +722,14 @@ func (r *remoteScan) remote() *remoteOf {
 // party describes a remote server for the lock sheet.
 func party(r *remoteOf) Party {
 	if r.network != NetworkHCP {
-		return Party{Kind: "network", Name: r.domain, Level: LevelPlatform,
+		p := Party{Kind: "network", Name: r.domain, Level: LevelPlatform,
 			Why: "Reached through " + strings.ToUpper(r.network) + " federation: another network, run by whoever runs " + r.domain + "."}
+		// A server on the third-party list is at that entry's level (§5.4).
+		if e, ok := thirdparty.Match(r.domain); ok {
+			p.Level, p.Host = Worse(p.Level, e.Level), e.Host
+			p.Why = "Reached through " + strings.ToUpper(r.network) + " federation at " + e.Host + " (" + e.Category + "). " + thirdparty.Categories()[e.Category].Why
+		}
+		return p
 	}
 	p := Party{Kind: "server", Name: r.domain}
 	if r.url != nil {

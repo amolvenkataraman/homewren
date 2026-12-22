@@ -35,7 +35,7 @@ type session struct {
 	inactive  bool   // CSI
 	show      string // the latest available presence's <show>
 	pres      *hub.PresenceSession
-	invisible bool              // the person chose invisible (presence.go)
+	farRooms  map[string]bool   // rooms on other servers this app joined (presence.go)
 	rooms     map[string]string // joined groups: conversation id -> our nick
 	ended     bool
 

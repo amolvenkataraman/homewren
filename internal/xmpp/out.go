@@ -443,8 +443,7 @@ func (ss *session) handlePresence(el *Element) {
 	if to.domain != s.cfg.Domain {
 		// Directed presence to another server: rooms there, subscriptions.
 		if s.cfg.S2S && !ss.remote && to.domain != "" && s.checkPeer(to.domain) == nil && s.reachOpen(ss.ctx, ss.user.ID) {
-			ss.noteRemote(to)
-			s.sendRemote(el)
+			ss.directed(el, to) // presence.go
 		}
 		return
 	}
@@ -490,9 +489,8 @@ func copyPresence(p *Element, from, to string) *Element {
 }
 
 // broadcastPresence sends a session's own presence to the person's other
-// sessions, to the gateways they allowed and to contacts on other XMPP
-// servers. Other people here see the person's combined presence instead
-// (presence.go), never a session's own.
+// sessions. Other people, here and elsewhere, and gateways get the person's
+// combined presence instead (presence.go), never a session's own.
 func (ss *session) broadcastPresence(p *Element) {
 	for _, o := range ss.srv.sessionsOf(ss.user.ID) {
 		if o == ss {
@@ -500,6 +498,4 @@ func (ss *session) broadcastPresence(p *Element) {
 		}
 		o.send(copyPresence(p, ss.full, o.full))
 	}
-	ss.srv.presenceToComponents(ss, p) // gateways the user allowed (component.go)
-	ss.remotePresence(p)
 }

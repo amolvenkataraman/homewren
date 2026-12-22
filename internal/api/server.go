@@ -23,6 +23,7 @@ import (
 	"hcpd/internal/hub"
 	"hcpd/internal/limit"
 	"hcpd/internal/media"
+	"hcpd/internal/mirror"
 	"hcpd/internal/push"
 	"hcpd/internal/store"
 	"hcpd/internal/thirdparty"
@@ -66,6 +67,8 @@ type Server struct {
 	closeOnce sync.Once
 
 	builtin builtinState // built-in bridges (builtin.go)
+
+	mirror *mirror.Mirror // people's status on other servers and networks (mirror.go)
 }
 
 // New wires the routes. The server is API-only: web clients are hosted
@@ -77,8 +80,9 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	}
 	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: newLimiter(burst, 6*time.Second), fails: limit.NewBackoff(), mux: http.NewServeMux(), closing: make(chan struct{}),
 		bridgeLimit: newBridgeLimiter(cfg.BridgeBurst, cfg.BridgeRate), botLimit: newBridgeLimiter(botBurst, botRate)}
-	s.setFeatures()  // spec §2.1 (federation.go)
-	s.loadPresence() // spec §6.12 (presence.go)
+	s.setFeatures()              // spec §2.1 (federation.go)
+	s.loadPresence()             // spec §6.12 (presence.go)
+	s.mirror = mirror.New(st, h) // works once RunMirror is called (mirror.go)
 	// A peer's features or trust changed: wake the members of the
 	// conversations that got conv.updated, and peers pulling this server.
 	st.SetConvsUpdated(func(ids []string) {
@@ -117,6 +121,8 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	m.HandleFunc("GET /v1/presence", a(s.presence))
 	m.HandleFunc("GET /v1/me/status", a(s.myStatus))
 	m.HandleFunc("PUT /v1/me/status", a(s.putStatus))
+	m.HandleFunc("GET /v1/me/status-sharing", a(s.statusSharing)) // mirror.go
+	m.HandleFunc("PUT /v1/me/status-sharing", a(s.putStatusSharing))
 	// Reach, contact rules, requests and choosing the protocol (spec §6.10, reach.go).
 	m.HandleFunc("GET /v1/lookup", a(s.lookup))
 	m.HandleFunc("GET /v1/me/contact-rules", a(s.contactRules))
@@ -154,6 +160,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	m.HandleFunc("DELETE /v1/admin/federation/peers/{domain}", a(s.requireAdmin(s.fedDeletePeer)))
 	m.HandleFunc("POST /v1/fed/pair", s.fedPair)
 	m.HandleFunc("GET /v1/fed/info", s.fedIn(s.fedInfo))
+	m.HandleFunc("POST /v1/fed/presence", s.fedIn(s.fedPresence)) // mirror.go
 	m.HandleFunc("GET /v1/fed/users/{username}", s.fedIn(s.fedUser))
 	m.HandleFunc("GET /v1/fed/events", s.fedIn(s.fedEvents))
 	m.HandleFunc("GET /v1/fed/conversations/{id}", s.fedIn(s.fedConv))
@@ -186,6 +193,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	m.HandleFunc("PUT /v1/bridge/users/{addr}", a(s.bridgeOnly(s.bridgePutUser)))
 	m.HandleFunc("GET /v1/bridge/users/{addr}", a(s.bridgeOnly(s.bridgeUser)))
 	m.HandleFunc("PUT /v1/bridge/users/{addr}/presence", a(s.bridgeOnly(s.bridgePresence))) // bridge_presence.go
+	m.HandleFunc("GET /v1/bridge/owner/presence", a(s.bridgeOnly(s.bridgeOwnerPresence)))   // mirror.go
 	m.HandleFunc("GET /v1/bridge/users", a(s.bridgeOnly(s.bridgeUsers)))
 	m.HandleFunc("POST /v1/bridge/conversations", a(s.bridgeOnly(s.bridgeCreatePortal)))
 	m.HandleFunc("GET /v1/bridge/conversations", a(s.bridgeOnly(s.bridgePortal)))

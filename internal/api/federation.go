@@ -91,6 +91,7 @@ func (s *Server) EnableFederation(ctx context.Context, o FedOptions) error {
 		}
 	}
 	s.fed = f
+	s.mirror.SetSender(store.ShareHCP, s.sendFedPresence) // mirror.go
 	return f.Start(ctx)
 }
 
@@ -136,7 +137,7 @@ func (s *Server) fedFeatures() []string {
 
 // fedInfo is GET /fed/info: version and the features carried across servers.
 func (s *Server) fedInfo(w http.ResponseWriter, r *http.Request, _ store.FedPeer, _ []byte) {
-	writeJSON(w, 200, fed.Info{Version: fed.ProtocolVersion, Features: s.fedFeatures()})
+	writeJSON(w, 200, fed.Info{Version: fed.ProtocolVersion, Features: append(s.fedFeatures(), store.FeatPresence)})
 }
 
 // fedDiscovery adds versions and features, and the Federation profile, to discovery.
@@ -283,6 +284,7 @@ func (s *Server) fedPatchPeer(w http.ResponseWriter, r *http.Request) {
 		s.fed.EnsureLoop(d)
 	} else {
 		s.fed.StopLoop(d)
+		s.hub.Presence.DropSource(fedSource(d)) // nothing more is heard from there
 	}
 	p, _, err := s.st.FedPeer(r.Context(), d)
 	if err != nil {
@@ -303,6 +305,7 @@ func (s *Server) fedDeletePeer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.fed.StopLoop(d)
+	s.hub.Presence.DropSource(fedSource(d))
 	w.WriteHeader(http.StatusNoContent)
 }
 

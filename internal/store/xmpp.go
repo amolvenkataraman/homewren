@@ -490,21 +490,6 @@ func (s *Store) XMPPPushes(ctx context.Context, deviceID string) ([]XMPPPush, er
 	})
 }
 
-// XMPPRemotePartners lists the bare JIDs of remote XMPP contacts who share
-// a direct conversation with a user that the user accepted (their presence
-// goes to them).
-func (s *Store) XMPPRemotePartners(ctx context.Context, userID string) ([]string, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT substr(u.localpart, 6) FROM members a
-		JOIN conversations c ON c.id = a.conv_id AND c.type = 'direct'
-		JOIN members b ON b.conv_id = a.conv_id AND b.user_id <> a.user_id AND b.left_seq IS NULL
-		JOIN users u ON u.id = b.user_id AND u.network = 'xmpp'
-		WHERE a.user_id = $1 AND a.left_seq IS NULL AND a.hold IS NULL`, userID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
-}
-
 // XMPPBlocks lists a user's blocked JIDs (bare JIDs and domains).
 func (s *Store) XMPPBlocks(ctx context.Context, userID string) ([]string, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT jid FROM xmpp_blocks WHERE user_id=$1 ORDER BY jid`, userID)
@@ -516,12 +501,14 @@ func (s *Store) XMPPBlocks(ctx context.Context, userID string) ([]string, error)
 
 // XMPPBlock adds JIDs to a user's block list.
 func (s *Store) XMPPBlock(ctx context.Context, userID string, jids []string) error {
+	defer s.shareChanged()
 	_, err := s.Pool.Exec(ctx, `INSERT INTO xmpp_blocks (user_id, jid) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`, userID, jids)
 	return err
 }
 
 // XMPPUnblock removes JIDs from a user's block list (all of them with none given).
 func (s *Store) XMPPUnblock(ctx context.Context, userID string, jids []string) error {
+	defer s.shareChanged()
 	if jids == nil {
 		jids = []string{}
 	}

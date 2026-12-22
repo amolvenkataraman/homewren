@@ -392,19 +392,14 @@ func (s *Server) fromRemote(ctx context.Context, el *Element) {
 		case name == "presence" && typ == "subscribe":
 			if d == store.Allow {
 				s.sendRemote(E(nsClient, "presence", "type", "subscribed", "from", to.bare(), "to", from.bare()))
+				s.tellAgain(ctx, lu, from.bare())
 			}
 		case name == "presence" && typ == "probe":
 			if d != store.Allow {
 				return
 			}
-			for _, ss := range s.sessionsOf(lu.ID) {
-				ss.mu.Lock()
-				p, avail := ss.presence, ss.available
-				ss.mu.Unlock()
-				if avail && p != nil {
-					s.sendRemote(copyPresence(p, ss.full, from.bare()))
-				}
-			}
+			// The combined presence, or nothing for someone who may not know it.
+			s.tellAgain(ctx, lu, from.bare())
 		case d != store.Allow && !talked:
 			gone() // no vCard, ping or anything else for strangers
 			return
@@ -421,6 +416,10 @@ func (s *Server) fromRemote(ctx context.Context, el *Element) {
 				}
 				bounce("cancel", "service-unavailable", "")
 			}
+		case name == "iq" && (typ == "get" || typ == "set") && !s.visible(ctx, lu.ID, from.bare()) && !s.inFarRoom(lu.ID, from.bare()) && !s.appPush(lu.ID, el, from):
+			// An app's answer would give away that the person is here
+			// (RFC 6121 §8.5.3.2.3): the same as when they aren't.
+			gone()
 		default:
 			// Presence from contacts, rooms on other servers, their messages
 			// and iq traffic: straight to the session(s) addressed.

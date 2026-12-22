@@ -15,7 +15,7 @@ import (
 )
 
 // Presence (spec §6.12): online, idle, do not disturb or offline, among the
-// people on this server only. Live presence is in memory (hub.Presence) and
+// people on this server (mirror.go shows it further). Live presence is in memory (hub.Presence) and
 // travels as ephemeral events; only the status a person chose is stored.
 
 // maxStatusFor is how far ahead a status's expiry may be.

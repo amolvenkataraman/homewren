@@ -182,6 +182,8 @@ func run() error {
 		return err
 	}
 
+	go safe.Loop(ctx, "status mirror", apiSrv.Mirror().Run) // people's status on other servers (spec §6.12)
+
 	// Request contexts end with the drain deadline at the latest (BaseContext);
 	// long-polls and WebSockets end at once when shutdown starts (BeginShutdown).
 	reqCtx, endRequests := context.WithCancel(context.Background())
@@ -222,6 +224,9 @@ func run() error {
 	}
 	log.Print("shutting down")
 	closeMedia()
+	mctx, mcancel := context.WithTimeout(context.Background(), 3*time.Second)
+	apiSrv.Mirror().Stop(mctx) // contacts elsewhere see people go offline
+	mcancel()
 	apiSrv.BeginShutdown() // long-polls answer, WebSockets close: clients reconnect to the next process
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -269,6 +274,7 @@ func startXMPP(ctx context.Context, cfg config.Config, certs *tlscert.Loader, st
 		return err
 	}
 	xs.OnMsg = apiSrv.QueueMessagePush
+	xs.UseMirror(apiSrv.Mirror())
 	if cfg.XMPPS2S {
 		// HCP apps can start chats with XMPP addresses nobody here knows yet.
 		apiSrv.SetFederationFallback(xs.EnsureContact)

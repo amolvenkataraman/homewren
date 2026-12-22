@@ -291,6 +291,7 @@ func (s *Store) loadBridges(ctx context.Context, q querier) error {
 		}
 	}
 	s.bridges.Store(reg)
+	s.shareChanged()
 	return nil
 }
 

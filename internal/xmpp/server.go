@@ -34,6 +34,7 @@ import (
 	"hcpd/internal/hub"
 	"hcpd/internal/limit"
 	"hcpd/internal/media"
+	"hcpd/internal/mirror"
 	"hcpd/internal/store"
 )
 
@@ -124,6 +125,8 @@ type Server struct {
 	compMu   sync.Mutex
 	comps    map[string]*compConn // live components by domain (component.go)
 	compJIDs sync.Map             // localpart -> a component user's JID ("" for none)
+
+	mirror atomic.Pointer[mirror.Mirror] // UseMirror (presence.go)
 
 	// Counters of authenticated incoming server streams, by method.
 	S2SExternal, S2SDialback atomic.Int64
