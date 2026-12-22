@@ -2,6 +2,18 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-22: local access, fixes after an independent review
+Eight findings, all confirmed. Spec §4.1, §5.4, §8.
+- **The clock doesn't decide any more.** A server without a battery clock comes back from a power cut with an old date, and was unreachable just when local access is needed. A statement is current when its binding is this connection's, when it signs the client's nonce (`GET /tls-binding?nonce=`, `nonce_sig`), or, at a pinned address, when the phone already knew the certificate. The browser uses the nonce. `sig` is unchanged, so older apps and servers still work with each other, with the clock check. Chosen over a looser limit, which would have to be years.
+- **Calls ring by the server's clock.** Apps compared `started_at` with their own time and stayed silent when the server was more than 45 seconds behind. `now` in `/sync` and beside events fixes that.
+- **The local certificate names nothing.** It listed every LAN and VPN address the machine ever had, for anyone who connected. Without names there is nothing to leak or to prune, and it no longer changes with the addresses, so browsers accept it once. The price: it can't be installed as a trusted certificate; `HCP_LOCAL_CERT` is for that. It isn't replaced for being "not yet valid" either.
+- **The local listener closes connections to addresses it doesn't hand out**, such as the machine's public IPv6 address.
+- **A pairing link is only an address.** Any web page can open one. The app shows the host and asks before contacting it, and the person compares the code as usual. A code pasted into the app still counts as checked.
+- **Whose VPN is it?** Names are checked against the third-party list, by server and clients. An address in `100.64.0.0/10` that nothing explains is "an unknown VPN" and amber. A VPN of one's own in that range stays green when hcpd sees its interface, or with `HCP_LOCAL_VPN=own`.
+- **The address someone signed in at stays**, also when the server doesn't list it, and the public one is adopted all the same.
+- **An operator's certificate with a new key** no longer locks phones out: they check the server's long-term key at that address, as at a first sign-in. Chosen over publishing the next key ahead, which needs the operator to have it before the renewal.
+- **Browsers:** "compared" is forgotten when the certificate changes, and only a statement signed by the server counts as the public address working.
+
 ## 2026-12-21: built-in Matrix bridge, fixes after an independent review
 Sixteen findings, all confirmed. Spec §10.10; migration 0019; tests in `internal/bridges/matrix/{hostile,isolation,delivery,importer}_test.go`, `internal/api/builtin_test.go`, `internal/bridgehost`.
 - **Encryption state is per account, in schemas of its own.** Several of mautrix's tables (room members, room state, devices, cross-signing keys, message indexes) have no account column, so accounts shared them, and one account's homeserver could add recipients to another's rooms. Each bridge now has two schemas, `bridge_matrix_<hash of its id>_a` and `_b`: one holds the running device, the other lets a new login prepare its keys beside it. Chosen over adding a key to every table, which would mean patching each mautrix query and again at each update. Cost: about 20 small tables an account. One limit of 32 connections covers all accounts, and idle accounts hold none. Deleting a bridge drops its schemas. hcpd creates them, because the worker's role may not.

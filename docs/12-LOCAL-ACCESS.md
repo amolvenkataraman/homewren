@@ -21,15 +21,16 @@ Phones read the addresses from the server while they are connected and keep them
 HCP_LOCAL_LISTEN=:8443
 ```
 
-hcpd listens there with TLS 1.3, beside its normal address. It makes a certificate for this machine's LAN and VPN addresses and keeps it in `HCP_DATA_DIR`. At start it logs the addresses, the certificate's SHA-256 and the server's code.
+hcpd listens there with TLS 1.3, beside its normal address. It makes a certificate and keeps it in `HCP_DATA_DIR`. At start it logs the addresses, the certificate's SHA-256 and the server's code.
 
 - The certificate is self-signed, and that is safe here: no phone accepts it just because it was offered. Phones check it against the server's key, which they already know or which you compare once. A browser shows a warning, and you compare the fingerprint.
-- When the machine's addresses change, hcpd makes a new certificate with the same key. Phones don't notice; browsers have to accept it again. Give the server a fixed address in your router (a DHCP reservation).
-- `HCP_LOCAL_URLS=192.168.1.10,10.8.0.1` names the addresses by hand, instead of the ones hcpd finds. Do this when hcpd runs in a container.
-- `HCP_LOCAL_CERT` and `HCP_LOCAL_KEY` use certificate files of your own.
+- The certificate names no address. Anyone who can connect can read a certificate, and yours would otherwise tell them where your LAN and VPN are. So the browser's warning may also say that the name is wrong; the fingerprint is what counts. When the machine's addresses change, the certificate stays the same. Still give the server a fixed address in your router (a DHCP reservation), so that phones find it.
+- hcpd answers only at the LAN and VPN addresses it hands out, and closes connections to any other address of the machine, such as a public IPv6 address.
+- `HCP_LOCAL_URLS=192.168.1.10,10.8.0.1` names the addresses by hand, instead of the ones hcpd finds. Do this when hcpd runs in a container. hcpd can't see there which address someone connected to, so publish the port on the LAN and VPN addresses only (`192.168.1.10:8443:8443` in Compose, not `8443:8443`).
+- `HCP_LOCAL_CERT` and `HCP_LOCAL_KEY` use certificate files of your own. The names in them are then up to you. Renew them with the same key (`--reuse-key` in certbot). If the key changes, hcpd says so in its log. The phone app checks the server's own key again and goes on by itself, but every browser has to accept the new certificate.
 - **Don't forward this port on your router.** It is for the LAN and the VPN. Open it in the server's firewall for those networks only.
 
-**Signing in there for the first time, with no internet.** In the phone app, type `192.168.1.10:8443`. The app shows the server's code: compare it with the one in the server's log, or on a device that is signed in under Account › Works without internet. Or skip the comparing: that same page in the web app shows a pairing code; copy it and paste it as the server address on the phone. The code is also shown as a QR code. Some camera apps don't open `hcppair1:` links; pasting always works.
+**Signing in there for the first time, with no internet.** In the phone app, type `192.168.1.10:8443`. The app shows the server's code: compare it with the one in the server's log, or on a device that is signed in under Account › Works without internet. Or skip the comparing: that same page in the web app shows a pairing code; copy it and paste it as the server address on the phone. The code is also shown as a QR code for the phone's camera. The app then asks before it contacts that server, and you still compare the server's code, because anyone can make such a link. Some camera apps don't open `hcppair1:` links; pasting always works.
 
 ## (b) Your normal certificate at a local address
 
@@ -122,7 +123,7 @@ Every other `server` block in this nginx needs the same two `listen` lines, or i
 
 **People on other servers** can't reach a VPN-only server. Federation then works only with servers on the same VPN (`HCP_FED_URL`), or not at all.
 
-**The lock** stays as it is: a WireGuard server of your own is not a third party. On Tailscale, NetBird or ZeroTier it is amber, because a company coordinates the connection.
+**The lock** stays as it is: a WireGuard server of your own is not a third party. On Tailscale, NetBird or ZeroTier it is amber, because a company coordinates the connection. If your own VPN uses addresses from `100.64.0.0/10`, as Tailscale does, and hcpd runs in a container, hcpd can't tell the two apart and apps show amber with "an unknown VPN". Set `HCP_LOCAL_VPN=own` to say that it is yours.
 
 ### WireGuard on the phone
 
@@ -154,6 +155,17 @@ Don't add `192.168.1.0/24` or `0.0.0.0/0`. When the internet at home is down, th
 
 - **Messages** are safe. The app connects again at the other address, goes on after the last event it had, and repeats what wasn't answered with the same transaction number, so nothing is lost or doubled.
 - **A call** keeps going if the media finds a way through on the new network: hcpd offers the LAN and VPN addresses from the start. Expect some seconds of silence. If it finds none, the call ends with a message; call again.
+
+## After a power cut: the wrong time
+
+A small server without a battery clock (a Raspberry Pi) starts with an old date after a power cut, and with no internet nothing corrects it. Chats, files, calls and signing in work anyway: nobody's session ends by the clock, and the current apps check the server without comparing clocks.
+
+- New messages carry the wrong date until the clock is right again. Their order is correct, because the server numbers them. A chat with such messages can sit lower in the list than it should.
+- When the clock jumps to the right time, links to pictures and files made before that run out. Apps get new ones when they load the chat again.
+- With (b), the phone or browser checks the certificate's dates against its own clock, so the server's doesn't matter.
+- What has an end time by the server's clock (a status "until 5 pm", say) ends too late.
+
+A clock module with a battery costs little and avoids all of it.
 
 ## Try it before you need it
 

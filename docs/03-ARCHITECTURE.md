@@ -17,9 +17,10 @@ One Go process: HTTP API, WebSocket hub and migration runner. One Postgres datab
 | `HCP_CORS_ORIGINS` | `*` | Web client origins allowed to call the API |
 | `HCP_DATA_DIR` | `./data` | Media storage |
 | `HCP_PUBLIC_URL` | `https://localhost:<port>` | The `https://` address clients use; in discovery and signed media URLs |
-| `HCP_LOCAL_LISTEN` | off | Local access (spec §4.1, docs/11): a second TLS listener for the LAN and VPN, such as `:8443`, with hcpd's own certificate, so apps work at home without the internet. Never forward this port |
+| `HCP_LOCAL_LISTEN` | off | Local access (spec §4.1, docs/12): a second TLS listener for the LAN and VPN, such as `:8443`, with hcpd's own certificate, so apps work at home without the internet. It answers only at the machine's LAN and VPN addresses (or `HCP_LOCAL_URLS`). Never forward this port |
 | `HCP_LOCAL_URLS` | the machine's LAN and VPN addresses | The addresses people reach that listener at, comma-separated (`192.168.1.10,hcp.lan`), when hcpd can't see them itself (a container) |
-| `HCP_LOCAL_CERT`, `HCP_LOCAL_KEY` | made by hcpd, kept in `HCP_DATA_DIR` | Certificate files of your own for that listener |
+| `HCP_LOCAL_CERT`, `HCP_LOCAL_KEY` | made by hcpd, kept in `HCP_DATA_DIR` | Certificate files of your own for that listener. Renew them with the same key (docs/12) |
+| `HCP_LOCAL_VPN` | unset | `own`: you run the VPN behind this server's `100.64.0.0/10` addresses yourself. Needed only when hcpd can't see that VPN's interface (a container); apps otherwise show an amber lock there, because Tailscale uses the same range |
 | `HCP_LOCAL_PROXY` | off | Where the reverse proxy answers for the public name on your network: `ip`, `ip:port` or `auto`, comma-separated. Phones connect there with the normal certificate, without DNS. Needs `HCP_PUBLIC_URL` |
 | `HCP_ALLOW_REGISTER` | `false` | `true` opens self-registration (the default for the Admin › Settings value). On a public (non-loopback) `HCP_PUBLIC_URL`, hcpd refuses to start with registration open unless this is `true`, and then logs a warning; `false` closes a registration left open in Admin › Settings. On a public server the first account is **not** made admin: create it with `hcpd -create-admin <name>` (only a loopback test setup keeps "first sign-up is admin"). Bots default to admins only (Admin › Settings) |
 | `HCP_GROUP_LIMIT` | `50` | Cap on group size, set by the admin (lower it if you like) |

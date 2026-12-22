@@ -127,8 +127,10 @@ A server in someone's home should keep working for the people in that home when 
 - **`public_cert`:** the server's normal name and publicly trusted certificate, reached at a local IP address (`connect`, `ip:port`). The client connects to that IP address, but keeps the name in `url` for SNI, `Host` and the whole certificate check, as if a local DNS server had answered. When `connect`'s port isn't the one in `public`, `url` carries it.
 - **A VPN address is an address like any other.** A server MAY have no address that works from the public internet at all: its public name resolves only to a LAN or VPN address, or it has only `pinned` ones, and people sign in for the first time at home or on the VPN. Nothing in this protocol needs a forwarded port, except other servers reaching this one (§12).
 - **`via`** (optional): the third-party list's entry (§5.4) for the company that runs the VPN an address belongs to (`"ts.net"`). While a client uses such an address it shows the lock of that entry's category. A VPN the operator runs themselves (WireGuard) is not a third party: no `via`, and no change to the lock.
-- **Never in public.** Local addresses describe the inside of someone's home, so a server MUST NOT put them in discovery, `GET /tls-binding` or any other answer that needs no token.
-- Clients SHOULD read the list after signing in and on every reconnect, and replace what they kept.
+- **`via_unknown`** (optional, `true`): the address is in `100.64.0.0/10`, which Tailscale and others use, and the server can't tell whose VPN it is (it runs in a container, for example). The lock is then `middleman`, and the client says that it is unknown, not that a company is there. A server that has the address on an interface of its own knows, and its operator can say that the VPN is their own.
+- A client also goes by the address itself: a host name on its own third-party list (`box.tail1234.ts.net`) counts as `via` whatever the server says, and an address in `100.64.0.0/10` that the list doesn't have (typed at sign-in, say) counts as `via_unknown`.
+- **Never in public.** Local addresses describe the inside of someone's home, so a server MUST NOT put them in discovery, `GET /tls-binding` or any other answer that needs no token. That includes the TLS handshake: a certificate the server makes for its own listener names no address, and doesn't depend on SNI. The listener answers only connections made to a local address it hands out (or, in a container, to a private one), never those to a public address of the same machine.
+- Clients SHOULD read the list after signing in and on every reconnect, and replace what they kept. A client that signed in at an address with the server's own certificate takes `public` as the server's address once the list names the key it holds, whether or not the list has the address it used (a name on the router). It keeps that address as well, because it works.
 
 **Discovery on a local address** answers with an `api` that works on that same address (`https://192.168.1.10:8443/v1` when asked at `https://192.168.1.10:8443`), so a client can sign in there with no internet.
 
@@ -136,13 +138,13 @@ A server in someone's home should keep working for the people in that home when 
 
 **Trusting a `pinned` address.** A client MUST NOT accept a self-signed certificate merely because it was offered, and MUST NOT offer "continue anyway". It trusts one only when the public key matches a value obtained in one of these ways:
 1. **Already signed in:** the `spki` in `GET /addresses`, read over a connection it already trusts.
-2. **A pairing code**, shown by a device already signed in, on the account or admin screen, as a QR code or text to paste: `hcppair1:` and the base64url (no padding) JSON `{"url", "key", "name"?}`, where `url` is an address of the server and `key` its long-term key.
+2. **A pairing code**, shown by a device already signed in, on the account or admin screen, as a QR code or text to paste: `hcppair1:` and the base64url (no padding) JSON `{"url", "key", "name"?}`, where `url` is an address of the server and `key` its long-term key. This holds only for a code the person pasted or scanned inside the client. One that arrives from outside it (a link, another app, the camera app) may come from anyone: the client MUST show the host and ask before it contacts it, and takes only `url` from it, as if typed.
 3. **A person compared the fingerprint** of the server's key with the one shown on a device already signed in, or in the server's log at start.
 
 In cases 2 and 3 the certificate is checked through the key, so there is one thing to compare and it is the same at every address: the client reads the certificate's SPKI in a handshake that it then abandons, connects again accepting only that SPKI, fetches `GET /tls-binding` and requires a statement signed by the key, with `tls: "server"`, a `spki` that lists the certificate and, where the client can read it, an equal channel binding. Only then does it send a username, password or token. It computes the fingerprint from the key itself, never from `fingerprint` in the answer. A key from 2 or 3 is **verified** (§5.4).
 
 **Using them.** A signed-in client that knows several addresses:
-- MUST, before it sends its token to a local address it has not checked on this network, ask `GET /tls-binding` there (no token) and run the check of §5.4 against the key it holds. A different key, a failed check or an unexpected certificate means that address isn't its server **here** (the same private IP address is someone else's printer on another network): it MUST NOT use the address, and doesn't treat it as the server having changed. On a `pinned` address the statement's `spki` MUST list the certificate it saw. The same goes for moving back to the public address: when the statement there names another key, the client stays off it.
+- MUST, before it sends its token to a local address it has not checked on this network, ask `GET /tls-binding` there (no token) and run the check of §5.4 against the key it holds. A different key, a failed check or an unexpected certificate means that address isn't its server **here** (the same private IP address is someone else's printer on another network): it MUST NOT use the address, and doesn't treat it as the server having changed. On a `pinned` address the statement's `spki` MUST list the certificate it saw. When a `pinned` address shows another certificate than the list said, the client MAY find out whether it is the same server with a renewed one, by the steps of cases 2 and 3 above against the verified or first-use key it already holds, and use the address if they succeed. The same goes for moving back to the public address: when the statement there names another key, the client stays off it.
 - MUST NOT add an address without a pinned server key, and MUST NOT replace its pinned key because of what an address answered.
 - picks by itself: a local address that answers quickly first, the public one otherwise. It switches when the connection fails or the network changes, without signing out. It follows events from the last `seq` it applied (§8) and repeats unanswered sends with the same `txn` (§7), so nothing is lost or doubled.
 - never moves to a less protected kind of connection: every address is `https` with a pinned key or a full certificate check. Being unable to reach the better one is no reason to accept anything else.
@@ -238,8 +240,10 @@ Principle 10 is enforced with a shared list and two actions.
     <spki, sorted, comma-separated, or ->
     <Unix time>
     ```
+  - **Nonce.** A client SHOULD add `?nonce=`, 16 to 64 random base64url characters, new for each request. The server returns it as `nonce`, with `nonce_sig`: Ed25519 over the same lines with `HCP-TLS-v2` as the first and the nonce added as the last. `sig` stays as it is, so older clients notice nothing; an older server ignores the parameter. A nonce that isn't in this form is `bad_request`.
+  - **Clocks.** The server's clock can be years off: a small board without a battery clock starts in the past after a power cut, and without internet nothing sets it, which is when local access is needed. So a client accepts a statement as current when any of these holds: its `binding` equals the client's own; `nonce_sig` is valid for the nonce it just sent; on a `pinned` address (§4.1), the certificate it saw has a pin it already held and the statement lists it. Only failing all of them does it compare `time` with its own clock.
   - The client checks `sig` against a key it **already holds**: one pinned from a QR code on the admin's screen, or a fingerprint the person compared (verified), or failing that the key from its first successful check (first use). It never trusts `key` in the response on its own. **Once it holds a key, the check fails closed**: any statement it can't account for is `compromised` ("TLS ends before your server"), never unchecked:
-    - a missing or invalid `sig`, a `host` other than the one it asked (ports and case aside), or a `time` more than 5 minutes from its own clock;
+    - a missing or invalid `sig`, a `host` other than the one it asked (ports and case aside), or, when nothing under "Clocks" shows that it is current, a `time` more than 5 minutes from its own clock;
     - `server` when its own connection isn't TLS 1.3, or without a `binding`;
     - `proxy` with an empty `spki` (or an empty pin in it), or when it asked over plain HTTP;
     - `none` when it asked over TLS (the server got plain HTTP from something in between), or an unknown `tls`.
@@ -569,7 +573,7 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `PUT /me/status` | `{status, until?}` | Your chosen status (§6.12) |
 | `GET /me/status-sharing` | | Where your status shows outside this server (§6.12) |
 | `PUT /me/status-sharing` | `{enabled}` | The switch for it (§6.12) |
-| `GET /sync` | `limit=50` (messages per conversation, max 200) | `{seq, conversations, messages: {conv: [Message]}, calls: [Call]}` (`calls`: the calls in progress in your conversations, Calls profile) |
+| `GET /sync` | `limit=50` (messages per conversation, max 200) | `{seq, now, conversations, messages: {conv: [Message]}, calls: [Call]}` (`now`: the server's clock, §8; `calls`: the calls in progress in your conversations, Calls profile) |
 | `POST /conversations` | `{type, members: [addr], title?}` | `201` Conversation, or `200` with the existing direct one |
 | `GET /conversations` | | `[Conversation + last_message + unread]`, most recent activity first |
 | `GET /conversations/{id}` | | Conversation |
@@ -584,7 +588,7 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `DELETE /messages/{id}` | | Tombstone |
 | `PUT /messages/{id}/reactions/{key}` | | `204` |
 | `DELETE /messages/{id}/reactions/{key}` | | `204` |
-| `GET /events` | `after=seq&timeout=0..60` | `{next, events: [Event]}` |
+| `GET /events` | `after=seq&timeout=0..60` | `{next, now, events: [Event]}` |
 | `GET /ws` | WebSocket upgrade | see §8 |
 | `GET /addresses` | | `{key, fingerprint, public, addresses}`: the server's local addresses (§4.1); people only |
 | `POST /media` | raw bytes | File |
@@ -625,6 +629,7 @@ An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "dat
 - **Visibility:** as in §6.4.
 - **Ordering guarantee:** events become visible in `seq` order. Once a client has seen `seq` N, no event with a lower `seq` appears later, so "everything after N" never misses anything. (The reference server takes `seq` from a counter row locked until commit.)
 - **Message events carry current state.** `msg.new`, `msg.edited` and `msg.deleted` deliver the message as it is when the event is served, not as it was when written. Replaying old events can show a `msg.new` that is already edited or a tombstone, and clients MUST upsert messages by `id`. This keeps edited and deleted text out of the log.
+- **The server's clock:** `now`, beside `events` and in the sync snapshot, is the server's time when it answered (RFC 3339). It can be far from the client's, above all without internet, so a client measures how old something is (whether a call that started is still ringing, §6.9) against it and not against its own clock. Older servers don't send it.
 - **Starting point:** a new or wiped device calls `GET /sync` and follows from the `seq` it returns, rather than replaying from 0. The snapshot is consistent: everything up to that `seq` is in it, and nothing after.
 - **A position from another history:** if `after` is past the server's latest `seq` (the server was restored from an older backup), the server answers `events.resync` (409) to the long-poll, or as an `error` frame to `sync` and then sends nothing more until the next `sync`. The client MUST then call `GET /sync`, replace what it holds, and follow from the returned `seq`. A server restored from a backup SHOULD first raise its counter past any `seq` it handed out before, so that clients see new events rather than this error.
 
@@ -632,7 +637,7 @@ An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "dat
 
 **WebSocket frames (JSON text):**
 - Client → server: `{"op":"auth","token":"…"}`, `{"op":"sync","after":N}`, `{"op":"typing","conv":"…","on":true}`, `{"op":"presence",…}` (§6.12), `{"op":"ping"}`, and the Calls profile's `call.join`, `call.answer`, `call.candidate`, `call.mute`, `call.leave` (§6.9).
-- Server → client: `{"op":"events","next":N,"events":[…]}`, `{"op":"ephemeral","event":{…}}`, `{"op":"pong"}`, `{"op":"error","error":{…}}`, and `call.offer`, `call.roster`, `call.speakers`, `call.closed` (§6.9) to the socket that joined the call's media.
+- Server → client: `{"op":"events","next":N,"now":"…","events":[…]}`, `{"op":"ephemeral","event":{…}}`, `{"op":"pong"}`, `{"op":"error","error":{…}}`, and `call.offer`, `call.roster`, `call.speakers`, `call.closed` (§6.9) to the socket that joined the call's media.
 - After `sync`, the server sends everything after N (in batches, then one frame even if empty, so the client knows it's current), and then pushes new events as they commit.
 - **Op limits.** A server MAY limit how fast a socket sends ops. Past the limit it answers with a `rate_limited` error frame (not one per op), MAY drop `typing` ops silently (they are advisory), and MAY close a socket that keeps flooding. Apps send `typing` at most every few seconds per conversation. The reference server allows bursts of 120 ops and 30 a second, and 10 `typing` ops and 1 a second.
 - Ephemeral events have no `seq` and are never stored: `{"type":"typing","conv":…,"at":…,"data":{"addr","on"}}` (sent to the other members), `{"type":"msg.new","conv":…,"at":…,"data":Message}` for `persist: false` messages and private bot answers, `{"type":"interaction.updated",…,"data":{id, state}}` to the person who invoked a bot (§11.7), and `presence` and `presence.snapshot` (`conv: null`) to sockets that watch presence (§6.12). Long-poll clients never receive them.
