@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -95,6 +96,34 @@ func TestAddresses(t *testing.T) {
 	var off *Access
 	if off.Listens() || len(off.Addresses()) != 0 || off.IPs() != nil || off.PublicPorts() != nil {
 		t.Fatal("a server without local access has addresses")
+	}
+}
+
+// A VPN of one's own is nobody else's; Tailscale and the like are named, so
+// clients can show them (spec §5.4).
+func TestVPNCompanies(t *testing.T) {
+	for name, want := range map[string]string{
+		"wg0": "", "tun0": "", "eth0": "", "wlan0": "", "wto-home": "", "tailscale0": "ts.net", "wt0": "netbird.io", "ztabc123": "zerotier.com",
+	} {
+		if got := companyOf(name); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+	ips := []string{"10.8.0.1", "100.100.1.2"}
+	a, err := New(Config{Listen: ":8443", Dir: t.TempDir(), Interfaces: ifaces(&ips), PublicURL: "https://chat.home.example", Proxy: []string{"auto"},
+		Via: func(ip netip.Addr) string {
+			if ip.String() == "100.100.1.2" {
+				return "ts.net"
+			}
+			return ""
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range a.Addresses() {
+		if (x.Via == "ts.net") != strings.Contains(x.URL+x.Connect, "100.100.1.2") {
+			t.Errorf("%+v", x)
+		}
 	}
 }
 

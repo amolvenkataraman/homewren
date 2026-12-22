@@ -60,6 +60,9 @@ type Address struct {
 	Connect    string   `json:"connect,omitempty"`     // public_cert: ip:port to connect to
 	SPKI       []string `json:"spki,omitempty"`        // pinned: sha256/<base64>
 	CertSHA256 string   `json:"cert_sha256,omitempty"` // pinned: as browsers show it
+	// Via is the third-party list's entry for the company whose VPN the
+	// address belongs to ("ts.net"); empty for the LAN and a VPN of one's own.
+	Via string `json:"via,omitempty"`
 }
 
 // Config is what the operator set.
@@ -72,6 +75,8 @@ type Config struct {
 	Dir       string // where the made certificate and key are kept
 	// Interfaces lists this machine's addresses (tests replace it).
 	Interfaces func() []netip.Addr
+	// Via names the company behind a VPN address (tests replace it).
+	Via func(netip.Addr) string
 }
 
 // Access is local access, configured.
@@ -95,6 +100,9 @@ const (
 func New(cfg Config) (*Access, error) {
 	if cfg.Interfaces == nil {
 		cfg.Interfaces = Interfaces
+	}
+	if cfg.Via == nil {
+		cfg.Via = Via
 	}
 	a := &Access{cfg: cfg}
 	if cfg.Listen == "" {
@@ -319,12 +327,18 @@ func (a *Access) Addresses() []Address {
 	if a.Listens() {
 		if pins, sum := a.Pins(); len(pins) > 0 {
 			for _, u := range a.origins() {
-				out = append(out, Address{Kind: Pinned, URL: u, SPKI: pins, CertSHA256: sum})
+				via := ""
+				if p, err := url.Parse(u); err == nil {
+					if ip, err := netip.ParseAddr(p.Hostname()); err == nil {
+						via = a.cfg.Via(ip)
+					}
+				}
+				out = append(out, Address{Kind: Pinned, URL: u, SPKI: pins, CertSHA256: sum, Via: via})
 			}
 		}
 	}
 	for _, c := range a.proxies() {
-		out = append(out, Address{Kind: PublicCert, URL: withPort(a.cfg.PublicURL, c.Port()), Connect: c.String()})
+		out = append(out, Address{Kind: PublicCert, URL: withPort(a.cfg.PublicURL, c.Port()), Connect: c.String(), Via: a.cfg.Via(c.Addr())})
 	}
 	return out
 }
@@ -483,6 +497,40 @@ func ParseOrigin(s, defPort string) (string, error) {
 var skipped = []string{"docker", "br-", "veth", "virbr", "lxc", "lxd", "podman", "cni", "flannel", "vmnet", "vboxnet"}
 
 var cgnat = netip.MustParsePrefix("100.64.0.0/10") // Tailscale and similar VPNs
+
+// vpnCompanies: interface names of VPNs that a company coordinates and
+// relays, and their entry in spec/third-party-hosts.json. A VPN someone runs
+// themselves (WireGuard, OpenVPN) is nobody else's and isn't here. Headscale
+// uses Tailscale's interface, so it reads as Tailscale: too strict rather
+// than too lenient.
+var vpnCompanies = map[string]string{"tailscale": "ts.net", "wt": "netbird.io", "zt": "zerotier.com"}
+
+// Via is the company behind the VPN interface ip is on, "" for none.
+func Via(ip netip.Addr) string {
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		host := companyOf(i.Name)
+		if host == "" {
+			continue
+		}
+		addrs, _ := i.Addrs()
+		for _, ad := range addrs {
+			if n, ok := ad.(*net.IPNet); ok && n.IP.Equal(ip.AsSlice()) {
+				return host
+			}
+		}
+	}
+	return ""
+}
+
+func companyOf(iface string) string {
+	for p, host := range vpnCompanies {
+		if rest, ok := strings.CutPrefix(iface, p); ok && (p != "wt" || strings.Trim(rest, "0123456789") == "") {
+			return host
+		}
+	}
+	return ""
+}
 
 // Interfaces are this machine's LAN and VPN addresses: private IPv4 (and
 // 100.64/10, which VPNs use). IPv6 is left out unless the operator names an

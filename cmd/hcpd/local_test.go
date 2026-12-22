@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"hcpd/internal/localaccess"
 )
 
 // syncBuf is a log several goroutines may touch.
@@ -139,7 +141,7 @@ func TestRunsWithoutInternet(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				b := strings.NewReader(`{"type":"direct","members":["carol@away.invalid"]}`)
+				b := strings.NewReader(`{"type":"direct","members":["charlie@away.invalid"]}`)
 				req, _ := http.NewRequest("POST", base+"/v1/conversations", b)
 				req.Header.Set("Authorization", "Bearer "+in.Token)
 				if res, err := hc.Do(req); err == nil {
@@ -162,7 +164,7 @@ func TestRunsWithoutInternet(t *testing.T) {
 		t.Errorf("a local send took %v", slowest)
 	}
 	var e struct{ Error struct{ Code, Message string } }
-	st, took := call("POST", "/conversations", in.Token, map[string]any{"type": "direct", "members": []string{"carol@away.invalid"}}, &e)
+	st, took := call("POST", "/conversations", in.Token, map[string]any{"type": "direct", "members": []string{"charlie@away.invalid"}}, &e)
 	if st != 503 || e.Error.Code != "federation.unavailable" || took > 6*time.Second {
 		t.Errorf("a remote chat: %d %+v after %v", st, e.Error, took)
 	}
@@ -178,5 +180,22 @@ func TestRunsWithoutInternet(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Error("didn't stop")
+	}
+}
+
+func TestUnheardMedia(t *testing.T) {
+	a, err := localaccess.New(localaccess.Config{PublicURL: "https://chat.home.example", Proxy: []string{"192.168.1.10", "10.8.0.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := []string{"udp 192.168.1.10:7882", "tcp 192.168.1.10:7881", "udp 10.8.0.1:7882"}
+	if got := unheard(a, bound(":7882", all)); len(got) != 0 {
+		t.Errorf("both answered: %v", got)
+	}
+	if got := unheard(a, all[:2]); len(got) != 1 || got[0] != "10.8.0.1" {
+		t.Errorf("the VPN has no media address: %v", got)
+	}
+	if got := unheard(a, bound("192.168.1.10:7882", all)); len(got) != 1 || got[0] != "10.8.0.1" {
+		t.Errorf("media bound to the LAN only: %v", got)
 	}
 }

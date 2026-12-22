@@ -180,6 +180,9 @@ func run() error {
 			apiSrv.RunCalls(ctx)
 		}()
 		log.Printf("calls: on, media in this process at %s", strings.Join(m.Candidates(), ", "))
+		if miss := unheard(local, bound(cfg.MediaUDP, m.Candidates())); len(miss) > 0 {
+			log.Printf("WARNING: calls won't work at the local address %s: the media server doesn't answer there. Let HCP_MEDIA_UDP listen on every address (\":7882\")", strings.Join(miss, ", "))
+		}
 	}
 	if cfg.Federation != "off" {
 		if err := startFederation(ctx, cfg, apiSrv); err != nil {

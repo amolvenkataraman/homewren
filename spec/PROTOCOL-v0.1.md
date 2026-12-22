@@ -117,14 +117,16 @@ A server in someone's home should keep working for the people in that home when 
 **Learning them.** `GET /addresses` (a person's token; bots and bridges get `forbidden`):
 ```json
 { "key": "ed25519:9a3F…", "fingerprint": "3f1a:…",
-  "public": "https://chat.home.example",
+  "public": "https://chat.home.example", "api": "https://chat.home.example/v1",
   "addresses": [
     { "kind": "pinned", "url": "https://192.168.1.10:8443", "spki": ["sha256/…"], "cert_sha256": "4F:0A:…" },
     { "kind": "public_cert", "url": "https://chat.home.example", "connect": "192.168.1.10:443" } ] }
 ```
-- `public` is the origin others reach the server at, or `null` when it has none (a loopback or test address). `key` and `fingerprint` are the server's identity.
+- `public` is the origin others reach the server at, or `null` when it has none (a loopback or test address); `api` is discovery's `api` there, the prefix of file URLs. `key` and `fingerprint` are the server's identity.
 - **`pinned`:** the server itself listens there with TLS 1.3 and its own certificate, normally self-signed, so no name, DNS or certificate authority is needed. `spki` lists the certificate's public-key hashes (the form of §5.4). `cert_sha256` is the SHA-256 of the whole certificate, as browsers show it, for a person to compare. The server terminates this TLS itself, so the channel-binding check (§5.4) works in full.
 - **`public_cert`:** the server's normal name and publicly trusted certificate, reached at a local IP address (`connect`, `ip:port`). The client connects to that IP address, but keeps the name in `url` for SNI, `Host` and the whole certificate check, as if a local DNS server had answered. When `connect`'s port isn't the one in `public`, `url` carries it.
+- **A VPN address is an address like any other.** A server MAY have no address that works from the public internet at all: its public name resolves only to a LAN or VPN address, or it has only `pinned` ones, and people sign in for the first time at home or on the VPN. Nothing in this protocol needs a forwarded port, except other servers reaching this one (§12).
+- **`via`** (optional): the third-party list's entry (§5.4) for the company that runs the VPN an address belongs to (`"ts.net"`). While a client uses such an address it shows the lock of that entry's category. A VPN the operator runs themselves (WireGuard) is not a third party: no `via`, and no change to the lock.
 - **Never in public.** Local addresses describe the inside of someone's home, so a server MUST NOT put them in discovery, `GET /tls-binding` or any other answer that needs no token.
 - Clients SHOULD read the list after signing in and on every reconnect, and replace what they kept.
 
@@ -144,8 +146,9 @@ In cases 2 and 3 the certificate is checked through the key, so there is one thi
 - MUST NOT add an address without a pinned server key, and MUST NOT replace its pinned key because of what an address answered.
 - picks by itself: a local address that answers quickly first, the public one otherwise. It switches when the connection fails or the network changes, without signing out. It follows events from the last `seq` it applied (§8) and repeats unanswered sends with the same `txn` (§7), so nothing is lost or doubled.
 - never moves to a less protected kind of connection: every address is `https` with a pinned key or a full certificate check. Being unable to reach the better one is no reason to accept anything else.
-- SHOULD try local addresses only on networks that can be local (Wi-Fi, Ethernet, a VPN), and keep using a Wi-Fi network that has no internet for them, calls' media (§6.9) included, even when the system prefers another network.
-- keeps showing discovery's warnings (§5.4) while on a local address: a provider in front of the public address still carries what other people's devices send. The lock can't get better by switching.
+- SHOULD try local addresses only on networks that can be local (Wi-Fi, Ethernet, a VPN), and keep using a Wi-Fi network that has no internet for them, calls' media (§6.9) included, even when the system prefers another network. With a VPN up as well, it tries the Wi-Fi network directly first: when the internet at home is down, a tunnel that also carries the home's own addresses leads nowhere. A system or VPN that forbids going around it is no error of the server's: the client says that the VPN is in the way.
+- keeps a call's media session across a switch (§6.9: `call.join` with the same `sid`), whose candidates cover the LAN and the VPN alike; when media can't move, the call ends with a clear message rather than in silence.
+- keeps showing discovery's warnings (§5.4) while on a local address: a provider in front of the public address still carries what other people's devices send. Switching never makes those better.
 
 **Browsers** can neither pin a certificate nor choose the IP address for a name. A web client can only use a `pinned` address after the person has opened it in a tab and accepted its certificate in the browser, which then remembers that exact certificate. It MUST show `cert_sha256` to compare first, MUST check the signature of `GET /tls-binding` against the server's key before sending the token, and shows amber on that address unless the person said they compared the certificate, since it can't see for itself who ends TLS. The better way at home is a local DNS record for the public name, which needs nothing from the client.
 

@@ -62,10 +62,12 @@ func (s *Server) addresses(w http.ResponseWriter, r *http.Request) {
 		Key         string                `json:"key"`
 		Fingerprint string                `json:"fingerprint"`
 		Public      *string               `json:"public"`
+		API         *string               `json:"api"`
 		Addresses   []localaccess.Address `json:"addresses"`
 	}{Key: fed.KeyString(id.Pub), Fingerprint: fed.Fingerprint(id.Pub), Addresses: s.local.Addresses()}
 	if p := s.publicOrigin(); p != "" {
-		out.Public = &p
+		api := p + "/v1"
+		out.Public, out.API = &p, &api
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, out)
