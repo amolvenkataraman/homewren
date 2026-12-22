@@ -153,6 +153,9 @@ func (s *Server) transferCall(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
+	// Who takes it over wasn't told of a recording, and is heard through this
+	// call while the two talk.
+	s.media.StopRecording(first.Call.ID, "", sfu.RecTransfer, "")
 	s.afterCall(r.Context(), second, nil)
 	s.afterCall(r.Context(), first, p)
 	writeJSON(w, 200, first.Call)
@@ -205,7 +208,8 @@ func (s *Server) bridgeJoin(ctx context.Context, p *auth.Principal, op callOpReq
 	if err != nil {
 		return err
 	}
-	return s.media.Join(op.Call, sfu.Who{Device: p.DeviceID, User: user, Addr: addr, Bridged: true, Carrier: true, Codec: op.Codec}, op.SID, sink)
+	return s.media.Join(op.Call, sfu.Who{Device: p.DeviceID, User: user, Addr: addr, Bridged: true, Carrier: true, Codec: op.Codec,
+		Notices: slices.Contains(op.Notices, "recording")}, op.SID, sink)
 }
 
 func (s *Server) bridgeStartCall(w http.ResponseWriter, r *http.Request, b *store.Bridge) {

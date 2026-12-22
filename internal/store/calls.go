@@ -59,6 +59,9 @@ type callRow struct {
 	Participants, Joined, Declined                []string // user ids
 	ConvType, Fed                                 string
 	br                                            bridgeCall // a call through a bridge (bridge_calls.go)
+	RecID, RecBy                                  string     // the recording in progress (recordings.go)
+	RecSince                                      *time.Time
+	Recorded                                      bool
 }
 
 func (k *callRow) clone() callRow {
@@ -73,6 +76,7 @@ func (k *callRow) clone() callRow {
 func (k *callRow) end(reason string, now time.Time) {
 	k.State, k.EndedAt, k.EndReason = CallEnded, &now, &reason
 	k.Participants, k.EmptySince = []string{}, nil
+	k.clearRecording()
 }
 
 // hangupReason: an answered call was a call; an unanswered one was missed,
@@ -135,10 +139,12 @@ func timeEq(a, b *time.Time) bool {
 func lockCall(ctx context.Context, tx pgx.Tx, callID string) (*callRow, error) {
 	k := &callRow{}
 	err := tx.QueryRow(ctx, `SELECT k.id, k.conv_id, k.kind, k.caller_id, k.caller_device, k.state, k.started_at,
-		k.answered_at, k.ended_at, k.empty_since, k.end_reason, k.participants, k.joined, k.declined, c.type, c.federation, `+bridgeCallCols+`
+		k.answered_at, k.ended_at, k.empty_since, k.end_reason, k.participants, k.joined, k.declined, c.type, c.federation,
+		coalesce(k.rec_id, ''), coalesce(k.rec_by, ''), k.rec_since, k.recorded, `+bridgeCallCols+`
 		FROM calls k JOIN conversations c ON c.id = k.conv_id WHERE k.id=$1 FOR NO KEY UPDATE OF k`, callID).
 		Scan(append([]any{&k.ID, &k.Conv, &k.Kind, &k.CallerID, &k.CallerDevice, &k.State, &k.StartedAt,
-			&k.AnsweredAt, &k.EndedAt, &k.EmptySince, &k.EndReason, &k.Participants, &k.Joined, &k.Declined, &k.ConvType, &k.Fed}, k.br.dest()...)...)
+			&k.AnsweredAt, &k.EndedAt, &k.EmptySince, &k.EndReason, &k.Participants, &k.Joined, &k.Declined, &k.ConvType, &k.Fed,
+			&k.RecID, &k.RecBy, &k.RecSince, &k.Recorded}, k.br.dest()...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, herr.NotFoundf("no such call")
 	}
@@ -159,9 +165,9 @@ func (s *Store) loadCalls(ctx context.Context, q querier, callIDs []string) (map
 		k.answered_at, k.ended_at, k.end_reason,
 		ARRAY(SELECT pu.localpart FROM unnest(k.participants) AS p(uid) JOIN users pu ON pu.id = p.uid ORDER BY pu.localpart),
 		ARRAY(SELECT du.localpart FROM unnest(k.declined) AS d(uid) JOIN users du ON du.id = d.uid ORDER BY du.localpart),
-		coalesce(ru.localpart, ''), coalesce(tu.localpart, ''), coalesce(fu.localpart, ''), `+takesVoicemail+`, `+bridgeCallCols+`
+		coalesce(ru.localpart, ''), coalesce(tu.localpart, ''), coalesce(fu.localpart, ''), `+takesVoicemail+`, coalesce(xu.localpart, ''), k.rec_since, k.recorded, `+bridgeCallCols+`
 		FROM calls k JOIN users u ON u.id = k.caller_id JOIN conversations c ON c.id = k.conv_id
-		LEFT JOIN users ru ON ru.id = k.remote_user LEFT JOIN users tu ON tu.id = k.xfer_to LEFT JOIN users fu ON fu.id = k.from_by
+		LEFT JOIN users ru ON ru.id = k.remote_user LEFT JOIN users tu ON tu.id = k.xfer_to LEFT JOIN users fu ON fu.id = k.from_by LEFT JOIN users xu ON xu.id = k.rec_by
 		WHERE k.id = ANY($1)`, callIDs)
 	if err != nil {
 		return nil, err
@@ -169,15 +175,19 @@ func (s *Store) loadCalls(ctx context.Context, q querier, callIDs []string) (map
 	out := map[string]*Call{}
 	for rows.Next() {
 		c := &Call{}
-		var by, fed, remote, to, fromBy string
+		var by, fed, remote, to, fromBy, recBy string
+		var recSince *time.Time
 		var parts, declined []string
 		var br bridgeCall
 		if err := rows.Scan(append([]any{&c.ID, &c.Conv, &c.Kind, &by, &fed, &c.State, &c.StartedAt,
-			&c.AnsweredAt, &c.EndedAt, &c.EndReason, &parts, &declined, &remote, &to, &fromBy, &c.TakesVoicemail}, br.dest()...)...); err != nil {
+			&c.AnsweredAt, &c.EndedAt, &c.EndReason, &parts, &declined, &remote, &to, &fromBy, &c.TakesVoicemail, &recBy, &recSince, &c.Recorded}, br.dest()...)...); err != nil {
 			return nil, err
 		}
 		fillBridgeCall(c, &br, remote, to, fromBy)
 		c.By = s.addr(by, fed)
+		if recSince != nil {
+			c.Recording = &CallRecording{By: s.addr(recBy, fed), Since: recSince.UTC()}
+		}
 		c.Participants = make([]string, len(parts))
 		for i, p := range parts {
 			c.Participants[i] = s.addr(p, fed)
@@ -274,7 +284,8 @@ func (s *Store) updateCall(ctx context.Context, tx pgx.Tx, callID string, res *C
 	}
 	res.CallerID = k.CallerID
 	changed := k.State != before.State || !timeEq(k.AnsweredAt, before.AnsweredAt) ||
-		!slices.Equal(k.Participants, before.Participants) || !slices.Equal(k.Declined, before.Declined) || k.br.shown() != before.br.shown()
+		!slices.Equal(k.Participants, before.Participants) || !slices.Equal(k.Declined, before.Declined) || k.br.shown() != before.br.shown() ||
+		k.RecID != before.RecID
 	if k.br != before.br {
 		if err := saveBridgeCall(ctx, tx, k.ID, &k.br); err != nil {
 			return err
@@ -283,8 +294,9 @@ func (s *Store) updateCall(ctx context.Context, tx pgx.Tx, callID string, res *C
 	dirty := changed || !slices.Equal(k.Joined, before.Joined) || !timeEq(k.EmptySince, before.EmptySince)
 	if dirty {
 		if _, err := tx.Exec(ctx, `UPDATE calls SET state=$2, answered_at=$3, ended_at=$4, end_reason=$5,
-			participants=$6, joined=$7, declined=$8, empty_since=$9 WHERE id=$1`,
-			k.ID, k.State, k.AnsweredAt, k.EndedAt, k.EndReason, k.Participants, k.Joined, k.Declined, k.EmptySince); err != nil {
+			participants=$6, joined=$7, declined=$8, empty_since=$9, rec_id=NULLIF($10,''), rec_by=NULLIF($11,''), rec_since=$12, recorded=$13 WHERE id=$1`,
+			k.ID, k.State, k.AnsweredAt, k.EndedAt, k.EndReason, k.Participants, k.Joined, k.Declined, k.EmptySince,
+			k.RecID, k.RecBy, k.RecSince, k.Recorded); err != nil {
 			return err
 		}
 	}
@@ -403,7 +415,11 @@ func CallFallback(c *Call) string {
 	if kind == "video" {
 		title = "Video call"
 	}
-	return title + " · " + FormatCallDuration(c.EndedAt.Sub(*c.AnsweredAt))
+	title += " · " + FormatCallDuration(c.EndedAt.Sub(*c.AnsweredAt))
+	if c.Recorded {
+		title += " · Recorded"
+	}
+	return title
 }
 
 // FormatCallDuration renders a call's length: "42 s", "3 min", "1 h 5 min".

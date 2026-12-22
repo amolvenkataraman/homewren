@@ -159,6 +159,9 @@ type Message struct {
 	Interaction *InteractionRef `json:"interaction,omitempty"`
 	Private     bool            `json:"private,omitempty"`
 	Voicemail   *Voicemail      `json:"voicemail,omitempty"`
+	// Recording: what an hcp.recording message is a recording of. Files is
+	// empty for viewers who weren't in that call.
+	Recording *RecordingRef `json:"recording,omitempty"`
 	// Undelivered: why a bridge couldn't deliver it; only for its sender.
 	Undelivered *string `json:"undelivered,omitempty"`
 }
@@ -179,6 +182,10 @@ type Call struct {
 	// TakesVoicemail: nobody answered (yet), and the person called lets the
 	// caller leave a message (spec §6.9, "Voicemail").
 	TakesVoicemail bool `json:"takes_voicemail,omitempty"`
+	// Recording is the recording in progress; Recorded stays once there was
+	// one (spec §6.9, "Recording").
+	Recording *CallRecording `json:"recording,omitempty"`
+	Recorded  bool           `json:"recorded,omitempty"`
 	// A call through a bridge (spec §10.11, bridge_calls.go).
 	Line     *CallLine     `json:"line,omitempty"`
 	Remote   *CallRemote   `json:"remote,omitempty"`

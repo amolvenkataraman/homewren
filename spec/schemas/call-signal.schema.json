@@ -2,13 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hcp.example/schemas/0.1/call-signal.json",
   "title": "HCP call signalling frame",
-  "description": "SPDX-License-Identifier: MIT. A call.* frame on the HCP WebSocket (spec §6.9, Calls profile v2): client ops call.join, call.answer, call.candidate, call.mute, call.leave, call.dtmf (also server → bridge); server frames call.offer, call.roster, call.speakers, call.closed. Errors use the WebSocket's error frame with call and sid added.",
+  "description": "SPDX-License-Identifier: MIT. A call.* frame on the HCP WebSocket (spec §6.9, Calls profile v2): client ops call.join, call.answer, call.candidate, call.mute, call.leave, call.dtmf (also server → bridge), call.recording_ok; server frames call.offer, call.roster, call.speakers, call.recording, call.closed. Errors use the WebSocket's error frame with call and sid added.",
   "type": "object",
   "required": ["op", "call", "sid"],
   "properties": {
     "op": {
-      "enum": ["call.join", "call.answer", "call.candidate", "call.mute", "call.leave", "call.dtmf",
-               "call.offer", "call.roster", "call.speakers", "call.closed"]
+      "enum": ["call.join", "call.answer", "call.candidate", "call.mute", "call.leave", "call.dtmf", "call.recording_ok",
+               "call.offer", "call.roster", "call.speakers", "call.recording", "call.closed"]
     },
     "call": { "type": "string", "pattern": "^k_[0-9a-f]{32}$" },
     "sid": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$", "description": "The device's media session, chosen by the device." },
@@ -34,7 +34,17 @@
     },
     "people": { "type": "array", "items": { "$ref": "#/$defs/person" } },
     "speakers": { "type": "array", "items": { "type": "string" }, "description": "Device ids, loudest first." },
-    "reason": { "enum": ["left", "ended", "replaced", "removed", "failed", "limit"] }
+    "notices": { "type": "array", "items": { "type": "string" }, "description": "In call.join: what this device tells its person about. Known: recording." },
+    "id": { "type": "string", "pattern": "^r_[0-9a-f]{32}$", "description": "A recording of this call." },
+    "state": { "enum": ["on", "off"] },
+    "by": { "type": "string", "description": "Who started the recording, by address." },
+    "since": { "type": "string", "format": "date-time" },
+    "who": { "type": "string", "description": "Who stopped the recording, or whose device ended it, by address." },
+    "tone_every": { "type": "integer", "minimum": 1, "description": "To a bridge: seconds between tones (§10.11)." },
+    "reason": {
+      "enum": ["left", "ended", "replaced", "removed", "failed", "limit",
+               "stopped", "unsupported", "unconfirmed", "max_length", "quota", "disk", "codec", "transfer"]
+    }
   },
   "allOf": [
     { "if": { "properties": { "op": { "enum": ["call.answer", "call.offer"] } } }, "then": { "required": ["sdp"] } },
@@ -44,6 +54,8 @@
     { "if": { "properties": { "op": { "const": "call.dtmf" } } }, "then": { "required": ["digits"] } },
     { "if": { "properties": { "op": { "const": "call.roster" } } }, "then": { "required": ["people", "tracks"] } },
     { "if": { "properties": { "op": { "const": "call.speakers" } } }, "then": { "required": ["speakers"] } },
+    { "if": { "properties": { "op": { "const": "call.recording" } } }, "then": { "required": ["id", "state", "by"] } },
+    { "if": { "properties": { "op": { "const": "call.recording_ok" } } }, "then": { "required": ["id"] } },
     { "if": { "properties": { "op": { "const": "call.closed" } } }, "then": { "required": ["reason"] } }
   ],
   "$defs": {

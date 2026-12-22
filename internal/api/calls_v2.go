@@ -38,6 +38,11 @@ type Media interface {
 	Sessions(callID string) []sfu.Who
 	Calls() []string
 	CloseCall(callID, reason string)
+	AskRecording(ctx context.Context, callID string, r sfu.Recording) error
+	BeginRecording(callID, id string, to sfu.Recorder) error
+	ConfirmRecording(callID, device, sid, id string) error
+	StopRecording(callID, id, reason, who string) bool
+	SetRecordingEnded(fn func(callID, id, reason, who string))
 	UDPPort() int
 	TCPPort() int
 }
@@ -47,13 +52,14 @@ func (s *Server) EnableCalls(m Media) {
 	s.media = m
 	s.callWake = make(chan struct{}, 1)
 	m.SetPresence(s.callPresence)
+	m.SetRecordingEnded(s.recordingEnded)
 	s.setFeatures() // spec §2.1: calls
 }
 
 // callsDiscovery is discovery's "calls" object: the profile version and
 // the media ports (informational: the addresses come in the SDP).
 func (s *Server) callsDiscovery() map[string]any {
-	d := map[string]any{"v": 2, "udp": s.media.UDPPort()}
+	d := map[string]any{"v": 2, "udp": s.media.UDPPort(), "recording": s.st.Settings().CallRecording}
 	if p := s.media.TCPPort(); p != 0 {
 		d["tcp"] = p
 	}
@@ -134,6 +140,7 @@ func (s *Server) RunCalls(ctx context.Context) {
 	for _, res := range stale {
 		s.afterCall(ctx, res, nil)
 	}
+	s.finishRecordings(ctx)
 	safe.Loop(ctx, "calls sweep", s.sweepCalls) // a panic restarts the sweep, not the stale-call cleanup
 }
 
@@ -258,10 +265,12 @@ type callOpReq struct {
 	Audio     bool              `json:"audio"`
 	Video     bool              `json:"video"`
 	Screen    bool              `json:"screen"`
+	Notices   []string          `json:"notices"` // call.join: what this device tells its person about ("recording")
+	ID        string            `json:"id"`      // call.recording_ok: the recording
 }
 
-// callOp handles call.join, call.answer, call.candidate, call.mute and
-// call.leave. Failures answer an error frame naming the call and sid; the
+// callOp handles call.join, call.answer, call.candidate, call.mute,
+// call.recording_ok, call.dtmf and call.leave. Failures answer an error frame naming the call and sid; the
 // socket stays open.
 func (s *Server) callOp(ctx context.Context, wc *wsConn, p *auth.Principal, raw []byte) error {
 	var op callOpReq
@@ -313,7 +322,7 @@ func (s *Server) callOp(ctx context.Context, wc *wsConn, p *auth.Principal, raw 
 			break
 		}
 		if addr, err = s.st.CallMediaCheck(ctx, p.User, p.DeviceID, op.Call); err == nil {
-			err = s.media.Join(op.Call, sfu.Who{Device: p.DeviceID, User: p.User.ID, Addr: addr, Bridged: bridged}, op.SID, sink)
+			err = s.media.Join(op.Call, sfu.Who{Device: p.DeviceID, User: p.User.ID, Addr: addr, Bridged: bridged, Notices: slices.Contains(op.Notices, "recording")}, op.SID, sink)
 		}
 	case "call.answer":
 		err = s.media.Answer(op.Call, p.DeviceID, op.SID, op.SDP)
@@ -331,6 +340,8 @@ func (s *Server) callOp(ctx context.Context, wc *wsConn, p *auth.Principal, raw 
 		} else {
 			err = s.media.DTMF(op.Call, p.DeviceID, op.SID, op.Digits)
 		}
+	case "call.recording_ok":
+		err = s.media.ConfirmRecording(op.Call, p.DeviceID, op.SID, op.ID)
 	case "call.leave":
 		s.media.Leave(op.Call, p.DeviceID, op.SID, sfu.ReasonLeft)
 	default:

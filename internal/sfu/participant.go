@@ -53,6 +53,11 @@ type participant struct {
 	offerSDP string
 	offerAt  time.Time
 	timer    *time.Timer
+
+	// Under room.mu: this session said its person knows about the room's
+	// recording, and when it was asked (recording.go).
+	recOK    bool
+	recAsked time.Time
 }
 
 func newParticipant(s *SFU, who Who, sid string, sig Signal) (*participant, error) {
@@ -121,6 +126,7 @@ func (p *participant) attach(sig Signal) {
 	if offer != "" {
 		p.sendOffer(offer)
 	}
+	p.room.tellRecording(p)
 	p.room.rosterChanged()
 }
 

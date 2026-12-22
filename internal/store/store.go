@@ -105,7 +105,7 @@ type querier interface {
 // Set Defaults before Init to change the default settings. Safe defaults:
 // registration closed, only admins make bots (a bot's webhook is a public URL).
 func New(pool *pgxpool.Pool, domain string, groupLimit int) *Store {
-	s := &Store{Pool: pool, Domain: domain, Defaults: Settings{Registration: "closed", GroupLimit: groupLimit, Bots: "admins"}}
+	s := &Store{Pool: pool, Domain: domain, Defaults: Settings{Registration: "closed", GroupLimit: groupLimit, Bots: "admins", CallRecording: RecordAnyone}}
 	s.settings.Store(&s.Defaults)
 	return s
 }

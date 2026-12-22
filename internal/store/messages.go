@@ -203,7 +203,7 @@ func (s *Store) resolveFiles(ctx context.Context, q querier, userID, alsoUploade
 	for _, f := range in {
 		var ok bool
 		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM uploads WHERE file_id=$2 AND (user_id=$1 OR user_id=$3))
-			OR EXISTS (SELECT 1 FROM message_files mf JOIN messages m ON m.id = mf.message_id WHERE mf.file_id=$2 AND `+visibleMsg+`)`,
+			OR EXISTS (SELECT 1 FROM message_files mf JOIN messages m ON m.id = mf.message_id WHERE mf.file_id=$2 AND `+visibleMsg+` AND `+inRecordedCall+`)`,
 			userID, f.ID, alsoUploader).Scan(&ok); err != nil {
 			return nil, err
 		}
@@ -309,9 +309,10 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 	}
 	rows, err := q.Query(ctx, `SELECT m.id, m.conv_id, m.n, u.localpart, c.federation, m.device_id, m.sent_at, m.recv_at, m.type,
 		m.body, m.fallback, m.files, m.reply_to, m.origin, m.edited, m.deleted, m.actions, m.interaction,
-		CASE WHEN (m.sender_id = $2 OR m.device_id IN (SELECT device_id FROM bridges WHERE user_id = $2)) AND m.type NOT LIKE 'hcp.%' THEN m.txn ELSE '' END, m.call_id, m.voicemail, CASE WHEN m.sender_id = $2 THEN m.undelivered END
+		CASE WHEN (m.sender_id = $1 OR m.device_id IN (SELECT device_id FROM bridges WHERE user_id = $1)) AND m.type NOT LIKE 'hcp.%' THEN m.txn ELSE '' END, m.call_id, m.voicemail, CASE WHEN m.sender_id = $1 THEN m.undelivered END,
+		m.recording, `+inRecordedCall+`
 		FROM messages m JOIN users u ON u.id = m.sender_id JOIN conversations c ON c.id = m.conv_id
-		WHERE m.id = ANY($1)`, idList, viewerID)
+		WHERE m.id = ANY($2)`, viewerID, idList)
 	if err != nil {
 		return nil, err
 	}
@@ -319,10 +320,11 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 	for rows.Next() {
 		m := &Message{Persist: true}
 		var lp, fed string
-		var body, files, origin, actions, inter, voicemail []byte
+		var body, files, origin, actions, inter, voicemail, recording []byte
+		var heard bool
 		var callID *string
 		if err := rows.Scan(&m.ID, &m.Conv, &m.N, &lp, &fed, &m.From.Device, &m.TS.Sent, &m.TS.Recv, &m.Type,
-			&body, &m.Fallback, &files, &m.ReplyTo, &origin, &m.Edited, &m.Deleted, &actions, &inter, &m.Txn, &callID, &voicemail, &m.Undelivered); err != nil {
+			&body, &m.Fallback, &files, &m.ReplyTo, &origin, &m.Edited, &m.Deleted, &actions, &inter, &m.Txn, &callID, &voicemail, &m.Undelivered, &recording, &heard); err != nil {
 			return nil, err
 		}
 		if callID != nil && !m.Deleted {
@@ -352,6 +354,15 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 			}
 			if err := json.Unmarshal(files, &m.Files); err != nil {
 				return nil, err
+			}
+			if len(recording) > 0 {
+				m.Recording = &RecordingRef{}
+				if err := json.Unmarshal(recording, m.Recording); err != nil {
+					return nil, err
+				}
+				if !heard {
+					m.Files = nil
+				}
 			}
 			if len(actions) > 0 {
 				if err := json.Unmarshal(actions, &m.Actions); err != nil {
@@ -522,7 +533,7 @@ func (s *Store) Edit(ctx context.Context, me User, msgID string, body *Body) (*M
 // revisions go, and msg.deleted is appended.
 func purgeMessage(ctx context.Context, tx pgx.Tx, conv, msgID string) (int64, error) {
 	for _, q := range []string{
-		`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, actions=NULL, interaction=NULL, voicemail=NULL, undelivered=NULL, deleted=true WHERE id=$1`,
+		`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, actions=NULL, interaction=NULL, voicemail=NULL, recording=NULL, undelivered=NULL, deleted=true WHERE id=$1`,
 		`DELETE FROM revisions WHERE message_id=$1`,
 		`DELETE FROM reactions WHERE message_id=$1`,
 		`DELETE FROM message_files WHERE message_id=$1`,

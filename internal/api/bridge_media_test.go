@@ -60,7 +60,7 @@ func newRawPeer(t *testing.T, c *client, call, codec string, pub webrtc.RTPCodec
 	p.send(map[string]any{"op": "auth", "token": c.token})
 	t.Cleanup(func() { ws.CloseNow(); stop(); pc.Close() })
 	go p.loop()
-	join := map[string]any{"op": "call.join", "call": call, "sid": p.sid}
+	join := map[string]any{"op": "call.join", "call": call, "sid": p.sid, "notices": []string{"recording"}}
 	if codec != "" {
 		join["codec"] = codec
 	}
@@ -74,7 +74,10 @@ func (p *rawPeer) loop() {
 		if err != nil {
 			return
 		}
-		var f struct{ Op, SDP, Digits string }
+		var f struct {
+			Op, SDP, Digits string
+			recNotice
+		}
 		_ = json.Unmarshal(b, &f)
 		switch f.Op {
 		case "call.offer":
@@ -90,6 +93,8 @@ func (p *rawPeer) loop() {
 			_ = p.pc.SetLocalDescription(ans)
 			<-g
 			p.send(map[string]any{"op": "call.answer", "call": p.call, "sid": p.sid, "sdp": p.pc.LocalDescription().SDP})
+		case "call.recording":
+			p.noticed(f.recNotice)
 		case "call.dtmf":
 			p.mu.Lock()
 			p.dtmf += f.Digits

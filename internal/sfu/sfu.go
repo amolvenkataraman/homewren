@@ -83,6 +83,10 @@ type Who struct {
 	Bridged bool   `json:"-"`
 	Carrier bool   `json:"-"`
 	Codec   string `json:"-"`
+
+	// Notices: this device tells its person when the call is recorded, and
+	// says so (spec §6.9, "Recording").
+	Notices bool `json:"-"`
 }
 
 // Codecs a call through a bridge can use, by the name bridges give them.
@@ -145,6 +149,7 @@ type SFU struct {
 	// devices in a call changes.
 	presenceMu sync.Mutex
 	onPresence func(callID string)
+	onRecEnd   func(callID, id, reason, who string)
 
 	mu     sync.Mutex
 	rooms  map[string]*room
@@ -466,6 +471,7 @@ func (s *SFU) Join(callID string, who Who, sid string, sig Signal) error {
 				return ErrLimit // a concurrent join from the same device won
 			}
 			r.people[who.Device] = p
+			r.gateLocked() // closed until they confirm a recording in progress
 			r.mu.Unlock()
 		}
 	}

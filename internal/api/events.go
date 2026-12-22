@@ -310,7 +310,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			case "ping":
 				err = wc.send(ctx, map[string]string{"op": "pong"})
 			case "auth":
-			case "call.join", "call.answer", "call.candidate", "call.mute", "call.leave", "call.dtmf":
+			case "call.join", "call.answer", "call.candidate", "call.mute", "call.leave", "call.dtmf", "call.recording_ok":
 				err = s.callOp(ctx, wc, p, op.raw)
 			default:
 				err = wc.send(ctx, wsError(herr.BadRequest, "unknown op"))

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -16,9 +17,10 @@ import (
 // environment gives the defaults; once an admin saves settings, the stored
 // values win.
 type Settings struct {
-	Registration string `json:"registration"` // open | closed
-	GroupLimit   int    `json:"group_limit"`
-	Bots         string `json:"bots"` // who may make bots: everyone | admins | off (spec §11.1)
+	Registration  string `json:"registration"` // open | closed
+	GroupLimit    int    `json:"group_limit"`
+	Bots          string `json:"bots"`           // who may make bots: everyone | admins | off (spec §11.1)
+	CallRecording string `json:"call_recording"` // who may record a call: anyone (in it) | starter | off (spec §6.9)
 }
 
 // Settings returns the current settings.
@@ -43,9 +45,10 @@ func (s *Store) loadSettings(ctx context.Context) error {
 
 // SettingsUpdate holds the fields PATCH /admin/settings may change.
 type SettingsUpdate struct {
-	Registration *string `json:"registration"`
-	GroupLimit   *int    `json:"group_limit"`
-	Bots         *string `json:"bots"`
+	Registration  *string `json:"registration"`
+	GroupLimit    *int    `json:"group_limit"`
+	Bots          *string `json:"bots"`
+	CallRecording *string `json:"call_recording"`
 }
 
 // UpdateSettings validates, stores and applies new settings.
@@ -68,6 +71,12 @@ func (s *Store) UpdateSettings(ctx context.Context, u SettingsUpdate) (Settings,
 			return cur, herr.BadRequestf(`bots is "everyone", "admins" or "off"`)
 		}
 		cur.Bots = *u.Bots
+	}
+	if u.CallRecording != nil {
+		if !slices.Contains([]string{RecordAnyone, RecordStarter, RecordOff}, *u.CallRecording) {
+			return cur, herr.BadRequestf(`call_recording is "anyone", "starter" or "off"`)
+		}
+		cur.CallRecording = *u.CallRecording
 	}
 	raw, _ := json.Marshal(cur)
 	if _, err := s.Pool.Exec(ctx, `INSERT INTO server_meta (key, value) VALUES ('settings', $1)

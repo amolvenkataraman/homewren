@@ -67,11 +67,11 @@
     "type": {
       "type": "string",
       "pattern": "^(msg\\.text|msg\\.file|hcp\\.[a-z0-9-]+(\\.[a-z0-9-]+)*|[a-z0-9-]+(\\.[a-z0-9-]+){2,})$",
-      "description": "hcp.* types (such as hcp.call) are written by the server only; clients can't send them."
+      "description": "hcp.* types (hcp.call, hcp.recording) are written by the server only; clients can't send them."
     },
     "body": {
       "$ref": "body.schema.json",
-      "description": "Absent on tombstones, and on hcp.call messages."
+      "description": "Absent on tombstones, and on hcp.call and hcp.recording messages."
     },
     "fallback": {
       "type": "string",
@@ -224,6 +224,25 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 3600
+        }
+      },
+      "additionalProperties": false
+    },
+    "recording": {
+      "type": "object",
+      "description": "On hcp.recording messages: the call it is a recording of (§6.9). files is absent for people who weren't in that call.",
+      "required": [
+        "call",
+        "seconds"
+      ],
+      "properties": {
+        "call": {
+          "type": "string",
+          "pattern": "^k_[0-9a-f]{32}$"
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": false

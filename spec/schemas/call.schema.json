@@ -90,6 +90,29 @@
       "const": true,
       "description": "Nobody has answered, and the caller may leave a message (§6.9, Voicemail). Absent otherwise."
     },
+    "recording": {
+      "type": "object",
+      "description": "The recording in progress (§6.9, Recording). Absent when there is none.",
+      "required": [
+        "by",
+        "since"
+      ],
+      "properties": {
+        "by": {
+          "type": "string",
+          "description": "Who started it, by address."
+        },
+        "since": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "recorded": {
+      "const": true,
+      "description": "The call was recorded, or is. Stays when the recording is deleted."
+    },
     "line": {
       "type": "object",
       "description": "Only in a call through a bridge (§10.11): the line it uses.",

@@ -2,6 +2,35 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-22: recording calls (owner)
+The owner asked for "server side call recording with every client being given a ding notification + it being mentioned on screen". Spec §6.9 (Recording), §10.11; migration 0041; `internal/callrec`, `internal/sfu/recording.go`, `internal/api/recording.go`.
+
+**Nobody is recorded without being told, and hcpd is what makes that true.**
+- **Every device confirms, or nothing is recorded.** Telling clients isn't enough: an old app ignores the message, a broken socket never gets it. So an app says on joining that it knows the notice, and answers each recording after it sounded the tone and shows the mark. The media server lets sound through to the recorder only while every session has answered.
+- **The gate is for the whole room, not per person.** When someone joins, everyone's sound stops being recorded until the newcomer has confirmed, usually well under a second. Otherwise a person could be talking to people whose half of the conversation is recorded without knowing it. The file has silence there.
+- **A device that doesn't confirm ends the recording** (at once for an old app, after 10 seconds otherwise) instead of being kept out of the call: a call matters more than its recording.
+- **A lost socket doesn't close the gate.** That device was told, and its app keeps the mark while it is offline. When it comes back it is told again and must confirm again, since the app may have restarted.
+- **By phone, the bridge plays a tone,** again every 15 seconds, and confirms after the first one was sent. No confirmation, no recording. A transfer ends the recording, because the person who takes over wasn't told.
+- **No recording by default, no "record everything", no hidden mode.** Someone presses the button each time. An admin can only take the button away (`call_recording`: anyone in the call, the person who started it, or off).
+
+**Who gets the file.**
+- It is a message in the call's chat, sent as the person who started the recording: their upload, their quota, deleted by them or an owner like any message.
+- **In a group, only people who were in the call can play it.** They are the ones who were told and who chose to speak in front of each other. Other members see that there is a recording, so it is no secret, and the server doesn't give them the file. Whoever was in the call can still send it on, as they could tell others what was said.
+- **"Recorded" stays on the call's entry** in the chat when the file is deleted.
+- Bridges never get the file: it is an `hcp.recording` message, not a picture or voicemail to pass on by text.
+
+**One mixed file: Ogg Opus, 32 kbit/s, mono.**
+- Keeping each person's Opus as it came and mixing at playback costs no CPU, but no browser or phone plays such a set of files, and each client would need a mixer that lines them up. One file plays with the player the apps already have.
+- `github.com/pion/opus` decodes and encodes, without cgo. Checked on real speech (v0.2.0) 51 s, several speakers: SILK, hybrid and CELT packets, mono and stereo, all decode without an error and match libopus (over 218 dB in stereo). With 5% of packets lost it conceals as well as the others tried. It is by the authors of the WebRTC library hcpd already uses. `gopus` and the transpiled or WebAssembly libopus versions decode equally well, but are much larger, or concealed losses badly.
+- Its encoder is simpler than libopus and worse below 24 kbit/s. Average spectral distance from the original (lower is better): 3.2, 2.4, 1.9 and 1.4 dB at 16, 24, 32 and 48 kbit/s, against 3.0, 2.2, 2.3 and 1.7 dB for libopus. From 32 kbit/s it is as good, so that is the rate: 14 MB an hour.
+- Ogg because it is only ever appended to: after a power cut the file plays up to its last second. It plays in Chrome and Firefox, on Android from 5, and in Safari from iOS 18.4 and macOS 15.4 (Apple's release notes). MP4 would play on older iPhones but needs an index written at the end.
+- CPU, on one core of the development laptop (i7-9750H): RECCPU
+- **Phone calls in G.722 can't be recorded** (hcpd has no decoder for it); G.711 can. The phone bridge uses G.711 only.
+
+**Limits:** 3 hours, the starter's upload quota, and 500 MB left on the disk (a full disk would stop the database). At a limit the recording stops, everyone is told, and what there is goes to the chat. The same after a crash: the next start finds the file and posts it.
+
+This replaces "voicemail is the only thing ever recorded" (phone numbers, below) for calls someone chooses to record. The bridge itself still records only voicemail.
+
 ## 2026-12-22: voicemail for calls here (owner)
 The owner asked for voicemail "both for in-platform calls and for VOIP numbers". Phone numbers had it (the bridge records); calls here now do too.
 - **The caller's device records, not the server.** The person who speaks presses record, hears it back and sends it, so it is an ordinary audio message with a mark and needs no media machinery. The server only checks that the mark is true: the caller of that unanswered call, to someone who takes messages.

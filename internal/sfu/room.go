@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"hcpd/internal/safe"
@@ -22,6 +23,12 @@ type room struct {
 	stop     chan struct{}
 	stopped  bool
 	codec    string // the one audio codec of a call through a bridge
+	rec      *recording
+	ticks    int
+
+	// tap is the recorder while every session has confirmed the recording,
+	// nil otherwise (recording.go); changed under mu, read per packet.
+	tap atomic.Pointer[Recorder]
 }
 
 func newRoom(s *SFU, id string) *room {
@@ -48,6 +55,9 @@ func (r *room) useCodec(want string) string {
 	changed := r.codec != "" && r.codec != want
 	r.codec = want
 	r.mu.Unlock()
+	if want == "G722" {
+		r.stopRecording("", RecCodec, "")
+	}
 	if changed {
 		for _, p := range r.list() {
 			p.preferCodec(want)
@@ -88,6 +98,7 @@ func (r *room) added(p *participant) {
 			p.subscribe(u)
 		}
 	}
+	r.tellRecording(p)
 	r.rosterChanged()
 }
 
@@ -99,6 +110,7 @@ func (r *room) remove(p *participant) {
 		return
 	}
 	delete(r.people, p.who.Device)
+	r.gateLocked() // they may be the one everyone waited for
 	r.mu.Unlock()
 	for _, u := range p.published() {
 		r.unpublish(u)
@@ -116,11 +128,13 @@ func (r *room) dropIfEmpty() {
 	}
 	r.mu.Unlock()
 	if empty {
+		r.stopRecording("", RecEnded, "")
 		r.sfu.removeRoom(r)
 	}
 }
 
 func (r *room) closeAll(reason string) {
+	r.stopRecording("", RecEnded, "")
 	for _, p := range r.list() {
 		p.close(reason)
 	}
@@ -181,6 +195,7 @@ func (r *room) tick() {
 			n++
 			r.speakersTick(now)
 			if n%4 == 0 {
+				r.recordingTick(now)
 				changed := false
 				for _, p := range r.list() {
 					p.secondTick(now)

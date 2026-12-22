@@ -1143,7 +1143,7 @@ func (s *Store) FedCanReadFile(ctx context.Context, peer, fileID string) (bool, 
 		OR EXISTS (SELECT 1 FROM message_files mf JOIN messages m ON m.id = mf.message_id
 			JOIN conversations vc ON vc.id = m.conv_id AND vc.host IS NULL
 			JOIN members mb ON mb.conv_id = m.conv_id JOIN users u ON u.id = mb.user_id AND u.domain = $1
-			WHERE mf.file_id=$2 AND NOT m.deleted AND (vc.history = 'shared' OR m.seq >= mb.joined_seq)
+			WHERE mf.file_id=$2 AND NOT m.deleted AND m.recording IS NULL AND (vc.history = 'shared' OR m.seq >= mb.joined_seq)
 			  AND (mb.left_seq IS NULL OR m.seq <= mb.left_seq))`, peer, fileID).Scan(&ok)
 	return ok, err
 }

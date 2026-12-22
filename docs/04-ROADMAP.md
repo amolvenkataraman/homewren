@@ -13,7 +13,7 @@ Reordered on 14 December 2026 (four passes, last one by the owner): **make it us
 | 3 | XMPP: client support so Conversations, Monal, Gajim and Dino work (roster, MAM, carbons, stream management, HTTP upload, XEP-0357 push, MUC, direct TLS on 443 via ALPN), then XMPP server-to-server for `on` conversations | 4–6 months (2–3 months) | XMPP Interop Testing, side-by-side runs against Prosody |
 | 4 | Bridges and Bots profiles (spec §10–11) in hcpd and the apps; an example bot; a reference `loopback` bridge and a bridge conformance suite in the separate AGPL bridge repo; then a WhatsApp bridge, starting with a 2–3 day spike on reusing mautrix bridgev2 connectors | 1–2 months | Per-bridge tests |
 | 5 | Lines: SMS through your own phone, relay-phone texts, provider numbers, Telegram built in, XEP-0114 component port so Slidge gateways plug in | 1–2 months (about 1 month) | Per-backend tests |
-| 6 | Call recording with a visible indicator, relay-phone call audio (basic calls moved to Phase 1) | 1–2 months | Manual |
+| 6 | Call recording with a visible indicator (*done*, spec §6.9), relay-phone call audio (basic calls moved to Phase 1) | 1–2 months | Manual |
 | 7 | Matrix through the household's own Tuwunel: an `hcp-matrix` gateway in the bridges repo (mautrix-go appservice plus Matrix encryption at the boundary; hcpd stays plaintext), adopting the owner's existing Matrix account and rooms. No Matrix apps used. See docs/09 | 5–8 weeks | Two test homeservers, then the real one |
 | 7a | Matrix client API (Element, Element X) | 4–6 months (2–3 months) | Complement (client tests) |
 | 7b | Matrix federation as a full homeserver in Go | 12+ months (4–6 months) | Complement (federation tests) |

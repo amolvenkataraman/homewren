@@ -44,7 +44,10 @@ If polling Telnyx turns out not to work, the least exposure is one path (`/hook/
 - Someone the owner's contact rules hold as a request doesn't ring: their missed call and voicemail wait in the requests.
 
 ### Voicemail
-After 25 s without an answer, or when the owner declines or is busy, the bridge answers, plays a greeting and records up to 3 minutes. The message is an audio message in the caller's chat. It waits on disk while hcpd is down. Nothing but voicemail is recorded.
+After 25 s without an answer, or when the owner declines or is busy, the bridge answers, plays a greeting and records up to 3 minutes. The message is an audio message in the caller's chat. It waits on disk while hcpd is down. The bridge records nothing but voicemail.
+
+### Recording a call
+Anyone in a call can record it (spec §6.9), a phone call too. hcpd does the recording; the bridge plays the person on the phone a short tone at the start and every 15 seconds. If it can't play the tone, the call isn't recorded. Many places require telling the other person, and some want more than a tone: say it as well.
 
 ### Privacy and safety
 - Red lock: the phone company sees and hears everything. Between home and the company, TLS and SRTP are required unless turned off for a line, loudly.

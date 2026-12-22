@@ -69,6 +69,11 @@ type mediaPeer struct {
 	sentA   atomic.Int64
 	sentV   atomic.Int64
 	sending chan struct{}
+
+	// How this app treats call.recording (recording_test.go).
+	old     bool // it doesn't know it
+	mute    bool // it knows it, and never confirms
+	notices []recNotice
 }
 
 func newMediaPeer(t *testing.T, c *client, call string) *mediaPeer {
@@ -157,7 +162,11 @@ func (p *mediaPeer) send(v any) {
 }
 
 func (p *mediaPeer) join() {
-	p.send(map[string]any{"op": "call.join", "call": p.call, "sid": p.sid})
+	op := map[string]any{"op": "call.join", "call": p.call, "sid": p.sid}
+	if !p.old {
+		op["notices"] = []string{"recording"}
+	}
+	p.send(op)
 }
 
 func (p *mediaPeer) readLoop() {
@@ -173,6 +182,7 @@ func (p *mediaPeer) readLoop() {
 			People []map[string]any         `json:"people"`
 			Reason string                   `json:"reason"`
 			Error  *struct{ Code string }   `json:"error"`
+			recNotice
 		}
 		if json.Unmarshal(b, &f) != nil {
 			continue
@@ -199,6 +209,9 @@ func (p *mediaPeer) readLoop() {
 			p.mu.Lock()
 			p.tracks, p.people = f.Tracks, f.People
 			p.mu.Unlock()
+		case "call.recording":
+			f.recNotice.Reason = f.Reason
+			p.noticed(f.recNotice)
 		case "call.closed":
 			p.mu.Lock()
 			p.closed = f.Reason

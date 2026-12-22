@@ -39,6 +39,7 @@ type Server struct {
 	st    *store.Store
 	hub   *hub.Hub
 	disk  *media.Disk
+	recs  recordings
 	limit *limiter
 	fails *limit.Backoff // per-account backoff after wrong passwords, shared with XMPP (LoginBackoff)
 	mux   *http.ServeMux
@@ -180,6 +181,8 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	m.HandleFunc("POST /v1/calls/{id}/join", a(s.joinCall))
 	m.HandleFunc("POST /v1/calls/{id}/decline", a(s.callAction(s.declineCall)))
 	m.HandleFunc("POST /v1/calls/{id}/leave", a(s.callAction(s.leaveCall)))
+	m.HandleFunc("POST /v1/calls/{id}/recording", a(s.startRecording))
+	m.HandleFunc("DELETE /v1/calls/{id}/recording", a(s.stopRecording))
 	m.HandleFunc("POST /v1/calls/{id}/end", a(s.callAction(s.endCall)))
 	// Bridges profile (spec §10, bridges.go).
 	m.HandleFunc("POST /v1/admin/bridges", a(s.requireAdmin(s.adminCreateBridge)))

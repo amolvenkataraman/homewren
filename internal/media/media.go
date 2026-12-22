@@ -47,7 +47,7 @@ func NewDisk(dataDir string) (*Disk, error) {
 	d := &Disk{dir: dataDir}
 	d.thumbs.inflight = map[string]*thumbCall{}
 	d.thumbs.slots = make(chan struct{}, 2)
-	for _, sub := range []string{"media", "thumbs", "tmp"} {
+	for _, sub := range []string{"media", "thumbs", "tmp", "recordings"} {
 		if err := os.MkdirAll(filepath.Join(dataDir, sub), 0o750); err != nil {
 			return nil, err
 		}
@@ -59,6 +59,12 @@ func NewDisk(dataDir string) (*Disk, error) {
 func (d *Disk) Path(id string) string {
 	h := strings.TrimPrefix(id, "sha256:")
 	return filepath.Join(d.dir, "media", h[0:2], h[2:4], h)
+}
+
+// RecordingPath is where a call recording grows until it is finished and
+// saved like any file.
+func (d *Disk) RecordingPath(id string) string {
+	return filepath.Join(d.dir, "recordings", id+".ogg")
 }
 
 // ErrTooLarge is returned when the body exceeds the limit; ErrEmpty when there is no body.
@@ -144,6 +150,9 @@ func pickMime(head []byte, declared string) string {
 	decl, _, _ := mime.ParseMediaType(declared)
 	if decl == "" || decl == sniffed {
 		return sniffed
+	}
+	if sniffed == "application/ogg" && (decl == "audio/ogg" || decl == "video/ogg") {
+		return decl // the container alone doesn't say; sound is played by its type
 	}
 	if sniffed == "application/octet-stream" || sniffed == "text/plain" {
 		if strings.Contains(decl, "html") || strings.Contains(decl, "xml") || strings.Contains(decl, "javascript") || strings.HasPrefix(decl, "image/") {

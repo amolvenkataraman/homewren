@@ -43,9 +43,16 @@ func (f *fakeMedia) Candidate(string, string, string, sfu.ICECandidate) error {
 }
 func (f *fakeMedia) Mute(string, string, string, bool, bool, bool) error { return sfu.ErrNoSession }
 func (f *fakeMedia) DTMF(string, string, string, string) error           { return sfu.ErrNoSession }
-func (f *fakeMedia) Detach(sfu.Signal)                                   {}
-func (f *fakeMedia) UDPPort() int                                        { return 7882 }
-func (f *fakeMedia) TCPPort() int                                        { return 7881 }
+func (f *fakeMedia) AskRecording(context.Context, string, sfu.Recording) error {
+	return sfu.ErrNoSession
+}
+func (f *fakeMedia) BeginRecording(string, string, sfu.Recorder) error      { return sfu.ErrNoSession }
+func (f *fakeMedia) ConfirmRecording(string, string, string, string) error  { return sfu.ErrNoSession }
+func (f *fakeMedia) StopRecording(string, string, string, string) bool      { return false }
+func (f *fakeMedia) SetRecordingEnded(func(string, string, string, string)) {}
+func (f *fakeMedia) Detach(sfu.Signal)                                      {}
+func (f *fakeMedia) UDPPort() int                                           { return 7882 }
+func (f *fakeMedia) TCPPort() int                                           { return 7881 }
 
 func (f *fakeMedia) Leave(call, device, _, _ string) {
 	f.mu.Lock()

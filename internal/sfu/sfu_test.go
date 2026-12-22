@@ -82,6 +82,7 @@ type peer struct {
 	keyReq   atomic.Bool
 	stopSend chan struct{}
 	sentA    atomic.Int64
+	notices  chan recordingFrame // call.recording frames, when it wants them
 	sentV    atomic.Int64
 }
 
@@ -189,6 +190,12 @@ func (p *peer) signalLoop() {
 			p.mu.Lock()
 			p.speakers = f.Speakers
 			p.mu.Unlock()
+		case "call.recording":
+			var rf recordingFrame
+			_ = json.Unmarshal(b, &rf)
+			if p.notices != nil {
+				p.notices <- rf
+			}
 		case "call.closed":
 			p.mu.Lock()
 			p.closed = f.Reason

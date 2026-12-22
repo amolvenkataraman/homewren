@@ -51,7 +51,7 @@ func (s *Store) CanReadFile(ctx context.Context, userID, fileID string) (bool, e
 	var ok bool
 	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM uploads WHERE file_id=$2 AND user_id=$1)
 		OR EXISTS (SELECT 1 FROM users WHERE avatar=$2)
-		OR EXISTS (SELECT 1 FROM message_files mf JOIN messages m ON m.id = mf.message_id WHERE mf.file_id=$2 AND `+visibleMsg+`)`,
+		OR EXISTS (SELECT 1 FROM message_files mf JOIN messages m ON m.id = mf.message_id WHERE mf.file_id=$2 AND `+visibleMsg+` AND `+inRecordedCall+`)`,
 		userID, fileID).Scan(&ok)
 	return ok, err
 }

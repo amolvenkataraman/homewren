@@ -31,6 +31,7 @@ spec/                     protocol spec and JSON Schemas (licensed separately, s
 docs/                     project docs (docs/10-PERFORMANCE.md: load-test results)
 internal/push             Web Push (RFC 8291 encryption, VAPID)
 internal/sfu              the calls' media server, in-process (Pion WebRTC SFU: ICE-lite, host candidates only)
+internal/callrec          call recordings (spec §6.9): decode, mix, one Ogg Opus file; internal/sfu/recording.go decides when sound may reach it
 internal/thirdparty       the third-party refusal list (spec §5.4), built from spec/third-party-hosts.json
 internal/bridgehost       built-in bridges (spec §10.10): worker supervision, private socket, sealed secrets, scoped outbound dialer
 internal/bridges/<net>    built-in bridge modules (matrix); they talk to hcpd only through the §10 API (internal/bridges/hcp)
