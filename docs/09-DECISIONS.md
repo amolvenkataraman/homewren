@@ -2,6 +2,20 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-22: phone numbers, fixes after an independent review
+
+| Problem | Decision |
+|---|---|
+| A hangup during an outage was tried once | Each call is written down before it is connected; the hangup is repeated until the provider confirms it, for a day, over restarts. Session timers of 3 minutes are asked for. The rest is the provider's limits, and the README says which to set |
+| One text the server refused blocked the line | Permanent refusals are skipped with a record and a note to the owner (once a day for declined senders); temporary ones are tried again without holding up other people's texts |
+| Telnyx's two logs hid each other's failures | One cursor for each list; a text listed but not handed out yet is asked for again for a day, then reported |
+| Daily minutes were counted at the end of a call | Paid for a minute ahead, on disk. Days still to come count too, so setting the clock back gives nothing |
+| VoIP.ms's times have no zone | They no longer decide what is new; only ids do. Time zones are built into the program |
+| Strangers could run up the bill | Daily caps for incoming and voicemail minutes; one call slot is kept for calling out |
+| "Not whom they call" wasn't true | Said as it is, to the person too. The bridge's call list has no addresses, and its feed drops them once a call that isn't the owner's is over |
+| Calls from people held as requests vanished | A missed call and voicemail in the requests; nothing rings |
+| Expensive numbers got through | Service, carrier-billed, satellite and known paid ranges need `allow_premium` or their own prefix; `allow_international` doesn't open them. No list of these is complete |
+
 ## 2026-12-22: local access, fixes after an independent review
 Eight findings, all confirmed. Spec §4.1, §5.4, §8.
 - **The clock doesn't decide any more.** A server without a battery clock comes back from a power cut with an old date, and was unreachable just when local access is needed. A statement is current when its binding is this connection's, when it signs the client's nonce (`GET /tls-binding?nonce=`, `nonce_sig`), or, at a pinned address, when the phone already knew the certificate. The browser uses the nonce. `sig` is unchanged, so older apps and servers still work with each other, with the clock check. Chosen over a looser limit, which would have to be years.

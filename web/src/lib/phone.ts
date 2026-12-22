@@ -160,7 +160,7 @@ export function lineNote(l: Line, name: (addr: string) => string): string {
 
 /** What someone allowed on a line must be told (§10.11). */
 export function usageNotice(l: Line, name: (addr: string) => string): string {
-  return `${name(l.owner)} and the admins see how many calls you make on ${l.label}, how long they last and what they cost, but not whom you call.`
+  return `${name(l.owner)} and the admins see how many calls you make on ${l.label}, how long they last and about what they cost. The app doesn't list the numbers you call, but whoever runs the phone bridge can find them, and they are on the phone company's bill.`
 }
 
 export function minutes(seconds: number): string {

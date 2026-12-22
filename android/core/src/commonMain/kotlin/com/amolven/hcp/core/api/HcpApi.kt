@@ -402,7 +402,7 @@ class HcpApi(
     /** Takes the caller back. */
     suspend fun cancelTransfer(id: String) = exec(HttpMethod.Delete, "/calls/${enc(id)}/transfer", null)
 
-    /** Who used my line and how much, never whom they called. */
+    /** Who used my line and how much, without the numbers. */
     suspend fun bridgeUsage(id: String, days: Int = 30, admin: Boolean = false): List<LineUse> =
         call(HttpMethod.Get, "/${if (admin) "admin" else "me"}/bridges/${enc(id)}/usage?days=$days", null, ListSerializer(LineUse.serializer()))
 

@@ -6,7 +6,7 @@
 //   - InCallPad, TransferButton and TransferBar: during a call;
 //   - VoiceMessage: an audio file or a voicemail, played in the chat;
 //   - LinePeople: who may call from my line (admins add, the owner removes);
-//   - LineUsage: who used it and what it cost, never whom they called;
+//   - LineUsage: who used it and what it cost, without the numbers (which the bridge and the phone company have);
 //   - SharedLines: Settings, for lines other people let me call from.
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -495,7 +495,7 @@ function OneLine({ b, l, admin, onChanged }: { b: BridgeObj; l: NonNullable<Brid
             <span className="label">Minutes a day</span>
             <input className="field" inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} placeholder="No limit" aria-invalid={badLimit} />
           </label>
-          <p className="text-xs text-muted sm:col-span-2">They are told that {b.owner ? personName(b.owner) : 'the owner'} and the admins see how much they use it, but not whom they call.</p>
+          <p className="text-xs text-muted sm:col-span-2">They are told that {b.owner ? personName(b.owner) : 'the owner'} and the admins see how much they use it, and that the numbers they call aren’t shown here but can be found by whoever runs the phone bridge, and are on the phone company’s bill.</p>
           <div className="flex justify-end gap-2 sm:col-span-2">
             <button type="button" className="btn-secondary min-h-10 text-sm" onClick={() => setUsers(null)}>
               Cancel

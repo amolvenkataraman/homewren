@@ -421,7 +421,7 @@ fun AddLinePerson(
             limit, { limit = it.filter(Char::isDigit).take(4) }, label = "Minutes a day", placeholder = "No limit", keyboardType = KeyboardType.Number,
             error = if (bad) "1 to 1440 minutes" else null, modifier = Modifier.padding(top = 8.dp),
         )
-        NMeta("They are told that ${b.owner?.let(name) ?: "the owner"} and the admins see how much they use it, but not whom they call.", modifier = Modifier.padding(top = 8.dp))
+        NMeta("They are told that ${b.owner?.let(name) ?: "the owner"} and the admins see how much they use it, and that the numbers they call aren’t shown here but can be found by whoever runs the phone bridge, and are on the phone company’s bill.", modifier = Modifier.padding(top = 8.dp))
         NButtonRow(modifier = Modifier.padding(top = 12.dp)) {
             NButton("Cancel", onClick = onDismiss, style = NButtonStyle.Text)
             NButton("Allow calls", onClick = { who?.let { onAdd(it, minutes) } }, enabled = who != null && !bad)
@@ -429,7 +429,7 @@ fun AddLinePerson(
     }
 }
 
-/** The last 30 days, asked for when opened: who used which line, for how long, at what cost; never whom they called. */
+/** The last 30 days, asked for when opened: who used which line, for how long, at what cost; without the numbers. */
 @Composable
 fun LineUsage(lines: List<BridgeLine>, name: (String) -> String, load: suspend () -> List<LineUse>, initiallyOpen: Boolean = false) {
     var open by remember { mutableStateOf(initiallyOpen) }

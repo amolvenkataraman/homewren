@@ -54,7 +54,7 @@ data class Line(
     val people: List<LinePerson> = emptyList(),
 )
 
-/** A day's use of a line by one person: never whom they called. */
+/** A day's use of a line by one person, without the numbers (the bridge and the phone company have those). */
 @Serializable
 data class LineUse(
     val day: String = "",
@@ -187,7 +187,8 @@ object Phone {
 
     /** What someone allowed on a line must be told (§10.11). */
     fun usageNotice(l: Line, name: (String) -> String): String =
-        "${name(l.owner)} and the admins see how many calls you make on ${l.label}, how long they last and what they cost, but not whom you call."
+        "${name(l.owner)} and the admins see how many calls you make on ${l.label}, how long they last and about what they cost. " +
+            "The app doesn't list the numbers you call, but whoever runs the phone bridge can find them, and they are on the phone company's bill."
 
     fun minutes(seconds: Int): String = "${(seconds + 59) / 60} min"
 

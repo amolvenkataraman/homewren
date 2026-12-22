@@ -39,8 +39,9 @@ If polling Telnyx turns out not to work, the least exposure is one path (`/hook/
 - A line is one number and has **one owner**, who gets its calls and texts. One owner can have several lines.
 - An **admin** can let other people at home make calls from a line, with a daily limit in minutes each. They get calls-only chats of their own, and can take calls the owner passes to them. They can't text, read the owner's chats or call log, get calls directly, or let others in. The owner can take someone off; that ends their call at once.
 - **Transfer:** at once, or ask first with the caller on hold. Not taken, it returns to the owner, then goes to voicemail. The phone company's side of the call stays as it is; only who is connected at home changes.
-- Two calls at once per line by default. A call that comes while the owner is on another goes to voicemail.
-- Who used a line, how long and about what it cost: the owner and admins see that, without the numbers, and the person is told.
+- Three calls at once per line by default, one of them kept for calling out. A call that comes while the owner is on another goes to voicemail.
+- Who used a line, how long and about what it cost: the owner and admins see that in the apps, without the numbers. The numbers aren't secret from whoever runs the bridge (it has to dial them; its log of calls still to be ended, its state folder and its token's feed can hold them) nor from the phone company, whose bill lists them. The person is told all of that.
+- Someone the owner's contact rules hold as a request doesn't ring: their missed call and voicemail wait in the requests.
 
 ### Voicemail
 After 25 s without an answer, or when the owner declines or is busy, the bridge answers, plays a greeting and records up to 3 minutes. The message is an audio message in the caller's chat. It waits on disk while hcpd is down. Nothing but voicemail is recorded.
@@ -48,7 +49,9 @@ After 25 s without an answer, or when the owner declines or is busy, the bridge 
 ### Privacy and safety
 - Red lock: the phone company sees and hears everything. Between home and the company, TLS and SRTP are required unless turned off for a line, loudly.
 - Emergency numbers are refused in the apps and again in the bridge, with a clear text. 911 through a home server would fail with the power or the internet.
-- Daily caps on calls, minutes and texts; other countries, Caribbean +1 numbers and 900 numbers are off unless allowed.
+- Daily caps on calls and minutes (out, in and voicemail separately) and texts, written down before they are spent; the owner is told when one is reached. Other countries, Caribbean +1 numbers, 900 and carrier-billed codes, satellite numbers and known paid ranges are off unless allowed.
+- **A hangup must reach the phone company**, or the call goes on costing money. The bridge writes each call down before it is connected and repeats the hangup until it is confirmed, over outages and restarts. If home loses its internet or power during a call and never comes back, nothing at home can end it: only session timers (RFC 4028, which the bridge asks for; whether each provider honours them is untested) or the provider's own limits do. So: a maximum call length and a spending limit at the provider, and no automatic refill.
+- A text the server won't take is skipped with a note to the owner, never silently.
 
 ### Costs and catches
 About $1.10 a month for a number, half a cent to one cent a text and one to two cents a minute (USD, December 2026; table in the README). Banks often refuse codes to VoIP numbers (2026 user reports: BMO, CIBC, RBC, Simplii, MBNA, PC Mastercard failed; TD worked), and a ported number gets relabelled as VoIP. Texting US numbers, from Canadian numbers too, needs A2P 10DLC registration (sole proprietor: $4.50 and $15 once, $2 a month). Receiving doesn't. RCS is business-only through providers.
