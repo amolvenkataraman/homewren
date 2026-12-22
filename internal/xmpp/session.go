@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"hcpd/internal/hub"
@@ -48,11 +49,13 @@ type session struct {
 	// stanzas as its users, so sends are the bridge's.
 	comp *compCtx
 
-	jmu              sync.Mutex
-	calls            map[string]*jcall // this app's calls, by call id (jingle.go)
-	callsDone        bool              // the app is gone
-	asked            chan *Element     // who a contact's app says it is (unbundled)
-	askedID, askedOf string
+	jmu       sync.Mutex
+	calls     map[string]*jcall   // this app's calls, by call id (jingle.go)
+	callsDone bool                // the app is gone
+	asked     map[string]question // to a contact's apps, by iq id (unbundled)
+	hadCalls  atomic.Bool         // ever
+	told      map[string]bool     // a contact's: calls their app knew of, until logged (offered)
+	born      time.Time           // a contact's: when this server began to follow them
 
 	// Stream management.
 	smOn      bool

@@ -132,7 +132,7 @@ func (s *Server) callsReach(ctx context.Context, userID, convID string) error {
 	if err != nil {
 		return err
 	}
-	if c.Tier == "hcp" && !slices.Contains(c.Features, store.FeatCalls) {
+	if (c.Tier == "hcp" || len(c.Bridges) == 0) && !slices.Contains(c.Features, store.FeatCalls) {
 		return herr.BadRequestf("someone in this conversation is on a server that can't take calls")
 	}
 	return nil

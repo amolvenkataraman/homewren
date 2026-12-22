@@ -44,20 +44,20 @@ func (s *Store) CallMediaCheck(ctx context.Context, me User, deviceID, callID st
 	} else if a.bridge != "" && !(a.person == me.ID && s.BridgeByID(a.bridge).mayCall(me.ID, a.line)) {
 		return "", herr.NotFoundf("no such call")
 	}
-	var fed string
-	err := s.Pool.QueryRow(ctx, `SELECT c.federation FROM calls k
+	var fed, who string // not me.Addr: an XMPP contact's session has it without its scheme (§3.2)
+	err := s.Pool.QueryRow(ctx, `SELECT c.federation, u.localpart FROM calls k
 		JOIN conversations c ON c.id = k.conv_id
 		JOIN members mb ON mb.conv_id = k.conv_id AND mb.user_id = $2 AND mb.left_seq IS NULL AND mb.hold IS NULL
 		JOIN users u ON u.id = mb.user_id AND `+personOnly+`
 		JOIN devices d ON d.id = $3 AND d.user_id = mb.user_id AND `+signedIn+`
-		WHERE k.id = $1 AND k.state <> 'ended'`, callID, me.ID, deviceID).Scan(&fed)
+		WHERE k.id = $1 AND k.state <> 'ended'`, callID, me.ID, deviceID).Scan(&fed, &who)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", herr.NotFoundf("no such call")
 	}
 	if err != nil {
 		return "", err
 	}
-	return s.addr(me.Addr, fed), nil
+	return s.addr(who, fed), nil
 }
 
 // CallMediaAllowed returns which of these devices may still be in the

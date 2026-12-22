@@ -313,7 +313,7 @@ func startXMPP(ctx context.Context, cfg config.Config, certs *tlscert.Loader, st
 	}
 	xs.OnMsg = apiSrv.QueueMessagePush
 	if c := apiSrv.XMPPCalls(); c != nil {
-		xs.Calls = c
+		xs.UseCalls(c)
 		apiSrv.OnCallLeft = xs.CallLeft
 	}
 	xs.UseMirror(apiSrv.Mirror())

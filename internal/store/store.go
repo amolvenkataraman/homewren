@@ -27,12 +27,13 @@ import (
 
 // Store wraps the connection pool and the server settings SQL needs.
 type Store struct {
-	Pool     *pgxpool.Pool
-	Domain   string
-	Defaults Settings      // from the environment; stored settings override them (see Init)
-	Signer   *media.Signer // set after Init; signs file URLs in served messages
-	settings atomic.Pointer[Settings]
-	features atomic.Pointer[[]string] // what this server implements (fed.go: Features)
+	Pool      *pgxpool.Pool
+	Domain    string
+	Defaults  Settings      // from the environment; stored settings override them (see Init)
+	Signer    *media.Signer // set after Init; signs file URLs in served messages
+	settings  atomic.Pointer[Settings]
+	xmppCalls atomic.Bool              // calls with contacts on other XMPP servers (SetXMPPCalls)
+	features  atomic.Pointer[[]string] // what this server implements (fed.go: Features)
 	// convsUpdated is told which conversations got conv.updated outside a
 	// request (a peer's features or trust changed: fed.go retierDomain), so
 	// clients can be woken. SetConvsUpdated.

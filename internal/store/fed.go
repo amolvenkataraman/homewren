@@ -648,6 +648,9 @@ var networkFeatures = map[string][]string{
 	NetworkXMPP: {FeatEdit, FeatReactions, FeatReplies, FeatRead, FeatFiles},
 }
 
+// SetXMPPCalls says whether contacts on other XMPP servers can be called.
+func (s *Store) SetXMPPCalls(on bool) { s.xmppCalls.Store(on) }
+
 // SetFeatures sets what this server implements (discovery features).
 func (s *Store) SetFeatures(f []string) { s.features.Store(&f) }
 
@@ -822,7 +825,7 @@ func (s *Store) convTier(c *Conversation) {
 		} else {
 			c.Tier = "external"
 			feats := networkFeatures[r.network]
-			if r.network == NetworkXMPP && c.Type == "direct" { // Jingle calls (spec §14.14) are between two people
+			if r.network == NetworkXMPP && c.Type == "direct" && s.xmppCalls.Load() { // Jingle calls (spec §14.14) are between two people
 				feats = append(slices.Clone(feats), FeatCalls)
 			}
 			narrow(feats)

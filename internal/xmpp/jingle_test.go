@@ -43,7 +43,7 @@ func (e *env) callsOn() {
 		t.Fatal(err)
 	}
 	e.api.EnableCalls(m)
-	e.xs.Calls = e.api.XMPPCalls()
+	e.xs.UseCalls(e.api.XMPPCalls())
 	e.api.OnCallLeft = e.xs.CallLeft
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -636,10 +636,67 @@ func TestJingleAcrossServers(t *testing.T) {
 	b.iq("set", "", `<block xmlns='urn:xmpp:blocking'><item jid='alice@a.test'/></block>`)
 	a.sid = "call-0010"
 	a.propose("bob@b.test")
-	a.hear("ringing")
+	a.hear("reject") // their server says nobody is there
 	b.sid = ""
 	b.quiet(time.Second, func(el *xmpp.Element) bool { return el.Child(jmiNS, "propose") != nil })
-	a.say("bob@b.test", "retract")
+}
+
+// linked is two servers whose Alice and Bob let each other in.
+func linked(t *testing.T) (ea, eb *env, alice, bob *hcp) {
+	ea, eb, _ = pair(t, "a.test", "b.test")
+	ea.callsOn()
+	eb.callsOn()
+	alice, bob = ea.user("alice"), eb.user("bob")
+	alice.allow("xmpp", "b.test")
+	bob.allow("xmpp", "a.test")
+	return
+}
+
+const conversations = "https://conversations.im"
+
+// Apps that name each other's devices still call through the servers, and
+// never learn the other's own address.
+func TestJingleNoDirect(t *testing.T) {
+	ea, eb, _, _ := linked(t)
+	a, b := ea.phone("alice", "a1", conversations, false, false), eb.phone("bob", "b1", conversations, false, false)
+	direct := func(el *xmpp.Element) bool { return strings.Contains(el.Get("from"), "/a1") }
+	a.sid = callID
+	a.propose("bob@b.test/b1")
+	a.hear("ringing")
+	if m := b.expect("a ring", func(el *xmpp.Element) bool { return el.Child(jmiNS, "propose") != nil }); direct(m) {
+		t.Errorf("told where alice is: %s", m)
+	}
+	b.say("alice@a.test/hcp", "ringing")
+	a.say("bob@b.test/b1", "retract")
+	b.hear("retract")
+	// What belongs to no call goes nowhere either.
+	a.say("bob@b.test/b1", "finish")
+	if r := a.iq("set", "bob@b.test/b1", `<jingle xmlns='`+jinNS+`' action='session-info' sid='nope-1'/>`); r.Get("type") != "error" {
+		t.Errorf("a session nobody has: %s", r)
+	}
+	b.quiet(time.Second, func(el *xmpp.Element) bool { return el.Name() != "presence" && direct(el) })
+}
+
+// Calling each other at once makes one call, not two that end each other.
+func TestJingleBothCall(t *testing.T) {
+	ea, eb, alice, _ := linked(t)
+	a, b := ea.phone("alice", "a1", conversations, false, false), eb.phone("bob", "b1", conversations, false, false)
+	b.send(`<message type='chat' to='alice@a.test' id='h2'><body>hey</body></message>`)
+	a.expect("hey", func(el *xmpp.Element) bool { return el.ChildText("", "body") == "hey" })
+	conv := alice.convs()[0].ID
+	a.sid, b.sid = "call-aaaa", "call-bbbb"
+	a.propose("bob@b.test")
+	b.propose("alice@a.test")
+	a.hear("proceed")
+	b.hear("proceed")
+	done := make(chan struct{})
+	go func() { defer close(done); a.start("bob@b.test/hcp") }()
+	b.start("alice@a.test/hcp")
+	<-done
+	waitFor(t, "sound both ways", func() bool { return a.hears() && b.hears() })
+	if c := alice.current(conv); c == nil || c.State != "active" {
+		t.Errorf("call: %+v", c)
+	}
 }
 
 // Someone Bob's rules don't let in can't make his apps ring.

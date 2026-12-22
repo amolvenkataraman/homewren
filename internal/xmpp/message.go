@@ -22,7 +22,7 @@ func (ss *session) handleMessage(el *Element) {
 	if typ == "error" {
 		return
 	}
-	if m := el.ChildNS(nsJMI); m != nil && ss.callsOK() && ss.forCalls(m, to) {
+	if m := el.ChildNS(nsJMI); m != nil && ss.callsOK() && ss.forCalls(to) {
 		ss.callMessage(el, m, to)
 		return
 	}

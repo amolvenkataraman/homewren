@@ -205,7 +205,7 @@ func (s *Server) startRemote(ctx context.Context, u store.User) (*session, error
 		return nil, err
 	}
 	ss := &session{srv: s, user: u, device: dev, bare: bare, full: bare, rooms: map[string]string{},
-		roomTo: map[string]string{}, remote: true}
+		roomTo: map[string]string{}, remote: true, born: time.Now()}
 	ss.ctx, ss.cancel = context.WithCancel(context.Background())
 	ss.sink = func(el *Element) {
 		if j := parseJID(el.Get("from")); j.domain == s.cfg.MUCDomain {
@@ -331,9 +331,13 @@ func (s *Server) fromRemote(ctx context.Context, el *Element) {
 			gone()
 			return
 		}
-		if m := el.ChildNS(nsJMI); s.Calls != nil && personAddr(lu.Addr) && (name == "message" && typ != "error" && m != nil && (to.resource == "" || to.resource == presenceRes) ||
-			name == "iq" && to.resource == presenceRes) {
-			if d != store.Allow {
+		m := el.ChildNS(nsJMI)
+		jingle := name == "iq" && typ == "set" && el.Child(nsJingle, "jingle") != nil
+		if s.Calls != nil && personAddr(lu.Addr) && !s.inFarRoom(lu.ID, from.bare()) &&
+			(name == "message" && m != nil || jingle || to.resource == presenceRes && (name == "iq" || name == "message" && typ == "error")) {
+			// Everything about calls ends here, never at one of the person's
+			// apps: the two would talk directly, and tell each other where they are.
+			if d != store.Allow || to.resource != "" && to.resource != presenceRes {
 				gone()
 				return
 			}

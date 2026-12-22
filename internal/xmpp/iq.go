@@ -117,7 +117,7 @@ func (ss *session) handleIQ(iq *Element) {
 			ss.result(iq, accountInfo(ss.srv.cfg.S2S && !ss.remote))
 		} else {
 			info := serverInfo(ss.srv.cfg.S2S)
-			if ss.callsOK() {
+			if ss.local() && ss.callsOK() {
 				features(info, nsExtDisco)
 			}
 			ss.result(iq, info)
