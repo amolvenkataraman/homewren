@@ -10,7 +10,7 @@ The reference server for an open chat protocol (working name **HCP**) built for 
 - **Passwords:** argon2id (`golang.org/x/crypto/argon2`).
 - **IDs:** UUIDv7 (`github.com/google/uuid`), rendered with a type prefix (`u_`, `d_`, `c_`, `m_`, `k_` call). See the spec.
 - **Web client:** a separate app, never served by hcpd (server and client are separate, like a mail server and webmail). React + TypeScript + Tailwind CSS v4, built with Vite in `web/`. Keep dependencies minimal: no UI kit or state library. No inline scripts or styles in the build, no CDN, no `dangerouslySetInnerHTML`.
-- **Migrations:** numbered SQL files in `migrations/`, applied at startup by a tiny runner (a `schema_migrations` table). No migration framework. One exception: in schema `bridge_matrix`, mautrix runs its own upgrades for its crypto and state tables (they follow its version); everything else there is in `migrations/0018_bridge_matrix.sql`.
+- **Migrations:** numbered SQL files in `migrations/`, applied at startup by a tiny runner (a `schema_migrations` table). No migration framework. One exception: each Matrix account has its own two schemas (`bridge_matrix_<hash>_a` and `_b`, `internal/bridgehost/account.go`), where mautrix runs its own upgrades for its crypto and state tables (they follow its version). Never put a mautrix table in a schema accounts share. The bridge's own tables, in schema `bridge_matrix`, are in numbered migrations (0018, 0019).
 
 ## Layout
 ```
