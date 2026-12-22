@@ -17,6 +17,10 @@ One Go process: HTTP API, WebSocket hub and migration runner. One Postgres datab
 | `HCP_CORS_ORIGINS` | `*` | Web client origins allowed to call the API |
 | `HCP_DATA_DIR` | `./data` | Media storage |
 | `HCP_PUBLIC_URL` | `https://localhost:<port>` | The `https://` address clients use; in discovery and signed media URLs |
+| `HCP_LOCAL_LISTEN` | off | Local access (spec §4.1, docs/11): a second TLS listener for the LAN and VPN, such as `:8443`, with hcpd's own certificate, so apps work at home without the internet. Never forward this port |
+| `HCP_LOCAL_URLS` | the machine's LAN and VPN addresses | The addresses people reach that listener at, comma-separated (`192.168.1.10,hcp.lan`), when hcpd can't see them itself (a container) |
+| `HCP_LOCAL_CERT`, `HCP_LOCAL_KEY` | made by hcpd, kept in `HCP_DATA_DIR` | Certificate files of your own for that listener |
+| `HCP_LOCAL_PROXY` | off | Where the reverse proxy answers for the public name on your network: `ip`, `ip:port` or `auto`, comma-separated. Phones connect there with the normal certificate, without DNS. Needs `HCP_PUBLIC_URL` |
 | `HCP_ALLOW_REGISTER` | `false` | `true` opens self-registration (the default for the Admin › Settings value). On a public (non-loopback) `HCP_PUBLIC_URL`, hcpd refuses to start with registration open unless this is `true`, and then logs a warning; `false` closes a registration left open in Admin › Settings. On a public server the first account is **not** made admin: create it with `hcpd -create-admin <name>` (only a loopback test setup keeps "first sign-up is admin"). Bots default to admins only (Admin › Settings) |
 | `HCP_GROUP_LIMIT` | `50` | Cap on group size, set by the admin (lower it if you like) |
 | `HCP_UPLOAD_MAX` | `26214400` | Max upload bytes |
@@ -30,7 +34,7 @@ hcpd warns at startup about any `HCP_*` variable it doesn't read (a typo such as
 | `HCP_CALLS` | `on` | The Calls profile (spec §6.9). hcpd is its own media server (`internal/sfu`, a Pion WebRTC SFU in the same process): no LiveKit, no TURN or STUN, no other server. `off` turns calls off |
 | `HCP_MEDIA_UDP` | `:7882` | Calls: the one UDP port every call's media uses (ICE-lite, DTLS-SRTP). Open it in the firewall; it is not HTTP, so a reverse proxy doesn't carry it |
 | `HCP_MEDIA_TCP` | `:7881` | Calls: ICE over TCP, for networks that block UDP; `off` to disable |
-| `HCP_MEDIA_IPS` | the machine's IPv4 addresses | Calls: the addresses phones and browsers send media to, comma-separated, exactly as they can reach this machine (the LAN address; a public or VPN address if people call from outside). hcpd has no STUN, so it can't discover a public address itself: behind NAT, forward the two media ports and list the public address here |
+| `HCP_MEDIA_IPS` | the machine's IPv4 addresses | Calls: the addresses phones and browsers send media to, comma-separated, exactly as they can reach this machine (the LAN address; a public or VPN address if people call from outside). hcpd has no STUN, so it can't discover a public address itself: behind NAT, forward the two media ports and list the public address here. The addresses of local access (above) are added by themselves; hcpd warns at start when calls can't work at one of them |
 | `HCP_CALL_MAX_PARTICIPANTS` | `12` | Calls: media sessions in one call (also 4 per user, and `HCP_MEDIA_MAX_SESSIONS` in all) |
 | `HCP_MEDIA_MAX_SESSIONS` | `64` | Calls: media sessions on the server at once |
 | `HCP_FEDERATION` | `off` | Federation between HCP servers (spec §12): `closed` (paired servers only), `open` (any HCP server that allows it, by its domain's published key), `both`. Needs `HCP_DOMAIN` and an `https` URL |

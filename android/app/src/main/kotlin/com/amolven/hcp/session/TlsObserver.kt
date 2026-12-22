@@ -58,7 +58,10 @@ object TlsObserver {
         if (handshake == null || !chain.request().url.encodedPath.endsWith("/tls-binding")) return@Interceptor response
         // Spec §5.4: the server signs where TLS ended for this connection; the app compares it with its own side.
         val binding = (connection.socket() as? SSLSocket)?.takeIf { handshake.tlsVersion == TlsVersion.TLS_1_3 }?.let(::exporter)
-        val spki = (handshake.peerCertificates.firstOrNull() as? X509Certificate)?.let { CertificatePinner.pin(it) }
+        // OkHttp leaves the list empty for a certificate no authority signed (a pinned local address): ask the socket.
+        val leaf = handshake.peerCertificates.firstOrNull()
+            ?: runCatching { (connection.socket() as? SSLSocket)?.session?.peerCertificates?.firstOrNull() }.getOrNull()
+        val spki = (leaf as? X509Certificate)?.let { CertificatePinner.pin(it) }
         response.newBuilder().apply {
             binding?.let { header(LOCAL_BINDING, it) }
             spki?.let { header(LOCAL_SPKI, it) }

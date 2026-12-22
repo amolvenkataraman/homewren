@@ -91,6 +91,16 @@ object Ed25519 {
         return same(mul(s, G), add(r, mul(h, a)))
     }
 
+    /**
+     * What people compare (§4.1): the first 16 bytes of the key's SHA-256, in hex groups of four. Computed here from
+     * the key itself, never taken from an answer. Null when [key] isn't an Ed25519 key.
+     */
+    fun fingerprint(key: String): String? {
+        val raw = key.removePrefix("ed25519:").takeIf { it != key } ?: return null
+        val pub = runCatching { java.util.Base64.getUrlDecoder().decode(raw) }.getOrNull()?.takeIf { it.size == 32 } ?: return null
+        return MessageDigest.getInstance("SHA-256").digest(pub).take(16).joinToString("") { "%02x".format(it) }.chunked(4).joinToString(":")
+    }
+
     /** [verify] for the wire forms: the key as `ed25519:<base64url>`, the signature as base64url (no padding). */
     fun verify(key: String, text: String, sig: String): Boolean {
         val raw = key.removePrefix("ed25519:").takeIf { it != key } ?: return false

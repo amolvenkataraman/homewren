@@ -36,7 +36,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.amolven.nilaya.ui.NSkeleton
 import com.amolven.nilaya.ui.NAppBar
+import com.amolven.hcp.core.api.UntrustedCertificateException
 import com.amolven.hcp.core.net.LockState
+import com.amolven.hcp.core.net.PairingCode
+import com.amolven.hcp.core.net.ServerIdentity
+import com.amolven.nilaya.ui.NButtonRow
+import com.amolven.nilaya.ui.NDialog
+import com.amolven.nilaya.ui.NNotice
+import androidx.compose.ui.text.font.FontFamily
 import com.amolven.hcp.core.net.Loopback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.semantics
@@ -81,14 +88,47 @@ fun SignInScreen(chat: ChatHost, accountFor: String? = null) {
     var discError by remember { mutableStateOf<String?>(null) }
     // A refused third party found by discovery or sign-in (a listed `api`): the host to name and the technical detail.
     var untrusted by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // The server uses its own certificate (spec §4.1): who answered, for the person to compare; then the confirmed one.
+    var ownCertificate by remember { mutableStateOf(false) }
+    var identity by remember { mutableStateOf<ServerIdentity?>(null) }
+    var confirmed by remember { mutableStateOf<ServerIdentity?>(null) }
     val scope = rememberCoroutineScope()
-    val address = ServerAddress.parse(server)
+    val pairingCode = PairingCode.isOne(server)
+    val address = if (pairingCode) null else ServerAddress.parse(server)
+
+    // A pairing code opened from outside the app goes into the field like a typed one.
+    LaunchedEffect(chat.pairing) {
+        chat.pairing?.let { server = it; chat.pairingTaken() }
+    }
+    LaunchedEffect(pairingCode, server) {
+        if (!pairingCode) return@LaunchedEffect
+        discError = null
+        confirmed = null
+        delay(300)
+        try {
+            val id = chat.pair(server)
+            confirmed = id
+            server = id.origin.substringAfter("://")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            discError = if (e is IllegalArgumentException) e.message else e.userMessage("the server")
+        }
+    }
 
     // Read the server's discovery document as the address settles: registration, test mode.
-    LaunchedEffect(address) {
+    LaunchedEffect(address, confirmed) {
+        if (pairingCode) return@LaunchedEffect
         disc = null
         discError = null
         untrusted = null
+        ownCertificate = false
+        identity = null
+        if (confirmed != null && confirmed?.origin != address?.origin) {
+            // Another address was typed: what was confirmed isn't about it.
+            chat.trust(null)
+            confirmed = null
+        }
         if (address == null) return@LaunchedEffect
         delay(600)
         try {
@@ -96,7 +136,28 @@ fun SignInScreen(chat: ChatHost, accountFor: String? = null) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (e.isThirdPartyRefusal) untrusted = address.host to e.userMessage(address.host) else discError = e.userMessage(address.host)
+            when {
+                e.isThirdPartyRefusal -> untrusted = address.host to e.userMessage(address.host)
+                e is UntrustedCertificateException -> ownCertificate = true
+                e is IllegalArgumentException -> discError = e.message
+                else -> discError = e.userMessage(address.host)
+            }
+        }
+    }
+    fun check() {
+        val a = address ?: return
+        busy = true
+        discError = null
+        scope.launch {
+            try {
+                identity = chat.identify(server)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                discError = if (e is IllegalArgumentException) e.message else e.userMessage(a.host)
+            } finally {
+                busy = false
+            }
         }
     }
     val canRegister = disc?.registrationOpen == true
@@ -136,6 +197,20 @@ fun SignInScreen(chat: ChatHost, accountFor: String? = null) {
         }
     }
 
+    identity?.let { id ->
+        CompareCodeDialog(
+            id.origin.substringAfter("://"), id.fingerprint,
+            onMatch = { chat.trust(id); identity = null; confirmed = id },
+            onDiffer = {
+                chat.trust(null)
+                identity = null
+                ownCertificate = false
+                discError = "Don't sign in here. Something other than your server answers at ${address?.host ?: "this address"}."
+            },
+            onDismiss = { identity = null },
+        )
+    }
+
     if (warning) {
         ThirdPartyWarningDialog(warnings, onDismiss = { warning = false }, onContinue = { warning = false; submit(acknowledged = true) })
     }
@@ -173,10 +248,14 @@ fun SignInScreen(chat: ChatHost, accountFor: String? = null) {
                 NTextField(
                     server, { server = it; error = null }, label = "Server address", keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go,
                     placeholder = "chat.home.example", icon = NIcons.Server,
-                    helper = "Whoever runs your household's server can tell you this.",
+                    helper = "Whoever runs your household's server can tell you this. A pairing code works too.",
                     onSubmit = { if (reachable) step = 1 },
                 )
-                ServerCheck(chat, server, address, disc, discError, listed, untrusted, lock, warnings)
+                when {
+                    pairingCode -> if (discError != null) NMeta(discError.orEmpty(), color = Nilaya.colors.warning) else NMeta("Checking the server this code is for…")
+                    ownCertificate && discError == null -> OwnCertificateCard(address?.host.orEmpty(), busy, onCheck = ::check)
+                    else -> ServerCheck(chat, server, address, disc, discError, listed, untrusted, lock, warnings, verified = confirmed?.fingerprint)
+                }
                 Spacer(Modifier.weight(1f))
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     NButton("Continue", onClick = { step = 1 }, enabled = reachable, modifier = Modifier.fillMaxWidth())
@@ -262,6 +341,7 @@ private fun ServerCheck(
     untrusted: Pair<String, String>?,
     lock: LockState,
     warnings: List<com.amolven.hcp.core.api.ThirdPartyWarning>,
+    verified: String? = null,
 ) {
     if (address == null) {
         if (server.isNotBlank()) ServerHint(chat, server, address, d, discError, listed, untrusted)
@@ -287,6 +367,7 @@ private fun ServerCheck(
         else -> lock.label
     }
     val line = buildString {
+        if (verified != null) append("Its code is checked. ")
         append(if (providers.isEmpty()) "Reached directly. " else "Reached through ${providers.joinToString(" and ")}. ")
         append("Server runs ${listOfNotNull(d.server?.name ?: "an HCP server", d.server?.version).joinToString(" ")}.")
     }
@@ -298,6 +379,52 @@ private fun ServerCheck(
                 NText(line, style = Nilaya.type.body, color = Nilaya.colors.muted)
             }
         }
+    }
+}
+
+/**
+ * A server whose certificate no authority vouches for (spec §4.1). There is no "continue anyway": the person checks who
+ * it is, or doesn't sign in.
+ */
+@Composable
+fun OwnCertificateCard(host: String, busy: Boolean, onCheck: () -> Unit) {
+    NCard(modifier = Modifier.fillMaxWidth(), padding = 16.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            NText("Check that this is your server", style = Nilaya.type.bodyLargeStrong)
+            NText(
+                "$host uses its own certificate. That's normal for a home server's local address, but someone else's device could answer there too.",
+                style = Nilaya.type.body, color = Nilaya.colors.muted,
+            )
+            NButton(if (busy) "Checking…" else "Show its code", onClick = onCheck, enabled = !busy, style = NButtonStyle.Secondary, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** The server's code to compare with one the person already trusts; only a match goes on. */
+@Composable
+fun CompareCodeDialog(host: String, fingerprint: String, onMatch: () -> Unit, onDiffer: () -> Unit, onDismiss: () -> Unit) {
+    NDialog(onDismiss = onDismiss, title = "Do the codes match?") {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            NText("The server at $host has this code:", style = Nilaya.type.body)
+            ServerCode(fingerprint)
+            NText(
+                "Compare all of it with the code on a phone or computer that's already signed in (Settings, Works without internet), or in the server's log.",
+                style = Nilaya.type.body, color = Nilaya.colors.muted,
+            )
+        }
+        NButtonRow(modifier = Modifier.padding(top = 16.dp)) {
+            NButton("They're different", onClick = onDiffer, style = NButtonStyle.Text)
+            NButton("They match", onClick = onMatch)
+        }
+    }
+}
+
+/** The fingerprint of the server's key, two lines of four groups, so it can be read out and compared. */
+@Composable
+fun ServerCode(fingerprint: String, modifier: Modifier = Modifier) {
+    val lines = fingerprint.split(":").chunked(4).joinToString("\n") { it.joinToString("  ") }
+    NNotice(modifier.fillMaxWidth()) {
+        NText(lines, style = Nilaya.type.bodyLargeStrong.copy(fontFamily = FontFamily.Monospace, letterSpacing = 0.5.sp), modifier = Modifier.padding(4.dp))
     }
 }
 

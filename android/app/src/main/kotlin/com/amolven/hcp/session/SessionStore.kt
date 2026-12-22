@@ -32,6 +32,8 @@ data class SavedSession(
      * sessions saved before the app checked TLS: pinned on the next check.
      */
     val tlsPin: com.amolven.hcp.core.net.TlsPin? = null,
+    /** The same server's local addresses (spec §4.1), as it last listed them; used only with [tlsPin]. */
+    val routes: List<com.amolven.hcp.core.net.LocalRoute> = emptyList(),
 ) {
     val host: String get() = origin.substringAfter("://")
 }

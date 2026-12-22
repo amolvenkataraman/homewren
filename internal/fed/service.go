@@ -76,6 +76,7 @@ type Service struct {
 	// wake clients and send pushes).
 	OnApplied func(*store.Applied)
 
+	down  downPeers // peers that couldn't be reached a moment ago (down.go)
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
 	// privHosts are the URL hosts of paired peers: the only hosts this server
@@ -102,7 +103,7 @@ func New(st *store.Store, disk *media.Disk, id *Identity, opt Options) *Service 
 	if opt.UploadMax == 0 {
 		opt.UploadMax = 26214400
 	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	dialer := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
 	f := &Service{privHosts: map[string]bool{}}
 	tr := &http.Transport{
 		DialContext:         thirdparty.DialContext(f.guardedDial(dialer)),
@@ -321,6 +322,7 @@ func (f *Service) do(ctx context.Context, baseURL string, key ed25519.PublicKey,
 	}
 	sig := f.id.SignRequest(req, body, f.opt.Domain, to)
 	res, err := f.http.Do(req)
+	f.down.note(to, err)
 	if err != nil {
 		return nil, err
 	}
@@ -367,6 +369,9 @@ func (f *Service) Forward(ctx context.Context, domain, method, path string, body
 	if err != nil {
 		return nil, err
 	}
+	if err := f.down.err(domain); err != nil {
+		return nil, err
+	}
 	var last error
 	for i, wait := range []time.Duration{0, 300 * time.Millisecond, time.Second} {
 		if i > 0 {
@@ -388,11 +393,17 @@ func (f *Service) Forward(ctx context.Context, domain, method, path string, body
 			if errors.As(err, &tp) {
 				return nil, &herr.Error{Code: herr.TransportThirdParty, Message: tp.Error(), HTTP: 403}
 			}
+			if neverConnected(err) {
+				break // no route, no name or no answer: asking again at once only keeps the person waiting
+			}
 		} else {
 			last = res.Err()
 		}
 	}
 	log.Printf("federation: %s %s on %s: %v", method, path, domain, last)
+	if neverConnected(last) {
+		return nil, offline(domain)
+	}
 	return nil, Unavailable(domain + " can't be reached right now; try again (" + last.Error() + ")")
 }
 
@@ -492,7 +503,15 @@ func (f *Service) openPeer(ctx context.Context, domain string) (store.FedPeer, e
 	if err := thirdparty.Check(domain, "federate with"); err != nil {
 		return store.FedPeer{}, &herr.Error{Code: herr.TransportThirdParty, Message: err.Error(), HTTP: 403}
 	}
+	if err := f.down.err(domain); err != nil {
+		return store.FedPeer{}, err
+	}
 	d, err := f.fetchDiscovery(ctx, domain)
+	f.down.note(domain, err)
+	if neverConnected(err) {
+		log.Printf("federation: %s: %v", domain, err)
+		return store.FedPeer{}, offline(domain)
+	}
 	if err != nil {
 		e := error(store.ErrUnpaired(domain + " can't be verified: " + err.Error()))
 		if IsNotHCP(err) {
@@ -756,6 +775,9 @@ func (f *Service) EnsureRemoteUser(ctx context.Context, addr, as string) (store.
 				return u, true, nil
 			}
 		}
+		return store.User{}, true, err
+	}
+	if err := f.down.err(dom); err != nil {
 		return store.User{}, true, err
 	}
 	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -1114,6 +1136,9 @@ func (f *Service) Lookup(ctx context.Context, ref store.RemoteRef, as string) (L
 		return out, err
 	}
 	out.Peer = p
+	if err := f.down.err(ref.Domain); err != nil {
+		return out, err
+	}
 	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	res, err := f.Do(rctx, p, "GET", fedUserPath(ref.LP, as), nil, nil)

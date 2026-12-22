@@ -105,6 +105,13 @@ object SecurityLock {
         refusalThirdParty: Boolean = true,
         /** The app's own TLS check for the server (null: not run). */
         tls: TlsResult? = null,
+        /**
+         * [tls] is about one of the server's local addresses (§4.1). It then says nothing about who is in front of
+         * the public one, so it can't soften the warnings: others' messages still pass there.
+         */
+        local: Boolean = false,
+        /** Warnings about the address in use ([ThirdPartyWarnings.via]). */
+        extra: List<ThirdPartyWarning> = emptyList(),
     ): SecurityReport {
         val parties = mutableListOf<LockParty>()
         fun add(role: String, url: String?) {
@@ -158,8 +165,8 @@ object SecurityLock {
             TlsCheck.KeyChanged -> problems += "The statement from $serverHost isn't signed by the server key this phone pinned. Someone may be in between, or the server has a new key."
             else -> {}
         }
-        val warnings = ThirdPartyWarnings.of(origin, api, discovery, mediaUrls, list).map { w ->
-            if (w.decrypts && checked?.vouches == true && (w.about == "server" || w.about == "proxy")) {
+        val warnings = (ThirdPartyWarnings.of(origin, api, discovery, mediaUrls, list) + extra).map { w ->
+            if (!local && w.decrypts && checked?.vouches == true && (w.about == "server" || w.about == "proxy")) {
                 w.copy(level = com.amolven.hcp.core.api.HostCategory.MIDDLEMAN, why = "This phone checked that TLS reaches your server unopened. " + w.why)
             } else {
                 w

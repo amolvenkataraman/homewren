@@ -90,13 +90,24 @@ interface Upload {
  * session is over (logged out elsewhere, device revoked, password changed, account disabled).
  */
 class HcpApi(
-    val http: HttpClient,
-    val base: String,
+    http: HttpClient,
+    base: String,
     val token: String?,
     /** The server refused how this app reaches it (`transport.third_party`, `transport.insecure`): a blocking screen. */
     private val onRefused: (HcpException) -> Unit = {},
     private val onSignedOut: (HcpException) -> Unit = {},
 ) {
+    /** Where the server is reached right now: the client that knows how to trust that address, and its API base. */
+    data class Endpoint(val http: HttpClient, val base: String)
+
+    /**
+     * Changes when the app moves between the server's addresses (§4.1): requests from then on go there. Whoever
+     * changes it has checked that the same server answers at the new one.
+     */
+    @kotlin.concurrent.Volatile var endpoint = Endpoint(http, base)
+
+    val http: HttpClient get() = endpoint.http
+    val base: String get() = endpoint.base
     val webSocketUrl: String get() = ServerAddress.webSocketUrl(base)
 
     // ---- accounts (§5.3) ----
@@ -118,6 +129,10 @@ class HcpApi(
 
     /** The server's third-party list (§5.4; no token needed). */
     suspend fun blockedHosts(): BlockedHosts = call(HttpMethod.Get, "/blocked-hosts", null, BlockedHosts.serializer())
+
+    /** Every address the server can be reached at (§4.1); 404 from a server without local access. */
+    suspend fun addresses(): com.amolven.hcp.core.net.AddressList =
+        call(HttpMethod.Get, "/addresses", null, com.amolven.hcp.core.net.AddressList.serializer())
 
     suspend fun me(): User = call(HttpMethod.Get, "/me", null, User.serializer())
 
@@ -424,8 +439,9 @@ class HcpApi(
     }
 
     private suspend fun execute(method: HttpMethod, path: String, body: JsonElement?, configure: HttpRequestBuilder.() -> Unit): HttpResponse {
+        val at = endpoint
         val response = try {
-            http.request(base + path) {
+            at.http.request(at.base + path) {
                 this.method = method
                 token?.let { header(HttpHeaders.Authorization, "Bearer $it") }
                 if (body != null) setBody(TextContent(Hcp.json.encodeToString(JsonElement.serializer(), body), ContentType.Application.Json))

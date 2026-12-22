@@ -67,6 +67,7 @@ import com.amolven.nilaya.ui.NIcons
 import com.amolven.nilaya.ui.NListRow
 import com.amolven.nilaya.ui.NMeta
 import com.amolven.nilaya.ui.NSectionLabel
+import com.amolven.nilaya.ui.NTag
 import com.amolven.nilaya.ui.NText
 import com.amolven.nilaya.ui.NTextField
 import com.amolven.nilaya.ui.Nilaya
@@ -95,6 +96,7 @@ fun AccountScreen(
     val store = chat.store
     val version by store.version.collectAsState()
     val conn by chat.conn.collectAsState()
+    val reach by chat.reach.collectAsState()
     val me = remember(version) { store.me }
     val cs = chat.session
     val context = LocalContext.current
@@ -176,6 +178,7 @@ fun AccountScreen(
             NAppBar(
                 when (page) {
                     "notifications" -> "Notifications"; "devices" -> "Devices"; "about" -> "About"
+                    "local" -> "Works without internet"
                     "who" -> "Who can message me"; "requests" -> "Message requests"; "reach" -> "People's reach"; "adminBridges" -> "Bridges on this server"
                     else -> "Settings"
                 },
@@ -238,6 +241,7 @@ fun AccountScreen(
                     "requests" -> RequestsPage(chat, host, onOpen = { nav.openChat(it) })
                     "reach" -> PeopleReachPage(cs, host, onBridges = { bridgesFrom = "reach"; page = "adminBridges" })
                     "adminBridges" -> AdminBridgesPage(cs, host)
+                    "local" -> LocalAccessPage(chat)
                     "about" -> Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         NFactRow("App") { NText("Chat ${appVersion(context)}") }
                         NFactRow("Protocol") { NText("HCP v0.1") }
@@ -300,11 +304,12 @@ fun AccountScreen(
                             ) {
                                 AccountStateDot(report.state, 40.dp)
                                 Column(modifier = Modifier.weight(1f)) {
-                                    NText("Connected to $host", style = Nilaya.type.bodyLargeStrong, maxLines = 1)
+                                    NText(if (reach?.local == true) "Connected directly" else "Connected to $host", style = Nilaya.type.bodyLargeStrong, maxLines = 1)
                                     val providers = report.warnings.mapNotNull { it.provider ?: it.host }.distinct()
                                     NText(
                                         report.state.label + " · " + when {
                                             providers.isNotEmpty() -> "through ${providers.joinToString(", ")}"
+                                            reach?.local == true -> "straight to ${reach?.at}"
                                             report.tlsBlocked -> "not checked, the TLS check was blocked"
                                             else -> "reached directly"
                                         },
@@ -319,6 +324,15 @@ fun AccountScreen(
                             NListRow("Message requests", meta = "${store.requests.size} waiting", icon = NIcons.Chat, trailing = { NChevron() }, onClick = { page = "requests" })
                         }
                         NListRow("Notifications", meta = if (background) "Stay connected" else "Only while the app is open", icon = NIcons.Bell, trailing = { NChevron() }, onClick = { page = "notifications" })
+                        NListRow(
+                            "Works without internet",
+                            meta = when {
+                                chat.saved?.routes.isNullOrEmpty() -> "Not set up on your server"
+                                reach?.local == true -> "Connected directly now"
+                                else -> "Ready for when you're at home"
+                            },
+                            icon = NIcons.Home, trailing = { NChevron() }, onClick = { page = "local" },
+                        )
                         NListRow("Who can message me", meta = "People outside your household", icon = NIcons.Shield, trailing = { NChevron() }, onClick = { page = "who" })
                         NListRow("Bridges", meta = "Chat with people on Matrix, Discord, WhatsApp…", icon = NIcons.NetBridge, trailing = { NChevron() }, onClick = { nav.push(Route.Bridges) })
                         if (me?.admin == true) {
@@ -468,3 +482,58 @@ private fun requestBatteryExemption(context: android.content.Context) {
 
 private fun appVersion(context: android.content.Context): String =
     runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
+
+/** Settings, Works without internet (spec §4.1): how the phone reaches the server at home, and pairing another device. */
+@Composable
+private fun LocalAccessPage(chat: Chat) {
+    val c = Nilaya.colors
+    val reach by chat.reach.collectAsState()
+    val saved = chat.saved ?: return
+    val pin = saved.tlsPin
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (saved.routes.isEmpty()) {
+            NText(
+                "Your server doesn't offer a local address, so this phone needs the internet to reach it, even at home. " +
+                    "Whoever runs the server can turn that on; the phone then picks it up by itself.",
+                style = Nilaya.type.body, color = c.muted,
+            )
+        } else {
+            NText(
+                "On your home Wi-Fi or your own VPN this phone talks straight to your server, so chats and calls inside your household go on when the internet is down. " +
+                    "It switches by itself. People on other servers have to wait until the internet is back.",
+                style = Nilaya.type.body, color = c.muted,
+            )
+            NSectionLabel("Connected through", Modifier.padding(top = 4.dp))
+            NCard(modifier = Modifier.fillMaxWidth(), padding = 4.dp) {
+                saved.routes.forEach { r ->
+                    NListRow(
+                        r.shown, meta = if (r.pinned) "Direct, with the server's own certificate" else "Direct, with the normal certificate",
+                        icon = NIcons.Home, trailing = if (reach?.local == true && reach?.at == r.shown) ({ NTag("In use") }) else null,
+                    )
+                }
+                if (saved.routes.none { it.pinned && it.url == saved.origin }) {
+                    NListRow(saved.host, meta = "By its name", icon = NIcons.Globe, trailing = if (reach?.local == false) ({ NTag("In use") }) else null)
+                }
+            }
+            val vpnBlocks by chat.vpnBlocks.collectAsState()
+            if (reach == null) NMeta(if (vpnBlocks) VPN_BLOCKS else "No address answers right now. The phone keeps looking.", color = c.warning)
+        }
+        val code = pin?.let { com.amolven.hcp.session.Ed25519.fingerprint(it.key) }
+        if (pin != null && code != null) {
+            NSectionLabel("Your server's code", Modifier.padding(top = 4.dp))
+            ServerCode(code)
+            NMeta("It's the same at every address. A device that signs in at home asks you to compare it.")
+            saved.routes.firstOrNull { it.pinned }?.let { r ->
+                NButton(
+                    "Copy a pairing code", icon = NIcons.Copy, style = NButtonStyle.Secondary,
+                    onClick = {
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.amolven.hcp.core.net.PairingCode(r.url, pin.key).encode()))
+                        com.amolven.nilaya.ui.NNotices.show("Copied. Paste it as the server address on the other phone.")
+                    },
+                )
+                NMeta("For signing in on another phone at home without comparing. It isn't a password: it only says which server is yours.")
+            }
+        }
+    }
+}

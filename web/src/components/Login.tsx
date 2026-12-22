@@ -8,12 +8,13 @@
 // password goes anywhere (§5.4).
 
 import { useEffect, useState, type FormEvent } from 'react'
-import { ApiError, api, deviceName, discover, lastServer, saveSession, serverOrigin } from '../lib/api'
+import { ApiError, NetworkError, api, deviceName, discover, lastServer, saveSession, serverOrigin } from '../lib/api'
 import { reportServerRefused } from '../lib/guard'
 import { ThirdPartyError, assertNotRefused, hostWarning, type TpWarning } from '../lib/thirdparty'
 import { accept, serverWarnings, unaccepted } from '../lib/tpwarn'
 import type { Discovery, User } from '../lib/types'
 import { ProviderRows, RefusedInline, WarnGate } from './ThirdParty'
+import { homeHost } from '../lib/addresses'
 import { testModeWaived } from '../lib/security'
 import { Icon, Spinner } from './ui'
 
@@ -26,6 +27,9 @@ export default function Login({ note, onDone }: { note: string; onDone: () => vo
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [disc, setDisc] = useState<Discovery | null>(null)
+  // At a home address the certificate is usually the server's own (spec §4.1): who answers there is for the person to check.
+  const [silent, setSilent] = useState(false)
+  const [compared, setCompared] = useState(false)
   const [gate, setGate] = useState<{ origin: string; list: TpWarning[] } | null>(null)
 
   // Checked locally as the address is typed: no request goes to a refused host.
@@ -42,10 +46,14 @@ export default function Login({ note, onDone }: { note: string; onDone: () => vo
   }
   const listed = listedErr?.message || ''
 
+  const home = typedOrigin.startsWith('https:') && homeHost(new URL(typedOrigin).hostname)
+
   // Look the server up shortly after the address is typed, so we know before
   // submitting whether it allows sign-up and whether it's in test mode.
   useEffect(() => {
     setDisc(null)
+    setSilent(false)
+    setCompared(false)
     let origin: string
     try {
       origin = serverOrigin(server)
@@ -59,7 +67,7 @@ export default function Login({ note, onDone }: { note: string; onDone: () => vo
     }
     const ctl = new AbortController()
     const t = setTimeout(() => {
-      discover(origin, ctl.signal).then(setDisc, () => {})
+      discover(origin, ctl.signal).then(setDisc, (e) => setSilent(e instanceof NetworkError))
     }, 500)
     return () => {
       clearTimeout(t)
@@ -100,7 +108,10 @@ export default function Login({ note, onDone }: { note: string; onDone: () => vo
         auth: false,
         body: { username: user, password, device_name: deviceName(), platform: 'web' },
       })
-      saveSession({ origin, api: d.api, token: r.token, deviceId: r.device.id, user: r.user, disc: d })
+      saveSession({
+        origin, api: d.api, token: r.token, deviceId: r.device.id, user: r.user, disc: d,
+        ...(home ? { local: { key: '', routes: [], accepted: { [origin]: { cert: '', compared } } } } : {}),
+      })
       onDone()
     } catch (err) {
       if (err instanceof ApiError && err.code === 'transport.third_party') {
@@ -193,6 +204,34 @@ export default function Login({ note, onDone }: { note: string; onDone: () => vo
             </div>
           </div>
 
+          {!listedErr && home && (silent || disc) && (
+            <div className="mt-4 rounded-xl bg-raised px-3 py-2.5 text-sm" data-home={silent ? 'silent' : 'found'}>
+              {silent ? (
+                <>
+                  <p className="font-medium">No answer from this address yet</p>
+                  <p className="mt-1 text-muted">
+                    A server’s home address usually has its own certificate, which the browser has to accept once.{' '}
+                    <a className="font-medium text-accent underline dark:text-[#8db4ff]" href={typedOrigin + '/.well-known/hcp'} target="_blank" rel="noreferrer noopener">
+                      Open it in a tab
+                    </a>
+                    , compare the certificate’s SHA-256 fingerprint with the one in the server’s log or on a device that’s signed in (Account, Works without internet), accept
+                    it, and come back.
+                  </p>
+                  <button type="button" className="btn-secondary mt-2" onClick={() => discover(typedOrigin).then((d) => (setDisc(d), setSilent(false)), () => {})}>
+                    Try again
+                  </button>
+                </>
+              ) : (
+                <label className="flex cursor-pointer items-start gap-2">
+                  <input type="checkbox" className="mt-0.5 size-4 accent-accent" checked={compared} onChange={(e) => setCompared(e.target.checked)} />
+                  <span>
+                    I compared this server’s certificate with the one in its log or on a device that’s signed in
+                    <span className="mt-0.5 block text-xs text-muted">If you didn’t, someone else’s device could be answering here. Chat then shows an amber lock.</span>
+                  </span>
+                </label>
+              )}
+            </div>
+          )}
           {!listedErr && warnW && (
             <div className="mt-4" data-warn-line>
               <ProviderRows list={[warnW]} />

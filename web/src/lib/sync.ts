@@ -15,11 +15,12 @@
 // Both paths feed applyEvents(), which skips anything at or below lastSeq,
 // so overlapping deliveries are harmless.
 
-import { api, ApiError, getSession, refreshBlockedHosts, triggerUnauthorized } from './api'
-import { S, applyEphemeral, applyEvents, bootstrap, loadPresence, setConn } from './store'
+import { api, apiBase, ApiError, getSession, NetworkError, refreshBlockedHosts, triggerUnauthorized } from './api'
+import { S, applyEphemeral, applyEvents, bootstrap, changed, loadPresence, setConn } from './store'
 import { Activity } from './presence'
 import type { HcpEvent } from './types'
 import { reportServerRefused } from './guard'
+import { findWay, refreshAddresses } from './routes'
 
 let ws: WebSocket | null = null
 let wsLive = false // auth accepted and first events frame received
@@ -136,10 +137,27 @@ function kick() {
   connectWS()
 }
 
+/** Chat moved to another address of the server (routes.ts): connect there now, from the same place in the events. */
+export function reconnect() {
+  if (!running) return
+  clearTimeout(retryTimer)
+  stopPing()
+  stopPolling()
+  const s = ws
+  ws = null
+  wsLive = false
+  if (s) {
+    s.onclose = null
+    s.close()
+  }
+  wsFails = 0
+  backoff = 1000
+  connectWS()
+}
+
 /** The API base with http→ws / https→wss, plus "/ws". */
 function wsUrl(): string {
-  const base = getSession()?.api || ''
-  return base.replace(/^http/i, 'ws') + '/ws'
+  return apiBase().replace(/^http/i, 'ws') + '/ws'
 }
 
 function connectWS() {
@@ -188,6 +206,8 @@ function connectWS() {
           setConn('live')
           // (Re)connected: refresh the server's third-party list (spec §5.4).
           void refreshBlockedHosts()
+          // And its addresses, for the next time the internet is down (spec §4.1).
+          void refreshAddresses().then(changed)
           callLive?.()
         }
         break
@@ -246,6 +266,7 @@ function connectWS() {
 
 function onWsDown(wasLive: boolean) {
   if (!running) return
+  void findWay() // another address of the server, if this one stopped working
   if (!wasLive) wsFails++
   if (wsFails >= 2 && !polling) void startPolling()
   if (!polling) setConn('connecting')
@@ -299,6 +320,7 @@ async function startPolling() {
         continue
       }
       setConn('offline')
+      if (err instanceof NetworkError) void findWay()
       await new Promise((res) => setTimeout(res, delay))
       delay = Math.min(delay * 2, 30000)
     }

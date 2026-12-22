@@ -138,6 +138,7 @@ fun UnreadBadge(count: Int, modifier: Modifier = Modifier) {
  */
 @Composable
 fun StatusBanners(chat: ChatHost) {
+    val vpnBlocks by chat.vpnBlocks.collectAsState()
     val version by chat.store.version.collectAsState()
     val conn by chat.conn.collectAsState()
     val disc = remember(version) { chat.store.discovery }
@@ -161,6 +162,7 @@ fun StatusBanners(chat: ChatHost) {
     when {
         error != null && !chat.store.ready -> NBanner("$error Trying again…", m, icon = NIcons.CloudOff)
         !slow -> {}
+        vpnBlocks && conn != ConnState.Live && chat.store.ready -> NBanner(VPN_BLOCKS, m, tone = NTone.Warning, icon = NIcons.CloudOff)
         conn == ConnState.Offline && chat.store.ready -> NBanner("Offline. Showing what's saved on this phone.", m, icon = NIcons.CloudOff)
         conn == ConnState.Connecting && chat.store.ready -> NBanner("Connecting…", m, icon = NIcons.Refresh)
         else -> {}
@@ -208,3 +210,6 @@ fun SectionHeader(text: String) =
 fun shownAddr(addr: String, domain: String?): String =
     if (com.amolven.hcp.core.api.Bridges.isBridgedAddr(addr)) com.amolven.hcp.core.api.Bridges.stripDomain(addr, domain)
     else com.amolven.hcp.core.api.Reaching.displayAddr(addr)
+
+/** The phone itself forbade the direct way to the server at home (spec §4.1). */
+const val VPN_BLOCKS = "Your VPN keeps this app from reaching your server over the home Wi-Fi. While the internet at home is down, turn the VPN off."

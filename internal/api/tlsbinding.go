@@ -55,7 +55,9 @@ func (s *Server) tlsBinding(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.TLS != nil:
 		st.TLS, st.Binding = tlsbind.AtServer, tlsbind.Binding(r.TLS)
-		if s.cfg.TLSCert != "" {
+		if onLocal(r) {
+			st.SPKI, _ = s.local.Pins()
+		} else if s.cfg.TLSCert != "" {
 			st.SPKI, _ = s.tlsBind.pins.Of([]string{s.cfg.TLSCert})
 		}
 	case s.cfg.Insecure && !s.secure(r):

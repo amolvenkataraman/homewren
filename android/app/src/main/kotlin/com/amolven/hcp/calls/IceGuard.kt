@@ -22,7 +22,9 @@ object IceGuard {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
+            // Moving between Wi-Fi and a VPN mid-call: the new network is tried against the server's other addresses
+            // (it offers the LAN's and the VPN's from the start), and media goes on there.
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
         },
     )
 

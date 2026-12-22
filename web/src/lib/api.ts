@@ -10,6 +10,7 @@
 // keeps the server as the default for next time.
 
 import type { Discovery, User } from './types'
+import type { LocalAccess, LocalAddress } from './addresses'
 import { RefusedError, reportServerRefused, trustPending, trustServer } from './guard'
 import { ThirdPartyError, assertNotRefused, normalizeHost, refused, setServerList, type BlockedEntry } from './thirdparty'
 
@@ -40,6 +41,8 @@ export interface Session {
   user: User
   /** The discovery document as last fetched. */
   disc: Discovery
+  /** The same server's local addresses (spec §4.1); absent in sessions from before them. */
+  local?: LocalAccess
 }
 
 const SESSION_KEY = 'hcp.session'
@@ -47,7 +50,26 @@ const SERVER_KEY = 'hcp.lastServer'
 
 let session: Session | null = loadSession()
 let unauthorized: (err: ApiError) => void = () => {}
-if (session) trustServer(session.origin, session.api)
+// The local address in use (routes.ts checked it), or null for the public one. Never kept across a reload.
+let route: LocalAddress | null = null
+if (session) trust(session)
+
+/** What this page may contact: the server, at each of its addresses with a certificate of its own. */
+function trust(s: Session) {
+  trustServer(s.origin, s.api, s.local?.routes.filter((r) => r.kind === 'pinned').map((r) => r.url))
+}
+
+/** The API base in use: the public one, or a local address while the internet is down (spec §4.1). */
+export function apiBase(): string {
+  return route ? route.url + '/v1' : session?.api || ''
+}
+export function currentRoute(): LocalAddress | null {
+  return route
+}
+/** Moves requests to a checked local address, or back (routes.ts only). */
+export function useRoute(r: LocalAddress | null) {
+  route = r
+}
 
 function loadSession(): Session | null {
   try {
@@ -64,7 +86,7 @@ export function getSession(): Session | null {
 
 export function saveSession(s: Session) {
   session = s
-  trustServer(s.origin, s.api)
+  trust(s)
   localStorage.setItem(SESSION_KEY, JSON.stringify(s))
   localStorage.setItem(SERVER_KEY, s.origin)
 }
@@ -76,6 +98,7 @@ export function updateSessionUser(user: User) {
 /** Forget the token (and everything else about the session), keep the server. */
 export function clearSession() {
   session = null
+  route = null
   trustServer(null)
   localStorage.removeItem(SESSION_KEY)
 }
@@ -161,7 +184,7 @@ export async function discover(origin: string, signal?: AbortSignal): Promise<Di
  * admin's additions). Kept in memory; we enforce the union with our own.
  * A server without the endpoint leaves us with the built-in list.
  */
-export async function loadBlockedHosts(base = session?.api, signal?: AbortSignal): Promise<void> {
+export async function loadBlockedHosts(base = apiBase(), signal?: AbortSignal): Promise<void> {
   if (!base) return
   try {
     const res = await fetch(base + '/blocked-hosts', { cache: 'no-store', signal, credentials: 'omit' })
@@ -176,7 +199,7 @@ export async function loadBlockedHosts(base = session?.api, signal?: AbortSignal
 export async function refreshBlockedHosts(): Promise<void> {
   const s = session
   if (!s) return
-  await loadBlockedHosts(s.api).catch(() => {})
+  await loadBlockedHosts().catch(() => {})
   for (const u of [s.origin, s.api]) {
     const host = normalizeHost(u)
     const e = refused(host)
@@ -202,7 +225,7 @@ export interface RequestOpts {
 
 export async function api<T = any>(method: string, path: string, opts: RequestOpts = {}): Promise<T> { // eslint-disable-line @typescript-eslint/no-explicit-any
   const auth = opts.auth ?? true
-  const base = opts.base ?? session?.api
+  const base = opts.base ?? apiBase()
   if (!base) throw new ApiError(401, 'auth.required', 'Not signed in.')
   let url = base + path
   if (opts.query) {

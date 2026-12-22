@@ -59,6 +59,28 @@ interface ChatHost {
     suspend fun discover(input: String): Discovery
     suspend fun signIn(input: String, username: String, password: String, register: Boolean, displayName: String?)
 
+    /** Where the app is connected now: a local address or the public one (spec §4.1); null while neither works. */
+    val reach: StateFlow<com.amolven.hcp.core.net.ReachState?> get() = NoReach
+
+    /** The server can't be reached because a VPN on this phone keeps the app off the home Wi-Fi. */
+    val vpnBlocks: StateFlow<Boolean> get() = No
+
+    /**
+     * Who answers at an address with its own certificate (spec §4.1): its key's fingerprint, for the person to compare.
+     * Sends nothing personal and trusts nothing.
+     */
+    suspend fun identify(input: String): com.amolven.hcp.core.net.ServerIdentity = throw UnsupportedOperationException()
+
+    /** The person said the fingerprints match: that address is accepted, with that key only, for this sign-in. */
+    fun trust(identity: com.amolven.hcp.core.net.ServerIdentity?) {}
+
+    /** Checks the server a pairing code (`hcppair1:…`) names against the code's key, and trusts it for this sign-in. */
+    suspend fun pair(code: String): com.amolven.hcp.core.net.ServerIdentity = throw UnsupportedOperationException()
+
+    /** A pairing code opened from outside the app, for the sign-in screen to take. */
+    val pairing: String? get() = null
+    fun pairingTaken() {}
+
     /** Whether this build may use plain http to [host] (Android: the debug build's network security config only). */
     fun cleartextAllowed(host: String): Boolean
 
@@ -75,3 +97,5 @@ interface ChatHost {
 
 /** For hosts that don't check TLS (the computer-rendered screens). */
 private val NoTlsResult = kotlinx.coroutines.flow.MutableStateFlow<com.amolven.hcp.core.net.TlsResult?>(null)
+private val NoReach = kotlinx.coroutines.flow.MutableStateFlow<com.amolven.hcp.core.net.ReachState?>(null)
+private val No = kotlinx.coroutines.flow.MutableStateFlow(false)

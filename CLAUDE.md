@@ -22,6 +22,7 @@ internal/api              HTTP handlers, JSON in/out, error mapping
 internal/hub              in-memory fan-out of new events to open WebSockets and long-polls
 internal/media            content-addressed blob storage on disk
 web/                      the separate PWA web client (React + Tailwind, Vite); not part of the Go build
+internal/localaccess      local access (spec §4.1): LAN and VPN addresses, the local listener's own certificate
 internal/tlscert          TLS certificate loading and reloading
 deploy/, docker-compose.yml, Dockerfile   container setup (Caddy terminates TLS in compose)
 migrations/               SQL
