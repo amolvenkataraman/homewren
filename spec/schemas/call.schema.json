@@ -85,6 +85,133 @@
         "missed",
         "failed"
       ]
+    },
+    "line": {
+      "type": "object",
+      "description": "Only in a call through a bridge (§10.11): the line it uses.",
+      "required": [
+        "id",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "<bridge id>/<line id>"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "remote": {
+      "type": "object",
+      "description": "Only in a call through a bridge: how the far side is doing.",
+      "required": [
+        "addr",
+        "state"
+      ],
+      "properties": {
+        "addr": {
+          "type": "string",
+          "description": "The bridged person"
+        },
+        "state": {
+          "enum": [
+            "dialing",
+            "ringing",
+            "answered",
+            "busy",
+            "no_answer",
+            "refused",
+            "failed",
+            "calling",
+            "voicemail"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "A sentence for the caller"
+        }
+      },
+      "additionalProperties": false
+    },
+    "transfer": {
+      "type": "object",
+      "description": "This call was, or is being, handed to someone.",
+      "required": [
+        "to",
+        "call",
+        "mode",
+        "state"
+      ],
+      "properties": {
+        "to": {
+          "type": "string"
+        },
+        "call": {
+          "type": "string",
+          "pattern": "^k_[0-9a-f]{32}$"
+        },
+        "mode": {
+          "enum": [
+            "now",
+            "ask"
+          ]
+        },
+        "state": {
+          "enum": [
+            "ringing",
+            "talking",
+            "sent",
+            "done",
+            "no_answer",
+            "declined",
+            "failed",
+            "taken_back",
+            "returned"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "transferred_from": {
+      "type": "object",
+      "description": "This call was handed over by someone.",
+      "required": [
+        "by",
+        "call",
+        "mode",
+        "state",
+        "returned"
+      ],
+      "properties": {
+        "by": {
+          "type": "string"
+        },
+        "call": {
+          "type": "string",
+          "pattern": "^k_[0-9a-f]{32}$"
+        },
+        "mode": {
+          "enum": [
+            "now",
+            "ask"
+          ]
+        },
+        "state": {
+          "enum": [
+            "asking",
+            "done"
+          ]
+        },
+        "returned": {
+          "type": "boolean",
+          "description": "Nobody took it: it came back"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

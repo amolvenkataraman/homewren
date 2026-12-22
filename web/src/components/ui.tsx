@@ -47,6 +47,12 @@ const PATHS = {
   copy: 'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
   server: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',
   phone: 'M5 4h3.5l1.8 4.6-2.3 1.4a11 11 0 0 0 6 6l1.4-2.3L20 15.5V19a1.5 1.5 0 0 1-1.6 1.5A16.5 16.5 0 0 1 3.5 5.6 1.5 1.5 0 0 1 5 4z',
+  // A keypad, a call passed on, and a tape reel pair (voicemail).
+  keypad: 'M6 5h.01M12 5h.01M18 5h.01M6 11h.01M12 11h.01M18 11h.01M6 17h.01M12 17h.01M18 17h.01M12 22h.01',
+  transfer: 'M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4',
+  voicemail: circle(6, 12, 4) + circle(18, 12, 4) + 'M6 16h12',
+  play: 'M7 4.5v15l12-7.5z',
+  pause: 'M8 5v14M16 5v14',
   phoneOff: 'M10.7 13.3a11 11 0 0 0 3.3 2.7l1.4-2.3L20 15.5V19a1.5 1.5 0 0 1-1.6 1.5A16.5 16.5 0 0 1 6.3 13.6M7.9 10.1 8 10l2.3-1.4L8.5 4H5a1.5 1.5 0 0 0-1.5 1.6 16.4 16.4 0 0 0 1.8 6.3M3 3l18 18',
   video: 'M3 7h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM16 10.5l6-3.5v10l-6-3.5',
   videoOff: 'M10 7h5a1 1 0 0 1 1 1v5M16 10.5l6-3.5v10l-6-3.5M3 7a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12M3 3l18 18',
@@ -77,7 +83,7 @@ export function Icon({ name, className = 'size-5', title }: { name: IconName; cl
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={name === 'more' ? 3 : 2}
+      strokeWidth={name === 'more' || name === 'keypad' ? 3 : 2}
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}

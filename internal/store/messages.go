@@ -44,8 +44,9 @@ func txnHash(convID string, in *SendInput) []byte {
 		Fallback *string
 		ReplyTo  *string
 		Files    []ref
-		Actions  []Action `json:",omitempty"` // omitted when absent, so older hashes still match
-	}{convID, in.Type, in.Body, in.Fallback, in.ReplyTo, refs, in.Actions})
+		Actions  []Action   `json:",omitempty"` // omitted when absent, so older hashes still match
+		VM       *Voicemail `json:",omitempty"`
+	}{convID, in.Type, in.Body, in.Fallback, in.ReplyTo, refs, in.Actions, in.Voicemail})
 	h := sha256.Sum256(b)
 	return h[:]
 }
@@ -111,6 +112,17 @@ func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID
 	if err != nil {
 		return 0, 0, err
 	}
+	var voicemail []byte
+	if in.Voicemail != nil {
+		var ok bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM calls WHERE id=$1 AND conv_id=$2)`, in.Voicemail.Call, convID).Scan(&ok); err != nil {
+			return 0, 0, err
+		}
+		if !ok || !strings.HasPrefix(files[0].Mime, "audio/") {
+			return 0, 0, herr.BadRequestf("a voicemail is an audio file left for a call in this conversation")
+		}
+		voicemail, _ = json.Marshal(in.Voicemail)
+	}
 	filesJSON, _ := json.Marshal(files)
 	// Bots that read only mentions receive this message if it mentions
 	// them or replies to them (spec §11.2), decided now.
@@ -124,8 +136,12 @@ func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID
 	}
 	// Lock order: conversation row, then event_seq (inside appendEvent).
 	var n int64
-	if err := tx.QueryRow(ctx, `UPDATE conversations SET last_n = last_n + 1 WHERE id=$1 RETURNING last_n`, convID).Scan(&n); err != nil {
+	var callsOnly bool
+	if err := tx.QueryRow(ctx, `UPDATE conversations SET last_n = last_n + 1 WHERE id=$1 RETURNING last_n, shared_to IS NOT NULL`, convID).Scan(&n, &callsOnly); err != nil {
 		return 0, 0, err
+	}
+	if callsOnly { // someone allowed on a line calls from it, nothing else (§10.11)
+		return 0, 0, herr.Forbiddenf("This chat is for calls only.")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE members SET read_n=$3 WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL AND read_n < $3`, convID, me.ID, n); err != nil {
 		return 0, 0, err
@@ -134,10 +150,10 @@ func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID
 		return 0, 0, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO messages (id, conv_id, n, seq, sender_id, device_id, txn, txn_hash, type, body, fallback, files, reply_to, sent_at, origin,
-		to_bots, actions, interaction)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+		to_bots, actions, interaction, voicemail)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 		msgID, convID, n, seq, me.ID, deviceID, in.Txn, hash, in.Type, in.Body, in.Fallback, filesJSON, in.ReplyTo, in.Sent, origin,
-		toBots, actionsJSON(in.Actions), interactionJSON(in.Interaction)); err != nil {
+		toBots, actionsJSON(in.Actions), interactionJSON(in.Interaction), voicemail); err != nil {
 		return 0, 0, err
 	}
 	for _, f := range files {
@@ -283,7 +299,7 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 	}
 	rows, err := q.Query(ctx, `SELECT m.id, m.conv_id, m.n, u.localpart, c.federation, m.device_id, m.sent_at, m.recv_at, m.type,
 		m.body, m.fallback, m.files, m.reply_to, m.origin, m.edited, m.deleted, m.actions, m.interaction,
-		CASE WHEN (m.sender_id = $2 OR m.device_id IN (SELECT device_id FROM bridges WHERE user_id = $2)) AND m.type NOT LIKE 'hcp.%' THEN m.txn ELSE '' END, m.call_id
+		CASE WHEN (m.sender_id = $2 OR m.device_id IN (SELECT device_id FROM bridges WHERE user_id = $2)) AND m.type NOT LIKE 'hcp.%' THEN m.txn ELSE '' END, m.call_id, m.voicemail, CASE WHEN m.sender_id = $2 THEN m.undelivered END
 		FROM messages m JOIN users u ON u.id = m.sender_id JOIN conversations c ON c.id = m.conv_id
 		WHERE m.id = ANY($1)`, idList, viewerID)
 	if err != nil {
@@ -293,10 +309,10 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 	for rows.Next() {
 		m := &Message{Persist: true}
 		var lp, fed string
-		var body, files, origin, actions, inter []byte
+		var body, files, origin, actions, inter, voicemail []byte
 		var callID *string
 		if err := rows.Scan(&m.ID, &m.Conv, &m.N, &lp, &fed, &m.From.Device, &m.TS.Sent, &m.TS.Recv, &m.Type,
-			&body, &m.Fallback, &files, &m.ReplyTo, &origin, &m.Edited, &m.Deleted, &actions, &inter, &m.Txn, &callID); err != nil {
+			&body, &m.Fallback, &files, &m.ReplyTo, &origin, &m.Edited, &m.Deleted, &actions, &inter, &m.Txn, &callID, &voicemail, &m.Undelivered); err != nil {
 			return nil, err
 		}
 		if callID != nil && !m.Deleted {
@@ -312,6 +328,12 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 			m.Origin = origin
 		}
 		if !m.Deleted {
+			if len(voicemail) > 0 {
+				m.Voicemail = &Voicemail{}
+				if err := json.Unmarshal(voicemail, m.Voicemail); err != nil {
+					return nil, err
+				}
+			}
 			if len(body) > 0 && string(body) != "null" {
 				m.Body = &Body{}
 				if err := json.Unmarshal(body, m.Body); err != nil {
@@ -490,7 +512,7 @@ func (s *Store) Edit(ctx context.Context, me User, msgID string, body *Body) (*M
 // revisions go, and msg.deleted is appended.
 func purgeMessage(ctx context.Context, tx pgx.Tx, conv, msgID string) (int64, error) {
 	for _, q := range []string{
-		`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, actions=NULL, interaction=NULL, deleted=true WHERE id=$1`,
+		`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, actions=NULL, interaction=NULL, voicemail=NULL, undelivered=NULL, deleted=true WHERE id=$1`,
 		`DELETE FROM revisions WHERE message_id=$1`,
 		`DELETE FROM reactions WHERE message_id=$1`,
 		`DELETE FROM message_files WHERE message_id=$1`,

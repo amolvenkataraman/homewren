@@ -298,6 +298,7 @@ Principle 10 is enforced with a shared list and two actions.
 - `federation_peers` says which servers a conversation open to federation admits people from: `paired` (default) or `any` (§12.4).
 - `tier` is `hcp` when everyone is on this server or on an HCP server federating natively (§12), paired or open, whatever version it runs. It is `external` when anyone is reached through another network: XMPP server-to-server, a bridge (§10) or Matrix. A person on this server who uses an XMPP app is a member like any other and doesn't make a conversation external.
   - Apps MUST mark external conversations, subtly: a tint or a small mark on the conversation and its messages, quieter than the blue and green bubbles some phones use. They SHOULD name the networks in the conversation's details. The reference apps use four marks together: your own bubbles come in three tones: the full accent; a slightly discoloured step when the conversation is still `local` or `secure` but lacks features your server offers (an older server, §6.2 `features`); and a much more discoloured step, signalling a potential security risk, whenever `security.level` is not `local` or `secure`; a small network badge sits on each external person's avatar (never on yours), and a group's avatar counts them; the subtitle names the network ("on XMPP · frank@jabber.org", "3 people · on XMPP and WhatsApp too"), and list previews start with it; and the send button carries the same badge, named "Send over XMPP". None of them uses a lock colour.
+- `calls_only: true` marks a direct chat with a bridged person that has calls and their log but no messages (§10.11).
 - `features` lists what every party in the conversation supports (§2.1). Apps show a feature only when it is listed.
 - `security` is the conversation's lock (§5.4), computed by the server: `{level, parties: [{kind, name, host?, level, why}]}`.
   - `level` is `local`, `secure`, `platform`, `middleman` or `compromised`, the worst of its parties' levels (`local` with none).
@@ -361,6 +362,7 @@ Rules:
 - `ts.recv` is authoritative; `ts.sent` is the client's claim.
 - `origin` is set on bridged messages: `{ "net": "tel" | "xmpp" | "matrix" | "whatsapp" | …, "remote_id": "…", "remote_from": "…", "line": "+91…", "imported": true }` (`imported` only on backfilled messages, §10.4).
 - A bot's messages may carry `actions` (buttons, §11.6), and its answers to commands carry `interaction` `{id, by, command?}` (§11.7). A private answer is an ephemeral message with `private: true`, delivered only to the person who asked.
+- `voicemail` `{call, seconds}` marks a `msg.file` with one audio file as left when that call, in the same conversation, went unanswered. Bridges set it (§10.11); servers MAY offer it for their own calls later. Apps show it with the missed call.
 - **Ephemeral messages** (`persist: false`) are delivered to the conversation's devices connected over WebSocket (except the sending device) and are never stored, returned by history or search, or numbered (`n: 0`). In v0.1 they MUST NOT carry `files` (`bad_request`), because an uploaded file is already stored. `txn` still applies, held in memory for a short window (the reference server keeps it 2 minutes): a retry within it returns the original message (`200`) without delivering it again, and the same `txn` with other content gives `conflict.txn`.
 - **Edits** (sender only) replace `body` and set `edited: true`. The server keeps earlier bodies as revisions, which clients can't read.
 - **Deleting** (sender or an owner) purges the content: the server MUST discard `body`, `fallback`, `files`, `reactions` and every revision, and returns a tombstone (`deleted: true`, with those fields absent). Deleted means gone, not hidden.
@@ -406,6 +408,8 @@ A call belongs to a conversation and has at most one at a time. Media never goes
   "declined": ["carol"],
   "end_reason": null | "hangup" | "declined" | "missed" | "failed" }
 ```
+A call through a bridge also has `line`, `remote` and, once transferred, `transfer` or `transferred_from` (§10.11).
+
 `participants` are the members whose media is connected to the server right now, by address, each once even when a member is connected from several devices. `declined` lists the members who declined. `ringing`: started, nobody else has joined yet. `active`: someone other than the caller has joined (two or more people have been connected).
 
 **Endpoints**
@@ -418,14 +422,14 @@ A call belongs to a conversation and has at most one at a time. Media never goes
 | `POST /calls/{id}/leave` | | `204`. This device hung up: its media session closes |
 | `POST /calls/{id}/end` | | `204`. Ends it for everyone: the caller, or an owner of a group (anyone else: `forbidden`). Ending an ended call does nothing |
 
-`media` is `{"v": 2, "ice_servers": []}` (`schemas/call-media.schema.json`): media is negotiated on the HCP WebSocket as below, with no ICE servers at all. Members only: every call endpoint, and `call.join` on the WebSocket, answers `not_found` to someone who isn't a current member (including a held member, §6.10, and a former member of the conversation). Bridges and bots can't be in calls (`forbidden`).
+`media` is `{"v": 2, "ice_servers": []}` (`schemas/call-media.schema.json`): media is negotiated on the HCP WebSocket as below, with no ICE servers at all. Members only: every call endpoint, and `call.join` on the WebSocket, answers `not_found` to someone who isn't a current member (including a held member, §6.10, and a former member of the conversation). Bots can't be in calls, and neither can bridges (`forbidden`), except a bridge an admin approved for calls, in the calls it carries and under the rules of §10.11.
 
 **Media sessions** (`schemas/call-signal.schema.json`). A device that started, answered or joins a call sets up its media on its HCP WebSocket (§8). Long-polling devices can't take part in calls.
 - Every frame carries `call` (the call id) and `sid`, a random id the device chooses for this media session (8 to 64 characters of `A-Z a-z 0-9 _ -`).
 - **One session per device per call.** `call.join` with a new `sid` replaces the device's previous session (which gets `call.closed` with `replaced`); the same `sid` again re-attaches the session to this socket after a reconnect, and the server re-sends anything unanswered.
 - **The server always offers** (one WebRTC PeerConnection per session, unified plan, BUNDLE, rtcp-mux). Its first offer has three `recvonly` m-lines for what the device publishes, always at mids `0` (audio: microphone), `1` (video: camera) and `2` (video: screen). The device answers them `sendonly` and attaches its tracks to those transceivers (`replaceTrack`), so turning the camera on or off or sharing the screen never needs a new offer. Every other participant's track is a `sendonly` m-line in later offers. A device MUST answer every `call.offer` with `call.answer`.
 - **Whose track is it?** `call.offer` and `call.roster` carry `tracks`, a map from this session's mids to `{device, addr, source}` (`source`: `mic`, `camera` or `screen`). The server reuses a mid for another person's track when someone leaves, without a new offer, so clients look the mid up in the latest map whenever they draw. Clients map tracks to members through `addr`, never by display name or stream id.
-- Codecs: Opus and VP8. Header extensions the server reads: RFC 6464 audio levels and transport-wide congestion control.
+- Codecs: Opus and VP8. A call through a bridge (§10.11) carries one audio codec that the bridge's network also speaks, so nothing is transcoded: clients MUST accept Opus, PCMU, PCMA and G.722 in an offer, and an offer that changes the codec during a call. Header extensions the server reads: RFC 6464 audio levels and transport-wide congestion control.
 
 | Client → server | Fields | |
 |---|---|---|
@@ -434,6 +438,7 @@ A call belongs to a conversation and has at most one at a time. Media never goes
 | `call.candidate` | `call`, `sid`, `candidate: {candidate, sdpMid, sdpMLineIndex}` | Optional trickled candidate (the server doesn't need them; at most 32) |
 | `call.mute` | `call`, `sid`, `audio`, `video`, `screen` | What this device is sending now (booleans), for everyone's roster |
 | `call.leave` | `call`, `sid` | This device hangs up its media now |
+| `call.dtmf` | `call`, `sid`, `digits` | Dial-pad keys, 1 to 32 of `0-9 * # A-D`, in a call through a bridge only (§10.11) |
 
 | Server → client | Fields | |
 |---|---|---|
@@ -621,7 +626,8 @@ An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "dat
 | `msg.status` | `{message, bridge, status, reason?}`: a bridge's delivery report (§10.4) |
 | `commands.updated` | `{bot}`: a bot in the conversation changed its commands (§11.5) |
 | `interaction.new` | Interaction (§11.5–11.6), to the bot only |
-| `bridge.open` | `{id, target, addr, by, expires_at}`, user-scoped, to the bridge only: its owner asks it to open a chat (§10.5) |
+| `lines.updated` | `{}`, user-scoped: the lines the person may call from changed (§10.11) |
+| `bridge.open` | `{id, target, addr, by, expires_at, shared?}`, user-scoped, to the bridge only: its owner asks it to open a chat (§10.5) |
 | `bridge.request` | `{conv, addr, accepted}`, user-scoped, to the bridge only: a person answered a portal's invitation (§10.4) |
 | `request.new` | `{conv, from}`: user-scoped, a held first contact (§6.10), without message text |
 | `request.removed` | `{conv, accepted}`: user-scoped; an accepted request is followed by `conv.created` for that person |
@@ -661,6 +667,7 @@ HTTP status plus `{"error":{"code":"…","message":"…"}}`.
 | `conflict.txn` | 409 | `txn` reused for a different request |
 | `events.resync` | 409 | The event position is past the server's latest `seq` (restored from a backup): call `GET /sync` and follow from its `seq` (§8) |
 | `conflict.username` | 409 | Username taken |
+| `conflict.call` | 409 | The person is on another call, or the conversation has one in progress (§10.11) |
 | `federation.no_domain` | 409 | Opening a conversation to federation needs a server domain |
 | `federation.unpaired` | 403 | Not a server this one federates with: unknown, disabled, outside the allowed tiers, or a bad signature (§12.1, §12.3) |
 | `federation.peer_not_allowed` | 403 | The conversation's `federation_peers` doesn't admit people from that server or network (§12.4) |
@@ -717,6 +724,8 @@ Design goals, so that a bridge is easy to write and hard to get wrong:
 - **Messages for people.** Errors and `why` texts about bridges are full sentences that name the network by its label ("Matrix", "Discord"; the bridge's `name` for a network the server doesn't know) and point to the app's bridge settings ("Settings › Bridges"). Apps may replace the messages of `bridge.none`, `bridge.pending` and `bridge.offline` with their own and show the others as they are; a bridge's own `message` in an open-chat answer (§10.5) is shown as it is, so bridges write full sentences too.
 - The reference server can also register bridges from a configuration file.
 
+- **`allow_calls`** says whether an admin approved the bridge for calls (§10.11). `PATCH /admin/bridges/{id}` `{allow_calls}` sets it, and so does `allow_calls: true` when an admin creates a bridge; from anyone else it is `forbidden`. Default `false`. An owner who isn't an admin and changes `reaches` clears it, as with `allow_refused`. **`lines`** are the lines it calls from, with the people who may use each (§10.11).
+
 ### 10.2 The bridge token
 - The bridge calls the API with `Authorization: Bearer <token>`. The server creates one device for it (`d_…`). Bridge tokens start with `hcp_bridge_`, so secret scanners can spot them. A paused bridge, one waiting for approval (`bridge.pending`), or one whose owner's account is disabled can't use it.
 - **What a bridge sees.** Exactly:
@@ -734,7 +743,7 @@ Design goals, so that a bridge is easy to write and hard to get wrong:
   - The header on `GET /sync`, `GET /events` and the `/bridge/…` endpoints is ignored: they always act as the bridge.
   - Without the header, requests act as the bridge's own user.
   - Another token sending the header gets `bridge.act_as`.
-- **Endpoints a bridge can't use**, with or without the header (`forbidden`): `/auth/*`, `/me/password`, `/me/devices`, `/me/bridges`, `GET /users`, `GET /lookup`, the Push, Admin and Calls endpoints. It can't list or look up people.
+- **Endpoints a bridge can't use**, with or without the header (`forbidden`): `/auth/*`, `/me/password`, `/me/devices`, `/me/bridges`, `GET /users`, `GET /lookup`, the Push, Admin and Calls endpoints (§10.11 has the few call endpoints an approved bridge gets). It can't list or look up people.
 - **What a bridge may put in a conversation.** Whoever it acts as, a bridge can create conversations with, add and remove only its owner, bridged users of its `net` and its own user (`bridge.act_as` otherwise). Household members other than the owner are the owner's to add (§10.6). It can rename a conversation but not change its `federation`, `federation_peers` or `history` (`forbidden`).
 - **Files.** A bridge uploads with `POST /media` as itself, and may then send those files as anyone it acts as.
 - `GET /bridge` returns the bridge's own Bridge object plus `device`, the device its token signs in as (so it learns its `net`, `owner`, `user` and the `from.device` of its own sends). `PATCH /bridge` `{features?, relays_household?}` declares what it carries (§10.1) → the same.
@@ -793,7 +802,7 @@ Design goals, so that a bridge is easy to write and hard to get wrong:
   - Imported messages are numbered like any others, emit `msg.new`, carry `origin.imported: true`, and don't push or count as unread.
   - A `txn` already imported returns the original, so a retried batch is safe.
 - **Messages people send in a portal** reach the bridge as ordinary events, and it relays them to the remote network: the owner's as the owner's, other household members' labelled (§10.6). Edits, deletes, reactions and read markers work the same way.
-- **Delivery status.** A bridge reports what happened to a relayed message with `POST /bridge/messages/{id}/status` `{status: "sent" | "failed", reason?, remote_id?}` → `204`, for a message it can read. This emits `msg.status` to the conversation, so the sender's app can show "Not delivered to WhatsApp".
+- **Delivery status.** A bridge reports what happened to a relayed message with `POST /bridge/messages/{id}/status` `{status: "sent" | "failed", reason?, remote_id?}` → `204`, for a message it can read. This emits `msg.status` to the conversation, so the sender's app can show "Not delivered to WhatsApp". After `failed`, the message carries `undelivered` (the reason, possibly empty) for its sender, until a later `sent`; apps show it.
   - With `"sent"`, `remote_id` is the ID the message got on the remote network. The server keeps it per bridge, so the bridge can look the message up later (`GET /bridge/messages`) without its own table. It is set once: the same ID again is fine; another ID for the message, an ID another message in the conversation already has, or one for a message that came from the remote network is `conflict.txn`.
 - **Moderation.** When the remote network removes a bridged user's message (a Matrix moderator's redaction, a group admin's delete), the bridge deletes it as itself: `DELETE /messages/{id}` without `HCP-Act-As` works for a message from a bridged user in one of its own portals (`forbidden` for anything else, which follows the usual rules for the bridge's own user). A household member's message is never deleted this way.
 
@@ -805,10 +814,11 @@ A person starts a bridged chat by typing a bridged address, such as `discord/803
   - Lookup doesn't ask the bridge, so it never says whether the remote person exists.
 - **Opening.** `POST /conversations` `{target: "matrix/bob:matrix.org"}` → `200` Conversation:
   1. The server finds the caller's bridge for the `net` (`bridge.none`, 404, when there is none; `bridge.pending`, 403; `bridge.offline`, 503, when it is paused) and checks the caller's reach (`reach.denied`). A `target` that isn't `<net>/<text>` with 1 to 200 characters of text is `bad_request`.
-  2. It writes `bridge.open` `{id: "o_…", target: "bob:matrix.org", addr: "matrix/bob:matrix.org", by: "alice", expires_at}` to the bridge's feed (user-scoped to the bridge) and waits for the answer, up to 20 seconds. `target` is the text after the `/` exactly as typed.
+  2. It writes `bridge.open` `{id: "o_…", target: "bob:matrix.org", addr: "matrix/bob:matrix.org", by: "alice", expires_at}` to the bridge's feed (user-scoped to the bridge) and waits for the answer, up to 20 seconds. `target` is the text after the `/` exactly as typed. (`shared: true` asks on behalf of someone allowed on one of its lines, §10.11.)
   3. The bridge resolves `target` on its network, finds or creates the portal (`POST /bridge/conversations`), and answers `POST /bridge/opens/{id}` → `204` with either `{conv: "c_…"}` or `{error: {code, message}}`. The `code` is one of `bridge.not_found` (no such person or chat there), `bridge.not_allowed` (the network or the person doesn't allow it, or the bridge can't open this kind of chat), `bridge.unreachable` (the bridge can't reach its network now), `reach.denied` or `bad_request` (the text means nothing on that network), and `message` is shown to the person.
   The bridge creates the portal with `open: "o_…"`, the id of the request it answers, in `POST /bridge/conversations`: the owner asked, so their contact rules for who may reach them (§6.10) don't apply, and the portal is an ordinary one even when they hold or refuse strangers on that network (their reach must still be `open`). `open` must name a waiting request of this bridge (`bad_request` otherwise) and can't be combined with `invited_by`. A portal made without it follows the rules as in §10.4.
   4. The person gets the Conversation, the bridge's error (`bridge.not_found` 404, `bridge.not_allowed` 403, `bridge.unreachable` 502, `reach.denied` 403, `bad_request` 400), or `bridge.offline` (503) when no answer came in time.
+- `{addr}` answers a `shared` request instead of `{conv}` (§10.11).
 - `conv` must be a portal of this bridge with the owner a current, unheld member (`bad_request` to the bridge otherwise). An answer to an unknown or expired request is `not_found`. A bridge SHOULD skip a `bridge.open` past `expires_at`: the person already had an answer.
 - `POST /conversations` `{type: "direct", members: ["<net>/<id>"]}` from a person means the same as `target`. Otherwise people never put bridged users into conversations themselves (`forbidden`): only the bridge does, in its portals.
 
@@ -825,6 +835,7 @@ A person starts a bridged chat by typing a bridged address, such as `discord/803
   - **Centralised network:** when the bridge reaches a refused host, that host's level: `middleman` for a platform whose chats are end-to-end encrypted (`platforms-e2ee`: Signal, Wire, Threema; the company sees metadata, not messages), `compromised` for any other (big tech such as WhatsApp's Meta, or chats the company can read, such as Telegram or Discord). A red host beats an amber one. `platform` when it reaches no refused host.
   - **Federated network:** `platform`, naming the remote servers from §10.4, because each person chose their server. Each server is its own party (`kind: "network"`), at the level of the list entry it falls under: `compromised` for big tech and for a one-company platform whose chats aren't end-to-end encrypted (`platforms`: `discord.com`, `slack.com`) or any other refused host; `middleman` for an end-to-end encrypted one (`platforms-e2ee`: `signal.org`, `matrix.org`). The bridge itself takes the level of the refused hosts it `reaches` in the same way: the homeserver where the owner's account lives counts, as well as the room's servers.
   - **Chats that aren't end-to-end encrypted.** A `platforms-e2ee` host is `middleman` only in a portal known to be end-to-end encrypted. In a portal whose bridge reported `encrypted: false`, or a federated bridge's portal that hasn't reported `encrypted` (fail closed: encryption there is chosen per chat), every `platforms-e2ee` host in its parties, the bridge's `reaches` and the remote servers alike, is `compromised`: that company can read every message. A centralised bridge's portal without `encrypted` keeps the category's level (`platforms-e2ee` platforms always encrypt). The conversation with the bridge's own user keeps the list's level.
+  - **The phone network** (`net: "tel"`) is always `compromised`, whatever the bridge says it reaches: carriers on both ends can hear every call and read every text, and nothing there is end-to-end encrypted.
   - A bridge reached through a warned host takes that host's level (§5.4): `compromised` when the host decrypts the traffic (Cloudflare Tunnel, ngrok HTTP, hosting), `middleman` when it only passes encrypted traffic through (Tailscale, TCP tunnels). The same goes for a remote server on a warned host.
   - The account's own lock is unaffected. Only that conversation changes.
 - Apps show the network on the conversation and beside bridged people's names.
@@ -836,6 +847,7 @@ The bridges repository (`hcp-bridges`, AGPL) holds:
 - a conformance suite (`hcp-bridges/conformance`) that runs a real server and any bridge, drives the remote side through a small JSON remote control, and skips the features a bridge doesn't declare;
 - Matrix, built into the reference server (§10.10); `hcpd bridge matrix` runs the same code as an external bridge;
 - the XMPP component port (§14.13), through which existing XMPP gateways such as Slidge plug in as bridges;
+- `phone`, real phone numbers (`net: "tel"`): calls over SIP and texts, through Telnyx, Twilio, VoIP.ms or another SIP provider (§10.11);
 - later, a WhatsApp bridge.
 
 A bridge's main loop:
@@ -872,6 +884,77 @@ A server MAY build bridges in, so that a household needs one program only. The r
 - **Secrets** (the network's access token and the key protecting the bridge's encryption store) are sealed at rest with a key in the server's data directory, bound to the bridge, and never logged or returned.
 - **Encryption.** A built-in Matrix bridge refuses to run without end-to-end encryption. A message it can't decrypt yet appears as a placeholder that becomes the message when the key arrives; it doesn't move its sync position past a message still waiting for a key. A file whose key arrives late is posted as a new message, and the placeholder says so. Before it encrypts into a room it knows the room's whole member list; if it can't get it, it doesn't send.
 - **Partial delivery.** When only some files of a message reach the network, the status is `failed` with a reason that says how many did; files that failed for a passing reason are retried first, without sending any twice.
+
+### 10.11 Calls through a bridge
+A bridge to a network that has voice calls (the phone network) can carry them, so people take and make those calls in the same app. The server knows nothing about phones: it lets one more party into the call's media, passes its audio through, and keeps track of who may use which line.
+
+**Lines.** A line is something the bridge can call from and be called on, such as a phone number. The bridge declares its lines with `PATCH /bridge` `{lines: [{id, label}]}` (`id`: 1 to 64 of `a-z 0-9 + _ -`; `label`: what people see, up to 100 characters; at most 20). A line belongs to **one person**, the bridge's owner: its incoming calls and everything else on that network are theirs. A person's lines are named `<bridge id>/<line id>` everywhere else.
+
+**Who and where.** A bridge may take part in a call only when all of this holds, checked again for as long as the call lasts:
+- an admin approved it for calls (`allow_calls`, §10.1) and it declares the feature `calls`;
+- the call is on one of its lines, in a **direct** conversation between a bridged person of its `net` and either its owner or someone allowed on that line (below);
+- it takes part **as that bridged person**, never as its owner, itself or anyone else.
+
+Everything else about calls stays closed to bridges (`forbidden`). A bridge sees `call.*` events only of the calls it carries. The feature `calls` appears in a bridged conversation only when its household member has a line to call from. Calls there are `audio` only (`bad_request` for `video`).
+
+A leaked bridge token therefore can't join a household call and can't place a call: only a person's own device starts a call to the far side. A bridge MUST dial out only for a `call.started` whose `by` isn't the bridged person.
+
+**People allowed on a line ("calls only").** An admin can let other household members call from a line. They can place calls from it and take calls transferred to them, nothing else: no texts, no incoming calls of the line, none of its owner's chats or call log.
+- `PUT /admin/bridges/{id}/lines/{line}/people/{addr}` `{minutes_per_day?}` → Bridge, for a person here with `open` reach. Only an admin adds people; `minutes_per_day` (1 to 1440, or absent for no limit) caps their time on the line in any 24 hours.
+- `DELETE` on the same path, or on `/me/bridges/{id}/lines/{line}/people/{addr}` for the line's owner, → Bridge. It applies at once: a call the person has on the line ends.
+- The Bridge object, which only its owner, admins and the bridge see, has `lines: [{id, label, people: [{addr, minutes_per_day, since}]}]`.
+- `GET /me/lines` → `[{id, net, label, owner, own, available, why?, minutes_per_day?, minutes_left?, people?}]` lists the lines the caller may call from, their own first (`people` only on their own). The user-scoped event `lines.updated` `{}` says to fetch it again.
+- **Their own chat.** Someone allowed on a line opens a chat with an address there as anyone does (`POST /conversations` `{target}`, §10.5). When they have no bridge of their own for the network, the server asks the line's bridge with `shared: true` in `bridge.open`. The bridge resolves the address, creates the bridged person (`PUT /bridge/users`), but no portal, and answers `{addr: "<net>/<id>"}`. The server then makes a conversation of theirs with that person that is **calls only** (`calls_only: true` on the Conversation): sending in it is `forbidden`, and the bridge reads nothing in it but its calls. The line's owner isn't in it and can't see it, and it isn't the owner's own portal with the same address: two conversations, two call logs.
+- If they later set up their own bridge for the network, their calls-only chats become its portals.
+- A bridged person's profile is shared by everyone here (§10.3), so a bridge MUST NOT put anything private to its owner in it, such as the name in the owner's address book.
+
+**Usage.** `GET /me/bridges/{id}/usage?days=` (its owner) and `GET /admin/bridges/{id}/usage?days=` → `[{day, line, addr, calls, seconds, cost?, currency?}]`: totals a day (UTC) for each person and line, at most 90 days. It never says whom anyone called. `GET /me/lines/usage?days=` → the caller's own. Apps MUST tell someone allowed on a line that its owner and admins see these totals. The bridge reports what a call cost, as an estimate, with `PUT /bridge/calls/{id}/cost` `{amount, currency}` → `204`, during or after the call.
+
+**The Call object** in these calls also has:
+```json
+{ "line":   { "id": "b_…/main", "label": "+1 415 555 0100" },
+  "remote": { "addr": "tel/+14155550123", "state": "ringing", "reason": "…" },
+  "transfer":         { "to": "bob", "call": "k_…", "mode": "ask", "state": "ringing" },
+  "transferred_from": { "by": "alice", "call": "k_…", "mode": "ask", "state": "asking", "returned": false } }
+```
+
+`remote.state` is `calling` in a call the far side started and `voicemail` while it leaves a message (below); the others are for calls someone here placed.
+
+**Endpoints for the bridge** (its token; no `HCP-Act-As`)
+| Method and path | Body | Result |
+|---|---|---|
+| `POST /bridge/conversations/{id}/call` | `{line}` | An incoming call, in one of its portals: starts it as the bridged person, so the owner's devices ring → `200 {call, media}`. When the owner is already on a call, the call comes back already `ended` (`missed`, `remote.state: "busy"`): the bridge gives the caller a busy signal, or takes a voicemail. `conflict.call` when this conversation has one in progress. Rate-limited per bridge |
+| `POST /bridge/calls/{id}/progress` | `{state, reason?}` | `204`. How a call someone placed is going, or that the caller is leaving a voicemail (below) |
+| `POST /bridge/calls/{id}/end` | `{reason?}` | `204`. The far side hung up or gave up. Ending an ended call does nothing |
+| `GET /bridge/calls` | | `[Call]`: the calls in progress that it carries. A bridge that restarts ends the ones it no longer holds |
+
+**Calling out.** `POST /conversations/{id}/call` `{kind: "audio", line?}` starts the call. Without `line` it is the one last used in this conversation, else the caller's own, else the first they may use. `bridge.offline` (503) at once when its bridge isn't running, `forbidden` when the caller may not use the line or is out of minutes. `remote.state` starts as `dialing`. The bridge sees `call.started`, dials, and reports with `progress`:
+- `ringing`: the far side is ringing.
+- `answered`: it picked up. The call becomes `active` and `answered_at` is set. Only this answers it: the bridge's media connection by itself doesn't, so a bridge can connect early (and pass on a ringing tone or an announcement).
+- `busy`, `no_answer`, `refused` or `failed`: the call ends, as `missed`, `missed`, `declined` and `failed`.
+
+`reason` is a sentence for the caller, such as "This number isn't in service" (at most 200 characters). It stays in `remote.reason`, on the ended call too. A bridge that reports nothing within 15 seconds has lost the call: it ends as `failed`. Nobody answering ends it after 90 seconds.
+
+**Being called.** The bridge starts the call and connects its media while the owner's devices ring. It learns the outcome from the call's events: `active` (answer the far side), or `call.ended` with `declined` or `missed`.
+
+**Voicemail.** A bridge can take a message when a call isn't answered. After its own ring time it reports `progress` `{state: "voicemail"}`: `remote.state` becomes `voicemail`, devices stop ringing, and the call stays `ringing` for up to 15 minutes from its start, so the person can still pick up while the caller talks (they join as usual, and the bridge drops the recording). When the caller is done, the bridge ends the call, which is then `missed`. After a `declined` call, or one that came back `ended` because the owner was busy, it can take a message as well; there is no call to pick up then.
+- The bridge posts the recording as the bridged person: a `msg.file` with one audio file and `voicemail: {call, seconds}` (§6.5). Its `txn` MUST come from the call's id, so a retry never posts it twice. It MUST keep a finished recording until the server has it.
+- The caller MUST be told they are being recorded. A bridge records only voicemail, never a call someone answered.
+
+**Hanging up.** The call ends when either side is gone: at once on the `leave` of the person's last device, their `end` (here they may end a call the far side started), or the bridge's `end`; after the usual 10 seconds when the media of either side is lost, so a crashed phone never leaves a paid call running.
+
+**Transferring.** The line's owner can hand a call in progress to someone allowed on that line; that person can hand it back to whoever gave it to them. Nobody else can be given a call (`forbidden`).
+- `POST /calls/{id}/transfer` `{to, mode}` → Call. `conflict.call` when they are on another call, `bad_request` when the call isn't active, already has a transfer under way or was only lent by an `ask` that isn't complete. It starts a second call in **their** conversation with the same bridged person (made if needed, calls only), started by that bridged person, with `transferred_from`, so their devices ring and show who is calling and who passed it on.
+  - `mode: "now"`: the first call ends right away (`transfer.state: "sent"`). When nobody answers, or they decline or their app never connects, a new call rings the person who transferred it (`transferred_from.returned: true`, and `transfer.state: "returned"` on the one nobody took). A returned call that nobody answers ends like any other.
+  - `mode: "ask"`: the first call goes on, with the far side on hold. Once the other person answers (`transfer.state: "talking"`), the two household members talk. Then `POST /calls/{id}/transfer/complete` → `204` hands the call over and ends the first (as does simply leaving it), or `DELETE /calls/{id}/transfer` → `204` takes it back and ends the second. When they don't answer, decline or hang up, the first call just goes on (`transfer.state`: `no_answer`, `declined`, `failed`; `taken_back` after `DELETE`).
+  - `transferred_from.state` is `asking` while the two talk, `done` once the call is theirs.
+- **The bridge** keeps its connection to the far side through all of this and moves the audio between the calls: it joins the second call's media too (matched by `transferred_from.call`), and with `ask` passes audio between the two calls while the far side hears a hold tone. The far side MUST hear something, not silence, whenever nobody is connected to it. The two calls use the same `codec`. A bridge drops the far side only when no call carries it any more, waiting 5 seconds for a returned call when the last one was a transfer that nobody took.
+
+**Media.** The bridge joins on its WebSocket with `call.join`, as any device does, and may add `codec`: `opus`, `G722`, `PCMU` or `PCMA`, the one its network's side of the call uses (`PCMU` until it says). The server offers only that audio codec to everyone in the call, sends new offers when it changes, and forwards the packets unchanged. In rosters and tracks the bridge's session appears as the bridged person.
+
+**Dial pad.** `call.dtmf` from a person's device goes to the bridge's session as `{"op":"call.dtmf","call":"k_…","sid":"<the bridge's>","digits":"12#"}`; `not_found` when the bridge isn't in the call.
+
+**Emergency numbers.** Apps MUST NOT offer to call or text emergency numbers (911, 112, 999 and the like) through a bridge and MUST say to use a phone instead: such a call may not carry a location or reach the right centre. A phone bridge MUST refuse them too.
 
 ## 11. Bots (Bots profile)
 A bot is an account driven by a program, as on Discord. Examples: a weather lookup, a shared grocery list, reminders, or announcements from home automation. Anyone on the server can make one, if the admin allows it. Bots can be added to conversations and can offer commands and buttons. They use the client API and event feed, so any language and any HTTP library will do.

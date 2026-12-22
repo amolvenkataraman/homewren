@@ -16,6 +16,8 @@ sealed interface Route {
     data object Requests : Route
     /** Settings › Bridges (§10.1). */
     data object Bridges : Route
+    /** Call a number (§10.11). */
+    data object DialPad : Route
 
     fun encode(): String = when (this) {
         Conversations -> "list"
@@ -28,6 +30,7 @@ sealed interface Route {
         LockLevels -> "levels"
         Requests -> "requests"
         Bridges -> "bridges"
+        DialPad -> "dial"
     }
 
     companion object {
@@ -43,6 +46,7 @@ sealed interface Route {
                 "levels" -> LockLevels
                 "requests" -> Requests
                 "bridges" -> Bridges
+                "dial" -> DialPad
                 else -> Conversations
             }
         }

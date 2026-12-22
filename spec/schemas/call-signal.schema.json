@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hcp.example/schemas/0.1/call-signal.json",
   "title": "HCP call signalling frame",
-  "description": "SPDX-License-Identifier: MIT. A call.* frame on the HCP WebSocket (spec §6.9, Calls profile v2): client ops call.join, call.answer, call.candidate, call.mute, call.leave; server frames call.offer, call.roster, call.speakers, call.closed. Errors use the WebSocket's error frame with call and sid added.",
+  "description": "SPDX-License-Identifier: MIT. A call.* frame on the HCP WebSocket (spec §6.9, Calls profile v2): client ops call.join, call.answer, call.candidate, call.mute, call.leave, call.dtmf (also server → bridge); server frames call.offer, call.roster, call.speakers, call.closed. Errors use the WebSocket's error frame with call and sid added.",
   "type": "object",
   "required": ["op", "call", "sid"],
   "properties": {
     "op": {
-      "enum": ["call.join", "call.answer", "call.candidate", "call.mute", "call.leave",
+      "enum": ["call.join", "call.answer", "call.candidate", "call.mute", "call.leave", "call.dtmf",
                "call.offer", "call.roster", "call.speakers", "call.closed"]
     },
     "call": { "type": "string", "pattern": "^k_[0-9a-f]{32}$" },
@@ -22,6 +22,8 @@
         "sdpMLineIndex": { "type": ["integer", "null"], "minimum": 0 }
       }
     },
+    "codec": { "enum": ["opus", "G722", "PCMU", "PCMA"], "description": "In a bridge's call.join only: the call's audio codec (§10.11)." },
+    "digits": { "type": "string", "pattern": "^[0-9*#A-D]{1,32}$" },
     "audio": { "type": "boolean" },
     "video": { "type": "boolean" },
     "screen": { "type": "boolean" },
@@ -39,6 +41,7 @@
     { "if": { "properties": { "op": { "const": "call.offer" } } }, "then": { "required": ["tracks"] } },
     { "if": { "properties": { "op": { "const": "call.candidate" } } }, "then": { "required": ["candidate"] } },
     { "if": { "properties": { "op": { "const": "call.mute" } } }, "then": { "required": ["audio", "video", "screen"] } },
+    { "if": { "properties": { "op": { "const": "call.dtmf" } } }, "then": { "required": ["digits"] } },
     { "if": { "properties": { "op": { "const": "call.roster" } } }, "then": { "required": ["people", "tracks"] } },
     { "if": { "properties": { "op": { "const": "call.speakers" } } }, "then": { "required": ["speakers"] } },
     { "if": { "properties": { "op": { "const": "call.closed" } } }, "then": { "required": ["reason"] } }

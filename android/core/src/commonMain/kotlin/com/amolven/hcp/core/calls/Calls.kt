@@ -2,6 +2,7 @@ package com.amolven.hcp.core.calls
 
 import com.amolven.hcp.core.api.Call
 import com.amolven.hcp.core.api.Message
+import com.amolven.hcp.core.api.Phone
 import com.amolven.hcp.core.text.Times
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -28,7 +29,7 @@ object Calls {
      * (found in `/sync` or the cache after a restart).
      */
     fun shouldRing(c: Call, isMe: (String) -> Boolean, nowMs: Long): Boolean {
-        if (!c.ringing || isMe(c.by)) return false
+        if (!c.ringing || isMe(c.by) || c.voicemail) return false
         if (c.participants.any(isMe) || c.declined.any(isMe)) return false
         val started = Times.parse(c.startedAt)?.toEpochMilliseconds() ?: return true
         return nowMs - started <= RING_MS
@@ -40,7 +41,7 @@ object Calls {
      * stop it (§6.9, "Ringing stops"); the ring timeout does ([ringDeadline]).
      */
     fun keepsRinging(c: Call, isMe: (String) -> Boolean): Boolean =
-        !c.ended && !isMe(c.by) && c.participants.none(isMe) && c.declined.none(isMe)
+        !c.ended && !c.voicemail && !isMe(c.by) && c.participants.none(isMe) && c.declined.none(isMe)
 
     /**
      * The call this device should be ringing for now, if any: the oldest that [shouldRing] allows and that wasn't
@@ -64,12 +65,14 @@ object Calls {
     /** A call log row's words, and whether to show it as missed (red). */
     data class Line(val text: String, val missed: Boolean)
 
+    fun line(m: Message, isMe: (String) -> Boolean): Line = line(m, isMe) { it }
+
     /**
      * A call log row worded for the person reading it (§6.9: the server's fallback is generic). The caller sees
      * "Voice call · No answer", "· Cancelled" or "· Declined"; someone who declined sees "You declined a voice call";
      * others see "Missed voice call"; an answered call shows its length, "Video call · 5 s".
      */
-    fun line(m: Message, isMe: (String) -> Boolean): Line {
+    fun line(m: Message, isMe: (String) -> Boolean, nameOf: (String) -> String): Line {
         val c = m.call ?: return Line(m.fallback ?: "Call", missed = m.fallback?.startsWith("Missed") == true)
         val kindCap = if (c.video) "Video call" else "Voice call"
         val kind = if (c.video) "video call" else "voice call"
@@ -77,6 +80,13 @@ object Calls {
         val iDeclined = c.declined.any(isMe)
         val started = Times.parse(c.startedAt)?.toEpochMilliseconds()
         val ended = Times.parse(c.endedAt)?.toEpochMilliseconds()
+        if (caller) Phone.failure(c)?.let { return Line("$kindCap · ${it.removeSuffix(".")}", false) }
+        // Passed on: whoever took it has the rest in their own log.
+        c.transfer?.takeIf { it.state == "sent" || it.state == "done" }?.let { t ->
+            val from = Times.parse(c.answeredAt)?.toEpochMilliseconds() ?: started
+            val length = if (from != null && ended != null) " · ${duration(ended - from)}" else ""
+            return Line("$kindCap$length · Passed to ${nameOf(t.to)}", false)
+        }
         return when (c.endReason) {
             "failed" -> Line("$kindCap failed", false)
             "declined" -> when {

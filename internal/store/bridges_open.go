@@ -26,12 +26,16 @@ type OpenRequest struct {
 	Addr      string    `json:"addr"`
 	By        string    `json:"by"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// Shared: for someone allowed on one of the bridge's lines, who gets a
+	// calls-only chat (§10.11). The bridge answers with an address.
+	Shared bool `json:"shared,omitempty"`
 }
 
 // OpenAnswer is a bridge's answer to bridge.open: the portal, or an error
 // for the person.
 type OpenAnswer struct {
 	Conv string
+	Addr string // instead of Conv, for a shared request
 	Err  *herr.Error
 }
 

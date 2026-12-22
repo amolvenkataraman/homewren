@@ -26,6 +26,7 @@ import coil3.toBitmap
 import coil3.transform.CircleCropTransformation
 import com.amolven.hcp.R
 import com.amolven.hcp.core.api.Call
+import com.amolven.hcp.core.api.Phone
 import com.amolven.hcp.session.Chat
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
@@ -66,6 +67,12 @@ class Ringer(private val context: Context) {
     /** Who is calling, for the notification and the call screen: the caller's name, the group's title. */
     data class Caller(val name: String, val title: String?, val avatarUrl: String?, val avatarId: String?)
 
+    /** For a call through a bridge: who passed it on, or the line it came in on (§10.11). */
+    fun via(chat: Chat, c: Call): String? {
+        if (!c.bridged) return null
+        return Phone.transferredText(c, chat.store::personName).ifEmpty { null } ?: c.line?.let { "to ${it.label}" }
+    }
+
     fun caller(chat: Chat, c: Call): Caller {
         val store = chat.store
         val e = store.entry(c.conv)
@@ -80,7 +87,7 @@ class Ringer(private val context: Context) {
     /** Posts the incoming-call notification; the avatar is filled in once loaded (without ringing again). */
     fun showIncoming(chat: Chat, c: Call) {
         val caller = caller(chat, c)
-        post(c, caller, avatars[caller.avatarId ?: ""])
+        post(chat, c, caller, avatars[caller.avatarId ?: ""])
         val url = caller.avatarUrl ?: return
         val key = caller.avatarId ?: url
         if (avatars.containsKey(key)) return
@@ -89,11 +96,11 @@ class Ringer(private val context: Context) {
                 .size(192).transformations(CircleCropTransformation()).build()
             val bitmap = (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.toBitmap() ?: return@launch
             avatars[key] = bitmap
-            if (chat.callManager.state.value.let { it.phase == CallManager.Phase.Incoming && it.call?.id == c.id }) post(c, caller, bitmap)
+            if (chat.callManager.state.value.let { it.phase == CallManager.Phase.Incoming && it.call?.id == c.id }) post(chat, c, caller, bitmap)
         }
     }
 
-    private fun post(c: Call, caller: Caller, icon: Bitmap?) {
+    private fun post(chat: Chat, c: Call, caller: Caller, icon: Bitmap?) {
         if (!allowed()) return
         val decline = PendingIntent.getBroadcast(
             context, 10, CallActions.intent(context, CallActions.DECLINE), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -107,7 +114,7 @@ class Ringer(private val context: Context) {
             .setSmallIcon(R.drawable.ic_notification)
             .setStyle(NotificationCompat.CallStyle.forIncomingCall(person(caller, icon), decline, answer).setIsVideo(c.video))
             .setContentTitle(caller.name)
-            .setContentText(caller.title?.let { "$what · $it" } ?: what)
+            .setContentText((caller.title ?: via(chat, c))?.let { "$what · $it" } ?: what)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -139,7 +146,7 @@ class Ringer(private val context: Context) {
         val video = c?.video ?: (s.kind == "video")
         val status = when (s.phase) {
             CallManager.Phase.Connecting -> "Connecting…"
-            CallManager.Phase.Outgoing -> "Ringing…"
+            CallManager.Phase.Outgoing -> c?.takeIf { it.bridged }?.let(Phone::remoteText) ?: "Ringing…"
             else -> if (video) "Video call" else "Voice call"
         }
         return NotificationCompat.Builder(context, ONGOING)

@@ -104,6 +104,14 @@ interface BridgeAccess {
     suspend fun newToken(id: String): NewBridge
     suspend fun delete(id: String)
 
+    // Calls through a bridge (§10.11).
+    /** `GET /me/bridges/{id}/usage`. */
+    suspend fun usage(id: String): List<com.amolven.hcp.core.api.LineUse> = emptyList()
+    /** `GET /me/lines/usage`: mine, on other people's lines. */
+    suspend fun myUsage(): List<com.amolven.hcp.core.api.LineUse> = emptyList()
+    /** The owner stops someone calling from their line. */
+    suspend fun removeFromLine(id: String, line: String, addr: String) {}
+
     // Built-in bridges (§10.10). An older server has none.
     /** `GET /me/bridges/builtin`. */
     suspend fun builtins(): List<BuiltinOffer> = emptyList()
@@ -129,6 +137,9 @@ class ServerBridges(private val session: () -> ChatSession?) : BridgeAccess {
     override suspend fun setPaused(id: String, paused: Boolean) = s().api.updateBridge(id, disabled = paused)
     override suspend fun newToken(id: String) = s().api.rotateBridgeToken(id)
     override suspend fun delete(id: String) = s().api.deleteBridge(id)
+    override suspend fun usage(id: String) = s().api.bridgeUsage(id)
+    override suspend fun myUsage() = s().api.myUsage()
+    override suspend fun removeFromLine(id: String, line: String, addr: String) = s().api.removeFromLine(id, line, addr, admin = false)
     override suspend fun builtins(): List<BuiltinOffer> = try {
         s().api.builtinBridges()
     } catch (e: HcpException) {
@@ -538,6 +549,7 @@ fun BridgesScreen(
                     if (offers.isNotEmpty() || external.isNotEmpty()) "Connect another bridge…" else "Add a bridge", onClick = { adding = true }, icon = NIcons.Plus, style = NButtonStyle.Secondary,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), enabled = access != null,
                 )
+                if (store != null) SharedLines(remember(version) { store.lines }, store::personName) { access?.myUsage().orEmpty() }
                 // Each bridge's people: the bridged person of every direct portal chat, each opening its chat.
                 if (store != null) bridges.orEmpty().filter { !it.deleted }.forEach { b ->
                     val label = Networks.label(b.net)
@@ -571,6 +583,15 @@ fun BridgesScreen(
             onToken = { open = null; act { token = access?.newToken(b.id) } },
             onPause = { paused -> open = null; act { access?.setPaused(b.id, paused) } },
             onDelete = { open = null; act { access?.delete(b.id) } },
+            lines = {
+                if (access != null) LinePeople(
+                    b, store?.let { it::personName } ?: { it },
+                    LineActions(remove = { l, addr -> access.removeFromLine(b.id, l.id, addr) }, usage = { access.usage(b.id) }),
+                ) {
+                    load()
+                    open = list?.firstOrNull { it.id == b.id }
+                }
+            },
         )
     }
 }
@@ -626,7 +647,7 @@ private fun StatusTag(status: BridgeStatus) {
 
 /** A bridge's details and actions, each confirmed. */
 @Composable
-private fun BridgeDialog(b: Bridge, busy: Boolean, onDismiss: () -> Unit, onToken: () -> Unit, onPause: (Boolean) -> Unit, onDelete: () -> Unit) {
+private fun BridgeDialog(b: Bridge, busy: Boolean, onDismiss: () -> Unit, onToken: () -> Unit, onPause: (Boolean) -> Unit, onDelete: () -> Unit, lines: @Composable () -> Unit = {}) {
     val c = Nilaya.colors
     var confirm by remember { mutableStateOf<String?>(null) }
     val name = b.name.ifBlank { Networks.label(b.net) }
@@ -668,6 +689,7 @@ private fun BridgeDialog(b: Bridge, busy: Boolean, onDismiss: () -> Unit, onToke
                 }
                 b.note?.let { NMeta(it, color = c.fg) }
                 if (b.relaysHousehold) NMeta("It also carries messages from people in your household you add to its group chats, labelled with their names.")
+                lines()
             }
             Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (Builtin.canReissueToken(b)) NButton("New token", onClick = { confirm = "token" }, style = NButtonStyle.Text, icon = NIcons.Key, enabled = !busy)
@@ -740,6 +762,7 @@ private fun AddBridgeForm(
     var homeserver by remember { mutableStateOf("") }
     var hosts by remember { mutableStateOf(known?.reaches?.joinToString(", ").orEmpty()) }
     var federated by remember { mutableStateOf(known?.federated ?: false) }
+    var provider by remember { mutableStateOf<String?>(null) }
 
     fun pick(net: String) {
         choice = net
@@ -747,17 +770,18 @@ private fun AddBridgeForm(
         name = p?.name.orEmpty()
         hosts = p?.reaches?.joinToString(", ").orEmpty()
         federated = p?.federated ?: false
+        provider = null
     }
 
     val preset = Bridges.presetOf(choice)
     val net = if (preset != null) preset.net else code.trim().lowercase()
     val reaches = if (preset?.askHomeserver == true) listOf(Bridges.homeserverHost(homeserver)).filter { it.isNotEmpty() } else Bridges.hostsOf(hosts)
     val classified = classifyHosts(reaches)
-    val level = Bridges.level(federated, classified)
+    val level = Bridges.level(federated, classified, net = net)
     val refused = Bridges.refusedHosts(classified)
     val netOk = Bridges.NET_RE.matches(net)
     val dup = net in taken
-    val ready = netOk && !dup && name.isNotBlank() && (preset?.askHomeserver != true || reaches.isNotEmpty()) && !busy
+    val ready = netOk && !dup && name.isNotBlank() && ((preset?.askHomeserver != true && preset?.askProvider != true) || reaches.isNotEmpty()) && !busy
 
     Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         NSectionLabel("Network", Modifier.padding(top = 8.dp))
@@ -783,6 +807,15 @@ private fun AddBridgeForm(
                 helper = "Where your Matrix account lives. The bridge connects only there.",
             )
         } else {
+            if (preset?.askProvider == true) {
+                NSectionLabel("Who holds the number")
+                Bridges.PHONE_PROVIDERS.chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { p -> NChoiceCell(p.name, selected = provider == p.name, modifier = Modifier.weight(1f)) { provider = p.name; hosts = p.hosts.joinToString(", ") } }
+                    }
+                }
+                NMeta("The company sees every call and text on this number, like any phone company. An admin also has to allow this bridge to carry calls.")
+            }
             NTextField(
                 hosts, { hosts = it }, label = "Hosts it connects to", placeholder = "chat.example.com",
                 helper = "Separated by commas. Your statement: the server can’t check it, but it sets the lock of these chats.",
@@ -807,6 +840,7 @@ private fun AddBridgeForm(
             } else {
                 NText(
                     if (federated) "Each chat also names the servers taking part, and may get a worse lock when one of them is run by a company."
+                    else if (net == com.amolven.hcp.core.api.Phone.TEL) "The phone company can hear every call and read every text."
                     else "Messages go to ${Networks.label(net.ifEmpty { "other" })}’s servers, which see them.",
                     style = Nilaya.type.body, color = c.muted,
                 )

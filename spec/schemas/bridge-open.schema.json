@@ -36,6 +36,10 @@
           "type": "string",
           "format": "date-time",
           "description": "After this the person already had an answer (bridge.offline): skip it"
+        },
+        "shared": {
+          "type": "boolean",
+          "description": "Asked for someone allowed on one of the bridge's lines: answer with addr (§10.11)"
         }
       },
       "additionalProperties": false
@@ -52,6 +56,19 @@
               "type": "string",
               "pattern": "^c_[0-9a-f]{32}$",
               "description": "A portal of this bridge with its owner a current, unheld member"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "addr"
+          ],
+          "properties": {
+            "addr": {
+              "type": "string",
+              "description": "Only for a shared request: the bridged person (PUT /bridge/users first)"
             }
           },
           "additionalProperties": false

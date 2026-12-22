@@ -140,6 +140,7 @@ export function previewText(m: Message | null | undefined): string {
   if (m.deleted) return 'Message deleted'
   if (m.type === 'msg.text') return m.body?.text || ''
   if (m.type === 'msg.file') {
+    if (m.voicemail) return `Voicemail · ${Math.floor(m.voicemail.seconds / 60)}:${String(m.voicemail.seconds % 60).padStart(2, '0')}`
     if (m.body?.text) return m.body.text
     const f = m.files?.[0]
     if (!f || f.mime?.startsWith('image/')) return 'Photo'
@@ -199,8 +200,9 @@ export function uuid(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 }
 
-/** Initials for an avatar: "Asha Rao" → "AR", "dad" → "D". */
+/** Initials for an avatar: "Asha Rao" → "AR", "dad" → "D"; of a phone number, its last two digits. */
 export function initials(name: string): string {
+  if (/^\+\d[\d ]+$/.test(name)) return name.slice(-2)
   const parts = name.trim().split(/\s+/).filter(Boolean)
   const first = Array.from(parts[0] || '?')[0] || '?'
   const second = parts.length > 1 ? Array.from(parts[parts.length - 1])[0] || '' : ''

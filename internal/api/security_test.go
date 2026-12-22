@@ -274,7 +274,7 @@ func TestSEC1M2HeldGetNoTypingOrCalls(t *testing.T) {
 	}
 	// Calls: alice removes dave, so only held erin is left with her.
 	alice.must("DELETE", "/v1/conversations/"+g.ID+"/members/dave@d.example", nil, nil)
-	if _, err := a.st.StartCall(ctx, alice.user, alice.device, g.ID, "audio"); err == nil {
+	if _, err := a.st.StartCall(ctx, alice.user, alice.device, g.ID, "audio", ""); err == nil {
 		t.Fatal("a call rings a held member")
 	}
 }

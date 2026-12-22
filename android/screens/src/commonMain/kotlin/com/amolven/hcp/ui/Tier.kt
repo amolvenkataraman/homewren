@@ -116,6 +116,11 @@ fun Entry.networkSubtitle(store: com.amolven.hcp.core.state.ChatStore): String? 
     // A bridged person: how their network knows them ("bob:matrix.org"), never the HCP-side address.
     val where = other?.bridged?.remote?.takeIf { it.isNotBlank() }
         ?: other?.addr?.let { a -> if (com.amolven.hcp.core.api.Bridges.isBridgedAddr(a)) com.amolven.hcp.core.api.Bridges.stripDomain(a, store.discovery?.domain).substringAfter('/') else a }
+    // A phone number: "Phone · +1 415 555 0123", or only "Phone" when the number is already the name.
+    com.amolven.hcp.core.api.Phone.numberOf(other?.addr)?.let { n ->
+        val pretty = com.amolven.hcp.core.api.Phone.pretty(n)
+        return listOfNotNull(if (info.callsOnly) "Phone, calls only" else "Phone", pretty.takeIf { it != other?.displayName }).joinToString(" · ")
+    }
     return listOfNotNull("on $on", where).joinToString(" · ")
 }
 

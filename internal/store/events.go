@@ -44,12 +44,21 @@ const visibleEvent = `(e.user_id = $1 OR (e.user_id IS NULL AND EXISTS (SELECT 1
 	  AND e.seq >= mb.joined_seq AND (mb.left_seq IS NULL OR e.seq <= mb.left_seq)))
 	OR (e.user_id IS NULL AND ` + bridgeSeesEvent + `))`
 
+// visibleEventCarrier is visibleEvent for a bridge: of calls it sees only
+// the ones it carries, wherever they are (spec §10.11).
+const visibleEventCarrier = `((e.type NOT LIKE 'call.%' AND ` + visibleEvent + `)
+	OR (e.type LIKE 'call.%' AND EXISTS (SELECT 1 FROM calls k JOIN bridges kb ON kb.id = k.bridge_id
+		WHERE kb.user_id = $1 AND kb.deleted_at IS NULL AND k.id = e.data->>'id')))`
+
 // EventsAfter returns up to limit events visible to the viewer with seq > after,
 // with msg.* events filled in with each message's current state.
 func (s *Store) EventsAfter(ctx context.Context, viewerID string, after int64, limit int) ([]Event, error) {
 	vis, bot := visibleEvent, s.BotOf(viewerID) != nil
 	if bot {
 		vis = visibleEventBot // a bot reads only what concerns it (spec §11.2)
+	}
+	if s.BridgeOfUser(viewerID) != nil {
+		vis = visibleEventCarrier
 	}
 	var evs []Event
 	for {

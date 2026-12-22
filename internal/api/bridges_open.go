@@ -66,6 +66,12 @@ func (s *Server) openBridged(w http.ResponseWriter, r *http.Request, target stri
 		return
 	}
 	b := s.st.BridgeOfOwner(me.ID, net)
+	shared := false
+	if b == nil {
+		// Someone allowed on another person's line opens a calls-only chat (§10.11).
+		b = s.st.SharedBridge(me.ID, net)
+		shared = b != nil
+	}
 	if b == nil {
 		herr.Write(w, errNoBridge(net))
 		return
@@ -86,7 +92,7 @@ func (s *Server) openBridged(w http.ResponseWriter, r *http.Request, target stri
 	if timeout <= 0 {
 		timeout = defaultOpenTimeout
 	}
-	req := store.OpenRequest{ID: ids.New(ids.Open), Target: text, Addr: net + "/" + text, By: me.Addr,
+	req := store.OpenRequest{ID: ids.New(ids.Open), Target: text, Addr: net + "/" + text, By: me.Addr, Shared: shared,
 		ExpiresAt: time.Now().Add(timeout).UTC().Truncate(time.Second)}
 	wait := s.st.WaitOpen(req.ID, b.ID)
 	defer s.st.DoneOpen(req.ID)
@@ -102,6 +108,14 @@ func (s *Server) openBridged(w http.ResponseWriter, r *http.Request, target stri
 		if a.Err != nil {
 			herr.Write(w, a.Err)
 			return
+		}
+		if shared {
+			var err error
+			if a.Conv, err = s.st.OpenedShared(ctx, b, me, a.Addr); err != nil {
+				herr.Write(w, err)
+				return
+			}
+			s.notify(ctx, a.Conv)
 		}
 		c, err := s.st.GetConversation(ctx, me.ID, a.Conv)
 		if err != nil {
@@ -129,6 +143,7 @@ func (s *Server) bridgeOpened(w http.ResponseWriter, r *http.Request, b *store.B
 	}
 	var req struct {
 		Conv  string `json:"conv"`
+		Addr  string `json:"addr"` // a shared request's answer (§10.11)
 		Error *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
@@ -163,8 +178,14 @@ func (s *Server) bridgeOpened(w http.ResponseWriter, r *http.Request, b *store.B
 			return
 		}
 		a.Conv = req.Conv
+	case req.Error == nil && req.Addr != "": // a shared request: someone on its network
+		if _, isOwner, err := s.st.ActAsTarget(r.Context(), b, req.Addr); err != nil || isOwner {
+			herr.Write(w, herr.BadRequestf("addr must be someone on this bridge's network (PUT /bridge/users first)"))
+			return
+		}
+		a.Addr = req.Addr
 	default:
-		herr.Write(w, herr.BadRequestf("answer with conv or error"))
+		herr.Write(w, herr.BadRequestf("answer with conv, addr or error"))
 		return
 	}
 	if !s.st.AnswerOpen(id, b.ID, a) {

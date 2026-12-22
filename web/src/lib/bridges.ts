@@ -28,19 +28,29 @@ export interface NetPreset {
   reaches: string[]
   /** Matrix: ask for the homeserver, which becomes `reaches`. */
   askHomeserver?: boolean
+  /** Phone: ask which company holds the number; its hosts become `reaches`. */
+  askProvider?: boolean
 }
+
+/** Phone companies the phone bridge has settings for (hcp-bridges/phone). */
+export const PHONE_PROVIDERS: { name: string; hosts: string[] }[] = [
+  { name: 'Telnyx', hosts: ['sip.telnyx.com', 'sip.telnyx.ca', 'api.telnyx.com'] },
+  { name: 'Twilio', hosts: ['*.sip.twilio.com', '*.pstn.twilio.com', 'api.twilio.com'] },
+  { name: 'VoIP.ms', hosts: ['*.voip.ms'] },
+  { name: 'Another SIP provider', hosts: [] },
+]
 
 /** Networks the apps know, in the order Add bridge offers them. */
 export const PRESETS: NetPreset[] = [
   { net: 'matrix', name: 'Matrix', example: 'name:server', federated: true, reaches: [], askHomeserver: true },
   { net: 'discord', name: 'Discord', example: 'user or channel ID', federated: false, reaches: ['discord.com', 'gateway.discord.gg', 'cdn.discordapp.com', 'media.discordapp.net'] },
   { net: 'whatsapp', name: 'WhatsApp', example: '+number', federated: false, reaches: ['web.whatsapp.com', '*.whatsapp.net'] },
+  { net: 'tel', name: 'Phone', example: '+number', federated: false, reaches: [], askProvider: true },
 ]
 
 const EXAMPLES: Record<string, string> = {
   signal: '+number',
   telegram: 'username',
-  tel: '+number',
   sms: '+number',
   irc: 'nick',
   slack: 'user or channel ID',
@@ -308,9 +318,10 @@ const worse = (a: ConvLevel, b: ConvLevel) => (rank(b) > rank(a) ? b : a)
  * The lock a new portal on this bridge starts with (§10.7): `platform` at
  * best; a refused host's level, where `platforms-e2ee` (amber) is red on a
  * federated network until a chat reports it is end-to-end encrypted (fail
- * closed); a warned host's level.
+ * closed); a warned host's level. The phone network is always red (§10.7).
  */
-export function bridgeLevel(b: { federated?: boolean; reaches?: ReachedHost[]; level?: string | null }): ConvLevel {
+export function bridgeLevel(b: { net?: string; federated?: boolean; reaches?: ReachedHost[]; level?: string | null }): ConvLevel {
+  if (b.net === 'tel') return 'compromised'
   if (b.level && LEVELS.includes(b.level as ConvLevel)) return b.level as ConvLevel
   let l: ConvLevel = 'platform'
   for (const r of b.reaches || []) {
@@ -358,6 +369,8 @@ export function runCommand(net: string, api: string, token: string): string {
       return `HCP_BRIDGE_TOKEN=${token} DISCORD_BOT_TOKEN=… ./hcp-discord -config discord-bridge.json`
     case 'matrix':
       return `HCPM_HCP_API=${api} HCPM_HCP_TOKEN=${token} HCPM_SECRET_KEY=… ./hcp-matrix run`
+    case 'tel':
+      return `HCP_BRIDGE_TOKEN=${token} ./hcp-phone -config phone.json`
     default:
       return `HCP_URL=${api} HCP_BRIDGE_TOKEN=${token} ./your-bridge`
   }
@@ -365,11 +378,13 @@ export function runCommand(net: string, api: string, token: string): string {
 
 /** What else the bridge's configuration needs from this server, beside the command. */
 export function configNote(net: string, api: string): string {
-  return net === 'discord' ? `In discord-bridge.json, set "hcp_url": "${api}".` : ''
+  if (net === 'discord') return `In discord-bridge.json, set "hcp_url": "${api}".`
+  return net === 'tel' ? `In phone.json, set "hcp_url": "${api}". The README has the rest, provider by provider.` : ''
 }
 
 /** Where the bridge's setup is described. */
 export function readmeFor(net: string): string {
+  if (net === 'tel') return 'hcp-bridges/phone/README.md'
   return net === 'discord' || net === 'matrix' ? `hcp-bridges/${net}/README.md` : 'hcp-bridges/loopback/README.md'
 }
 

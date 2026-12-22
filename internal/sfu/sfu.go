@@ -75,6 +75,31 @@ type Who struct {
 	Device string `json:"device"`
 	User   string `json:"user"`
 	Addr   string `json:"addr"`
+
+	// A call through a bridge (spec §10.11) carries one audio codec, the
+	// bridge's, unchanged. Bridged is set for everyone in such a call,
+	// Carrier for the bridge's own session, and Codec (one of Codecs) is
+	// the codec the carrier asks for, "" to leave it as it is.
+	Bridged bool   `json:"-"`
+	Carrier bool   `json:"-"`
+	Codec   string `json:"-"`
+}
+
+// Codecs a call through a bridge can use, by the name bridges give them.
+var Codecs = map[string]webrtc.RTPCodecParameters{
+	"opus": opusCodec,
+	"G722": {RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeG722, ClockRate: 8000}, PayloadType: 9},
+	"PCMU": {RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypePCMU, ClockRate: 8000}, PayloadType: 0},
+	"PCMA": {RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypePCMA, ClockRate: 8000}, PayloadType: 8},
+}
+
+// defaultCodec is what a bridge's call uses until the bridge says.
+const defaultCodec = "PCMU"
+
+var opusCodec = webrtc.RTPCodecParameters{
+	RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2,
+		SDPFmtpLine: "minptime=10;useinbandfec=1;usedtx=1"},
+	PayloadType: 111,
 }
 
 // Signal is where a session's frames go: the WebSocket that joined it.
@@ -113,7 +138,8 @@ type SFU struct {
 	apiMu      sync.Mutex // the engine and the addresses it announces (engine)
 	api        *webrtc.API
 	ips        []net.IP
-	candidates []string // "udp 192.168.1.10:7882", for the log and discovery
+	bridged    *webrtc.API // for calls through a bridge: the phone codecs too
+	candidates []string    // "udp 192.168.1.10:7882", for the log and discovery
 
 	// onPresence is called (on its own goroutine) when the set of connected
 	// devices in a call changes.
@@ -174,7 +200,7 @@ func New(cfg Config, presence func(callID string)) (*SFU, error) {
 // engine is the WebRTC engine announcing the addresses this machine has
 // now: a server that started before its network was up, or moved to another
 // one, offers the right ones to the next call.
-func (s *SFU) engine() *webrtc.API {
+func (s *SFU) engine(bridged bool) *webrtc.API {
 	ips, err := s.cfg.mediaIPs()
 	s.apiMu.Lock()
 	defer s.apiMu.Unlock()
@@ -184,6 +210,9 @@ func (s *SFU) engine() *webrtc.API {
 		} else {
 			log.Printf("calls: media now at %s", strings.Join(s.candidates, ", "))
 		}
+	}
+	if bridged {
+		return s.bridged
 	}
 	return s.api
 }
@@ -235,37 +264,54 @@ func (s *SFU) build(all []net.IP) error {
 	}
 	se.SetNetworkTypes(nets)
 
+	api, err := newAPI(se, false)
+	if err != nil {
+		return err
+	}
+	bridged, err := newAPI(se, true)
+	if err != nil {
+		return err
+	}
+	s.api, s.bridged = api, bridged
+	s.ips, s.candidates = ips, candidates
+	return nil
+}
+
+// newAPI is a WebRTC engine on the shared ports. bridged adds the codecs of
+// calls through a bridge, which ordinary calls never offer.
+func newAPI(se webrtc.SettingEngine, bridged bool) (*webrtc.API, error) {
 	m := &webrtc.MediaEngine{}
 	if err := registerCodecs(m); err != nil {
-		return err
+		return nil, err
+	}
+	if bridged {
+		for _, name := range []string{"G722", "PCMU", "PCMA"} {
+			if err := m.RegisterCodec(Codecs[name], webrtc.RTPCodecTypeAudio); err != nil {
+				return nil, err
+			}
+		}
 	}
 	ir := &interceptor.Registry{}
 	// NACK both ways: ask publishers to resend what the uplink lost, answer
 	// subscribers' NACKs from a cache of what we sent them.
 	if err := webrtc.ConfigureNackWithOptions(m, ir, nil, nack.ResponderSize(1024)); err != nil {
-		return err
+		return nil, err
 	}
 	if err := webrtc.ConfigureRTCPReports(ir); err != nil {
-		return err
+		return nil, err
 	}
 	// Transport-wide congestion control feedback, so each publisher's
 	// encoder adapts to its own link to the server.
 	if err := webrtc.ConfigureTWCCSender(m, ir); err != nil {
-		return err
+		return nil, err
 	}
-	s.api = webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(ir), webrtc.WithSettingEngine(se))
-	s.ips, s.candidates = ips, candidates
-	return nil
+	return webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(ir), webrtc.WithSettingEngine(se)), nil
 }
 
 // registerCodecs: Opus and VP8 only, which every browser and libwebrtc
 // build supports, so every publisher's packets fit every subscriber.
 func registerCodecs(m *webrtc.MediaEngine) error {
-	if err := m.RegisterCodec(webrtc.RTPCodecParameters{
-		RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2,
-			SDPFmtpLine: "minptime=10;useinbandfec=1;usedtx=1"},
-		PayloadType: 111,
-	}, webrtc.RTPCodecTypeAudio); err != nil {
+	if err := m.RegisterCodec(opusCodec, webrtc.RTPCodecTypeAudio); err != nil {
 		return err
 	}
 	fb := []webrtc.RTCPFeedback{{Type: "goog-remb"}, {Type: "ccm", Parameter: "fir"}}
@@ -366,6 +412,9 @@ func (s *SFU) Join(callID string, who Who, sid string, sig Signal) error {
 	if old, _ := s.session(callID, who.Device, ""); old != nil {
 		if old.sid == sid {
 			old.attach(sig) // the same session from a new socket (a reconnect)
+			if who.Codec != "" {
+				old.room.setCodec(who.Codec)
+			}
 			return nil
 		}
 		old.close(ReasonReplaced) // one session per device: the newer one wins
@@ -427,6 +476,9 @@ func (s *SFU) Join(callID string, who Who, sid string, sig Signal) error {
 	}
 	p.room = r
 	s.mu.Unlock()
+	if who.Bridged {
+		p.preferCodec(r.useCodec(who.Codec))
+	}
 
 	r.added(p)
 	p.start()
@@ -482,6 +534,22 @@ func (s *SFU) Mute(callID, device, sid string, audio, video, screen bool) error 
 	}
 	p.setMute(audio, video, screen)
 	return nil
+}
+
+// DTMF passes dial-pad keys from a device in a call to the bridge that
+// carries it (spec §10.11).
+func (s *SFU) DTMF(callID, device, sid, digits string) error {
+	p, err := s.session(callID, device, sid)
+	if err != nil {
+		return err
+	}
+	for _, o := range p.room.list() {
+		if o.who.Carrier && o != p {
+			o.send(frame(dtmfFrame{Op: "call.dtmf", Call: callID, SID: o.sid, Digits: digits}))
+			return nil
+		}
+	}
+	return ErrNoSession
 }
 
 // Leave closes a device's session (any sid when sid is "").

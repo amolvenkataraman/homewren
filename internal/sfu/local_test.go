@@ -21,7 +21,7 @@ func TestLocalMediaAddresses(t *testing.T) {
 	}
 	defer s.Close()
 	offered := func() string {
-		pc, err := s.engine().NewPeerConnection(webrtc.Configuration{})
+		pc, err := s.engine(false).NewPeerConnection(webrtc.Configuration{})
 		if err != nil {
 			t.Fatal(err)
 		}

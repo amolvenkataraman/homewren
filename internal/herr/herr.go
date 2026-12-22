@@ -38,6 +38,7 @@ const (
 	ConflictTxn         = "conflict.txn"
 	EventsResync        = "events.resync" // the cursor is past the server's last seq (restored from a backup): start again from GET /sync (§8)
 	ConflictUsername    = "conflict.username"
+	ConflictCall        = "conflict.call" // the person, or the conversation, has a call already (§10.11)
 	FederationNoDomain  = "federation.no_domain"
 	TransportInsecure   = "transport.insecure"
 	TransportThirdParty = "transport.third_party"
@@ -70,7 +71,7 @@ func Status(code string) int {
 		return http.StatusBadGateway
 	case Forbidden, PolicyRestricted, TransportInsecure, TransportThirdParty, AuthDisabled, BridgeActAs, BotNotAllowed, BridgePending, BridgeNotAllowed:
 		return http.StatusForbidden
-	case GroupSize, ConflictTxn, ConflictUsername, FederationNoDomain, ConflictImport, EventsResync:
+	case GroupSize, ConflictTxn, ConflictUsername, ConflictCall, FederationNoDomain, ConflictImport, EventsResync:
 		return http.StatusConflict
 	case UploadSize, UploadQuota:
 		return http.StatusRequestEntityTooLarge

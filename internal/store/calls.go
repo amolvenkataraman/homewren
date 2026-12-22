@@ -58,6 +58,7 @@ type callRow struct {
 	EndReason                                     *string
 	Participants, Joined, Declined                []string // user ids
 	ConvType, Fed                                 string
+	br                                            bridgeCall // a call through a bridge (bridge_calls.go)
 }
 
 func (k *callRow) clone() callRow {
@@ -134,10 +135,10 @@ func timeEq(a, b *time.Time) bool {
 func lockCall(ctx context.Context, tx pgx.Tx, callID string) (*callRow, error) {
 	k := &callRow{}
 	err := tx.QueryRow(ctx, `SELECT k.id, k.conv_id, k.kind, k.caller_id, k.caller_device, k.state, k.started_at,
-		k.answered_at, k.ended_at, k.empty_since, k.end_reason, k.participants, k.joined, k.declined, c.type, c.federation
+		k.answered_at, k.ended_at, k.empty_since, k.end_reason, k.participants, k.joined, k.declined, c.type, c.federation, `+bridgeCallCols+`
 		FROM calls k JOIN conversations c ON c.id = k.conv_id WHERE k.id=$1 FOR NO KEY UPDATE OF k`, callID).
-		Scan(&k.ID, &k.Conv, &k.Kind, &k.CallerID, &k.CallerDevice, &k.State, &k.StartedAt,
-			&k.AnsweredAt, &k.EndedAt, &k.EmptySince, &k.EndReason, &k.Participants, &k.Joined, &k.Declined, &k.ConvType, &k.Fed)
+		Scan(append([]any{&k.ID, &k.Conv, &k.Kind, &k.CallerID, &k.CallerDevice, &k.State, &k.StartedAt,
+			&k.AnsweredAt, &k.EndedAt, &k.EmptySince, &k.EndReason, &k.Participants, &k.Joined, &k.Declined, &k.ConvType, &k.Fed}, k.br.dest()...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, herr.NotFoundf("no such call")
 	}
@@ -149,8 +150,10 @@ func (s *Store) loadCalls(ctx context.Context, q querier, callIDs []string) (map
 	rows, err := q.Query(ctx, `SELECT k.id, k.conv_id, k.kind, u.localpart, c.federation, k.state, k.started_at,
 		k.answered_at, k.ended_at, k.end_reason,
 		ARRAY(SELECT pu.localpart FROM unnest(k.participants) AS p(uid) JOIN users pu ON pu.id = p.uid ORDER BY pu.localpart),
-		ARRAY(SELECT du.localpart FROM unnest(k.declined) AS d(uid) JOIN users du ON du.id = d.uid ORDER BY du.localpart)
+		ARRAY(SELECT du.localpart FROM unnest(k.declined) AS d(uid) JOIN users du ON du.id = d.uid ORDER BY du.localpart),
+		coalesce(ru.localpart, ''), coalesce(tu.localpart, ''), coalesce(fu.localpart, ''), `+bridgeCallCols+`
 		FROM calls k JOIN users u ON u.id = k.caller_id JOIN conversations c ON c.id = k.conv_id
+		LEFT JOIN users ru ON ru.id = k.remote_user LEFT JOIN users tu ON tu.id = k.xfer_to LEFT JOIN users fu ON fu.id = k.from_by
 		WHERE k.id = ANY($1)`, callIDs)
 	if err != nil {
 		return nil, err
@@ -158,12 +161,14 @@ func (s *Store) loadCalls(ctx context.Context, q querier, callIDs []string) (map
 	out := map[string]*Call{}
 	for rows.Next() {
 		c := &Call{}
-		var by, fed string
+		var by, fed, remote, to, fromBy string
 		var parts, declined []string
-		if err := rows.Scan(&c.ID, &c.Conv, &c.Kind, &by, &fed, &c.State, &c.StartedAt,
-			&c.AnsweredAt, &c.EndedAt, &c.EndReason, &parts, &declined); err != nil {
+		var br bridgeCall
+		if err := rows.Scan(append([]any{&c.ID, &c.Conv, &c.Kind, &by, &fed, &c.State, &c.StartedAt,
+			&c.AnsweredAt, &c.EndedAt, &c.EndReason, &parts, &declined, &remote, &to, &fromBy}, br.dest()...)...); err != nil {
 			return nil, err
 		}
+		fillBridgeCall(c, &br, remote, to, fromBy)
 		c.By = s.addr(by, fed)
 		c.Participants = make([]string, len(parts))
 		for i, p := range parts {
@@ -261,7 +266,12 @@ func (s *Store) updateCall(ctx context.Context, tx pgx.Tx, callID string, res *C
 	}
 	res.CallerID = k.CallerID
 	changed := k.State != before.State || !timeEq(k.AnsweredAt, before.AnsweredAt) ||
-		!slices.Equal(k.Participants, before.Participants) || !slices.Equal(k.Declined, before.Declined)
+		!slices.Equal(k.Participants, before.Participants) || !slices.Equal(k.Declined, before.Declined) || k.br.shown() != before.br.shown()
+	if k.br != before.br {
+		if err := saveBridgeCall(ctx, tx, k.ID, &k.br); err != nil {
+			return err
+		}
+	}
 	dirty := changed || !slices.Equal(k.Joined, before.Joined) || !timeEq(k.EmptySince, before.EmptySince)
 	if dirty {
 		if _, err := tx.Exec(ctx, `UPDATE calls SET state=$2, answered_at=$3, ended_at=$4, end_reason=$5,
@@ -360,6 +370,16 @@ func CallFallback(c *Call) string {
 	if c.EndReason != nil {
 		reason = *c.EndReason
 	}
+	if c.Remote != nil {
+		switch c.Remote.State {
+		case RemoteBusy:
+			if c.By != c.Remote.Addr {
+				return "Voice call · Busy"
+			}
+		case RemoteNoAnswer:
+			return "Voice call · No answer"
+		}
+	}
 	switch reason {
 	case EndFailed:
 		return "Call failed"
@@ -396,7 +416,8 @@ func FormatCallDuration(d time.Duration) string {
 // StartCall starts a call in a conversation, or joins the one in progress
 // (whose kind wins). Concurrent starts serialize on the conversation row, so
 // the second one joins the first one's call.
-func (s *Store) StartCall(ctx context.Context, me User, deviceID, convID, kind string) (*CallResult, error) {
+// line is the line to call from in a chat with a bridged person (§10.11).
+func (s *Store) StartCall(ctx context.Context, me User, deviceID, convID, kind, line string) (*CallResult, error) {
 	if kind != "audio" && kind != "video" {
 		return nil, herr.BadRequestf("kind must be audio or video")
 	}
@@ -409,6 +430,14 @@ func (s *Store) StartCall(ctx context.Context, me User, deviceID, convID, kind s
 				res.Addr = s.addr(me.Addr, k.Fed)
 				return joinCall(k, me.ID, res)
 			})
+		}
+		var br *bridgeCall
+		if remote, remoteLP, err := bridgedDirect(ctx, tx, convID); err != nil {
+			return err
+		} else if remote != "" {
+			if br, err = s.bridgeCallFor(ctx, tx, me, convID, kind, line, remote, remoteLP); err != nil {
+				return err
+			}
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -426,6 +455,11 @@ func (s *Store) StartCall(ctx context.Context, me User, deviceID, convID, kind s
 			callID, convID, kind, me.ID, deviceID); err != nil {
 			return err
 		}
+		if br != nil {
+			if err := saveBridgeCall(ctx, tx, callID, br); err != nil {
+				return err
+			}
+		}
 		if res.Call, err = s.loadCall(ctx, tx, callID); err != nil {
 			return err
 		}
@@ -434,7 +468,7 @@ func (s *Store) StartCall(ctx context.Context, me User, deviceID, convID, kind s
 		return err
 	})
 	if isUnique(err, "calls_one_live") { // can't happen under the conversation lock; join if it ever does
-		return s.StartCall(ctx, me, deviceID, convID, kind)
+		return s.StartCall(ctx, me, deviceID, convID, kind, line)
 	}
 	if err != nil {
 		return nil, err
@@ -515,16 +549,23 @@ func (s *Store) LeaveCall(ctx context.Context, me User, deviceID, callID string,
 		if observed == nil {
 			k.Participants = slices.DeleteFunc(k.Participants, func(u string) bool { return u == me.ID })
 		} else {
-			all, err := usersOfDevices(ctx, tx, observed)
+			all, err := s.callUsers(ctx, tx, k, observed)
 			if err != nil {
 				return err
 			}
 			k.observe(all) // record everyone seen, the leaver included
-			rest, err := usersOfDevices(ctx, tx, slices.DeleteFunc(slices.Clone(observed), func(d string) bool { return d == deviceID }))
+			rest, err := s.callUsers(ctx, tx, k, slices.DeleteFunc(slices.Clone(observed), func(d string) bool { return d == deviceID }))
 			if err != nil {
 				return err
 			}
 			k.Participants = cleanUsers(rest)
+		}
+		if k.br.Bridge != "" { // one person here: the call is over when they go (or handed over, §10.11)
+			if !slices.Contains(k.Participants, me.ID) && (slices.Contains(k.Joined, me.ID) || me.ID == k.CallerID) {
+				k.br.handOver()
+				k.end(k.hangupReason(), time.Now())
+			}
+			return nil
 		}
 		if len(k.Participants) == 0 && (len(k.Joined) > 0 || me.ID == k.CallerID) {
 			k.end(k.hangupReason(), time.Now())
@@ -539,7 +580,9 @@ func (s *Store) EndCall(ctx context.Context, me User, callID string) (*CallResul
 		if k.State == CallEnded {
 			return nil
 		}
-		if me.ID != k.CallerID && !(k.ConvType == "group" && role == "owner") {
+		if k.br.Bridge != "" && me.ID == k.br.Person {
+			k.br.handOver()
+		} else if me.ID != k.CallerID && !(k.ConvType == "group" && role == "owner") {
 			return herr.Forbiddenf("only the caller or an owner of the group can end the call")
 		}
 		k.end(k.hangupReason(), time.Now())
@@ -554,6 +597,9 @@ func (s *Store) ObserveCall(ctx context.Context, callID string, observed []strin
 	return s.withCall(ctx, callID, "", func(tx pgx.Tx, k *callRow, _ string, _ *CallResult) error {
 		if k.State == CallEnded {
 			return nil
+		}
+		if k.br.Bridge != "" {
+			return s.observeBridgeCall(ctx, tx, k, observed, t)
 		}
 		now := time.Now()
 		if observed != nil {

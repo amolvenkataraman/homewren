@@ -90,9 +90,13 @@ type Conversation struct {
 	Unread      *int64    `json:"unread,omitempty"`
 	// Request is "pending" when the viewer's membership is a held request (spec §6.10).
 	Request string `json:"request,omitempty"`
+	// CallsOnly: a chat of someone allowed on another person's line with a
+	// bridged person: calls and their log, no messages (spec §10.11).
+	CallsOnly bool `json:"calls_only,omitempty"`
 
 	portal    string   // the bridge whose portal this is (§10.4), or ""
 	servers   []string // remote servers the portal's bridge reported
+	sharedTo  string   // whose calls-only chat this is, or ""
 	encrypted *bool    // whether the portal's remote chat is end-to-end encrypted, as its bridge reported (nil: not said)
 }
 
@@ -154,6 +158,9 @@ type Message struct {
 	Actions     []Action        `json:"actions,omitempty"`
 	Interaction *InteractionRef `json:"interaction,omitempty"`
 	Private     bool            `json:"private,omitempty"`
+	Voicemail   *Voicemail      `json:"voicemail,omitempty"`
+	// Undelivered: why a bridge couldn't deliver it; only for its sender.
+	Undelivered *string `json:"undelivered,omitempty"`
 }
 
 // Call is a call in a conversation (spec §6.9).
@@ -169,6 +176,19 @@ type Call struct {
 	Participants []string   `json:"participants"` // members connected now, by address, once each
 	Declined     []string   `json:"declined"`     // members who declined, by address
 	EndReason    *string    `json:"end_reason"`   // hangup | declined | missed | failed
+	// A call through a bridge (spec §10.11, bridge_calls.go).
+	Line     *CallLine     `json:"line,omitempty"`
+	Remote   *CallRemote   `json:"remote,omitempty"`
+	Transfer *CallTransfer `json:"transfer,omitempty"`
+	From     *CallFrom     `json:"transferred_from,omitempty"`
+	BridgeID string        `json:"-"` // the bridge that carries it: its feed wakes too
+}
+
+// Voicemail marks an audio message as left when a call went unanswered
+// (spec §6.5).
+type Voicemail struct {
+	Call    string `json:"call"`
+	Seconds int    `json:"seconds"`
 }
 
 type Event struct {
@@ -197,6 +217,9 @@ type SendInput struct {
 	BridgeUser string `json:"-"`
 	// Actions are buttons; only bots send them (spec §11.6), checked by the API.
 	Actions []Action `json:"actions"`
+	// Voicemail (bridges, in their portals): the unanswered call the
+	// message was left for.
+	Voicemail *Voicemail `json:"voicemail"`
 	// Interaction is set on a bot's answer (spec §11.7). Not from JSON.
 	Interaction *InteractionRef `json:"-"`
 	// XMPPID is the id attribute an XMPP client or gateway gave the
@@ -253,6 +276,9 @@ func (in *SendInput) Validate() error {
 		if err := in.Body.Validate(); err != nil {
 			return err
 		}
+	}
+	if v := in.Voicemail; v != nil && (in.Type != "msg.file" || len(in.Files) != 1 || !ids.ValidCall(v.Call) || v.Seconds < 0 || v.Seconds > 3600) {
+		return herr.BadRequestf("a voicemail is a msg.file with one audio file, the call it was left for and its length in seconds")
 	}
 	if len(in.Files) > maxFiles {
 		return herr.BadRequestf("at most 20 files")

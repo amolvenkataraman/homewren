@@ -31,10 +31,12 @@ import {
 } from '../lib/call'
 import type { Peer } from '../lib/call'
 import { S, avatarOf, convTitle, isMe, others, useStore } from '../lib/store'
-import { RoundButton, VideoView, duration, inCall, labelsFor, useNow } from './Call'
+import { RoundButton, VideoView, callStatus, duration, inCall, labelsFor, useNow } from './Call'
 import { SecurityLock } from './ThirdParty'
 import { Avatar, Icon, showError } from './ui'
 import { usePhone } from './usePhone'
+import { isBridged } from '../lib/phone'
+import { InCallPad, TransferBar, TransferDialog, canTransfer } from './Phone'
 
 const BG = 'bg-linear-to-b from-[#1e293b] to-[#0b1120]'
 const act = (fn: () => Promise<void>) => () => {
@@ -95,7 +97,7 @@ function Screen({ label, onEscape, children }: { label: string; onEscape: () => 
 }
 
 /** The person (1:1) or group the call is with: big avatar, name, a status line. */
-function Who({ conv, status }: { conv: string; status: string }) {
+function Who({ conv, status, line }: { conv: string; status: string; line?: string }) {
   const e = S.convs.get(conv)
   const other = e && e.info.type !== 'group' ? others(e)[0] : undefined
   const name = other?.display_name || titleOf(conv)
@@ -106,6 +108,7 @@ function Who({ conv, status }: { conv: string; status: string }) {
       <p className="mt-2 text-base tabular-nums text-white/70" aria-live="polite">
         {status}
       </p>
+      {line && <p className="mt-1 text-sm text-white/50">From {line}</p>}
     </div>
   )
 }
@@ -121,7 +124,7 @@ function Ended() {
   return (
     <dialog ref={ref} aria-label="Call ended" className={`m-0 size-full max-h-none max-w-none border-0 p-0 text-white open:flex ${BG}`}>
       <div className="flex size-full flex-col pt-[env(safe-area-inset-top)]">
-        <Who conv={ended.conv} status={ended.ms ? `Call ended · ${duration(0, ended.ms)}` : 'Call ended'} />
+        <Who conv={ended.conv} status={ended.why || (ended.ms ? `Call ended · ${duration(0, ended.ms)}` : 'Call ended')} />
       </div>
     </dialog>
   )
@@ -137,7 +140,10 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
   const remoteVideo = camera(remote)
   const localVideo = camera(lp)
   const videoCall = C.kind === 'video' || !!lp?.isCameraEnabled
-  const status = C.phase === 'connecting' ? 'Calling…' : C.phase === 'outgoing' ? 'Ringing…' : duration(C.since || now, now)
+  const bridged = isBridged(C.call)
+  const status = C.phase === 'connecting' ? 'Calling…' : callStatus(now)
+  const [pad, setPad] = useState(false)
+  const [xfer, setXfer] = useState(false)
   const fill = !group && !!remoteVideo // their video fills the screen
 
   // Over full-screen video the controls hide after 4 s; a tap brings them back.
@@ -169,7 +175,12 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
       onClick={(ev) => ev.stopPropagation()}
     >
       {C.error && <p className="mb-3 text-center text-xs text-amber-300">{C.error}</p>}
-      <div className="flex items-start justify-center gap-7">
+      {bridged && (
+        <div className="mb-5">
+          <TransferBar />
+        </div>
+      )}
+      <div className={`flex items-start justify-center ${bridged ? 'gap-4' : 'gap-7'}`}>
         <RoundButton size="lg" label="Mute" icon={muted ? 'micOff' : 'mic'} tone={muted ? 'on' : 'plain'} pressed={muted} onClick={act(toggleMic)} />
         {videoCall ? (
           <>
@@ -179,7 +190,14 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
         ) : (
           <>
             {canPickSpeaker() && <RoundButton size="lg" label="Speaker" icon="speaker" tone={C.speaker ? 'on' : 'plain'} pressed={C.speaker} onClick={act(toggleSpeaker)} />}
-            <RoundButton size="lg" label="Video" icon="video" tone="plain" onClick={act(toggleCamera)} />
+            {bridged ? (
+              <>
+                <RoundButton size="lg" label="Keypad" icon="keypad" tone={pad ? 'on' : 'plain'} pressed={pad} onClick={() => setPad((v) => !v)} />
+                {canTransfer() && <RoundButton size="lg" label="Transfer" icon="transfer" tone="plain" onClick={() => setXfer(true)} />}
+              </>
+            ) : (
+              <RoundButton size="lg" label="Video" icon="video" tone="plain" onClick={act(toggleCamera)} />
+            )}
           </>
         )}
       </div>
@@ -246,7 +264,16 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
           <VideoView track={remoteVideo!} mirror={false} contain={false} />
         </button>
       ) : (
-        <Who conv={C.conv} status={status} />
+        <>
+          {pad && bridged ? (
+            <div className="px-6 pt-[calc(env(safe-area-inset-top)+4.5rem)]">
+              <InCallPad onClose={() => setPad(false)} />
+            </div>
+          ) : (
+            <Who conv={C.conv} status={status} line={C.call?.line?.label} />
+          )}
+          <TransferDialog open={xfer} onClose={() => setXfer(false)} />
+        </>
       )}
       {top}
       {localVideo && <Pip track={localVideo} />}

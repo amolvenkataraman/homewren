@@ -37,6 +37,8 @@ import { LEVEL_TEXT } from '../lib/security'
 import type { AdminUser, Bot, BridgeCreated, BridgeObj, BuiltinNet, User } from '../lib/types'
 import { BridgeForm, Hosts, TokenOnce } from './Bridges'
 import { LevelChip } from './ThirdParty'
+import { LinePeople } from './Phone'
+import { TEL } from '../lib/phone'
 import { Icon, Spinner, confirmAction, showError, toast } from './ui'
 
 const enc = encodeURIComponent
@@ -368,6 +370,22 @@ function Bridges() {
       await api('PATCH', `/admin/bridges/${enc(b.id)}`, { body: { disabled: !b.disabled } })
       toast(b.disabled ? `${b.name} is running again.` : `${b.name} is paused.`, 'info')
     })
+  const calls = (b: BridgeObj) =>
+    run(b, async () => {
+      const on = !b.allow_calls
+      if (
+        !(await confirmAction({
+          title: on ? `Let ${whose(b)} bridge carry calls?` : `Stop calls through ${whose(b)} bridge?`,
+          body: on
+            ? 'It can ring its owner and carry the calls they and the people you allow make. It can’t join calls between people here, or start one to the outside by itself.'
+            : 'Calls in progress on it end. Its texts go on.',
+          action: on ? 'Allow calls' : 'Stop calls',
+          danger: !on,
+        }))
+      )
+        return
+      await api('PATCH', `/admin/bridges/${enc(b.id)}`, { body: { allow_calls: on } })
+    })
   const rotate = (b: BridgeObj) =>
     run(b, async () => {
       if (!(await confirmAction({ title: `New token for ${whose(b)} bridge?`, body: 'The old token stops working at once. Its owner restarts the bridge with the new one.', action: 'New token' }))) return
@@ -445,6 +463,7 @@ function Bridges() {
                 )}
                 {b.note && <p className="mt-1 text-xs text-muted">{b.note}</p>}
                 {b.features?.length > 0 && <p className="mt-1 text-xs text-muted">Carries: {b.features.join(', ')}{b.relays_household ? ' · relays household members' : ''}</p>}
+                {!b.deleted && <LinePeople b={b} admin onChanged={load} />}
                 {!b.deleted && !b.owner && <SetOwner b={b} onDone={load} />}
                 {!b.deleted && (
                   <div className="mt-2 flex flex-wrap gap-2">
@@ -455,6 +474,11 @@ function Bridges() {
                         {(b.needs_approval || (b.allow_refused && refused.length > 0)) && (
                           <button type="button" className={`min-h-10 text-sm ${b.needs_approval ? 'btn-primary' : 'btn-secondary'}`} onClick={() => approve(b)}>
                             {b.needs_approval ? 'Approve' : 'Withdraw approval'}
+                          </button>
+                        )}
+                        {(b.net === TEL || b.allow_calls || !!b.lines?.length) && (
+                          <button type="button" className={`min-h-10 text-sm ${b.allow_calls ? 'btn-secondary' : 'btn-primary'}`} onClick={() => calls(b)}>
+                            {b.allow_calls ? 'Stop calls' : 'Allow calls'}
                           </button>
                         )}
                         <button type="button" className="btn-secondary min-h-10 text-sm" onClick={() => toggle(b)}>

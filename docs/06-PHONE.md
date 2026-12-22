@@ -20,15 +20,37 @@ Same app, second mode: **your own phone as a line.** Set it as the default SMS a
 ### Legal note (not legal advice)
 India's Telecommunications Act 2023 treats routing international calls into the local network with unauthorised equipment as an offence. Enforcement targets commercial SIM-box rackets, and one family relaying its own calls is a grey area, not a cleared use. Note that the SIM is registered to the relative, so the relative carries the risk. In Canada and the US the same setup is at most a carrier terms-of-service issue. Ship call relaying with a per-country note; texts are lower-risk but not explicitly cleared.
 
-## 2. Provider numbers
-Port or rent a North American number at Telnyx, Twilio, Plivo or VoIP.ms; texts and calls arrive by webhook and SIP. No hardware, but you pay per text.
+## 2. Provider numbers (built: the `hcp-phone` bridge)
+Port or rent a Canadian or US number at Telnyx, Twilio or VoIP.ms (or any SIP provider, calls only) and use it in the HCP apps: calls, voicemail, texts and pictures. It is an ordinary external bridge in the bridges repo (`hcp-bridges/phone`), not part of the core. Setup for each provider, costs with sources and the systemd unit are in its README. Tested against fake providers only so far.
 
-| Provider | Number / month (USD) | Per SMS | Notes |
-|---|---|---|---|
-| Telnyx | from $1.00 | not confirmed | Clean MMS; numbers attach to SIP easily |
-| Twilio | $1.15 | $0.0083 + carrier fees | Short-code reception needs a support ticket |
-| Plivo | $0.75 | $0.0077 | |
-| VoIP.ms | from $1.10 | $0.0075 | Canadian, good SIP; MMS API weak; 100 sends/day by default |
-| JMP.chat | $4.99 (unlimited texts) | included | Numbers as XMPP contacts; can be a backend via XMPP |
+### Nothing reachable from the internet
+The normal mode, not a fallback: the server may have no open port but a VPN's. The bridge registers with the provider over SIP and keeps that connection open; incoming calls come down it, and the sound starts from our side (symmetric RTP), so an ordinary home router is enough. No STUN, no TURN, no port forwarding. Texts are fetched by asking the provider every 10 to 30 seconds. Webhooks are an option (faster texts, outgoing pictures at Telnyx and Twilio).
 
-Caveats: banks often refuse codes to VoIP numbers (2026 user reports: BMO, CIBC, RBC, Simplii, MBNA, PC Mastercard failed; TD worked), and a ported number gets relabelled as VoIP. Texting Canadians from a number bought after 26 March 2025 needs a one-time verification; texting US numbers needs A2P 10DLC registration (sole-proprietor route: $4.50 + $15 once, $2/month). Receiving needs neither. RCS is business-only through providers.
+| Provider | Calls in | Calls out | Texts in | Texts out |
+|---|---|---|---|---|
+| Telnyx | yes | yes | by polling its logs: **inferred from its docs, to be tested on a real account** | texts; pictures need a public address |
+| Twilio, SIP Domain | yes, with a TwiML Bin | yes | yes | texts; pictures need a public address |
+| Twilio, Elastic trunk | needs an open port | yes | yes | texts; pictures need a public address |
+| VoIP.ms | yes | yes | yes (home IP on its allow list) | texts and pictures |
+
+If polling Telnyx turns out not to work, the least exposure is one path (`/hook/<secret>/<line>`) on the reverse proxy, with Telnyx's signature checked on every request; never a tunnel that decrypts.
+
+### Lines and people (spec §10.11)
+- A line is one number and has **one owner**, who gets its calls and texts. One owner can have several lines.
+- An **admin** can let other people at home make calls from a line, with a daily limit in minutes each. They get calls-only chats of their own, and can take calls the owner passes to them. They can't text, read the owner's chats or call log, get calls directly, or let others in. The owner can take someone off; that ends their call at once.
+- **Transfer:** at once, or ask first with the caller on hold. Not taken, it returns to the owner, then goes to voicemail. The phone company's side of the call stays as it is; only who is connected at home changes.
+- Two calls at once per line by default. A call that comes while the owner is on another goes to voicemail.
+- Who used a line, how long and about what it cost: the owner and admins see that, without the numbers, and the person is told.
+
+### Voicemail
+After 25 s without an answer, or when the owner declines or is busy, the bridge answers, plays a greeting and records up to 3 minutes. The message is an audio message in the caller's chat. It waits on disk while hcpd is down. Nothing but voicemail is recorded.
+
+### Privacy and safety
+- Red lock: the phone company sees and hears everything. Between home and the company, TLS and SRTP are required unless turned off for a line, loudly.
+- Emergency numbers are refused in the apps and again in the bridge, with a clear text. 911 through a home server would fail with the power or the internet.
+- Daily caps on calls, minutes and texts; other countries, Caribbean +1 numbers and 900 numbers are off unless allowed.
+
+### Costs and catches
+About $1.10 a month for a number, half a cent to one cent a text and one to two cents a minute (USD, December 2026; table in the README). Banks often refuse codes to VoIP numbers (2026 user reports: BMO, CIBC, RBC, Simplii, MBNA, PC Mastercard failed; TD worked), and a ported number gets relabelled as VoIP. Texting US numbers, from Canadian numbers too, needs A2P 10DLC registration (sole proprietor: $4.50 and $15 once, $2 a month). Receiving doesn't. RCS is business-only through providers.
+
+Other ways not built: Plivo ($0.75 a month, $0.0077 a text), and JMP.chat ($4.99 a month, unlimited texts), whose numbers are XMPP contacts.

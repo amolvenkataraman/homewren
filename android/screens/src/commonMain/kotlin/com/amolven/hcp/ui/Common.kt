@@ -121,6 +121,7 @@ fun networkIcon(net: String?): com.amolven.nilaya.ui.NIcons? = when (net?.lowerc
     null, "", "hcp" -> null
     "xmpp" -> com.amolven.nilaya.ui.NIcons.NetXmpp
     "matrix" -> com.amolven.nilaya.ui.NIcons.NetMatrix
+    com.amolven.hcp.core.api.Phone.TEL -> com.amolven.nilaya.ui.NIcons.Phone
     com.amolven.hcp.core.api.Networks.OTHER -> com.amolven.nilaya.ui.NIcons.NetOther
     else -> com.amolven.nilaya.ui.NIcons.NetBridge
 }
