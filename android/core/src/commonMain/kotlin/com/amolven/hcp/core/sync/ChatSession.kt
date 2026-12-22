@@ -70,6 +70,7 @@ class ChatSession(
             store.bootstrap(snapshot)
         }
         loadRequests()
+        loadLines()
     }
 
     /**
@@ -143,6 +144,25 @@ class ChatSession(
         requestsLoad = scope.launch {
             delay(200)
             runCatching { api.requests() }.onSuccess { list -> onStore { store.setRequests(list) } }
+        }
+    }
+
+    @Volatile private var linesLoad: Job? = null
+
+    /** The lines I may call from (§10.11); an older server without them leaves the list empty. */
+    override fun loadLines() {
+        linesLoad?.cancel()
+        linesLoad = scope.launch {
+            delay(200)
+            runCatching { api.myLines() }.onSuccess { list ->
+                // Whose lines they are, and who may use mine: people here I may have no chat with yet.
+                val strangers = list.flatMap { l -> l.people.map { it.addr } + l.owner }.any { !store.knowsName(it) }
+                val users = if (strangers) runCatching { api.users("") }.getOrDefault(emptyList()) else emptyList()
+                onStore {
+                    store.learnNames(users)
+                    store.setLines(list)
+                }
+            }
         }
     }
 

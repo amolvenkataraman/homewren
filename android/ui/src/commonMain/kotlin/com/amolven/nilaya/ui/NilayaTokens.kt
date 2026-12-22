@@ -188,8 +188,9 @@ object NAvatarColors {
         return palette[((h % palette.size) + palette.size) % palette.size]
     }
 
-    /** Initials: the first letters of the first two words; for an address, of its local part. "Grace's house" → GH. */
+    /** Initials: the first letters of the first two words; for an address, of its local part. "Grace's house" → GH. Of a phone number, its last two digits. */
     fun initials(name: String): String {
+        if (Regex("\\+\\d[\\d ]+").matches(name)) return name.takeLast(2)
         val n = if ('@' in name) name.substringBefore('@') else name
         val words = n.replace(Regex("'s\\b"), "").split(Regex("\\s+")).filter { it.isNotBlank() }
         val s = when {

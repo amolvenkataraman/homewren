@@ -21,6 +21,7 @@ type room struct {
 	speakers []string                // devices speaking, loudest first (last sent)
 	stop     chan struct{}
 	stopped  bool
+	codec    string // the one audio codec of a call through a bridge
 }
 
 func newRoom(s *SFU, id string) *room {
@@ -32,6 +33,31 @@ func newRoom(s *SFU, id string) *room {
 	}()
 	return r
 }
+
+// useCodec sets the codec of a bridge's call if want names one, and
+// returns the one to use. Everyone already here gets a new offer when it
+// changes.
+func (r *room) useCodec(want string) string {
+	r.mu.Lock()
+	if _, ok := Codecs[want]; !ok {
+		want = r.codec
+	}
+	if want == "" {
+		want = defaultCodec
+	}
+	changed := r.codec != "" && r.codec != want
+	r.codec = want
+	r.mu.Unlock()
+	if changed {
+		for _, p := range r.list() {
+			p.preferCodec(want)
+			p.negotiate()
+		}
+	}
+	return want
+}
+
+func (r *room) setCodec(want string) { r.useCodec(want) }
 
 func (r *room) get(device string) *participant {
 	r.mu.Lock()

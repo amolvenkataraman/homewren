@@ -1,6 +1,6 @@
 {
   "$comment": "SPDX-License-Identifier: MIT. HCP spec §5.4. An entry matches that domain and every subdomain; the most specific entry wins. Each category has an action and a level. Action 'refuse' is enforced like plaintext (never configurable away); 'warn' is allowed but shown to people. Level is the security lock a warned category sets: 'middleman' (amber) when the provider keeps TLS end to end and sees only who connects and when, 'compromised' (red) when it terminates TLS (decrypts) and can read every message. Refused categories are 'compromised', except 'platforms-e2ee' ('middleman': one company that sees metadata, not messages, as long as the chat is end-to-end encrypted; a bridged chat that isn't is red, spec §10.7). Admin additions can never soften a built-in entry, and an unknown category refuses. Servers MAY add entries, never remove them. Bridges are the bounded exception for their own network.",
-  "version": "2026-12-15.1",
+  "version": "2026-12-21.1",
   "categories": {
     "push": {
       "action": "refuse",
@@ -118,6 +118,7 @@
       "stream-io-api.com",
       "telnyx.com",
       "twilio.com",
+      "voip.ms",
       "vonage.com"
     ],
     "platforms": [

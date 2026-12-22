@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,6 +32,11 @@ func (s *Store) CallMediaCheck(ctx context.Context, me User, deviceID, callID st
 	if !ids.ValidCall(callID) {
 		return "", herr.NotFoundf("no such call")
 	}
+	if a, err := s.callAccess(ctx, callID); err != nil {
+		return "", err
+	} else if a.bridge != "" && !(a.person == me.ID && s.BridgeByID(a.bridge).mayCall(me.ID, a.line)) {
+		return "", herr.NotFoundf("no such call")
+	}
 	var fed string
 	err := s.Pool.QueryRow(ctx, `SELECT c.federation FROM calls k
 		JOIN conversations c ON c.id = k.conv_id
@@ -55,6 +61,21 @@ func (s *Store) CallMediaAllowed(ctx context.Context, callID string, devices []s
 	if len(devices) == 0 {
 		return []string{}, nil
 	}
+	carrier := ""
+	if a, err := s.callAccess(ctx, callID); err != nil {
+		if e := herr.As(err); e != nil && e.Code == herr.NotFound {
+			return []string{}, nil
+		}
+		return nil, err
+	} else if a.bridge != "" {
+		// Through a bridge (§10.11): its one device, and that person's,
+		// while they may use the line.
+		b := s.BridgeByID(a.bridge)
+		if !b.mayCall(a.person, a.line) {
+			return []string{}, nil
+		}
+		carrier = b.DeviceID
+	}
 	rows, err := s.Pool.Query(ctx, `SELECT d.id FROM devices d
 		JOIN users u ON u.id = d.user_id AND u.disabled_at IS NULL AND `+personOnly+`
 		JOIN members mb ON mb.user_id = d.user_id AND mb.left_seq IS NULL AND mb.hold IS NULL
@@ -63,7 +84,11 @@ func (s *Store) CallMediaAllowed(ctx context.Context, callID string, devices []s
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if carrier != "" && slices.Contains(devices, carrier) {
+		out = append(out, carrier)
+	}
+	return out, err
 }
 
 // EndStaleCalls ends the calls left in progress by a previous run: their

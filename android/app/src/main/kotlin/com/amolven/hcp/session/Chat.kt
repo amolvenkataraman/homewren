@@ -92,6 +92,9 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
     /** Calls (§6.9): ringing, the call's media (through the server itself), the call's service. */
     val callManager = CallManager(context, this)
 
+    /** Plays voicemail and other audio files in the chats. */
+    val voicePlayer = com.amolven.hcp.calls.AudioFilePlayer(context) { callManager.state.value.active }
+
     var saved by mutableStateOf(sessions.load())
         private set
 
@@ -478,6 +481,8 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
                 // §5.4: the server's third-party list, after sign-in and on every reconnect; and where TLS ends.
                 if (it == ConnState.Live && was != ConnState.Live) {
                     launch { checkRefused(cs) }
+                    // The lines I may call from (§10.11), after a cached start too.
+                    cs.loadLines()
                     launch {
                         checkTls()
                         refreshAddresses(cs)

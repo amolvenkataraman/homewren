@@ -9,6 +9,7 @@ import com.amolven.hcp.core.api.Call
 import com.amolven.hcp.core.api.CallJoin
 import com.amolven.hcp.core.api.Event
 import com.amolven.hcp.core.api.Hcp
+import com.amolven.hcp.core.api.Phone
 import com.amolven.hcp.core.api.userMessage
 import com.amolven.hcp.core.calls.Calls
 import com.amolven.hcp.session.Chat
@@ -53,6 +54,10 @@ class CallManager(private val context: Context, private val chat: Chat) {
         /** The chat and kind of the call that just ended, for "Call again" and "Message". */
         val outcomeConv: String? = null,
         val outcomeKind: String = "audio",
+        /** The call that just ended went through a bridge: voice only, over this line (§10.11). */
+        val outcomeLine: String? = null,
+        /** Dial-pad keys pressed in this call. */
+        val keys: String = "",
     ) {
         val active: Boolean get() = phase == Phase.Connecting || phase == Phase.Outgoing || phase == Phase.Live
     }
@@ -173,6 +178,9 @@ class CallManager(private val context: Context, private val chat: Chat) {
     }
 
     private fun endedWords(c: Call, phase: Phase): String = when {
+        // Busy, no answer, a number that isn't in service: the bridge's words (§10.11).
+        phase != Phase.Live && Phone.failure(c) != null -> Phone.failure(c)!!.removeSuffix(".")
+        c.transfer?.state == "sent" || c.transfer?.state == "done" -> "Passed to ${store.personName(c.transfer!!.to)}"
         phase == Phase.Outgoing && c.endReason == "declined" -> "Declined"
         phase == Phase.Outgoing && c.endReason == "missed" -> "No answer"
         c.endReason == "failed" -> "The call failed"
@@ -211,8 +219,11 @@ class CallManager(private val context: Context, private val chat: Chat) {
 
     // ---------------------------------------------------------------- starting, answering, leaving
 
-    /** Starts a call in [conv] (or joins the one in progress there: its kind wins). */
-    fun start(conv: String, kind: String) {
+    /**
+     * Starts a call in [conv] (or joins the one in progress there: its kind wins). [line]: which line a call through
+     * a bridge goes over; null takes the one used last in that chat.
+     */
+    fun start(conv: String, kind: String, line: String? = null) {
         if (_state.value.active) return
         if (_state.value.phase == Phase.Incoming) stopRinging()
         val api = chat.session?.api ?: return
@@ -222,12 +233,18 @@ class CallManager(private val context: Context, private val chat: Chat) {
         main.launch {
             var joined: CallJoin? = null
             try {
-                val j = api.startCall(conv, kind)
+                val j = api.startCall(conv, kind, line)
                 joined = j
                 dismissed += j.call.id
                 set(_state.value.copy(call = j.call, kind = j.call.kind))
                 connect(j, video = j.call.video)
-                if (j.call.state == "active" || others() > 0) {
+                // Events may have come meanwhile: the call may be over, or its newest state known.
+                val now = _state.value.call
+                if (_state.value.phase != Phase.Connecting || now?.id != j.call.id) return@launch
+                if (now.bridged) {
+                    // The far side's state is the server's to say, and the bridge plays the ringing itself.
+                    if (now.state == "active") goLive() else set(_state.value.copy(phase = Phase.Outgoing))
+                } else if (now.state == "active" || others() > 0) {
                     goLive()
                 } else {
                     set(_state.value.copy(phase = Phase.Outgoing))
@@ -285,7 +302,7 @@ class CallManager(private val context: Context, private val chat: Chat) {
         // A live call that ends (either side hangs up) says so for a moment, with how long it lasted.
         val ended = outcome ?: "Call ended".takeIf { s.phase == Phase.Live }
         val words = if (ended == "Call ended" && s.phase == Phase.Live && s.since > 0) "Call ended · ${Calls.clock(System.currentTimeMillis() - s.since)}" else ended
-        set(State(outcome = words, outcomeTitle = store.entry(s.conv)?.let(store::title), outcomeConv = s.conv.ifEmpty { null }, outcomeKind = s.kind))
+        set(State(outcome = words, outcomeTitle = store.entry(s.conv)?.let(store::title), outcomeConv = s.conv.ifEmpty { null }, outcomeKind = s.kind, outcomeLine = s.call?.line?.id))
     }
 
     /** Ends the call for everyone (the caller, or an owner of a group). */
@@ -361,6 +378,12 @@ class CallManager(private val context: Context, private val chat: Chat) {
 
     /** The media changed: people came or went, tracks, speaking. */
     private fun onMedia() {
+        // Through a bridge, its own device is in the session before anyone answers, and comes and goes when a call is
+        // passed on: the server's call state decides (§10.11).
+        if (_state.value.call?.bridged == true) {
+            bump()
+            return
+        }
         // Our own other devices joining doesn't mean anyone answered.
         if (_state.value.phase == Phase.Outgoing && others() > 0) goLive()
         // A direct call is over once the other person is gone (our own other devices may still be there).
@@ -401,6 +424,43 @@ class CallManager(private val context: Context, private val chat: Chat) {
 
     /** Whether anyone's camera is on (picture-in-picture is for video calls). */
     fun anyVideo(): Boolean = people().any { it.first.cameraOn }
+
+    // ---------------------------------------------------------------- calls through a bridge (§10.11)
+
+    /** Presses a dial-pad key in the call. */
+    fun pressKey(key: String) {
+        val m = media ?: return
+        val s = _state.value
+        if (s.call?.bridged != true) return
+        m.sendKeys(key)
+        set(s.copy(keys = (s.keys + key).takeLast(64)))
+    }
+
+    /** Passes the call to [to]: `now`, or `ask` first with the caller on hold. [onError] gets why it couldn't. */
+    fun transfer(to: String, mode: String, onError: (String) -> Unit) = onCall(onError) { id ->
+        val c = chat.session!!.api.transferCall(id, to, mode)
+        if (_state.value.call?.id == id && !c.ended) set(_state.value.copy(call = c))
+    }
+
+    /** Asked and agreed: hands the call over. */
+    fun completeTransfer(onError: (String) -> Unit) = onCall(onError) { id -> chat.session!!.api.completeTransfer(id) }
+
+    /** Takes the caller back. */
+    fun cancelTransfer(onError: (String) -> Unit) = onCall(onError) { id -> chat.session!!.api.cancelTransfer(id) }
+
+    private fun onCall(onError: (String) -> Unit, block: suspend (String) -> Unit) {
+        val id = _state.value.call?.id ?: return
+        if (chat.session == null) return
+        main.launch {
+            try {
+                block(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onError(e.userMessage(chat.saved?.host ?: "the server"))
+            }
+        }
+    }
 
     // ---------------------------------------------------------------- controls
 

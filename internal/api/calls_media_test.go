@@ -26,13 +26,13 @@ import (
 // WebSocket, send RTP to hcpd's in-process SFU, and receive each other's.
 
 // mediaEnv is an env with the real SFU on a loopback UDP port.
-func mediaEnv(t *testing.T) (*env, *sfu.SFU) {
+func mediaEnv(t *testing.T, opts ...func(*config.Config)) (*env, *sfu.SFU) {
 	t.Helper()
-	e := newEnv(t, func(c *config.Config) {
+	e := newEnv(t, append([]func(*config.Config){func(c *config.Config) {
 		c.Calls = true
 		c.CallSweep = 50 * time.Millisecond
 		c.CallEmptyGrace = 300 * time.Millisecond
-	})
+	}}, opts...)...)
 	m, err := sfu.New(sfu.Config{UDP: "127.0.0.1:0", IPs: []string{"127.0.0.1"}}, nil)
 	if err != nil {
 		t.Fatal(err)

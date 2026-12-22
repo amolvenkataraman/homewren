@@ -52,6 +52,7 @@ func (s *Server) writeCallMedia(w http.ResponseWriter, _ *auth.Principal, res *s
 
 type startCallReq struct {
 	Kind string `json:"kind"`
+	Line string `json:"line"` // to a bridged person: which line to call from (§10.11)
 }
 
 // POST /v1/conversations/{id}/call: start a call, or join the one in progress.
@@ -65,7 +66,7 @@ func (s *Server) startCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principal(r)
-	res, err := s.st.StartCall(r.Context(), p.User, p.DeviceID, r.PathValue("id"), req.Kind)
+	res, err := s.st.StartCall(r.Context(), p.User, p.DeviceID, r.PathValue("id"), req.Kind, req.Line)
 	if err != nil {
 		herr.Write(w, err)
 		return
@@ -146,7 +147,11 @@ func (s *Server) afterCall(ctx context.Context, res *store.CallResult, p *auth.P
 	}
 	c := res.Call
 	if res.Started || res.Changed || res.Ended {
-		s.notify(ctx, c.Conv)
+		var carrier []string
+		if b := s.st.BridgeByID(c.BridgeID); b != nil {
+			carrier = append(carrier, b.UserID)
+		}
+		s.notify(ctx, c.Conv, carrier...)
 	}
 	if res.Started {
 		s.queueCallPush(c, "call", store.PushFilter{Skip: []string{res.CallerID}})
@@ -165,4 +170,5 @@ func (s *Server) afterCall(ctx context.Context, res *store.CallResult, p *auth.P
 		s.queueMsgPush(c.Conv, res.MsgID, res.CallerID, res.MsgN, res.SawIt...)
 		s.media.CloseCall(c.ID, sfu.ReasonEnded)
 	}
+	s.settleTransfer(ctx, c) // bridge_calls.go
 }

@@ -16,6 +16,7 @@ import type { User } from '../lib/types'
 import { displayAddr, looksRemote, optionLabel, pickerState, type LookupOption, type LookupResult } from '../lib/reach'
 import { Avatar, Icon, Spinner } from './ui'
 import { addrLine, parseBridged } from '../lib/bridges'
+import { EMERGENCY_TEXT, TEL, isEmergency, parsePhone } from '../lib/phone'
 import { BridgeHints, BridgedTarget } from './Bridges'
 
 export default function PeoplePicker({
@@ -47,7 +48,12 @@ export default function PeoplePicker({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const input = useRef<HTMLInputElement>(null)
-  const viaBridge = !!bridged && !!parseBridged(q)
+  // A phone number (when I have a line or a phone bridge) is `tel/+…` typed the usual way.
+  const phone = !!bridged && (S.lines.some((l) => l.net === TEL) || !!S.bridges?.some((b) => b.net === TEL && !b.deleted))
+  const number = phone ? parsePhone(q) : null
+  const emergency = !!bridged && isEmergency(q.replace(/^tel\//i, ''))
+  const bq = number ? `${TEL}/${number}` : q
+  const viaBridge = !!bridged && !emergency && !!parseBridged(bq)
   useEffect(() => onBridgedMode?.(viaBridge), [viaBridge, onBridgedMode])
 
   useEffect(() => {
@@ -90,15 +96,20 @@ export default function PeoplePicker({
         value={q}
         onChange={(e) => setQ(e.target.value)}
         ref={input}
-        placeholder={bridged === 'open' ? 'Name, address, or matrix/…' : 'Name, username or address'}
+        placeholder={bridged === 'open' ? (phone ? 'Name, address or phone number' : 'Name, address, or matrix/…') : 'Name, username or address'}
         autoCapitalize="none"
         autoCorrect="off"
         spellCheck={false}
         autoFocus={autoFocus}
       />
-      {viaBridge && <BridgedTarget q={q} group={bridged === 'group'} onOpened={(id) => onOpened?.(id)} onSettings={() => onSettings?.()} />}
+      {emergency && (
+        <p role="alert" className="mt-2 px-2 text-sm font-medium text-red-600 dark:text-red-400">
+          {EMERGENCY_TEXT}
+        </p>
+      )}
+      {viaBridge && <BridgedTarget q={bq} group={bridged === 'group'} onOpened={(id) => onOpened?.(id)} onSettings={() => onSettings?.()} />}
       {remote && !viaBridge && <ProtocolPicker q={q.trim()} selected={selected} exclude={exclude} onPick={onPick} />}
-      <ul className="mt-2 max-h-56 space-y-0.5 overflow-y-auto" aria-label="People" hidden={remote || viaBridge}>
+      <ul className="mt-2 max-h-56 space-y-0.5 overflow-y-auto" aria-label="People" hidden={remote || viaBridge || emergency}>
         {busy && !shown.length && (
           <li className="flex justify-center py-4 text-muted">
             <Spinner />

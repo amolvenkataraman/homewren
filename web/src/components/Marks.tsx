@@ -38,6 +38,8 @@ const GLYPH_PATHS: Record<Glyph, { d: string; dash?: string }> = {
   // A text bubble with three dots.
   sms: { d: 'M3 3h10a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM5.5 7.3h.01M8 7.3h.01M10.5 7.3h.01' },
   email: { d: 'M2 3.5h12v9H2zM2.5 4 8 8.5 13.5 4' },
+  // A handset.
+  tel: { d: 'M3.6 2.6h2.2l1.2 3-1.5 1a7 7 0 0 0 3.9 3.9l1-1.5 3 1.2v2.2a1 1 0 0 1-1.1 1A10.8 10.8 0 0 1 2.6 3.7a1 1 0 0 1 1-1.1z' },
   irc: { d: 'M6.3 2.5 5 13.5M11 2.5l-1.3 11M3 6h10.5M2.5 10H13' },
   // Four bars turning.
   slack: { d: 'M6.5 2.5v5M9.5 8.5v5M2.5 9.5h5M8.5 6.5h5' },

@@ -112,6 +112,8 @@ export interface Conversation {
   bridges?: ConvBridge[]
   /** The conversation's lock, computed by the server (five levels; lib/security.ts). Absent on older servers. */
   security?: import('./security').ConvSecurity
+  /** A chat that carries calls and their log, no messages (§10.11). */
+  calls_only?: boolean
   // Only in GET /conversations and GET /sync:
   last_message?: Message | null
   unread?: number
@@ -162,7 +164,13 @@ export interface Message {
   txn?: string
   /** On hcp.call messages: the call as it ended (spec §6.9). */
   call?: Call
+  /** A message left when this call wasn't answered (§6.5). */
+  voicemail?: { call: string; seconds: number }
+  /** Only on our own: a bridge couldn't deliver it, and why (may be empty, §10.4). */
+  undelivered?: string
 }
+
+export type RemoteState = 'calling' | 'voicemail' | 'dialing' | 'ringing' | 'answered' | 'busy' | 'no_answer' | 'refused' | 'failed'
 
 export interface Call {
   id: string
@@ -177,6 +185,44 @@ export interface Call {
   // Members who declined, by address (spec §6.9).
   declined?: string[]
   end_reason: null | 'hangup' | 'declined' | 'missed' | 'failed'
+  // Only in a call through a bridge (§10.11):
+  line?: { id: string; label: string }
+  remote?: { addr: string; state: RemoteState; reason?: string }
+  transfer?: { to: string; call: string; mode: 'now' | 'ask'; state: 'ringing' | 'talking' | 'sent' | 'returned' | 'no_answer' | 'declined' | 'failed' | 'taken_back' | 'done' }
+  transferred_from?: { by: string; call: string; mode: 'now' | 'ask'; state: 'asking' | 'done'; returned?: boolean }
+}
+
+/** Someone allowed to call from a line (§10.11). */
+export interface LinePerson {
+  addr: string
+  minutes_per_day?: number | null
+  since: string
+}
+
+/** GET /me/lines: a line I may call from. */
+export interface Line {
+  /** `<bridge id>/<line id>` */
+  id: string
+  net: string
+  label: string
+  owner: string
+  own: boolean
+  available: boolean
+  why?: string
+  minutes_per_day?: number
+  minutes_left?: number
+  people?: LinePerson[]
+}
+
+/** A day's use of a line by one person: never whom they called. */
+export interface LineUse {
+  day: string
+  line: string
+  addr: string
+  calls: number
+  seconds: number
+  cost?: number
+  currency?: string
 }
 
 export interface Device {
@@ -256,6 +302,9 @@ export interface BridgeObj {
   relays_household?: boolean
   disabled: boolean
   allow_refused?: boolean
+  /** An admin lets it carry calls (§10.11). */
+  allow_calls?: boolean
+  lines?: { id: string; label: string; people: LinePerson[] }[]
   needs_approval?: boolean
   /** Why an admin must act on it. */
   note?: string

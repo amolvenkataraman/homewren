@@ -4,6 +4,7 @@ import com.amolven.hcp.core.calls.Calls
 
 import com.amolven.hcp.core.api.Body
 import com.amolven.hcp.core.api.Message
+import com.amolven.hcp.core.api.Phone
 import com.amolven.hcp.core.api.Span
 import com.amolven.hcp.core.net.Urls
 import kotlin.math.roundToLong
@@ -39,9 +40,10 @@ object Texts {
      * One line for the conversation list, notifications and reply quotes. Call log rows are worded for the viewer
      * ([isMe] says who that is; see [Calls.line]).
      */
-    fun preview(m: Message?, isMe: (String) -> Boolean = { false }): String {
+    fun preview(m: Message?, isMe: (String) -> Boolean = { false }, nameOf: (String) -> String = { it }): String {
         if (m == null) return ""
         if (m.deleted) return "Message deleted"
+        m.voicemail?.let { return "Voicemail · ${Phone.length(it.seconds)}" }
         return when (m.type) {
             Message.TYPE_TEXT -> m.body?.text.orEmpty()
             Message.TYPE_FILE -> m.body?.text?.takeIf { it.isNotBlank() } ?: run {
@@ -51,7 +53,7 @@ object Texts {
                     else -> f.name ?: "File"
                 }
             }
-            Message.TYPE_CALL -> Calls.line(m, isMe).text
+            Message.TYPE_CALL -> Calls.line(m, isMe, nameOf).text
             else -> m.fallback ?: m.body?.text ?: "Unsupported message"
         }
     }

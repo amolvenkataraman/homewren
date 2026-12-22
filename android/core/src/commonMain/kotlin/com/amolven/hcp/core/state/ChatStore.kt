@@ -10,7 +10,10 @@ import com.amolven.hcp.core.api.Hcp
 import com.amolven.hcp.core.api.Member
 import com.amolven.hcp.core.api.MemberAdded
 import com.amolven.hcp.core.api.MemberRemoved
+import com.amolven.hcp.core.api.Line
 import com.amolven.hcp.core.api.Message
+import com.amolven.hcp.core.api.MessageStatus
+import com.amolven.hcp.core.api.Phone
 import com.amolven.hcp.core.api.ReactionChange
 import com.amolven.hcp.core.api.ReadUpdate
 import com.amolven.hcp.core.api.RequestInfo
@@ -59,6 +62,9 @@ interface StoreEffects {
 
     /** Message requests changed (`request.*`, §6.10): fetch `GET /requests` and hand it to [ChatStore.setRequests]. */
     fun loadRequests() {}
+
+    /** The lines I may call from changed (`lines.updated`, §10.11): fetch `GET /me/lines` for [ChatStore.setLines]. */
+    fun loadLines() {}
 }
 
 /**
@@ -108,6 +114,15 @@ class ChatStore(
         changed()
     }
 
+    /** The lines I may call from through a bridge (§10.11), mine and ones shared with me. */
+    var lines: List<Line> = emptyList()
+        private set
+
+    fun setLines(list: List<Line>) {
+        lines = list
+        changed()
+    }
+
     private val _version = MutableStateFlow(0L)
     val version: StateFlow<Long> = _version
 
@@ -136,11 +151,16 @@ class ChatStore(
         if (addr.isNotBlank() && name.isNotBlank()) people[canon(addr)] = name
     }
 
+    /** Names from the server's directory, for people I may have no chat with. */
+    fun learnNames(users: List<User>) = users.forEach { remember(it.addr, it.displayName) }
+
+    fun knowsName(addr: String): Boolean = isMe(addr) || canon(addr) in people
+
     fun personName(addr: String): String {
         val self = me
         if (self != null && isMe(addr)) return self.displayName.ifBlank { Addresses.localpart(self.addr) }
         bridgeName(addr)?.let { return it }
-        return people[canon(addr)] ?: Addresses.localpart(addr)
+        return people[canon(addr)] ?: Phone.numberOf(addr)?.let(Phone::pretty) ?: Addresses.localpart(addr)
     }
 
     /**
@@ -206,7 +226,7 @@ class ChatStore(
     }
 
     /** A preview line worded for us (call rows: "No answer" for the caller, "Missed call" for the others). */
-    fun preview(m: Message?): String = Texts.preview(m, ::isMe)
+    fun preview(m: Message?): String = Texts.preview(m, ::isMe, ::personName)
 
     /** The call in progress in [conv], if any. */
     fun call(conv: String): Call? = callsByConv[conv]
@@ -496,6 +516,13 @@ class ChatStore(
                 val m = ev.payload(Message.serializer())
                 upsertMessage(m.copy(conv = m.conv.ifBlank { conv.orEmpty() }), live = true, kind = ev.type)
             }
+            "msg.status" -> {
+                // A bridge's delivery report (§10.4): only the sender is told.
+                val d = ev.payload(MessageStatus.serializer())
+                val m = conv?.let { entries[it] }?.message(d.message) ?: return
+                if (isMe(m.from.addr)) upsertMessage(m.copy(undelivered = if (d.status == "failed") d.reason.orEmpty() else null), kind = ev.type)
+            }
+            "lines.updated" -> effects.loadLines()
             "reaction.added", "reaction.removed" -> if (conv != null) applyReaction(conv, ev.payload(ReactionChange.serializer()), ev.type == "reaction.added")
             "read.updated" -> {
                 val d = ev.payload(ReadUpdate.serializer())
@@ -707,6 +734,7 @@ class ChatStore(
         quotes.clear()
         callsByConv.clear()
         requests = emptyList()
+        lines = emptyList()
         presence.clear()
         lastSeq = 0
         ready = false

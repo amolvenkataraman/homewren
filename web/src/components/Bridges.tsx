@@ -19,6 +19,7 @@ import { S, avatarOf, loadMyBridges, presenceFor, useStore } from '../lib/store'
 import { bridgePeople, bridgeRunningText, stateText } from '../lib/presence'
 import {
   NO_BRIDGES,
+  PHONE_PROVIDERS,
   STATUS_TEXT,
   askingText,
   bridgeLevel,
@@ -40,6 +41,7 @@ import {
   type BridgeStatus,
 } from '../lib/bridges'
 import { networkLabel } from '../lib/features'
+import { TEL, numberOf, prettyPhone } from '../lib/phone'
 import { glyphFor } from '../lib/marks'
 import { type LookupResult } from '../lib/reach'
 import { LEVEL_TEXT, type ConvLevel } from '../lib/security'
@@ -61,6 +63,7 @@ import {
 import type { AdminUser, BridgeCreated, BridgeObj, BuiltinLogin, BuiltinOffer, ReachedHost } from '../lib/types'
 import { MarkedAvatar, NetGlyph, RING } from './Marks'
 import { LevelChip } from './ThirdParty'
+import { LinePeople, SharedLines } from './Phone'
 import { Icon, Spinner, confirmAction, showError, toast } from './ui'
 
 const enc = encodeURIComponent
@@ -213,6 +216,8 @@ export function BridgedTarget({ q, group, onOpened, onSettings }: { q: string; g
   const o = res.options.find((x) => x.trust === 'bridge') || res.options[0]
   if (!o) return <p className="mt-2 px-2 py-3 text-sm text-muted">There’s no way to reach {target} from here.</p>
   const row = bridgeRow(o, label)
+  // Someone else's line: calls only (§10.11).
+  const shared = row.available && !S.lines.some((l) => l.net === row.net && l.own) ? S.lines.find((l) => l.net === row.net) : undefined
 
   async function open() {
     setOpening(true)
@@ -238,9 +243,9 @@ export function BridgedTarget({ q, group, onOpened, onSettings }: { q: string; g
         <NetTile net={row.net} />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
-            <span className="truncate text-sm font-semibold">{row.addr}</span>
+            <span className="truncate text-sm font-semibold">{prettyPhone(numberOf(row.addr) || row.addr)}</span>
           </span>
-          <span className={`block text-xs ${row.available ? 'text-muted' : 'text-fg'}`}>{row.line}</span>
+          <span className={`block text-xs ${row.available ? 'text-muted' : 'text-fg'}`}>{shared ? `Calls only, from ${shared.label}` : row.line}</span>
           {row.available && (
             <span className="mt-1 flex flex-wrap items-center gap-1.5">
               <LevelChip level={row.level} />
@@ -347,7 +352,7 @@ function classify(hosts: string[]): ReachedHost[] {
   })
 }
 
-type Choice = 'matrix' | 'discord' | 'whatsapp' | 'other'
+type Choice = 'matrix' | 'discord' | 'whatsapp' | 'tel' | 'other'
 
 /** Add bridge: pick a network, a name and the hosts it connects to. With `owner`, an admin sets one up for that person. */
 export function BridgeForm({ admin, onDone, onCancel }: { admin?: boolean; onDone: (out: BridgeCreated) => void; onCancel: () => void }) {
@@ -358,11 +363,12 @@ export function BridgeForm({ admin, onDone, onCancel }: { admin?: boolean; onDon
   // Start on the first network I have no bridge for.
   useEffect(() => {
     if (admin) return
-    const first = (['matrix', 'discord', 'whatsapp', 'other'] as const).find((c) => c === 'other' || !(S.bridges || []).some((b) => b.net === c && !b.deleted))
+    const first = (['matrix', 'discord', 'whatsapp', 'tel', 'other'] as const).find((c) => c === 'other' || !(S.bridges || []).some((b) => b.net === c && !b.deleted))
     if (first && first !== 'matrix') pick(first)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const [homeserver, setHomeserver] = useState('')
+  const [provider, setProvider] = useState('')
   const [hosts, setHosts] = useState('')
   const [federated, setFederated] = useState(false)
   const [owner, setOwner] = useState('')
@@ -391,7 +397,7 @@ export function BridgeForm({ admin, onDone, onCancel }: { admin?: boolean; onDon
   const fed = preset ? preset.federated : federated
   const classified = classify(reachList)
   const refusedList = refusedHosts(classified)
-  const level = bridgeLevel({ federated: fed, reaches: classified })
+  const level = bridgeLevel({ net: code, federated: fed, reaches: classified })
   const mine = (S.bridges || []).filter((b) => !b.deleted)
   const taken = !admin && mine.some((b) => b.net === code)
   const reachOk = admin || !S.me?.reach || S.me.reach === 'open'
@@ -412,6 +418,7 @@ export function BridgeForm({ admin, onDone, onCancel }: { admin?: boolean; onDon
     setBusy(true)
     try {
       const body: Record<string, unknown> = { net: code, name: name.trim(), federated: fed, reaches: reachList }
+      if (code === TEL && (admin || S.me?.admin)) body.allow_calls = true
       if (admin) body.owner = owner
       else if (allow) body.allow_refused = true
       const out = await api<BridgeCreated>('POST', admin ? '/admin/bridges' : '/me/bridges', { body })
@@ -442,8 +449,8 @@ export function BridgeForm({ admin, onDone, onCancel }: { admin?: boolean; onDon
       )}
       <fieldset>
         <legend className="label">Network</legend>
-        <div role="radiogroup" className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-          {(['matrix', 'discord', 'whatsapp', 'other'] as const).map((c) => {
+        <div role="radiogroup" className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+          {(['matrix', 'discord', 'whatsapp', 'tel', 'other'] as const).map((c) => {
             const has = !admin && c !== 'other' && mine.some((b) => b.net === c)
             return (
               <button
@@ -486,11 +493,25 @@ export function BridgeForm({ admin, onDone, onCancel }: { admin?: boolean; onDon
             <span className="mt-1 block text-xs text-muted">Where your Matrix account lives. The bridge connects only there.</span>
           </label>
         ) : (
+          <div className="contents">
+          {preset?.askProvider && (
+            <label className="block text-sm">
+              <span className="label">Who holds your number</span>
+              <select className="field" value={provider} onChange={(e) => (setProvider(e.target.value), setHosts(PHONE_PROVIDERS.find((x) => x.name === e.target.value)?.hosts.join(', ') || ''))}>
+                <option value="">Choose…</option>
+                {PHONE_PROVIDERS.map((x) => (
+                  <option key={x.name}>{x.name}</option>
+                ))}
+              </select>
+              <span className="mt-1 block text-xs text-muted">They and the phone network can hear these calls and read these texts.</span>
+            </label>
+          )}
           <label className="block text-sm sm:col-span-2">
             <span className="label">Hosts it connects to</span>
             <textarea className="field min-h-20 py-2" rows={2} value={hosts} onChange={(e) => setHosts(e.target.value)} placeholder="signal.example.org" autoCapitalize="none" spellCheck={false} />
             <span className="mt-1 block text-xs text-muted">The bridge runs on its own, so Chat can’t check this list: it is your statement. It sets the lock of its chats.</span>
           </label>
+          </div>
         )}
         {choice === 'other' && (
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
@@ -1051,6 +1072,7 @@ export function MyBridges({ onOpenChat }: { onOpenChat?: (id: string) => void } 
         A bridge connects your own account on another network to Chat, and it acts only for you. Then type <span className="font-medium text-fg">matrix/…</span>,{' '}
         <span className="font-medium text-fg">discord/…</span> and so on in New chat.
       </p>
+      <SharedLines />
       <BuiltinBridges onOpenChat={onOpenChat} />
       {fresh && <TokenOnce bridge={fresh.bridge} token={fresh.token} secret={fresh.secret} onDone={() => setFresh(null)} />}
       <h4 className="mb-1 mt-4 text-sm font-medium">Bridges you run yourself</h4>
@@ -1090,6 +1112,7 @@ export function MyBridges({ onOpenChat }: { onOpenChat?: (id: string) => void } 
                 )}
                 {b.note && <p className="mt-2 text-xs text-muted">{b.note}</p>}
                 {st === 'active' && !bridgeRunning(b) && <p className="mt-2 text-xs text-muted">The bridge program isn’t connected. Start it with its token; messages wait until it is.</p>}
+                {st === 'active' && <LinePeople b={b} onChanged={loadMyBridges} />}
                 <BridgePeopleList b={b} onOpenChat={onOpenChat} />
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   {busy === b.id ? (

@@ -183,6 +183,36 @@
       "type": "boolean",
       "description": "An admin approved the refused hosts it reaches (§10.1)"
     },
+    "allow_calls": {
+      "type": "boolean",
+      "description": "An admin approved it for calls (§10.11)"
+    },
+    "lines": {
+      "type": "array",
+      "description": "The lines it calls from, and who else may (§10.11)",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "people"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9+_-]{1,64}$"},
+          "label": {"type": "string", "maxLength": 100},
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["addr", "minutes_per_day", "since"],
+              "properties": {
+                "addr": {"type": "string"},
+                "minutes_per_day": {"type": ["integer", "null"], "minimum": 1, "maximum": 1440},
+                "since": {"type": "string", "format": "date-time"}
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "needs_approval": {
       "type": "boolean",
       "description": "It reaches a refused host and no admin approved it: its token gets bridge.pending (§10.1)"

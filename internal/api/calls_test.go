@@ -42,6 +42,7 @@ func (f *fakeMedia) Candidate(string, string, string, sfu.ICECandidate) error {
 	return sfu.ErrNoSession
 }
 func (f *fakeMedia) Mute(string, string, string, bool, bool, bool) error { return sfu.ErrNoSession }
+func (f *fakeMedia) DTMF(string, string, string, string) error           { return sfu.ErrNoSession }
 func (f *fakeMedia) Detach(sfu.Signal)                                   {}
 func (f *fakeMedia) UDPPort() int                                        { return 7882 }
 func (f *fakeMedia) TCPPort() int                                        { return 7881 }

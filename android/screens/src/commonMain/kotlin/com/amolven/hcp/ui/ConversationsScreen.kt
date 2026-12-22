@@ -129,6 +129,9 @@ fun ConversationsScreen(chat: ChatHost, nav: Nav) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()) {
             NAppBar("Chats") {
+                if (remember(version) { chat.store.lines.any { it.net == com.amolven.hcp.core.api.Phone.TEL } }) {
+                    com.amolven.nilaya.ui.NIconButton(NIcons.Keypad, "Call a number", onClick = { nav.push(Route.DialPad) })
+                }
                 AccountLockPill(chat, Modifier.padding(horizontal = 4.dp))
                 Box(
                     modifier = Modifier.size(48.dp).clip(CircleShape)

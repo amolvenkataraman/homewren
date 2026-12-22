@@ -78,6 +78,7 @@ const NAMES: Record<string, string> = {
   signal: 'Signal',
   telegram: 'Telegram',
   sms: 'SMS',
+  tel: 'Phone',
   irc: 'IRC',
   discord: 'Discord',
   slack: 'Slack',

@@ -10,6 +10,7 @@
 import { memo, useRef, useState, type CSSProperties } from 'react'
 import { refreshMessage, type Pending } from '../lib/store'
 import { fmtBytes, fmtTime, previewText, renderBody, safeMediaUrl } from '../lib/text'
+import { VoiceMessage } from './Phone'
 import type { FileRef, Message } from '../lib/types'
 import { Icon, Spinner, openViewer } from './ui'
 import { MarkedAvatar, RING } from './Marks'
@@ -92,7 +93,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
     if (Date.now() - pressed.current < 800) return
     // On touch screens, tapping a bubble opens its menu too (no hover there).
     if (!interactive || !isCoarse()) return
-    if ((ev.target as HTMLElement).closest('a,button')) return
+    if ((ev.target as HTMLElement).closest('a,button,input')) return
     p.onAction('menu', m, bubbleRef.current || undefined)
   }
   const openAt = (x?: number, y?: number) => {
@@ -125,7 +126,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
   }
   const onPointerDown = (ev: React.PointerEvent) => {
     if (!interactive || ev.pointerType === 'mouse') return
-    if ((ev.target as HTMLElement).closest('a,button')) return
+    if ((ev.target as HTMLElement).closest('a,button,input')) return
     cancelPress()
     const x = ev.clientX
     const y = ev.clientY
@@ -195,9 +196,13 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
                     </button>
                   )}
                   {images.length > 0 && <Images files={images} m={m} onLoad={p.onMediaLoad} className="rounded-2xl" />}
-                  {others.map((f) => (
-                    <FileLink key={f.id} f={f} mine={mine && !eph} />
-                  ))}
+                  {others.map((f) =>
+                    f.mime?.startsWith('audio/') && safeMediaUrl(f.url) ? (
+                      <VoiceMessage key={f.id} f={f} seconds={m.voicemail?.seconds} voicemail={!!m.voicemail} mine={mine && !eph} />
+                    ) : (
+                      <FileLink key={f.id} f={f} mine={mine && !eph} />
+                    ),
+                  )}
                   {hasText && (
                     <div className={`whitespace-pre-wrap break-words ${images.length ? 'w-0 min-w-full px-2.5 pb-1.5 pt-1.5' : ''}`}>
                       {m.body?.text ? renderBody(m.body) : m.fallback}
@@ -290,6 +295,12 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
           )}
           {eph && m.edited && ' · '}
           {m.edited && 'Edited'}
+        </span>
+      )}
+      {mine && !m.deleted && m.undelivered !== undefined && (
+        <span role="status" className="mr-1 mt-1 flex max-w-[min(34rem,78vw)] items-start gap-1 text-right text-xs text-red-600 dark:text-red-400">
+          <Icon name="alert" className="mt-px size-3.5 shrink-0" />
+          <span>Not delivered{m.undelivered ? `: ${m.undelivered}` : ''}</span>
         </span>
       )}
       {p.seen && <span className={`mt-1 text-[11px] text-muted ${mine ? 'mr-1' : p.isGroup ? 'ml-11' : 'ml-1'}`}>{p.seen}</span>}

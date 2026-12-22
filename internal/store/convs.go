@@ -239,8 +239,8 @@ func (s *Store) getConversation(ctx context.Context, q querier, viewerID, convID
 		return nil, herr.NotFoundf("no such conversation")
 	}
 	c := &Conversation{ID: convID}
-	if err := q.QueryRow(ctx, `SELECT type, title, host, federation, history, last_n, created_at, federation_peers, coalesce(bridge_id, ''), bridge_servers, bridge_encrypted FROM conversations WHERE id=$1`, convID).
-		Scan(&c.Type, &c.Title, &c.Host, &c.Federation, &c.History, &c.LastN, &c.CreatedAt, &c.FederationPeers, &c.portal, &c.servers, &c.encrypted); err != nil {
+	if err := q.QueryRow(ctx, `SELECT type, title, host, federation, history, last_n, created_at, federation_peers, coalesce(bridge_id, ''), bridge_servers, bridge_encrypted, coalesce(shared_to, '') FROM conversations WHERE id=$1`, convID).
+		Scan(&c.Type, &c.Title, &c.Host, &c.Federation, &c.History, &c.LastN, &c.CreatedAt, &c.FederationPeers, &c.portal, &c.servers, &c.encrypted, &c.sharedTo); err != nil {
 		return nil, err
 	}
 	c.CreatedAt = c.CreatedAt.UTC()
@@ -289,7 +289,7 @@ func (s *Store) ListConversations(ctx context.Context, viewerID string) ([]Conve
 
 func (s *Store) listConversations(ctx context.Context, q querier, viewerID string) ([]Conversation, error) {
 	sql := `SELECT c.id, c.type, c.title, c.host, c.federation, c.history, c.last_n, c.created_at, c.federation_peers,
-		coalesce(c.bridge_id, ''), c.bridge_servers, c.bridge_encrypted,
+		coalesce(c.bridge_id, ''), c.bridge_servers, c.bridge_encrypted, coalesce(c.shared_to, ''),
 		(SELECT count(*) FROM messages m WHERE m.conv_id = c.id AND m.n > mb.read_n AND m.sender_id <> $1
 			AND NOT m.deleted AND m.seq >= mb.joined_seq) AS unread,
 		(SELECT m.id FROM messages m WHERE m.conv_id = c.id AND ((c.history = 'shared' AND mu.bridge_id IS NULL AND mu.kind <> 'bot') OR m.seq >= mb.joined_seq)
@@ -300,7 +300,7 @@ func (s *Store) listConversations(ctx context.Context, q querier, viewerID strin
 		// A bridge sees its portals while its owner is a current member,
 		// and the conversations its own user is in (spec §10.2).
 		sql = `SELECT c.id, c.type, c.title, c.host, c.federation, c.history, c.last_n, c.created_at, c.federation_peers,
-		coalesce(c.bridge_id, ''), c.bridge_servers, c.bridge_encrypted, 0::bigint AS unread,
+		coalesce(c.bridge_id, ''), c.bridge_servers, c.bridge_encrypted, coalesce(c.shared_to, ''), 0::bigint AS unread,
 		(SELECT m.id FROM messages m WHERE m.conv_id = c.id AND ` + visibleMsg + ` ORDER BY m.n DESC LIMIT 1) AS last_id
 		FROM conversations c
 		WHERE EXISTS (SELECT 1 FROM bridges pb JOIN members om ON om.conv_id = c.id AND om.user_id = pb.owner_id
@@ -318,7 +318,7 @@ func (s *Store) listConversations(ctx context.Context, q querier, viewerID strin
 		var unread int64
 		var last *string
 		if err := rows.Scan(&c.ID, &c.Type, &c.Title, &c.Host, &c.Federation, &c.History, &c.LastN, &c.CreatedAt, &c.FederationPeers,
-			&c.portal, &c.servers, &c.encrypted, &unread, &last); err != nil {
+			&c.portal, &c.servers, &c.encrypted, &c.sharedTo, &unread, &last); err != nil {
 			return nil, err
 		}
 		c.CreatedAt = c.CreatedAt.UTC()

@@ -98,7 +98,7 @@ func bridgeDenied(pattern string) bool {
 	switch {
 	case strings.HasPrefix(path, "/v1/auth/"), path == "/v1/me/password", strings.HasPrefix(path, "/v1/me/devices"),
 		strings.HasPrefix(path, "/v1/push/"), strings.HasPrefix(path, "/v1/admin/"), strings.HasPrefix(path, "/v1/me/bridges"),
-		strings.HasPrefix(path, "/v1/calls/"), strings.HasSuffix(path, "/call"), path == "/v1/users", path == "/v1/lookup", path == "/v1/addresses":
+		strings.HasPrefix(path, "/v1/calls/"), path == "/v1/conversations/{id}/call", strings.HasPrefix(path, "/v1/me/lines"), path == "/v1/users", path == "/v1/lookup", path == "/v1/addresses":
 		return true
 	}
 	return false
@@ -326,17 +326,17 @@ func (s *Server) myCreateBridge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	approve := false
-	if req.AllowRefused {
+	if req.AllowRefused || req.AllowCalls {
 		ok, err := s.st.IsAdmin(r.Context(), me.ID)
 		if err != nil {
 			herr.Write(w, err)
 			return
 		}
 		if !ok {
-			herr.Write(w, herr.Forbiddenf("Only an admin approves the refused hosts a bridge reaches."))
+			herr.Write(w, herr.Forbiddenf("Only an admin approves the refused hosts a bridge reaches, or its calls."))
 			return
 		}
-		approve = true
+		approve = req.AllowRefused
 	}
 	owner, err := s.st.OwnerFor(r.Context(), me.Addr)
 	if err != nil {
@@ -500,14 +500,15 @@ func (s *Server) bridgeSelf(w http.ResponseWriter, r *http.Request, b *store.Bri
 // relays other household members, labelled (spec §10.1, §10.6).
 func (s *Server) bridgeDeclare(w http.ResponseWriter, r *http.Request, b *store.Bridge) {
 	var req struct {
-		Features        *[]string `json:"features"`
-		RelaysHousehold *bool     `json:"relays_household"`
+		Features        *[]string          `json:"features"`
+		RelaysHousehold *bool              `json:"relays_household"`
+		Lines           *[]store.LineInput `json:"lines"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		herr.Write(w, err)
 		return
 	}
-	out, _, err := s.st.UpdateBridge(r.Context(), b.ID, store.BridgeUpdate{Features: req.Features, RelaysHousehold: req.RelaysHousehold}, false)
+	out, _, err := s.st.UpdateBridge(r.Context(), b.ID, store.BridgeUpdate{Features: req.Features, RelaysHousehold: req.RelaysHousehold, Lines: req.Lines}, false)
 	if err != nil {
 		herr.Write(w, err)
 		return

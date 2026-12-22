@@ -57,6 +57,9 @@ data class Bridge(
     val connected: Boolean = false,
     /** Set for a bridge the server runs itself (§10.10, Builtin.kt). */
     val builtin: BuiltinInfo? = null,
+    /** An admin lets it carry calls (§10.11). */
+    @SerialName("allow_calls") val allowCalls: Boolean = false,
+    val lines: List<BridgeLine> = emptyList(),
 )
 
 /** `POST /me/bridges` → `{bridge, token}`; a component answers `{bridge, secret}`. */
@@ -88,7 +91,12 @@ data class NetPreset(
     val reaches: List<String>,
     /** Matrix: ask for the homeserver, which becomes `reaches`. */
     val askHomeserver: Boolean = false,
+    /** Phone: ask which company holds the number; its hosts become `reaches`. */
+    val askProvider: Boolean = false,
 )
+
+/** A phone company the phone bridge has settings for (hcp-bridges/phone). */
+data class PhoneProvider(val name: String, val hosts: List<String>)
 
 /** What a person typed, when it names a network. */
 data class BridgedQuery(val net: String, val text: String)
@@ -144,10 +152,18 @@ object Bridges {
         NetPreset("matrix", "Matrix", "name:server", federated = true, reaches = emptyList(), askHomeserver = true),
         NetPreset("discord", "Discord", "user or channel ID", federated = false, reaches = listOf("discord.com", "gateway.discord.gg", "cdn.discordapp.com", "media.discordapp.net")),
         NetPreset("whatsapp", "WhatsApp", "+number", federated = false, reaches = listOf("web.whatsapp.com", "*.whatsapp.net")),
+        NetPreset("tel", "Phone", "+number", federated = false, reaches = emptyList(), askProvider = true),
+    )
+
+    val PHONE_PROVIDERS: List<PhoneProvider> = listOf(
+        PhoneProvider("Telnyx", listOf("sip.telnyx.com", "sip.telnyx.ca", "api.telnyx.com")),
+        PhoneProvider("Twilio", listOf("*.sip.twilio.com", "*.pstn.twilio.com", "api.twilio.com")),
+        PhoneProvider("VoIP.ms", listOf("*.voip.ms")),
+        PhoneProvider("Another SIP provider", emptyList()),
     )
 
     private val examples = mapOf(
-        "signal" to "+number", "telegram" to "username", "tel" to "+number", "sms" to "+number",
+        "signal" to "+number", "telegram" to "username", "sms" to "+number",
         "irc" to "nick", "slack" to "user or channel ID", "xmpp" to "name@server",
     )
 
@@ -377,9 +393,10 @@ object Bridges {
     /**
      * The lock a new portal on this bridge starts with (§10.7): `platform` at best; a refused host's level, where
      * `platforms-e2ee` (amber) is red on a federated network until a chat reports it is end-to-end encrypted (fail
-     * closed); a warned host's level.
+     * closed); a warned host's level. The phone network is always red (§10.7).
      */
-    fun level(federated: Boolean, reaches: List<ReachedHost>, serverLevel: String? = null): ConvLevel {
+    fun level(federated: Boolean, reaches: List<ReachedHost>, serverLevel: String? = null, net: String? = null): ConvLevel {
+        if (net == Phone.TEL) return ConvLevel.Compromised
         if (serverLevel != null) ConvLevel.entries.firstOrNull { it.wire == serverLevel }?.let { return it }
         var l = ConvLevel.Platform
         for (r in reaches) {
@@ -394,7 +411,7 @@ object Bridges {
         return l
     }
 
-    fun level(b: Bridge): ConvLevel = level(b.federated, b.reaches, b.level)
+    fun level(b: Bridge): ConvLevel = level(b.federated, b.reaches, b.level, b.net)
 
     /** The hosts in `reaches` that are refused (§5.4), which an admin must approve. */
     fun refusedHosts(reaches: List<ReachedHost>): List<ReachedHost> = reaches.filter { it.action == "refuse" }
@@ -416,16 +433,23 @@ object Bridges {
     fun runCommand(net: String, api: String, token: String): String = when (net) {
         "discord" -> "HCP_BRIDGE_TOKEN=$token DISCORD_BOT_TOKEN=… ./hcp-discord -config discord-bridge.json"
         "matrix" -> "HCPM_HCP_API=$api HCPM_HCP_TOKEN=$token HCPM_SECRET_KEY=… ./hcp-matrix run"
+        "tel" -> "HCP_BRIDGE_TOKEN=$token ./hcp-phone -config phone.json"
         else -> "HCP_URL=$api HCP_BRIDGE_TOKEN=$token ./your-bridge"
     }
 
-    /** What else the run command needs: the Discord bridge reads the API address from its config file. */
-    fun configNote(net: String, api: String): String =
-        if (net == "discord") "In discord-bridge.json, set \"hcp_url\": \"$api\"." else ""
+    /** What else the run command needs: these bridges read the API address from their config file. */
+    fun configNote(net: String, api: String): String = when (net) {
+        "discord" -> "In discord-bridge.json, set \"hcp_url\": \"$api\"."
+        "tel" -> "In phone.json, set \"hcp_url\": \"$api\". The README has the rest, provider by provider."
+        else -> ""
+    }
 
     /** Where the bridge's setup is described. */
-    fun readmeFor(net: String): String =
-        if (net == "discord" || net == "matrix") "hcp-bridges/$net/README.md" else "hcp-bridges/loopback/README.md"
+    fun readmeFor(net: String): String = when (net) {
+        "tel" -> "hcp-bridges/phone/README.md"
+        "discord", "matrix" -> "hcp-bridges/$net/README.md"
+        else -> "hcp-bridges/loopback/README.md"
+    }
 
     // ---------------------------------------------------------------- household members in a portal (§10.6)
 

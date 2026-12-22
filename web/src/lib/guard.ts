@@ -217,7 +217,7 @@ export function narrowCsp() {
   const conn = new Set<string>(["'self'"])
   for (const o of server) for (const s of sources(o)) conn.add(s)
   const img = new Set<string>(["'self'", 'blob:', 'data:', ...server])
-  const policy = [`connect-src ${[...conn].join(' ')}`, `img-src ${[...img].join(' ')}`, "media-src 'self' blob: mediastream:"].join('; ')
+  const policy = [`connect-src ${[...conn].join(' ')}`, `img-src ${[...img].join(' ')}`, `media-src ${["'self'", 'blob:', 'mediastream:', ...server].join(' ')}`].join('; ')
   const meta = document.createElement('meta')
   meta.httpEquiv = 'Content-Security-Policy'
   meta.content = policy

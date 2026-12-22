@@ -178,6 +178,11 @@ func (s *Server) lookupBridged(ctx context.Context, me store.User, net, text str
 	o := LookupOption{Network: net, Addr: addr, Trust: "bridge", Level: store.LevelCompromised}
 	out := LookupResult{Addr: addr, Options: []LookupOption{}}
 	b := s.st.BridgeOfOwner(me.ID, net)
+	shared := false
+	if b == nil {
+		b = s.st.SharedBridge(me.ID, net)
+		shared = b != nil
+	}
 	if b == nil {
 		o.Code, o.Why = herr.BridgeNone, noBridgeText(net)
 		out.Options = append(out.Options, o)
@@ -195,6 +200,9 @@ func (s *Server) lookupBridged(ctx context.Context, me store.User, net, text str
 	default:
 		o.Available, o.Preferred = true, true
 		o.Why = "Through your " + b.Name + " bridge: messages leave HCP for " + store.NetLabel(net, b) + "."
+		if shared {
+			o.Why = "Calls only, from " + *b.Owner + "'s line."
+		}
 	}
 	out.Options = append(out.Options, o)
 	return out

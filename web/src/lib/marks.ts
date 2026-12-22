@@ -29,6 +29,7 @@ import { isExternal, memberNetwork, missing, networkLabel, networks, type Networ
 import { convLevel } from './security.ts'
 import { displayAddr } from './reach.ts'
 import { bridgeUserOf, isBridgedAddr } from './bridges.ts'
+import { TEL, numberOf, prettyPhone } from './phone.ts'
 
 /** A conversation, or a store entry holding one. */
 export type MarkConv = Partial<Conversation> | { info: Partial<Conversation> } | null | undefined
@@ -106,7 +107,7 @@ export function convAvatarMark(c: MarkConv, isMe: IsMe): AvatarMark {
 }
 
 /** Networks with a glyph of their own (components/Marks.tsx); anything else gets the generic one. */
-export const GLYPHS = ['xmpp', 'matrix', 'whatsapp', 'discord', 'telegram', 'signal', 'sms', 'email', 'irc', 'slack'] as const
+export const GLYPHS = ['xmpp', 'matrix', 'whatsapp', 'discord', 'telegram', 'signal', 'sms', 'email', 'irc', 'slack', 'tel'] as const
 export type Glyph = (typeof GLYPHS)[number] | 'generic'
 
 export function glyphFor(net: string | null | undefined): Glyph {
@@ -163,6 +164,11 @@ export function headerSubtitle(c: MarkConv, isMe: IsMe, list?: NetworkInfo[]): s
   if (own) return `Bridge to ${networkLabel(own.net, bridgeName(x, own.net))}`
   const net = badgeNet(x, other, isMe)
   if (!net) return `@${displayAddr(other.addr)}`
+  if (net === TEL) {
+    const n = prettyPhone(numberOf(other.addr) || remoteName(other))
+    const what = x.calls_only ? 'Phone, calls only' : 'Phone'
+    return other.display_name === n ? what : `${what} · ${n}`
+  }
   return `on ${inSentence(networkLabel(net, bridgeName(x, net)))} · ${remoteName(other)}`
 }
 
@@ -186,6 +192,7 @@ export function sendLabel(c: MarkConv, list?: NetworkInfo[]): string {
   if (!x || !isExternal(x)) return 'Send'
   const nets = list ?? networks(x)
   if (!nets.length) return 'Send over another network'
+  if (nets.length === 1 && nets[0].net === TEL) return 'Send as a text message'
   return `Send over ${joinAnd(nets.map((n) => inSentence(n.label)))}`
 }
 

@@ -54,6 +54,13 @@ type speakersFrame struct {
 	Speakers []string `json:"speakers"` // device ids, loudest first
 }
 
+type dtmfFrame struct {
+	Op     string `json:"op"` // call.dtmf, to the bridge that carries the call
+	Call   string `json:"call"`
+	SID    string `json:"sid"`
+	Digits string `json:"digits"`
+}
+
 type closedFrame struct {
 	Op     string `json:"op"` // call.closed
 	Call   string `json:"call"`
