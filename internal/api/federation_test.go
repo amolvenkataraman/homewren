@@ -41,9 +41,12 @@ func newFedServer(t *testing.T, domain string) *fedServer {
 	return newFedServerMode(t, domain, "closed")
 }
 
-func newFedServerMode(t *testing.T, domain, mode string) *fedServer {
+func newFedServerMode(t *testing.T, domain, mode string, opts ...func(*env)) *fedServer {
 	t.Helper()
 	e := newEnv(t, func(c *config.Config) { c.Domain = domain })
+	for _, o := range opts {
+		o(e)
+	}
 	f := &fedServer{env: e, domain: domain, disc: map[string]string{}}
 	f.tls = httptest.NewUnstartedServer(e.api)
 	f.tls.StartTLS()
@@ -463,8 +466,8 @@ func TestA43FederationMessages(t *testing.T) {
 	if eph.N != 0 {
 		t.Fatalf("ephemeral: %+v", eph)
 	}
-	// Calls across servers aren't supported yet.
-	if _, err := bob.call("POST", "/v1/conversations/"+g.ID+"/call", map[string]any{"kind": "audio"}, nil); err == nil || err.Code != "bad_request" {
+	// These servers have calls off.
+	if _, err := bob.call("POST", "/v1/conversations/"+g.ID+"/call", map[string]any{"kind": "audio"}, nil); err == nil || err.Code != "not_found" {
 		t.Fatalf("call in a replica: %+v", err)
 	}
 }

@@ -95,7 +95,12 @@ func (s *Store) CallMediaAllowed(ctx context.Context, callID string, devices []s
 // media sessions died with the process. Answered calls end as failed,
 // unanswered ones as missed.
 func (s *Store) EndStaleCalls(ctx context.Context) ([]*CallResult, error) {
-	live, err := s.LiveCalls(ctx)
+	// Calls hosted elsewhere go on without this server; their hosts end them.
+	rows, err := s.Pool.Query(ctx, `SELECT k.id FROM calls k JOIN conversations c ON c.id = k.conv_id WHERE k.state <> 'ended' AND c.host IS NULL ORDER BY k.id`)
+	if err != nil {
+		return nil, err
+	}
+	live, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return nil, err
 	}

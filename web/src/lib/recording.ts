@@ -35,6 +35,8 @@ export function endedText(reason: string | undefined, who: string, me: boolean):
       return me ? 'Recording stopped: another app of yours can’t show that a call is recorded' : `Recording stopped: ${them}’s app can’t show that a call is recorded`
     case 'unconfirmed':
       return me ? 'Not recording: another device of yours didn’t confirm' : `Not recording: ${them} may not have been told`
+    case 'server':
+      return `Not recording: ${them} is on another server`
     case 'max_length':
       return 'Recording stopped: it reached the longest length'
     case 'quota':

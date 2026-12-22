@@ -629,8 +629,11 @@ const (
 var BaseFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles, FeatSharedHistory, FeatEphemeral}
 
 // FedFeatures is what this implementation carries across HCP servers (v0.1):
-// no ephemeral messages, calls or shared-history backfill yet (spec §12.9).
-var FedFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles}
+// no ephemeral messages or shared-history backfill yet (spec §12.9).
+var FedFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles, FeatCalls}
+
+// fedUnknown is what a server is taken to carry until it says.
+var fedUnknown = FedFeatures[:len(FedFeatures)-1]
 
 // serverScoped features need no cooperation from other servers: search
 // runs on this server's copy, so peers don't narrow it.
@@ -806,9 +809,14 @@ func (s *Store) convTier(c *Conversation) {
 		}
 		seen[r.network+"|"+r.domain] = true
 		if r.network == NetworkHCP {
-			narrow(FedFeatures)
-			if r.features != nil {
+			switch {
+			case r.features != nil:
+				narrow(FedFeatures)
 				narrow(r.features)
+			case c.Host != nil && !r.peer:
+				narrow(FedFeatures) // a third server's: the host knows, and refuses what it can't do
+			default:
+				narrow(fedUnknown)
 			}
 		} else {
 			c.Tier = "external"
@@ -980,10 +988,11 @@ func (s *Store) removeRemoteMembers(ctx context.Context, tx pgx.Tx, convID, by s
 
 // --- the host side: what peers may read ---
 
-// fedEventTypes are the events a host serves to peers. Calls, bridges and
-// bots don't cross servers in v0.1.
+// fedEventTypes are the events a host serves to peers. Bridges and bots
+// don't cross servers in v0.1.
 var fedEventTypes = []string{"conv.created", "conv.updated", "member.added", "member.removed",
-	"msg.new", "msg.edited", "msg.deleted", "reaction.added", "reaction.removed", "read.updated"}
+	"msg.new", "msg.edited", "msg.deleted", "reaction.added", "reaction.removed", "read.updated",
+	"call.started", "call.updated", "call.ended"}
 
 // visibleToPeer: some user of the peer's domain ($1) was a member when the event was written.
 const visibleToPeer = `EXISTS (SELECT 1 FROM members mb JOIN users u ON u.id = mb.user_id
@@ -1030,6 +1039,9 @@ func (s *Store) FedEventsAfter(ctx context.Context, peer string, after int64, li
 		next = after
 	}
 	if err := s.hydrate(ctx, tx, "", evs); err != nil {
+		return nil, after, err
+	}
+	if err := s.hydrateCalls(ctx, tx, evs); err != nil {
 		return nil, after, err
 	}
 	for i, e := range evs { // file URLs are for clients; peers fetch over the federation channel
@@ -1166,16 +1178,18 @@ func (s *Store) ReplaySend(ctx context.Context, me User, deviceID, convID string
 // Applied says what applying a federation event changed here.
 type Applied struct {
 	Conv    string
-	Changed bool     // a local event was written
-	Extra   []string // users to wake besides current members (a removed member)
-	NewMsg  *NewMsg  // a new message from someone, for push
-	Leave   []string // our members (qualified) who must leave: someone outside their reach joined (spec §6.10)
+	Changed bool          // a local event was written
+	Extra   []string      // users to wake besides current members (a removed member)
+	NewMsg  *NewMsg       // a new message from someone, for push
+	Calls   []*CallResult // what changed about calls hosted there (fed_calls.go)
+	Leave   []string      // our members (qualified) who must leave: someone outside their reach joined (spec §6.10)
 }
 
 // NewMsg identifies a newly stored message.
 type NewMsg struct {
 	ID, Sender string
 	N          int64
+	NotFor     []string // a call's log entry: who took part or declined
 }
 
 // lockReplica locks a replica's row and checks it is hosted by peer.
@@ -1552,6 +1566,13 @@ func (s *Store) ApplyFedEvent(ctx context.Context, peer string, e Event) (*Appli
 			res.Changed = err == nil
 			return err
 		}
+		if strings.HasPrefix(e.Type, "call.") {
+			var c Call
+			if err := json.Unmarshal(e.Data, &c); err != nil {
+				return herr.BadRequestf("bad call")
+			}
+			return s.applyFedCall(ctx, tx, convID, peer, &c, res)
+		}
 		return nil // other types don't cross servers
 	})
 	return res, err
@@ -1581,7 +1602,7 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 			return nil
 		case m.Deleted:
 			for _, q := range []string{
-				`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, deleted=true WHERE id=$1`,
+				`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, voicemail=NULL, deleted=true WHERE id=$1`,
 				`DELETE FROM revisions WHERE message_id=$1`,
 				`DELETE FROM reactions WHERE message_id=$1`,
 				`DELETE FROM message_files WHERE message_id=$1`,
@@ -1628,9 +1649,33 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 	if m.N < 1 {
 		return herr.BadRequestf("bad n")
 	}
+	// A call's log entry: we know the call, so its caller may be one of ours.
+	var callID *string
+	var notFor []string
+	if m.Type == "hcp.call" && m.Call != nil {
+		var caller string
+		var in []string
+		err := tx.QueryRow(ctx, `SELECT caller_id, joined || declined FROM calls WHERE id=$1 AND conv_id=$2 AND state='ended'`, m.Call.ID, convID).Scan(&caller, &in)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil {
+			callID, echo, notFor = &m.Call.ID, caller, in
+		}
+	}
 	sender, err := s.fedSender(ctx, tx, convID, peer, m, echo)
 	if err != nil {
 		return err
+	}
+	var voicemail []byte
+	if v := m.Voicemail; v != nil && len(m.Files) == 1 && strings.HasPrefix(m.Files[0].Mime, "audio/") && v.Seconds >= 0 && v.Seconds <= 3600 {
+		var ok bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM calls WHERE id=$1 AND conv_id=$2)`, v.Call, convID).Scan(&ok); err != nil {
+			return err
+		}
+		if ok {
+			voicemail, _ = json.Marshal(Voicemail{Call: v.Call, Seconds: v.Seconds})
+		}
 	}
 	// A request holds at most MaxHeldMessages (spec §6.10): with none of our
 	// people in it unheld, later messages aren't stored here.
@@ -1679,7 +1724,7 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 	}
 	body, fallback := m.Body, m.Fallback
 	if m.Deleted {
-		body, fallback = nil, nil
+		body, fallback, callID, voicemail = nil, nil, nil, nil
 	}
 	if _, err := tx.Exec(ctx, `UPDATE conversations SET last_n = GREATEST(last_n, $2) WHERE id=$1`, convID, m.N); err != nil {
 		return err
@@ -1697,10 +1742,10 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 		recv = time.Now()
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO messages (id, conv_id, n, seq, sender_id, device_id, txn, txn_hash, type, body, fallback, files,
-		reply_to, origin, edited, deleted, sent_at, recv_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+		reply_to, origin, edited, deleted, sent_at, recv_at, call_id, voicemail)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
 		m.ID, convID, m.N, seq, sender, device, m.ID, h[:], m.Type, body, fallback, filesJSON,
-		replyTo, origin, m.Edited, m.Deleted, m.TS.Sent, recv); err != nil {
+		replyTo, origin, m.Edited, m.Deleted, m.TS.Sent, recv, callID, voicemail); err != nil {
 		return err
 	}
 	for _, f := range files {
@@ -1726,7 +1771,7 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 	}
 	res.Changed = true
 	if !m.Deleted {
-		res.NewMsg = &NewMsg{ID: m.ID, Sender: sender, N: m.N}
+		res.NewMsg = &NewMsg{ID: m.ID, Sender: sender, N: m.N, NotFor: notFor}
 	}
 	return nil
 }

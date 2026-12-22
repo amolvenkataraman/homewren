@@ -480,7 +480,7 @@ Errors come as the WebSocket's `error` frame (§8) with `call` and `sid` added: 
 - **Refusing.** The server MUST NOT record a call while any session in it didn't say `notices: ["recording"]` in its `call.join`, or hasn't confirmed this recording. A start then fails after 5 seconds (`conflict.call`), and everyone who saw the mark gets `state: "off"`. Clients that can't show the notice MUST NOT claim to.
 - **Joining later.** The mark is on the Call, so an app MUST show it on its ringing and join screens. A device that joins, or comes back on a new socket (`call.join` with the same `sid`), is sent `call.recording` and has to confirm. Until it does, the server records silence, for everyone. After 10 seconds without a confirmation, or at once when the device doesn't have the notice, the recording ends. Every device confirms for itself, also a person's second one.
 - **The mark** says that the call is being recorded and by whom, and stays for as long as it is: on the call screen, on the bar or window of a minimised call, in a browser tab's title (all that a tab behind others can show), and in a phone's ongoing-call notification, lock screen included. A client whose socket is down keeps the mark until it hears `off` or the call ends; a session that re-attaches is told `off` if that happened meanwhile. While `on` is unconfirmed the server repeats the frame every 2 seconds; a client answers each and sounds the tone once per `id`.
-- **Ending.** Anyone in the call stops it (`DELETE`). It also ends with the call, and at a limit (the reference server: 3 hours, the starter's upload quota, or a disk that is nearly full). Everyone gets `call.recording` with `state: "off"` and `reason`: `stopped`, `unsupported` or `unconfirmed` (each with `who`), `ended`, `max_length`, `quota`, `disk`, `codec`, `transfer` or `failed`. Clients SHOULD say why when nobody stopped it.
+- **Ending.** Anyone in the call stops it (`DELETE`). It also ends with the call, and at a limit (the reference server: 3 hours, the starter's upload quota, or a disk that is nearly full). Everyone gets `call.recording` with `state: "off"` and `reason`: `stopped`, `unsupported`, `unconfirmed` or `server` (each with `who`; `server`: they are on another server, §12.11), `ended`, `max_length`, `quota`, `disk`, `codec`, `transfer` or `failed`. Clients SHOULD say why when nobody stopped it.
 - **What is recorded** is what people send while unmuted: sound only, mixed into one Ogg Opus file. Camera and screen are never recorded.
 - **Afterwards** the server adds a message to the conversation, sent from whoever started the recording: type `hcp.recording`, no `body`, a `fallback`, `recording: {call, seconds}` and the file in `files`. It counts towards that person's uploads, and is deleted like any message. In a group, only people who had a confirmed session in the call while it was recorded get the file (`POST /calls/{id}/join` alone isn't that): for other members `files` is absent and the file is `not_found`, but they see that there is a recording. `recorded: true` stays on the call and on its `hcp.call` message whatever happens to the file.
 - When the server stops in the middle, what was recorded until then is added to the conversation when it is back.
@@ -1178,12 +1178,12 @@ Federation lets people on different HCP servers share conversations. It keeps th
   - Their server forwards the write to the host (§12.6), waits until the host's feed has brought the result back (§12.5), then answers as it would for a local conversation.
   - Events reach apps as ordinary local events with their own server's `seq`. Apps need no federation code.
 - **When the host can't be reached**, the write fails with `federation.unavailable` (503) after a few quick retries, and the app retries later. A send retried with the same `txn` never duplicates (§12.6).
-- Calls, typing and ephemeral messages stay on one server in v0.1: `POST …/call` in a replica answers `bad_request`, and an ephemeral message reaches only the members on the sender's server.
+- Calls cross servers as §12.11 says. Typing and ephemeral messages stay on one server in v0.1: an ephemeral message reaches only the members on the sender's server.
 
 ### 12.5 The feed
-- `GET /fed/events?after=N&timeout=0..60` → `{next, events}`. A server serves another the events of conversations it hosts, written while at least one member on the caller's domain belonged (§6.4, applied to the caller's users together). The types are `conv.created`, `conv.updated`, `member.added`, `member.removed`, `msg.new`, `msg.edited`, `msg.deleted`, `reaction.added`, `reaction.removed` and `read.updated`.
+- `GET /fed/events?after=N&timeout=0..60` → `{next, events}`. A server serves another the events of conversations it hosts, written while at least one member on the caller's domain belonged (§6.4, applied to the caller's users together). The types are `conv.created`, `conv.updated`, `member.added`, `member.removed`, `msg.new`, `msg.edited`, `msg.deleted`, `reaction.added`, `reaction.removed`, `read.updated`, `call.started`, `call.updated` and `call.ended`.
   - It long-polls like `GET /events` and returns at most 500 events. `next` moves past events the caller can't see too.
-  - Message events carry the message's current state (§8), without signed URLs. Deleted means gone here too.
+  - Message events carry the message's current state (§8), without signed URLs. Deleted means gone here too. Call events carry the call's current state too, so a server that was away never rings for a call that is over.
 - **Pulling.** Each server pulls from each server it federates with, in a loop, and applies the events in order.
   - It stores the peer's cursor in the same transaction as each event it applies, so a restarted server resumes exactly where it stopped: nothing missed, nothing applied twice.
   - Disabled and removed peers aren't pulled.
@@ -1203,7 +1203,8 @@ Federation lets people on different HCP servers share conversations. It keeps th
 - `POST /fed/conversations/{id}/actions` `{id, as, op, …}` → `{seq}` carries every other write:
   - `edit` `{message, body}`; `delete` `{message}`; `react` and `unreact` `{message, key}`; `read` `{n}`;
   - `add_member` `{addr}` and `remove_member` `{addr}`, with qualified addresses;
-  - `update` `{title?, federation?, history?, federation_peers?}`.
+  - `update` `{title?, federation?, history?, federation_peers?}`;
+  - the `call_` operations of §12.11.
   - `id` (1 to 128 bytes) makes retries safe. The host answers a repeated `id` with its first answer, for 7 days.
 - The host checks each write as it would for its own users, and answers with the usual errors (§9).
 - `seq` is the host's event `seq` for the write, or 0 when nothing changed. The calling server pulls until its cursor reaches it before it answers its app.
@@ -1226,7 +1227,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
 - An XMPP contact's record is keyed `xmpp:<jid>` (§3.2), separate from an HCP person with the same address.
 
 ### 12.9 Not yet supported
-- Calls between servers, and typing and ephemeral messages between servers.
+- Typing and ephemeral messages between servers, and recording a call between servers (§12.11).
 - Earlier history for people who join a `shared` group from another server: they see messages from when they joined.
 - Avatars of remote people.
 - Search of remote content beyond the local replica.
@@ -1240,6 +1241,32 @@ A server that lists `presence` in `GET /fed/info` takes the status of the other 
   - `to` names the people on the receiving server who may see it. The receiver shows it only to those of them who share an accepted conversation with `as`, and ignores the others without saying so.
 - **Sending.** Only to a `paired` server, by the rules of §6.12. A state others hold is repeated every few minutes (the reference server: 4), since the receiver drops it after 10 minutes. A failed send is retried with the latest state.
 - **Receiving.** In memory only. Pausing or removing a peer drops everything it reported.
+
+### 12.11 Calls between servers
+Everyone in a call uses only their own server, for signalling and for media (§6.9). The servers pass the call on to each other. A server that can lists `calls` in `GET /fed/info`; a conversation's `features` has `calls` when every server in it does, and a call is refused (`bad_request`) when one doesn't.
+
+**The host holds the call.** The conversation's host creates it, says who is in it, and ends it. Every other server keeps a copy from the feed (§12.5) and gives its apps ordinary call events. The rules of a copy:
+- The caller is a member on the host's server, one on a third server in a group, or one of the receiving server's own people who just asked to call through it. Anything else is forged and dropped.
+- Its times are by the copying server's own clock, since its apps count from them.
+- An ended call stays ended. The log message (`hcp.call`) is written by the host and arrives as a message.
+- A server whose copy goes on without a media link asks `GET /fed/calls/{id}` (→ the Call; `not_found` without a member in the conversation) from time to time. It ends the copy itself when the host doesn't know the call, or can't be reached for a while (the reference server: 90 seconds).
+
+**Asking the host.** Apps use the endpoints of §6.9 as always. Their server sends the host an action (§12.6): `call_start` `{kind}`, and `call_join`, `call_decline`, `call_leave`, `call_end` and `call_voicemail` `{call}`. The answer has `call` beside `seq`.
+- `call_leave` is sent when the person's last device here left.
+- `call_voicemail` is sent by the server of the person being called in a direct call, when they take voicemail (§6.9). The host then sets `takes_voicemail`. The voicemail is an ordinary message.
+
+**The media link.** While someone on another server is in the call, that server has one WebRTC PeerConnection to the host. It carries each track once, however many people receive it. There are no links between two servers when neither is the host: the host passes everyone's tracks on.
+- **Setup.** The server sends `POST /fed/calls/{id}/link` `{sdp}`, an offer with all its candidates, and gets `{sdp}`, the answer. Both requests and answers are signed (§12.3), which binds the DTLS fingerprints in them to the servers' keys. It isn't renegotiated. A new link from the same server replaces the old one.
+- **Reachability.** Both ends run full ICE with host candidates only, on their media port, over UDP. **One of the two being reachable by the other is enough.** There is no STUN and no TURN (§6.9).
+- **Addresses.** At most 16 candidates are used, and only IP addresses, never names. With an open-tier server neither end tells or uses an address that isn't public, for the reason in §12.1.
+- **Slots.** The offer has 12 audio and 16 video transceivers, all `sendrecv`: Opus and VP8, as in §6.9. A track takes a free slot of its kind.
+- **Marks.** Every RTP packet carries the header extension `urn:hcp:params:rtp-hdrext:track`: two bytes, the number its sender gave that track, never 0. A receiver drops packets of a track that hasn't been announced, so a slot that changes hands never passes one person's sound off as another's.
+- **Who is in it** crosses on the data channel the offerer opens, as JSON text: `{"op": "people", "people": [{id, addr, connected, audio, video, screen, tracks: [mic, camera, screen]}]}`. It is always the full list, sent when it changes. `id` is a number for each media session, `tracks` holds marks (0: none). `{"op": "bye"}` closes the link; unknown operations are ignored. Device ids never cross.
+- **Who may be in it.** The host takes only addresses on the sending server's domain, the others only addresses on other servers than their own, and both only current members of the conversation. The host sends no media over a link until someone who may be in the call is at the other end, and closes the link when that server has nobody left in the conversation.
+- **Bandwidth.** A server passes keyframe requests on, and tells the other how much of each video track its worst receiver can take (REMB for that track).
+- **A broken link** is set up again while someone is in the call. When that fails for a while (the reference server: 30 seconds), the people there leave it, with `call.closed` `failed`.
+
+**Recording.** A server can't ask the apps on another one to show that a call is recorded (§6.9), so in v0.1 a call with someone on another server isn't recorded. Starting it is `conflict.call`, and a recording in progress stops, with the reason `server`, when someone on another server joins.
 
 ## 13. Later profiles (outline only)
 - **Call recording:** `call.recording` points to a stored file, and every participant sees a recording indicator.

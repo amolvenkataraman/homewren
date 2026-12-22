@@ -5,6 +5,7 @@ package sfu
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 
 	"github.com/pion/ice/v4"
@@ -89,3 +90,7 @@ func (c *Config) mediaIPs() ([]net.IP, error) {
 	}
 	return ips, err
 }
+
+// PublicIP is set to federation's rule for addresses servers nobody paired
+// may be reached at (internal/fed).
+var PublicIP = func(ip netip.Addr) bool { return ip.IsGlobalUnicast() && !ip.IsPrivate() }

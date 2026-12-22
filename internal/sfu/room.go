@@ -18,6 +18,7 @@ type room struct {
 
 	mu       sync.Mutex
 	people   map[string]*participant // by device id
+	links    map[string]*link        // to the other servers in the call, by domain (link.go)
 	speakers []string                // devices speaking, loudest first (last sent)
 	stop     chan struct{}
 	stopped  bool
@@ -30,7 +31,7 @@ type room struct {
 }
 
 func newRoom(s *SFU, id string) *room {
-	r := &room{sfu: s, id: id, people: map[string]*participant{}, stop: make(chan struct{})}
+	r := &room{sfu: s, id: id, people: map[string]*participant{}, links: map[string]*link{}, stop: make(chan struct{})}
 	go func() {
 		for safe.Run("call room "+id, r.tick) { // a panic restarts the tick
 			time.Sleep(time.Second)
@@ -128,13 +129,26 @@ func (r *room) remove(p *participant) {
 
 func (r *room) dropIfEmpty() {
 	r.mu.Lock()
-	empty := len(r.people) == 0
+	empty := true
+	for _, p := range r.people {
+		empty = empty && p.link != nil
+	}
+	var links []*link
+	for _, l := range r.links {
+		if l.host { // people elsewhere may be in a call hosted here with nobody here
+			empty = false
+		}
+		links = append(links, l)
+	}
 	if empty && !r.stopped {
 		r.stopped = true
 		close(r.stop)
 	}
 	r.mu.Unlock()
 	if empty {
+		for _, l := range links {
+			l.close(ReasonLeft)
+		}
 		r.stopRecording("", RecEnded, "")
 		r.sfu.removeRoom(r)
 	}
@@ -142,6 +156,9 @@ func (r *room) dropIfEmpty() {
 
 func (r *room) closeAll(reason string) {
 	r.stopRecording("", RecEnded, "")
+	for _, l := range r.linkList() {
+		l.close(reason)
+	}
 	for _, p := range r.list() {
 		p.close(reason)
 	}
@@ -155,6 +172,9 @@ func (r *room) publish(u *upTrack) {
 			p.subscribe(u)
 		}
 	}
+	for _, l := range r.linkList() {
+		l.sync()
+	}
 	r.rosterChanged()
 }
 
@@ -163,6 +183,9 @@ func (r *room) unpublish(u *upTrack) {
 	u.stop()
 	for _, p := range r.list() {
 		p.unsubscribe(u)
+	}
+	for _, l := range r.linkList() {
+		l.sync()
 	}
 }
 
@@ -176,6 +199,9 @@ func (r *room) rosterChanged() {
 	}
 	for _, p := range ps {
 		p.send(frame(rosterFrame{Op: "call.roster", Call: r.id, SID: p.sid, People: people, Tracks: p.trackMap()}))
+	}
+	for _, l := range r.linkList() {
+		l.tell()
 	}
 }
 
@@ -203,6 +229,9 @@ func (r *room) tick() {
 			r.speakersTick(now)
 			if n%4 == 0 {
 				r.recordingTick(now)
+				for _, l := range r.linkList() {
+					l.secondTick(now)
+				}
 				changed := false
 				for _, p := range r.list() {
 					p.secondTick(now)

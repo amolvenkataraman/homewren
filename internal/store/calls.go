@@ -62,6 +62,7 @@ type callRow struct {
 	RecID, RecBy                                  string     // the recording in progress (recordings.go)
 	RecSince                                      *time.Time
 	Recorded                                      bool
+	touched                                       bool // something else shown changed: call.updated
 }
 
 func (k *callRow) clone() callRow {
@@ -153,11 +154,12 @@ func lockCall(ctx context.Context, tx pgx.Tx, callID string) (*callRow, error) {
 
 // takesVoicemail says of call k in conversation c: it is an ordinary direct
 // call nobody answered, and the person called is someone here who lets
-// people leave a message.
-const takesVoicemail = `(k.bridge_id IS NULL AND k.answered_at IS NULL AND c.type = 'direct' AND c.shared_to IS NULL AND EXISTS (
+// people leave a message. For someone on another server, that server says so
+// (fed_voicemail, spec §12.11).
+const takesVoicemail = `(k.bridge_id IS NULL AND k.answered_at IS NULL AND c.type = 'direct' AND c.shared_to IS NULL AND (k.fed_voicemail OR c.host IS NULL AND EXISTS (
 	SELECT 1 FROM members vm JOIN users vu ON vu.id = vm.user_id
 	WHERE vm.conv_id = k.conv_id AND vm.user_id <> k.caller_id AND vm.left_seq IS NULL AND vm.hold IS NULL
-	AND vu.kind = 'person' AND vu.domain IS NULL AND vu.disabled_at IS NULL AND vu.voicemail))`
+	AND vu.kind = 'person' AND vu.domain IS NULL AND vu.disabled_at IS NULL AND vu.voicemail)))`
 
 // loadCalls renders calls, with addresses in the form for each conversation.
 func (s *Store) loadCalls(ctx context.Context, q querier, callIDs []string) (map[string]*Call, error) {
@@ -285,7 +287,7 @@ func (s *Store) updateCall(ctx context.Context, tx pgx.Tx, callID string, res *C
 	res.CallerID = k.CallerID
 	changed := k.State != before.State || !timeEq(k.AnsweredAt, before.AnsweredAt) ||
 		!slices.Equal(k.Participants, before.Participants) || !slices.Equal(k.Declined, before.Declined) || k.br.shown() != before.br.shown() ||
-		k.RecID != before.RecID
+		k.RecID != before.RecID || k.touched
 	if k.br != before.br {
 		if err := saveBridgeCall(ctx, tx, k.ID, &k.br); err != nil {
 			return err

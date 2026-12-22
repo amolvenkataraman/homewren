@@ -181,6 +181,8 @@ func recordingError(err error) error {
 		msg = "Not recorded: an app " + r.Who + " uses can't say that a call is recorded. It needs an update."
 	case sfu.RecUnconfirmed:
 		msg = "Not recorded: " + r.Who + " may not have been told. Try again."
+	case sfu.RecServer:
+		msg = "Not recorded: " + r.Who + " is on another server, and calls between servers can't be recorded yet."
 	case sfu.RecCodec:
 		msg = "This phone call uses a sound format that can't be recorded."
 	}

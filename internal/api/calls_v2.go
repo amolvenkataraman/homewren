@@ -26,6 +26,7 @@ import (
 
 // Media is the in-process SFU as the API uses it (*sfu.SFU; tests use a fake).
 type Media interface {
+	Linker // calls between servers (fed_calls.go)
 	SetPresence(fn func(callID string))
 	Join(callID string, who sfu.Who, sid string, sig sfu.Signal) error
 	Answer(callID, device, sid, sdp string) error
@@ -86,7 +87,14 @@ func (s *Server) callTiming() store.CallTiming {
 // removed, held, disabled, revoked), then records who is connected and
 // applies the call's deadlines.
 func (s *Server) observeCall(ctx context.Context, callID string, t store.CallTiming) {
-	if who := s.media.Sessions(callID); len(who) > 0 {
+	var away []sfu.Who // on other servers
+	who := slices.DeleteFunc(s.media.Sessions(callID), func(w sfu.Who) bool {
+		if w.Peer != "" {
+			away = append(away, w)
+		}
+		return w.Peer != ""
+	})
+	if len(who) > 0 {
 		devices := make([]string, len(who))
 		for i, w := range who {
 			devices[i] = w.Device
@@ -103,6 +111,20 @@ func (s *Server) observeCall(ctx context.Context, callID string, t store.CallTim
 				s.media.Leave(callID, d, "", sfu.ReasonRemoved)
 			}
 		}
+	}
+	conv, host, err := s.st.CallHost(ctx, callID)
+	if err == nil && host == nil {
+		err = s.checkLinks(ctx, callID, away)
+	}
+	if err != nil && herr.As(err) == nil {
+		if ctx.Err() == nil {
+			log.Printf("calls: %s: %v", callID, err)
+		}
+		return
+	}
+	if host != nil {
+		s.checkReplica(callID, conv, *host)
+		return // the host counts who is in it
 	}
 	res, err := s.st.ObserveCall(ctx, callID, s.media.Connected(callID), false, t)
 	if err != nil {
@@ -325,6 +347,9 @@ func (s *Server) callOp(ctx context.Context, wc *wsConn, p *auth.Principal, raw 
 		}
 		if addr, err = s.st.CallMediaCheck(ctx, p.User, p.DeviceID, op.Call); err == nil {
 			err = s.media.Join(op.Call, sfu.Who{Device: p.DeviceID, User: p.User.ID, Addr: addr, Bridged: bridged, Notices: slices.Contains(op.Notices, "recording")}, op.SID, sink)
+			if err == nil {
+				go s.keepLink(op.Call) // nothing to do for a call hosted here
+			}
 		}
 	case "call.answer":
 		err = s.media.Answer(op.Call, p.DeviceID, op.SID, op.SDP)

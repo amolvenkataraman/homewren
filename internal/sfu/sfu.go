@@ -87,6 +87,11 @@ type Who struct {
 	// Notices: this device tells its person when the call is recorded, and
 	// says so (spec §6.9, "Recording").
 	Notices bool `json:"-"`
+
+	// Peer is the server a person in a call between servers is on, "" for
+	// this one. Their Device is their row's device here, "#" and a number:
+	// they may be in the call from several (spec §12.11).
+	Peer string `json:"-"`
 }
 
 // Codecs a call through a bridge can use, by the name bridges give them.
@@ -143,6 +148,7 @@ type SFU struct {
 	api        *webrtc.API
 	ips        []net.IP
 	bridged    *webrtc.API // for calls through a bridge: the phone codecs too
+	linked     *webrtc.API // for media links to other servers (link.go)
 	candidates []string    // "udp 192.168.1.10:7882", for the log and discovery
 
 	// onPresence is called (on its own goroutine) when the set of connected
@@ -270,6 +276,10 @@ func (s *SFU) build(all []net.IP) error {
 	}
 	se.SetNetworkTypes(nets)
 
+	linked, err := s.linkAPI(ips, port)
+	if err != nil {
+		return err
+	}
 	api, err := newAPI(se, false)
 	if err != nil {
 		return err
@@ -278,17 +288,24 @@ func (s *SFU) build(all []net.IP) error {
 	if err != nil {
 		return err
 	}
-	s.api, s.bridged = api, bridged
+	s.api, s.bridged, s.linked = api, bridged, linked
 	s.ips, s.candidates = ips, candidates
 	return nil
 }
 
 // newAPI is a WebRTC engine on the shared ports. bridged adds the codecs of
 // calls through a bridge, which ordinary calls never offer.
-func newAPI(se webrtc.SettingEngine, bridged bool) (*webrtc.API, error) {
+func newAPI(se webrtc.SettingEngine, bridged bool, exts ...string) (*webrtc.API, error) {
 	m := &webrtc.MediaEngine{}
 	if err := registerCodecs(m); err != nil {
 		return nil, err
+	}
+	for _, uri := range exts {
+		for _, typ := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeAudio, webrtc.RTPCodecTypeVideo} {
+			if err := m.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: uri}, typ); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if bridged {
 		for _, name := range []string{"G722", "PCMU", "PCMA"} {
@@ -576,7 +593,8 @@ func (s *SFU) Detach(sig Signal) {
 	}
 }
 
-// Connected lists the devices whose media is connected in a call.
+// Connected lists the devices whose media is connected in a call: for people
+// on other servers, the one device their row has here.
 func (s *SFU) Connected(callID string) []string {
 	s.mu.Lock()
 	r := s.rooms[callID]
@@ -587,7 +605,10 @@ func (s *SFU) Connected(callID string) []string {
 	}
 	for _, p := range r.list() {
 		if p.isConnected() {
-			out = append(out, p.who.Device)
+			d, _, _ := strings.Cut(p.who.Device, "#")
+			if !slices.Contains(out, d) {
+				out = append(out, d)
+			}
 		}
 	}
 	return out

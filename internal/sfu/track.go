@@ -22,8 +22,11 @@ type upTrack struct {
 	owner    *participant
 	source   int // 0 mic, 1 camera, 2 screen
 	kind     webrtc.RTPCodecType
-	remote   *webrtc.TrackRemote
-	levelExt uint8 // RFC 6464 extension id, 0 if not negotiated
+	remote   *webrtc.TrackRemote // nil: it comes over a link from another server (link.go)
+	pc       *webrtc.PeerConnection
+	ssrc     atomic.Uint32 // what the publisher's RTCP names; 0 until a link's first packet
+	wantKey  atomic.Bool   // a keyframe is wanted once ssrc is known
+	levelExt uint8         // RFC 6464 extension id, 0 if not negotiated
 
 	subsMu sync.Mutex
 	subs   atomic.Pointer[[]*downTrack]
@@ -40,16 +43,23 @@ type upTrack struct {
 }
 
 func newUpTrack(p *participant, source int, remote *webrtc.TrackRemote, recv *webrtc.RTPReceiver) *upTrack {
-	caps := [3]int{p.room.sfu.cfg.AudioCap, p.room.sfu.cfg.CameraCap, p.room.sfu.cfg.ScreenCap}
-	u := &upTrack{owner: p, source: source, kind: remote.Kind(), remote: remote}
-	u.bucket.init(caps[source])
-	u.subs.Store(&[]*downTrack{})
-	u.last.Store(time.Now().UnixNano())
+	u := bareUpTrack(p, source, remote.Kind(), p.pc)
+	u.remote = remote
+	u.ssrc.Store(uint32(remote.SSRC()))
 	for _, e := range recv.GetParameters().HeaderExtensions {
 		if e.URI == sdp.AudioLevelURI {
 			u.levelExt = uint8(e.ID)
 		}
 	}
+	return u
+}
+
+func bareUpTrack(p *participant, source int, kind webrtc.RTPCodecType, pc *webrtc.PeerConnection) *upTrack {
+	caps := [3]int{p.room.sfu.cfg.AudioCap, p.room.sfu.cfg.CameraCap, p.room.sfu.cfg.ScreenCap}
+	u := &upTrack{owner: p, source: source, kind: kind, pc: pc}
+	u.bucket.init(caps[source])
+	u.subs.Store(&[]*downTrack{})
+	u.last.Store(time.Now().UnixNano())
 	return u
 }
 
@@ -95,29 +105,34 @@ func (u *upTrack) readLoop() {
 		if u.stopped.Load() {
 			return
 		}
-		n := len(pkt.Payload)
-		u.packetsIn.Add(1)
-		u.bytesIn.Add(uint64(n + 12))
-		if n == 0 {
-			continue // padding only (bandwidth probing)
+		u.packet(pkt)
+	}
+}
+
+// packet forwards one packet of the track.
+func (u *upTrack) packet(pkt *rtp.Packet) {
+	n := len(pkt.Payload)
+	u.packetsIn.Add(1)
+	u.bytesIn.Add(uint64(n + 12))
+	if n == 0 {
+		return // padding only (bandwidth probing)
+	}
+	now := time.Now()
+	if !u.bucket.take(now, n+12) {
+		u.dropped.Add(1)
+		return // over the hard cap: never fanned out
+	}
+	u.last.Store(now.UnixNano())
+	if u.levelExt != 0 {
+		if b := pkt.GetExtension(u.levelExt); len(b) > 0 {
+			u.level.add(now, b[0]&0x7f)
 		}
-		now := time.Now()
-		if !u.bucket.take(now, n+12) {
-			u.dropped.Add(1)
-			continue // over the hard cap: never fanned out
-		}
-		u.last.Store(now.UnixNano())
-		if u.levelExt != 0 {
-			if b := pkt.GetExtension(u.levelExt); len(b) > 0 {
-				u.level.add(now, b[0]&0x7f)
-			}
-		}
-		if u.source == 0 && !u.owner.mutedAudio() {
-			u.owner.room.record(u, pkt.PayloadType, pkt.SequenceNumber, pkt.Timestamp, pkt.Payload, now)
-		}
-		for _, d := range *u.subs.Load() {
-			d.write(u, pkt)
-		}
+	}
+	if u.source == 0 && !u.owner.mutedAudio() {
+		u.owner.room.record(u, pkt.PayloadType, pkt.SequenceNumber, pkt.Timestamp, pkt.Payload, now)
+	}
+	for _, d := range *u.subs.Load() {
+		d.write(u, pkt)
 	}
 }
 
@@ -125,6 +140,11 @@ func (u *upTrack) readLoop() {
 // second; a request inside that window is sent when it ends.
 func (u *upTrack) keyframe() {
 	if u.kind != webrtc.RTPCodecTypeVideo || u.stopped.Load() {
+		return
+	}
+	ssrc := u.ssrc.Load()
+	if ssrc == 0 {
+		u.wantKey.Store(true)
 		return
 	}
 	now := time.Now().UnixNano()
@@ -141,7 +161,7 @@ func (u *upTrack) keyframe() {
 	if !u.lastKey.CompareAndSwap(last, now) {
 		return
 	}
-	_ = u.owner.pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: uint32(u.remote.SSRC())}})
+	_ = u.pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: ssrc}})
 }
 
 const keyframeGap = 500 * time.Millisecond
@@ -207,13 +227,17 @@ type downTrack struct {
 	seqOff     uint16
 	tsOff      uint32
 	lossFactor float64
+	farFactor  float64 // on a link: what the other server asks for, for its worst subscriber
+	mark       uint16  // on a link: which track this is, in every packet (link.go)
+	markExt    uint8
+	levelExt   uint8
 
 	packetsOut atomic.Uint64
 	bytesOut   atomic.Uint64
 }
 
 func newDownTrack(p *participant, kind webrtc.RTPCodecType, n int) *downTrack {
-	return &downTrack{p: p, kind: kind, id: "slot" + strconv.Itoa(n), lossFactor: 1}
+	return &downTrack{p: p, kind: kind, id: "slot" + strconv.Itoa(n), lossFactor: 1, farFactor: 1}
 }
 
 func (d *downTrack) source() *upTrack {
@@ -222,12 +246,14 @@ func (d *downTrack) source() *upTrack {
 	return d.src
 }
 
-func (d *downTrack) setSource(u *upTrack) {
+func (d *downTrack) setSource(u *upTrack) { d.setMarked(u, 0) }
+
+func (d *downTrack) setMarked(u *upTrack, mark uint16) {
 	d.mu.Lock()
-	d.src = u
+	d.src, d.mark = u, mark
 	d.rebase = true
 	d.needKey = d.kind == webrtc.RTPCodecTypeVideo
-	d.lossFactor = 1
+	d.lossFactor, d.farFactor = 1, 1
 	bound := d.bound
 	d.mu.Unlock()
 	if u != nil && bound { // unbound: Bind asks once the subscriber can receive
@@ -238,7 +264,7 @@ func (d *downTrack) setSource(u *upTrack) {
 func (d *downTrack) factor() float64 {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.lossFactor
+	return min(d.lossFactor, d.farFactor)
 }
 
 // write forwards one packet from u, if u is still this slot's source.
@@ -280,6 +306,14 @@ func (d *downTrack) write(u *upTrack, pkt *rtp.Packet) {
 		pt = pkt.PayloadType // ours in every offer, so the same on both sides, whatever codec is in use
 	}
 	h := rtp.Header{Version: 2, Marker: pkt.Marker, PayloadType: pt, SequenceNumber: seq, Timestamp: ts, SSRC: d.ssrc}
+	if d.markExt != 0 {
+		_ = h.SetExtension(d.markExt, []byte{byte(d.mark >> 8), byte(d.mark)})
+		if d.levelExt != 0 && u.levelExt != 0 {
+			if b := pkt.GetExtension(u.levelExt); len(b) > 0 {
+				_ = h.SetExtension(d.levelExt, b[:1])
+			}
+		}
+	}
 	if _, err := d.ws.WriteRTP(&h, pkt.Payload); err == nil {
 		d.packetsOut.Add(1)
 		d.bytesOut.Add(uint64(len(pkt.Payload) + 12))
@@ -300,6 +334,8 @@ func (d *downTrack) readRTCP(s *webrtc.RTPSender) {
 				if u := d.source(); u != nil {
 					u.keyframe()
 				}
+			case *rtcp.ReceiverEstimatedMaximumBitrate:
+				d.onWanted(r)
 			case *rtcp.ReceiverReport:
 				for _, rep := range r.Reports {
 					d.onLoss(rep.SSRC, float64(rep.FractionLost)/256)
@@ -340,6 +376,14 @@ func (d *downTrack) Bind(ctx webrtc.TrackLocalContext) (webrtc.RTPCodecParameter
 			d.mu.Lock()
 			d.bound, d.ssrc, d.pt, d.ws = true, uint32(ctx.SSRC()), uint8(c.PayloadType), ctx.WriteStream()
 			d.needKey = d.kind == webrtc.RTPCodecTypeVideo
+			for _, e := range ctx.HeaderExtensions() {
+				switch e.URI {
+				case markURI:
+					d.markExt = uint8(e.ID)
+				case sdp.AudioLevelURI:
+					d.levelExt = uint8(e.ID)
+				}
+			}
 			src := d.src
 			d.mu.Unlock()
 			if src != nil {

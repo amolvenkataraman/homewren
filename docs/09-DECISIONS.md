@@ -2,6 +2,15 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-22: calls between servers (owner)
+The owner asked for calls between HCP servers. Spec §12.11; migration 0043; `internal/sfu/link.go`, `internal/api/fed_calls.go`, `internal/store/fed_calls.go`.
+- **Each person stays on their own server**, and each server has one media link to the call's host. Apps needed no change, and no phone ever learns another household's address.
+- **Full ICE between servers**, on the media port that is already open. Either server being reachable is enough, so a household with only a VPN port open can call one with a public server. Neither reachable: the call fails after 30 seconds. Still no STUN or TURN.
+- **The host owns the call**, as it owns messages. The others keep a copy and stop it themselves only when the host is gone.
+- **Every packet names its track.** Slots are reused, and packets overtake the message that says who is in a slot. Without the mark, one person's sound could be shown, or later recorded, as another's.
+- **Open-tier servers get public addresses only**, both ways: otherwise a stranger's offer could aim hcpd at the home network.
+- **No recording yet** when someone in the call is on another server: their server would have to confirm for every device there. It is refused, never silently done.
+
 ## 2026-12-22: recording calls (owner)
 The owner asked for "server side call recording with every client being given a ding notification + it being mentioned on screen". Spec §6.9 (Recording), §10.11; migrations 0041 and 0042; `internal/callrec`, `internal/sfu/recording.go`, `internal/api/recording.go`.
 

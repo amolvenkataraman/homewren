@@ -56,6 +56,7 @@ object Recordings {
             "stopped" -> "${if (me) "You" else them} stopped the recording"
             "unsupported" -> if (me) "Recording stopped: another app of yours can’t show that a call is recorded" else "Recording stopped: $them’s app can’t show that a call is recorded"
             "unconfirmed" -> if (me) "Not recording: another device of yours didn’t confirm" else "Not recording: $them may not have been told"
+            "server" -> "Not recording: $them is on another server"
             "max_length" -> "Recording stopped: it reached the longest length"
             "quota" -> "Recording stopped: no room left for this person’s files"
             "disk" -> "Recording stopped: the server’s disk is nearly full"

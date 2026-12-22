@@ -29,6 +29,7 @@ import (
 	"hcpd/internal/herr"
 	"hcpd/internal/ids"
 	"hcpd/internal/media"
+
 	"hcpd/internal/store"
 	"hcpd/internal/thirdparty"
 )
@@ -83,13 +84,7 @@ func (s *Server) EnableFederation(ctx context.Context, o FedOptions) error {
 	}
 	f := fed.New(s.st, s.disk, id, fed.Options{Domain: s.cfg.Domain, URL: o.URL, Mode: o.Mode, RootCAs: o.RootCAs,
 		VerifyDomain: o.VerifyDomain, DiscoveryURL: o.DiscoveryURL, UploadMax: s.cfg.UploadMax, PollTimeout: o.PollTimeout, OpenAllowPrivate: o.OpenAllowPrivate})
-	f.OnApplied = func(res *store.Applied) {
-		s.notify(ctx, res.Conv, res.Extra...)
-		s.onLeave(res)
-		if res.NewMsg != nil {
-			s.queueMsgPush(res.Conv, res.NewMsg.ID, res.NewMsg.Sender, res.NewMsg.N)
-		}
-	}
+	f.OnApplied = func(res *store.Applied) { s.fedApplied(ctx, res) }
 	s.fed = f
 	s.mirror.SetSender(store.ShareHCP, s.sendFedPresence) // mirror.go
 	return f.Start(ctx)
@@ -559,6 +554,7 @@ type fedSendReq struct {
 type fedWriteResp struct {
 	Message *store.Message `json:"message,omitempty"`
 	Seq     int64          `json:"seq"`
+	Call    *store.Call    `json:"call,omitempty"` // the call_ actions (fed_calls.go)
 }
 
 func (s *Server) fedSend(w http.ResponseWriter, r *http.Request, peer store.FedPeer, body []byte) {
@@ -607,8 +603,10 @@ func (s *Server) fedSend(w http.ResponseWriter, r *http.Request, peer store.FedP
 type fedActionReq struct {
 	ID              string      `json:"id"`
 	As              string      `json:"as"`
-	Op              string      `json:"op"` // edit | delete | react | unreact | read | add_member | remove_member | update
+	Op              string      `json:"op"` // edit | delete | react | unreact | read | add_member | remove_member | update | call_…
 	Message         string      `json:"message,omitempty"`
+	Call            string      `json:"call,omitempty"`
+	Kind            string      `json:"kind,omitempty"` // call_start
 	Key             string      `json:"key,omitempty"`
 	Body            *store.Body `json:"body,omitempty"`
 	N               *int64      `json:"n,omitempty"`
@@ -654,7 +652,10 @@ func (s *Server) fedAction(w http.ResponseWriter, r *http.Request, peer store.Fe
 	}
 	var seq int64
 	var extra []string
+	var call *store.Call
 	switch req.Op {
+	case "call_start", "call_join", "call_decline", "call_leave", "call_end", "call_voicemail":
+		call, seq, err = s.fedCallAction(ctx, me, convID, &req)
 	case "edit":
 		if err = inConv(); err == nil {
 			_, seq, err = s.st.Edit(ctx, me, req.Message, req.Body)
@@ -691,10 +692,10 @@ func (s *Server) fedAction(w http.ResponseWriter, r *http.Request, peer store.Fe
 		herr.Write(w, err)
 		return
 	}
-	if seq > 0 {
+	if seq > 0 && call == nil { // calls told everyone themselves
 		s.notify(ctx, convID, extra...)
 	}
-	res, _ := json.Marshal(fedWriteResp{Seq: seq})
+	res, _ := json.Marshal(fedWriteResp{Seq: seq, Call: call})
 	if err := s.st.SaveFedWrite(ctx, peer.Domain, req.ID, 200, res); err != nil {
 		log.Printf("federation: remembering write %s from %s: %v", req.ID, peer.Domain, err)
 	}
@@ -848,6 +849,14 @@ func (s *Server) fedRoute(local http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 			convID, host = c, h
+		case "POST /v1/calls/{id}/join", "POST /v1/calls/{id}/decline", "POST /v1/calls/{id}/leave", "POST /v1/calls/{id}/end", "POST /v1/calls/{id}/recording":
+			// An unknown call is the handler's to answer.
+			if c, h, err := s.st.CallHost(ctx, r.PathValue("id")); err == nil {
+				convID, host = c, h
+			} else if herr.As(err) == nil {
+				herr.Write(w, err)
+				return
+			}
 		}
 		if host == nil {
 			local(w, r)
@@ -896,8 +905,8 @@ func writeID() string {
 func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.HandlerFunc, host, convID string) {
 	ctx := r.Context()
 	p := principal(r)
-	if r.Pattern == "POST /v1/conversations/{id}/call" {
-		herr.Write(w, herr.BadRequestf("calls with people on other servers aren't supported yet"))
+	if r.Pattern == "POST /v1/conversations/{id}/call" || strings.HasPrefix(r.Pattern, "POST /v1/calls/") {
+		s.forwardCall(w, r, host, convID)
 		return
 	}
 	if s.fed == nil {

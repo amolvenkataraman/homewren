@@ -38,6 +38,7 @@ const (
 	RecUnsupported = "unsupported" // a device that can't show the notice (who)
 	RecUnconfirmed = "unconfirmed" // a device that didn't say it shows the notice (who)
 	RecCodec       = "codec"       // the call uses sound that can't be recorded (G.722)
+	RecServer      = "server"      // someone (who) is in the call on another server, whose apps this one can't ask
 	RecTransfer    = "transfer"    // the call is being handed over
 	RecFailed      = "failed"
 )
@@ -157,6 +158,10 @@ func (s *SFU) AskRecording(ctx context.Context, callID string, in Recording) err
 		return &RecordingRefused{Reason: RecCodec}
 	}
 	for _, p := range r.people {
+		if p.link != nil {
+			r.mu.Unlock()
+			return &RecordingRefused{RecServer, p.who.Addr}
+		}
 		if !p.who.Notices {
 			r.mu.Unlock()
 			return &RecordingRefused{RecUnsupported, p.who.Addr}
@@ -337,7 +342,11 @@ func (r *room) tellRecording(p *participant) {
 	}
 	r.mu.Unlock()
 	if !p.who.Notices {
-		r.stopRecording(rec.ID, RecUnsupported, p.who.Addr)
+		reason := RecUnsupported
+		if p.link != nil {
+			reason = RecServer
+		}
+		r.stopRecording(rec.ID, reason, p.who.Addr)
 	}
 }
 

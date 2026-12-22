@@ -66,6 +66,10 @@ func (s *Server) startCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principal(r)
+	if err := s.callsReach(r.Context(), p.User.ID, r.PathValue("id")); err != nil {
+		herr.Write(w, err)
+		return
+	}
 	res, err := s.st.StartCall(r.Context(), p.User, p.DeviceID, r.PathValue("id"), req.Kind, req.Line)
 	if err != nil {
 		herr.Write(w, err)
@@ -167,7 +171,9 @@ func (s *Server) afterCall(ctx context.Context, res *store.CallResult, p *auth.P
 	}
 	if res.Ended {
 		s.queueCallPush(c, "call.ended", store.PushFilter{Skip: []string{res.CallerID}, SkipDevice: actingDevice})
-		s.queueMsgPush(c.Conv, res.MsgID, res.CallerID, res.MsgN, res.SawIt...)
+		if res.MsgID != "" { // hosted here: the log message is the host's
+			s.queueMsgPush(c.Conv, res.MsgID, res.CallerID, res.MsgN, res.SawIt...)
+		}
 		s.media.CloseCall(c.ID, sfu.ReasonEnded)
 	}
 	s.settleTransfer(ctx, c) // bridge_calls.go

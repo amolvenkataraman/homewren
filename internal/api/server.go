@@ -50,6 +50,8 @@ type Server struct {
 	pushHosts push.Hosts // the operator's own push services; see push.Hosts
 
 	media     Media         // the in-process SFU; nil: Calls profile off (calls_v2.go)
+	fedCalls  fedCalls      // calls hosted on other servers (fed_calls.go)
+	linkLimit *limiter      // media links other servers ask for
 	callWake  chan struct{} // a call started: sweep now
 	callSinks sync.Map      // *wsConn → *callSink: each WebSocket's media frames
 
@@ -86,7 +88,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	}
 	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: newLimiter(burst, 6*time.Second), fails: limit.NewBackoff(), mux: http.NewServeMux(), closing: make(chan struct{}),
 		bridgeLimit: newBridgeLimiter(cfg.BridgeBurst, cfg.BridgeRate), botLimit: newBridgeLimiter(botBurst, botRate),
-		recordLimit: newLimiter(recordBurst, recordRefill), bridgeCallLimit: newLimiter(bridgeCallBurst, bridgeCallRefill), bridgeMissedLimit: newLimiter(bridgeMissedBurst, bridgeCallRefill)}
+		recordLimit: newLimiter(recordBurst, recordRefill), linkLimit: newLimiter(linkBurst, linkRefill), bridgeCallLimit: newLimiter(bridgeCallBurst, bridgeCallRefill), bridgeMissedLimit: newLimiter(bridgeMissedBurst, bridgeCallRefill)}
 	s.setFeatures()              // spec §2.1 (federation.go)
 	s.loadPresence()             // spec §6.12 (presence.go)
 	s.mirror = mirror.New(st, h) // works once RunMirror is called (mirror.go)
@@ -174,6 +176,8 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	m.HandleFunc("GET /v1/fed/conversations/{id}", s.fedIn(s.fedConv))
 	m.HandleFunc("POST /v1/fed/conversations/{id}/messages", s.fedIn(s.fedSend))
 	m.HandleFunc("POST /v1/fed/conversations/{id}/actions", s.fedIn(s.fedAction))
+	m.HandleFunc("GET /v1/fed/calls/{id}", s.fedIn(s.fedCallState)) // fed_calls.go
+	m.HandleFunc("POST /v1/fed/calls/{id}/link", s.fedIn(s.fedLink))
 	m.HandleFunc("POST /v1/fed/media", s.fedUpload) // streams the file; authenticates itself
 	m.HandleFunc("GET /v1/fed/media/{id}", s.fedIn(s.fedDownload))
 	m.HandleFunc("PUT /v1/push/subscription", a(s.setPushSub))

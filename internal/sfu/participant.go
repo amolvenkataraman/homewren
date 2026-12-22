@@ -35,6 +35,7 @@ type participant struct {
 	sid   string
 	pc    *webrtc.PeerConnection
 	pubTx [3]*webrtc.RTPTransceiver
+	link  *link // set: someone in the call on another server; they have no PeerConnection here
 
 	mu         sync.Mutex
 	sig        Signal
@@ -218,7 +219,7 @@ func (p *participant) trackMapLocked() map[string]TrackInfo {
 func (p *participant) negotiate() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.closed {
+	if p.closed || p.link != nil {
 		return
 	}
 	if p.offering {
@@ -354,7 +355,7 @@ func (p *participant) onTrack(remote *webrtc.TrackRemote, recv *webrtc.RTPReceiv
 // (which needs a new offer).
 func (p *participant) subscribe(u *upTrack) {
 	p.mu.Lock()
-	if p.closed {
+	if p.closed || p.link != nil { // their server gets it over the link
 		p.mu.Unlock()
 		return
 	}
@@ -468,7 +469,9 @@ func (p *participant) close(reason string) {
 	if sig != nil && reason != ReasonLeft {
 		sig.Send(frame(closedFrame{Op: "call.closed", Call: p.room.id, SID: p.sid, Reason: reason}))
 	}
-	go p.pc.Close() // can take a moment (DTLS close_notify); nothing waits for it
+	if p.pc != nil {
+		go p.pc.Close() // can take a moment (DTLS close_notify); nothing waits for it
+	}
 	p.room.remove(p)
 	if was {
 		p.room.presence()
@@ -519,7 +522,14 @@ func (p *participant) sendTarget() {
 	var ssrcs []uint32
 	total := 0.0
 	for _, u := range p.published() {
-		ssrcs = append(ssrcs, uint32(u.remote.SSRC()))
+		if p.link != nil { // each track for itself: their server passes it on
+			if ssrc := u.ssrc.Load(); ssrc != 0 && u.kind == webrtc.RTPCodecTypeVideo {
+				_ = u.pc.WriteRTCP([]rtcp.Packet{&rtcp.ReceiverEstimatedMaximumBitrate{
+					Bitrate: float32(float64(targets[u.source]) * u.downFactor()), SSRCs: []uint32{ssrc}}})
+			}
+			continue
+		}
+		ssrcs = append(ssrcs, u.ssrc.Load())
 		t := float64(targets[u.source])
 		if u.kind == webrtc.RTPCodecTypeVideo {
 			t *= u.downFactor()

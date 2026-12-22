@@ -42,7 +42,18 @@ func (f *fakeMedia) Candidate(string, string, string, sfu.ICECandidate) error {
 	return sfu.ErrNoSession
 }
 func (f *fakeMedia) Mute(string, string, string, bool, bool, bool) error { return sfu.ErrNoSession }
-func (f *fakeMedia) DTMF(string, string, string, string) error           { return sfu.ErrNoSession }
+func (f *fakeMedia) OfferLink(string, sfu.LinkOptions) (string, error) {
+	return "", sfu.ErrNoSession
+}
+func (f *fakeMedia) LinkAnswer(string, string, string) error { return sfu.ErrNoSession }
+func (f *fakeMedia) AcceptLink(string, sfu.LinkOptions, string) (string, error) {
+	return "", sfu.ErrNoSession
+}
+func (f *fakeMedia) LinkUp(string, string) bool                { return false }
+func (f *fakeMedia) WaitLink(context.Context, string, string)  {}
+func (f *fakeMedia) CloseLink(string, string)                  {}
+func (f *fakeMedia) Links(string) []string                     { return nil }
+func (f *fakeMedia) DTMF(string, string, string, string) error { return sfu.ErrNoSession }
 func (f *fakeMedia) AskRecording(context.Context, string, sfu.Recording) error {
 	return sfu.ErrNoSession
 }

@@ -361,6 +361,17 @@ func (f *Service) usablePeer(ctx context.Context, domain string) (store.FedPeer,
 	return f.openPeer(ctx, domain)
 }
 
+// Peer is a server this one may talk to now.
+func (f *Service) Peer(ctx context.Context, domain string) (store.FedPeer, error) {
+	return f.usablePeer(ctx, domain)
+}
+
+// PrivateOK: open-tier servers may be at private addresses (tests).
+func (f *Service) PrivateOK() bool { return f.opt.OpenAllowPrivate }
+
+// PublicAddr reports whether an address may be used with a server nobody paired.
+func PublicAddr(a netip.Addr) bool { return !nonPublic(a) }
+
 // Forward sends a write to the host of a conversation, retrying network
 // failures and 5xx answers briefly. The idempotency id (txn or write id)
 // in the body makes the retries safe.
@@ -893,6 +904,7 @@ func (f *Service) loop(ctx context.Context, domain string) {
 			continue
 		}
 		log.Printf("federation: pulling from %s: %v (retrying in %v)", domain, err, backoff)
+		lastInfo = time.Time{} // it may come back updated
 		select {
 		case <-ctx.Done():
 			return
