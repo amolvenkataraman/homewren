@@ -107,8 +107,16 @@ class ReachTest {
 
     private fun allow(vararg h: Home) = HostAllowlist.app.signedIn(*h.map { it.origin }.toTypedArray())
 
+    /**
+     * The JDK's own TLS: Robolectric (the renders, when they run first in this JVM) leaves Conscrypt installed for
+     * everyone, and that can't handshake on a desktop JDK 17.
+     */
+    private val removed = java.security.Security.getProviders().withIndex().filter { "onscrypt" in it.value.javaClass.name }
+        .onEach { java.security.Security.removeProvider(it.value.name) }
+
     @AfterTest
     fun clear() {
+        removed.forEach { java.security.Security.insertProviderAt(it.value, it.index + 1) }
         HostAllowlist.app.clear()
         Reach.way = null
     }
@@ -136,6 +144,7 @@ class ReachTest {
         Home().use { home ->
             Home().use { other ->
                 allow(home, other)
+                assertNotNull(Reach.probe(home.route, home.pin)) // the right server passes, so a refusal means something
                 // The same IP address in another house: another certificate, so the handshake fails.
                 assertNull(Reach.probe(home.route.copy(url = other.origin), home.pin))
                 assertTrue(other.asked.isEmpty(), "asked ${other.asked}")
