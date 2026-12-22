@@ -513,6 +513,49 @@ func TestBridgeCallLimits(t *testing.T) {
 	}
 }
 
+// Calls that ring nobody, however many, don't keep the next one from
+// ringing. They have a limit of their own.
+func TestMissedCallsDontUseUpRinging(t *testing.T) {
+	l := newLineEnv(t)
+	path := "/v1/bridge/conversations/" + l.portal.ID + "/call"
+	for range 2 * ringBurst {
+		l.b.must("POST", path, "", map[string]any{"line": "us", "missed": true}, nil)
+	}
+	g := l.alice.group("Family", l.bob)
+	fam := l.alice.startCall(g.ID, "audio").Call
+	for range 5 { // Alice is on a call
+		var r callResp
+		l.b.must("POST", path, "", map[string]string{"line": "us"}, &r)
+		if !ended(r.Call) {
+			t.Fatalf("busy: %s", dump(r.Call))
+		}
+	}
+	l.alice.must("POST", "/v1/calls/"+fam.ID+"/leave", nil, nil)
+	for i := range ringBurst {
+		var r callResp
+		l.b.must("POST", path, "", map[string]string{"line": "us"}, &r)
+		if r.Call.State != "ringing" {
+			t.Fatalf("call %d: %s", i, dump(r.Call))
+		}
+		l.b.must("POST", "/v1/bridge/calls/"+r.Call.ID+"/end", "", nil, nil)
+	}
+	l.bridgeRefused("POST", path, map[string]string{"line": "us"}, "rate_limited")
+	n := 0
+	for ; n < 100; n++ {
+		if _, err := l.b.call("POST", path, "", map[string]any{"line": "us", "missed": true}, nil); err != nil {
+			if err.Code != "rate_limited" {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if n == 100 {
+		t.Error("no limit on missed calls")
+	}
+}
+
+const ringBurst = 10 // calls a bridge may start at once
+
 const caller = "tel/+16045550142"
 
 // A stranger whose first contact waits in Alice's requests: the call is

@@ -224,11 +224,20 @@ func (s *Server) bridgeStartCall(w http.ResponseWriter, r *http.Request, b *stor
 		herr.Write(w, herr.Forbiddenf("an admin hasn't allowed this bridge to carry calls"))
 		return
 	}
-	if !s.bridgeCallLimit.Allow(b.ID) { // a leaked token can't ring someone's phones without end
-		herr.Write(w, &herr.Error{Code: herr.RateLimited, Message: "too many incoming calls", RetryAfter: int(bridgeCallRefill.Seconds())})
-		return
+	// A leaked token can't ring someone's phones without end, nor fill their
+	// chats. Two limits: robocalls that are only logged must not keep the
+	// next person from ringing.
+	allow := func(rings bool) error {
+		l := s.bridgeMissedLimit
+		if rings {
+			l = s.bridgeCallLimit
+		}
+		if !l.Allow(b.ID) {
+			return &herr.Error{Code: herr.RateLimited, Message: "too many incoming calls", RetryAfter: int(bridgeCallRefill.Seconds())}
+		}
+		return nil
 	}
-	res, err := s.st.BridgeStartCall(r.Context(), b, r.PathValue("id"), req.Line, req.Missed)
+	res, err := s.st.BridgeStartCall(r.Context(), b, r.PathValue("id"), req.Line, req.Missed, allow)
 	if err != nil {
 		herr.Write(w, err)
 		return
@@ -300,8 +309,10 @@ func (s *Server) bridgeCallCost(w http.ResponseWriter, r *http.Request, b *store
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Incoming calls a bridge may start: a burst of 10, then one every 6 seconds.
+// Incoming calls a bridge may start: a burst of 10 that ring, and of 30 that
+// are only logged, then one of each every 6 seconds.
 const (
-	bridgeCallBurst  = 10
-	bridgeCallRefill = 6 * time.Second
+	bridgeCallBurst   = 10
+	bridgeMissedBurst = 30
+	bridgeCallRefill  = 6 * time.Second
 )
