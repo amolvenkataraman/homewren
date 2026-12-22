@@ -73,10 +73,14 @@ func (s *Server) presenceStanza(addr string, v hub.View, to string) *Element {
 
 // appPresence is presenceStanza for one of the server's own apps. It says
 // what calls are possible (XEP-0115): apps offer a call only to a contact
-// whose capabilities they could look up.
+// whose capabilities they could look up. Contacts elsewhere who may see the
+// presence get it too.
 func (ss *session) appPresence(addr string, v hub.View, to string) *Element {
-	p := ss.srv.presenceStanza(addr, v, to)
-	if v.State != hub.Offline && ss.callsOK() && ss.srv.callable(parseJID(p.Get("from"))) {
+	return ss.srv.withCalls(ss.srv.presenceStanza(addr, v, to))
+}
+
+func (s *Server) withCalls(p *Element) *Element {
+	if s.Calls != nil && p.Get("type") == "" && s.callable(parseJID(p.Get("from"))) {
 		p.Add(E(nsCaps, "c", "hash", "sha-1", "node", capsNode, "ver", callCaps))
 	}
 	return p
@@ -142,7 +146,7 @@ func (s *Server) sendStatuses(ctx context.Context, domain string, sts []mirror.S
 		return err
 	}
 	for _, st := range sts {
-		s.sendRemote(s.presenceStanza(st.As, hub.View{State: st.State}, st.To))
+		s.sendRemote(s.withCalls(s.presenceStanza(st.As, hub.View{State: st.State}, st.To)))
 	}
 	return nil
 }

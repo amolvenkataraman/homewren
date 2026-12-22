@@ -242,6 +242,7 @@ func (s *Server) dropRemote(ss *session) {
 	}
 	s.s2sMu.Unlock()
 	s.hub.Unsubscribe(ss.sub)
+	ss.dropCalls()
 	ss.cancel()
 }
 
@@ -328,6 +329,15 @@ func (s *Server) fromRemote(ctx context.Context, el *Element) {
 		talked := d != store.Allow && s.talked.has(lu.ID, from.bare()) && s.reachOpen(ctx, lu.ID)
 		if d == store.Refuse && !talked {
 			gone()
+			return
+		}
+		if m := el.ChildNS(nsJMI); s.Calls != nil && personAddr(lu.Addr) && (name == "message" && typ != "error" && m != nil && (to.resource == "" || to.resource == presenceRes) ||
+			name == "iq" && to.resource == presenceRes) {
+			if d != store.Allow {
+				gone()
+				return
+			}
+			s.callFromRemote(ctx, el, m, lu, from, to, gone)
 			return
 		}
 		switch {

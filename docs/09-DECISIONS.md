@@ -8,6 +8,8 @@ The owner asked for XMPP calls after calls between HCP servers. Household XMPP a
 - **Full ICE for these apps.** When the server calls an app, the app is the controlled side. Against ICE-lite, neither would choose a path.
 - **The media port answers "which address do you see me at?"** This is the one part of STUN hcpd speaks, only on the port it has open anyway. The reason is privacy: Dino and Monal otherwise ask their makers' servers. Dino ignores private addresses, so on a LAN- or VPN-only server it still asks `stun.dino.im`. Conversations asks nobody.
 - **mDNS stays off**, and names in candidates are refused.
+- **Contacts on other XMPP servers use the same code.** Such a contact already is a session here (`remote.go`), so their app is one more app in the call. Every call an app here makes to such a contact now goes through the server too, where before the stanzas were passed on and the two apps talked directly. That way it rings and is logged in the HCP apps, and the contact's app never learns where the household person's device is.
+- **Their placeholder accounts may be in a call's media** (`signedIn` in `internal/store/calls_sfu.go`), though they count as disabled everywhere else.
 - **Checked against the apps' source code, not yet against the apps.**
 
 ## 2026-12-22: calls between servers (owner)

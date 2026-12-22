@@ -211,3 +211,26 @@ func TestAppAddresses(t *testing.T) {
 		}
 	}
 }
+
+// An app elsewhere is told no private address of this server's, and its own
+// private addresses are not used.
+func TestAppPublicOnly(t *testing.T) {
+	s, _ := newTestSFU(t, Config{})
+	p := newPeerWith(t, s, "k_far", "alice", true, false)
+	out, err := s.JoinApp("k_far", p.who, p.sid, p.sig, AppMedia{Public: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out[0], "a=candidate") {
+		t.Errorf("told:\n%s", out[0])
+	}
+	a, err := s.session("k_far", p.who.Device, p.sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ip, want := range map[string]bool{"192.168.1.9": false, "10.0.0.1": false, "127.0.0.1": false, "100.64.0.3": false, "fd00::5": false, "8.8.4.4": true} {
+		if got := linkCandidate("1 1 udp 1 "+ip+" 4000 typ host", a.app.addr); got != want {
+			t.Errorf("%s: %v", ip, got)
+		}
+	}
+}

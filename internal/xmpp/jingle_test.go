@@ -31,6 +31,13 @@ const (
 func newCallEnv(t *testing.T) *env {
 	t.Helper()
 	e := newEnv(t)
+	e.callsOn()
+	return e
+}
+
+func (e *env) callsOn() {
+	t := e.t
+	t.Helper()
 	m, err := sfu.New(sfu.Config{UDP: "127.0.0.1:0", IPs: []string{"127.0.0.1"}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +49,6 @@ func newCallEnv(t *testing.T) *env {
 	done := make(chan struct{})
 	go func() { e.api.RunCalls(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done; m.Close() })
-	return e
 }
 
 // phone is an XMPP app in a call.
@@ -263,6 +269,17 @@ func (h *hcp) lastCall(conv string) *store.Call {
 		}
 	}
 	return nil
+}
+
+func (h *hcp) convs() []store.Conversation {
+	h.e.t.Helper()
+	var out struct {
+		Conversations []store.Conversation `json:"conversations"`
+	}
+	if code := h.call("GET", "/v1/sync", nil, &out); code != 200 {
+		h.e.t.Fatalf("sync: %d", code)
+	}
+	return out.Conversations
 }
 
 func (h *hcp) current(conv string) *store.Call {
@@ -533,4 +550,110 @@ func TestJingleReach(t *testing.T) {
 		}
 	}
 	_ = bob
+}
+
+// Calls with a contact on another XMPP server: here, two of these servers
+// that know each other only over XMPP. Every mix of apps, and HCP apps too.
+func TestJingleAcrossServers(t *testing.T) {
+	ea, eb, _ := pair(t, "a.test", "b.test")
+	ea.callsOn()
+	eb.callsOn()
+	alice, bob := ea.user("alice"), eb.user("bob")
+	a, b := ea.phone("alice", "a1", "https://conversations.im", true, false), eb.phone("bob", "b1", "https://dino.im", true, true)
+	alice.allow("xmpp", "b.test")
+	bob.allow("xmpp", "a.test")
+	// They have a conversation, so an HCP app can call from it.
+	a.send(`<message type='chat' to='bob@b.test' id='h1'><body>hi</body></message>`)
+	b.expect("hi", func(el *xmpp.Element) bool { return el.ChildText("", "body") == "hi" })
+	b.send(`<message type='chat' to='alice@a.test' id='h2'><body>hey</body></message>`)
+	a.expect("hey", func(el *xmpp.Element) bool { return el.ChildText("", "body") == "hey" })
+	conv := func(h *hcp) string {
+		t.Helper()
+		for _, c := range h.convs() {
+			if c.Type == "direct" {
+				if !strings.Contains(strings.Join(c.Features, " "), "calls") {
+					t.Errorf("no calls among %v", c.Features)
+				}
+				return c.ID
+			}
+		}
+		t.Fatal("no conversation")
+		return ""
+	}
+	ca, cb := conv(alice), conv(bob)
+	ended := func(reason string) {
+		t.Helper()
+		for h, c := range map[*hcp]string{alice: ca, bob: cb} {
+			waitFor(t, "ended "+reason, func() bool {
+				k := h.lastCall(c)
+				return h.current(c) == nil && k != nil && *k.EndReason == reason
+			})
+		}
+	}
+
+	// App to app, with a picture; Bob's doesn't bundle.
+	a.sid = callID
+	a.propose("bob@b.test")
+	a.hear("ringing")
+	in := b.hear("propose")
+	if in.Get("from") != "alice@a.test/hcp" {
+		t.Fatalf("rings from %s", in)
+	}
+	b.sid = in.Child(jmiNS, "propose").Get("id")
+	b.pickUp("alice@a.test/hcp")
+	a.hear("proceed")
+	a.start("bob@b.test/hcp")
+	waitFor(t, "sound and picture both ways", func() bool { return a.hears() && b.hears() })
+	b.jingle("alice@a.test/hcp", "session-terminate", `<reason><success/></reason>`)
+	a.jin("session-terminate")
+	ended("hangup")
+	for _, m := range bob.history(cb) { // one log entry, ours; not the other server's as text
+		if m.Call == nil && strings.Contains(body(m), "call") {
+			t.Errorf("text %q", body(m))
+		}
+	}
+
+	// From an HCP app; Bob declines.
+	if code := alice.call("POST", "/v1/conversations/"+ca+"/call", map[string]string{"kind": "audio"}, nil); code != 200 {
+		t.Fatalf("start: %d", code)
+	}
+	b.sid = ""
+	b.sid = b.hear("propose").Child(jmiNS, "propose").Get("id")
+	b.say("alice@a.test/hcp", "reject")
+	ended("declined")
+
+	// Alice gives up.
+	a.sid = "call-0009"
+	a.propose("bob@b.test")
+	a.hear("ringing")
+	b.sid = ""
+	b.sid = b.hear("propose").Child(jmiNS, "propose").Get("id")
+	a.say("bob@b.test", "retract")
+	b.hear("retract")
+	ended("missed")
+
+	// Blocked: nobody rings, and it looks as if Bob weren't there.
+	b.iq("set", "", `<block xmlns='urn:xmpp:blocking'><item jid='alice@a.test'/></block>`)
+	a.sid = "call-0010"
+	a.propose("bob@b.test")
+	a.hear("ringing")
+	b.sid = ""
+	b.quiet(time.Second, func(el *xmpp.Element) bool { return el.Child(jmiNS, "propose") != nil })
+	a.say("bob@b.test", "retract")
+}
+
+// Someone Bob's rules don't let in can't make his apps ring.
+func TestJingleStranger(t *testing.T) {
+	ea, eb, _ := pair(t, "a.test", "b.test")
+	ea.callsOn()
+	eb.callsOn()
+	ea.user("mallory")
+	bob := eb.user("bob")
+	m, b := ea.phone("mallory", "m1", "https://conversations.im", false, false), eb.phone("bob", "b1", "https://conversations.im", false, false)
+	m.sid = callID
+	m.propose("bob@b.test")
+	b.quiet(3*time.Second, func(el *xmpp.Element) bool { return el.Child(jmiNS, "propose") != nil })
+	if n := len(bob.convs()); n != 0 {
+		t.Errorf("%d conversations", n)
+	}
 }

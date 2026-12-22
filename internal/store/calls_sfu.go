@@ -28,6 +28,13 @@ import (
 // personOnly limits users u to people: not a bot, not bridged, not a bridge's own user.
 const personOnly = `u.kind = 'person' AND NOT EXISTS (SELECT 1 FROM bridges br WHERE br.user_id = u.id)`
 
+// signedIn limits users u and their devices d to accounts that aren't
+// disabled and devices still signed in. A contact on another XMPP server can
+// never sign in, so their account and its one stand-in device are marked
+// neither (FedDevice); this server's XMPP side is in the call for them
+// (spec §14.14).
+const signedIn = `((u.disabled_at IS NULL AND d.revoked_at IS NULL) OR (u.network = 'xmpp' AND u.domain IS NOT NULL AND d.name = 'federation'))`
+
 func (s *Store) CallMediaCheck(ctx context.Context, me User, deviceID, callID string) (string, error) {
 	if !ids.ValidCall(callID) {
 		return "", herr.NotFoundf("no such call")
@@ -41,8 +48,8 @@ func (s *Store) CallMediaCheck(ctx context.Context, me User, deviceID, callID st
 	err := s.Pool.QueryRow(ctx, `SELECT c.federation FROM calls k
 		JOIN conversations c ON c.id = k.conv_id
 		JOIN members mb ON mb.conv_id = k.conv_id AND mb.user_id = $2 AND mb.left_seq IS NULL AND mb.hold IS NULL
-		JOIN users u ON u.id = mb.user_id AND u.disabled_at IS NULL AND `+personOnly+`
-		JOIN devices d ON d.id = $3 AND d.user_id = mb.user_id AND d.revoked_at IS NULL
+		JOIN users u ON u.id = mb.user_id AND `+personOnly+`
+		JOIN devices d ON d.id = $3 AND d.user_id = mb.user_id AND `+signedIn+`
 		WHERE k.id = $1 AND k.state <> 'ended'`, callID, me.ID, deviceID).Scan(&fed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", herr.NotFoundf("no such call")
@@ -77,10 +84,10 @@ func (s *Store) CallMediaAllowed(ctx context.Context, callID string, devices []s
 		carrier = b.DeviceID
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT d.id FROM devices d
-		JOIN users u ON u.id = d.user_id AND u.disabled_at IS NULL AND `+personOnly+`
+		JOIN users u ON u.id = d.user_id AND `+personOnly+`
 		JOIN members mb ON mb.user_id = d.user_id AND mb.left_seq IS NULL AND mb.hold IS NULL
 		JOIN calls k ON k.conv_id = mb.conv_id
-		WHERE k.id = $1 AND k.state <> 'ended' AND d.id = ANY($2) AND d.revoked_at IS NULL`, callID, devices)
+		WHERE k.id = $1 AND k.state <> 'ended' AND d.id = ANY($2) AND `+signedIn, callID, devices)
 	if err != nil {
 		return nil, err
 	}

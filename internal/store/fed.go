@@ -642,7 +642,8 @@ var serverScoped = map[string]bool{FeatSearch: true}
 // networkFeatures maps what people reached through another network can do.
 // XMPP: corrections (XEP-0308), reactions (0444), replies (0461), markers
 // (0333) and uploads (0363); a retraction there is only a request, so no
-// guaranteed delete, and no ephemeral, shared history, bots or calls.
+// guaranteed delete, and no ephemeral, shared history or bots. Direct
+// conversations carry calls too (see narrow's caller).
 var networkFeatures = map[string][]string{
 	NetworkXMPP: {FeatEdit, FeatReactions, FeatReplies, FeatRead, FeatFiles},
 }
@@ -820,7 +821,11 @@ func (s *Store) convTier(c *Conversation) {
 			}
 		} else {
 			c.Tier = "external"
-			narrow(networkFeatures[r.network])
+			feats := networkFeatures[r.network]
+			if r.network == NetworkXMPP && c.Type == "direct" { // Jingle calls (spec §14.14) are between two people
+				feats = append(slices.Clone(feats), FeatCalls)
+			}
+			narrow(feats)
 		}
 		p := party(r)
 		c.Security.Parties = append(c.Security.Parties, p)

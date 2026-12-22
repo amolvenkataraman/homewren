@@ -29,9 +29,10 @@ const appSetup = 30 * time.Second // from the offer or answer to connected
 
 // AppMedia is what an XMPP app's session carries.
 type AppMedia struct {
-	Video bool
-	Split bool     // a PeerConnection each for audio and video
-	Offer []string // the app's offers, one for each PeerConnection; nil: we offer
+	Video  bool
+	Split  bool     // a PeerConnection each for audio and video
+	Public bool     // an app of somebody elsewhere: public addresses only, theirs and ours
+	Offer  []string // the app's offers, one for each PeerConnection; nil: we offer
 }
 
 type appLeg struct {
@@ -62,6 +63,9 @@ func (s *SFU) newApp(who Who, sid string, sig Signal, m AppMedia) (*participant,
 	api := s.apps
 	s.apiMu.Unlock()
 	leg := &appLeg{theirs: m.Offer != nil, addr: s.appAddr}
+	if m.Public {
+		leg.addr = PublicIP
+	}
 	p := &participant{who: who, sid: sid, sig: sig, app: leg, made: time.Now(), publishing: [3]bool{true, m.Video, false}}
 	kinds := []webrtc.RTPCodecType{webrtc.RTPCodecTypeAudio}
 	if m.Video {
@@ -146,7 +150,7 @@ func (s *SFU) JoinApp(callID string, who Who, sid string, sig Signal, m AppMedia
 			p.discard()
 			return nil, err
 		}
-		out = append(out, text)
+		out = append(out, linkCandidates(text, linkAddrs(m.Public)))
 	}
 	if err := s.place(callID, p); err != nil {
 		p.discard()

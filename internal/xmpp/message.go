@@ -22,7 +22,7 @@ func (ss *session) handleMessage(el *Element) {
 	if typ == "error" {
 		return
 	}
-	if m := el.ChildNS(nsJMI); m != nil && to.domain == s.cfg.Domain && to.local != "" && ss.callsOK() {
+	if m := el.ChildNS(nsJMI); m != nil && ss.callsOK() && ss.forCalls(m, to) {
 		ss.callMessage(el, m, to)
 		return
 	}
@@ -88,6 +88,9 @@ func (ss *session) handleMessage(el *Element) {
 // mayWrite: this person may write to (or call) someone on this server.
 func (ss *session) mayWrite(lp string) error {
 	s := ss.srv
+	if ss.remote { // the contact rules were checked when the stanza came in (fromRemote)
+		return nil
+	}
 	if _, err := s.st.UserByLocalpart(ss.ctx, lp); err != nil {
 		return herr.NotFoundf("")
 	}
@@ -104,7 +107,15 @@ func (ss *session) mayWrite(lp string) error {
 
 // directWith is the direct conversation with someone here, made if needed.
 func (ss *session) directWith(lp string) (string, error) {
-	c, created, _, err := ss.srv.st.CreateConversation(ss.ctx, ss.user, "direct", []string{lp}, nil)
+	me, with := ss.user, lp
+	if ss.remote { // a contact elsewhere: it is the household person's conversation (§6.11)
+		u, err := ss.srv.st.UserByLocalpart(ss.ctx, lp)
+		if err != nil {
+			return "", err
+		}
+		me, with = u, "xmpp:"+ss.user.Addr
+	}
+	c, created, _, err := ss.srv.st.CreateConversation(ss.ctx, me, "direct", []string{with}, nil)
 	if err != nil {
 		return "", err
 	}

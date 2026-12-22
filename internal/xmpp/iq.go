@@ -68,6 +68,8 @@ func (ss *session) handleIQ(iq *Element) {
 	case to.domain == s.cfg.UploadDomain && to.local == "":
 		ss.uploadIQ(iq, q)
 		return
+	case ss.local() && to.domain != s.cfg.Domain && ss.callIQ(iq, q, to):
+		return
 	case to.domain != "" && to.domain != s.cfg.Domain:
 		if !s.cfg.S2S || ss.remote {
 			ss.iqErr(iq, "cancel", "remote-server-not-found", "this server does not federate over XMPP")
@@ -194,11 +196,7 @@ func (ss *session) contactIQ(iq, q *Element, to jid) {
 			return
 		}
 		if to.resource == presenceRes && ss.callsOK() && ss.srv.callable(to) {
-			info := callInfo()
-			if n := q.Get("node"); n != "" {
-				info.Set("node", n)
-			}
-			ss.result(iq, info)
+			ss.callDisco(iq, q)
 			return
 		}
 	case nsPing + " ping":

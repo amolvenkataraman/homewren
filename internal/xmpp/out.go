@@ -231,6 +231,9 @@ func (ss *session) deliver(evs []store.Event) {
 		case "msg.new":
 			var m store.Message
 			if json.Unmarshal(ev.Data, &m) == nil {
+				if ss.remote && m.Call != nil && ss.srv.Calls != nil {
+					continue // our log of a call their app has its own of
+				}
 				ss.deliverMessage(&m, b, true)
 			}
 		case "msg.edited":
