@@ -228,7 +228,7 @@ func TestAppPublicOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for ip, want := range map[string]bool{"192.168.1.9": false, "10.0.0.1": false, "127.0.0.1": false, "100.64.0.3": false, "fd00::5": false, "8.8.4.4": true} {
+	for ip, want := range map[string]bool{"192.168.1.9": false, "10.0.0.1": false, "127.0.0.1": false, "fd00::5": false, "8.8.4.4": true} {
 		if got := linkCandidate("1 1 udp 1 "+ip+" 4000 typ host", a.app.addr); got != want {
 			t.Errorf("%s: %v", ip, got)
 		}

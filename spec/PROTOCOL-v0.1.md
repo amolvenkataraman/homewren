@@ -55,7 +55,7 @@ Discovery (§4) carries the protocol `version` (`0.1`) and `features`, the featu
 - **Per conversation.** A conversation's `features` (§6.2) are what every party in it supports:
   - this server's `features`;
   - narrowed by each HCP server with members in it, to what that server carries across servers (`GET /fed/info`, §12.5). An older server lacks newer features, so a newer server degrades to what an older one supports. Federation v0.1 doesn't carry `ephemeral`, `calls` or `shared_history`;
-  - narrowed by each other network in it. XMPP: `edit`, `reactions`, `replies`, `read` and `files`. Each bridge declares what it carries (§10.1); Matrix is a bridge.
+  - narrowed by each other network in it. XMPP: `edit`, `reactions`, `replies`, `read` and `files`, and in direct conversations `calls` (§14.14). Each bridge declares what it carries (§10.1); Matrix is a bridge.
   - `search` runs on this server's copy of the conversation, so other parties don't narrow it.
 - Apps show a feature only when the conversation lists it. A new optional feature, or a new optional transport, slots into the same list.
 
