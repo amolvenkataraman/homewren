@@ -65,7 +65,7 @@ fun IconLine(icon: NIcons, text: String, tint: Color = Nilaya.colors.muted, mute
 
 /** The lock and its state's name, as a heading. */
 @Composable
-fun LockHeading(state: LockState) = LockHeader({ AccountStateDot(state, 48.dp) }, state.label)
+fun LockHeading(state: LockState, title: String = state.label) = LockHeader({ AccountStateDot(state, 48.dp) }, title)
 
 /** What a warning's provider is, as an icon: a tunnel, a cloud, hosting; calls and notifications by what they carry. */
 fun warningIcon(w: ThirdPartyWarning): NIcons = when {
@@ -163,11 +163,12 @@ fun ThirdPartyInPath(warnings: List<ThirdPartyWarning>, userCa: List<LockParty> 
             for (p in userCa) IconLine(NIcons.LkMiddleman, "Certificate from a CA installed on this phone · ${p.host}", tint = Nilaya.colors.warning)
         }
         NText(
-            if (warnings.isNotEmpty()) "Your messages pass through a service you don't control."
+            if (warnings.isNotEmpty() && warnings.all { ThirdPartyWarnings.isUnknownVpn(it.provider) }) "This address may be on a company's VPN, which could see who connects and when, not what's said."
+            else if (warnings.isNotEmpty()) "Your messages pass through a service you don't control."
             else "Someone besides your server can vouch for its certificate.",
         )
         ReadMore(readMoreOpen) {
-            for (provider in warnings.mapNotNull { it.provider ?: it.host }.distinct()) {
+            for (provider in warnings.mapNotNull { it.provider ?: it.host }.distinct().filterNot(ThirdPartyWarnings::isUnknownVpn)) {
                 IconLine(NIcons.Eye, "$provider keeps the encryption end to end: it can see who connects, when and how much, not what's said.")
             }
             if (warnings.isNotEmpty()) {

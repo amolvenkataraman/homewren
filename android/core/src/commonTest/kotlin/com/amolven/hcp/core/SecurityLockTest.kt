@@ -260,7 +260,10 @@ class SecurityLockTest {
             "a broken signature" to TlsBinding.check(st, pin, { _, _, _ -> false }, seen("B")),
             "TLS 1.2 where the server ends TLS" to TlsBinding.check(st, pin, ok, seen(tls = "TLSv1.2")),
             "a statement for another host" to TlsBinding.check(st.copy(host = "evil.example"), pin, ok, seen("B")),
-            "an old statement" to TlsBinding.check(st, pin, ok, seen("B", at = now + 3600)),
+            "an old statement" to TlsBinding.check(st, pin, ok, seen("of this connection", at = now + 3600)),
+            "an old statement, the binding unreadable" to TlsBinding.check(st, pin, ok, seen(at = now + 3600)),
+            "an old proxy statement" to
+                TlsBinding.check(st.copy(tls = "proxy", binding = null, spki = listOf("sha256/caddy=")), pin, ok, seen(spki = "sha256/caddy=", at = now + 3600)),
             "a replayed none over TLS" to TlsBinding.check(st.copy(tls = "none", binding = null), pin, ok, seen()),
             "server without a binding" to TlsBinding.check(st.copy(binding = null), pin, ok, seen("B")),
             "a proxy statement without pins" to TlsBinding.check(st.copy(tls = "proxy", binding = null), pin, ok, seen(spki = "sha256/caddy=")),

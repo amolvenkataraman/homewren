@@ -122,7 +122,7 @@ class CallManager(private val context: Context, private val chat: Chat) {
      */
     fun evaluate() {
         if (store.me == null) return
-        val now = System.currentTimeMillis()
+        val now = store.serverNow() // the calls' own times are the server's
         for (c in store.calls()) firstSeen.getOrPut(c.id) { now }
         val s = _state.value
         when (s.phase) {
@@ -185,7 +185,7 @@ class CallManager(private val context: Context, private val chat: Chat) {
         ringTimeout?.cancel()
         val deadline = Calls.ringDeadline(c, firstSeen[c.id] ?: now)
         ringTimeout = main.launch {
-            delay((deadline - System.currentTimeMillis()).coerceAtLeast(0))
+            delay((deadline - store.serverNow()).coerceAtLeast(0))
             if (_state.value.phase == Phase.Incoming && _state.value.call?.id == c.id) {
                 dismissed += c.id
                 stopRinging()

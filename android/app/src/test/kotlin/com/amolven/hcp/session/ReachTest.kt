@@ -51,6 +51,9 @@ class ReachTest {
         val route: LocalRoute get() = LocalRoute("pinned", origin, spki = listOf(spki))
         /** Discovery's api, when it should point elsewhere. */
         var api: String? = null
+        /** The server's clock, in Unix seconds, and whether it is new enough to sign the phone's nonce. */
+        var clock: () -> Long = { System.currentTimeMillis() / 1000 }
+        var signsNonce = true
 
         init {
             val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, "changeit".toCharArray()) }
@@ -71,9 +74,9 @@ class ReachTest {
                 val path = line.split(" ")[1]
                 val headers = generateSequence { r.readLine().takeIf { !it.isNullOrEmpty() } }.toList()
                 asked += path + if (headers.any { it.startsWith("Authorization", true) }) " +token" else ""
-                val body = when (path) {
+                val body = when (path.substringBefore('?')) {
                     "/.well-known/hcp" -> """{"hcp":"0.1","api":"${api ?: "$origin/v1"}"}"""
-                    "/v1/tls-binding" -> statement()
+                    "/v1/tls-binding" -> statement(path.substringAfter("nonce=", "").takeIf { signsNonce && it.isNotEmpty() })
                     else -> "{}"
                 }
                 s.outputStream.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n$body".toByteArray())
@@ -81,13 +84,16 @@ class ReachTest {
             }
         }
 
-        private fun statement(): String {
-            val now = System.currentTimeMillis() / 1000
+        private fun sign(text: String): String = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(Signature.getInstance("Ed25519").run { initSign(key.private); update(text.toByteArray()); sign() })
+
+        private fun statement(nonce: String?): String {
+            val now = clock()
             val spki = claims ?: listOf(spki)
             // The binding is what a real server exports; this JVM can't read it (as Android 10 can't), so any will do.
-            val text = TlsStatement(host = "127.0.0.1", tls = "server", binding = "b", spki = spki, time = now).signedText()
-            val sig = Signature.getInstance("Ed25519").run { initSign(key.private); update(text.toByteArray()); sign() }
-            return """{"v":1,"key":"$pub","fingerprint":"lies","host":"127.0.0.1","tls":"server","binding":"b","spki":[${spki.joinToString(",") { "\"$it\"" }}],"time":$now,"sig":"${Base64.getUrlEncoder().withoutPadding().encodeToString(sig)}"}"""
+            val st = TlsStatement(host = "127.0.0.1", tls = "server", binding = "b", spki = spki, time = now, nonce = nonce)
+            val fresh = if (nonce == null) "" else ""","nonce":"$nonce","nonce_sig":"${sign(st.nonceText())}""""
+            return """{"v":1,"key":"$pub","fingerprint":"lies","host":"127.0.0.1","tls":"server","binding":"b","spki":[${spki.joinToString(",") { "\"$it\"" }}],"time":$now,"sig":"${sign(st.signedText())}"$fresh}"""
         }
 
         override fun close() = socket.close()
@@ -147,7 +153,7 @@ class ReachTest {
                 assertNotNull(Reach.probe(home.route, home.pin)) // the right server passes, so a refusal means something
                 // The same IP address in another house: another certificate, so the handshake fails.
                 assertNull(Reach.probe(home.route.copy(url = other.origin), home.pin))
-                assertTrue(other.asked.isEmpty(), "asked ${other.asked}")
+                assertTrue(other.asked.none { "token" in it }, "asked ${other.asked}")
                 // Its certificate got into the list somehow: it still can't sign with the server's key.
                 assertNull(Reach.probe(other.route, home.pin))
                 assertTrue(other.asked.none { "token" in it })
@@ -160,6 +166,38 @@ class ReachTest {
             // The server's own address can't send the app elsewhere.
             home.api = "https://chat.evil.example/v1"
             assertNull(Reach.probe(home.route, home.pin))
+        }
+    }
+
+    @Test
+    fun `a server that lost its clock in a power cut is still the server`() = runBlocking {
+        Home().use { home ->
+            allow(home)
+            home.clock = { 3600 } // 1970, and no internet to set it
+            assertEquals(TlsCheck.EndToEnd, assertNotNull(Reach.probe(home.route, home.pin)).tls?.check)
+            assertEquals(home.pub, Reach.identify(home.origin).key)
+            // An older server signs no nonce: the certificate it proved is enough where the phone already knows it,
+            // and not where it doesn't.
+            home.signsNonce = false
+            assertNotNull(Reach.probe(home.route, home.pin))
+            assertFailsWith<NotVerifiedException> { Reach.identify(home.origin) }
+        }
+        Unit
+    }
+
+    @Test
+    fun `the server's certificate came back with a new key`() = runBlocking {
+        Home().use { home ->
+            allow(home)
+            val before = home.route.copy(spki = listOf("sha256/" + "A".repeat(43) + "="))
+            val way = assertNotNull(Reach.probe(before, home.pin))
+            assertEquals(listOf(home.spki), way.route?.spki)
+            assertTrue(home.asked.none { "token" in it })
+            // A relay with a certificate of its own, passing on the server's statements, is still refused.
+            Home(home.key, claims = listOf(home.spki)).use { relay ->
+                allow(home, relay)
+                assertNull(Reach.probe(before.copy(url = relay.origin), home.pin))
+            }
         }
     }
 
@@ -230,6 +268,15 @@ class ReachTest {
         assertEquals(s.origin, Chat.adopt(s, list.copy(key = "ed25519:x")).origin)
         assertEquals(s.origin, Chat.adopt(s, list.copy(api = "https://evil.example/v1")).origin)
         assertEquals(listOf(lan), Chat.adopt(s, list.copy(public = null, api = null, addresses = listOf(lan))).routes)
+        assertEquals(s, Chat.adopt(s, list.copy(key = "ed25519:x", addresses = emptyList())))
+        // At an address the server doesn't list: it moves too, or the phone is cut off away from home, and keeps the
+        // way that works, also after the next list.
+        val other = LocalRoute("pinned", "https://hcp.lan:8443", spki = listOf("sha256/a"))
+        val named = Chat.adopt(s.copy(origin = other.url, api = "${other.url}/v1", routes = listOf(other)), list)
+        assertEquals("https://chat.home.example", named.origin)
+        assertEquals(listOf(lan, name, other.copy(kept = true)), named.routes)
+        assertEquals(named, Chat.adopt(named, list))
+        assertEquals(listOf(lan, name, other), Chat.adopt(named, list.copy(addresses = listOf(lan, name, other))).routes)
         // Signed in at the public address: that stays.
         val pub = s.copy(origin = "https://chat.home.example", api = "https://chat.home.example/v1", routes = emptyList())
         assertEquals(pub.copy(routes = listOf(lan, name)), Chat.adopt(pub, list))

@@ -39,6 +39,7 @@ import com.amolven.nilaya.ui.NAppBar
 import com.amolven.hcp.core.api.UntrustedCertificateException
 import com.amolven.hcp.core.net.LockState
 import com.amolven.hcp.core.net.PairingCode
+import com.amolven.hcp.core.net.Routes
 import com.amolven.hcp.core.net.ServerIdentity
 import com.amolven.nilaya.ui.NButtonRow
 import com.amolven.nilaya.ui.NDialog
@@ -92,13 +93,17 @@ fun SignInScreen(chat: ChatHost, accountFor: String? = null) {
     var ownCertificate by remember { mutableStateOf(false) }
     var identity by remember { mutableStateOf<ServerIdentity?>(null) }
     var confirmed by remember { mutableStateOf<ServerIdentity?>(null) }
+    // Server first (§4.1): the address and what the phone found there; then the account on it.
+    var step by rememberSaveable { mutableStateOf(if (accountFor != null || chat.lastServer.isNotBlank() && chat.lastUsername.isNotBlank()) 1 else 0) }
     val scope = rememberCoroutineScope()
     val pairingCode = PairingCode.isOne(server)
     val address = if (pairingCode) null else ServerAddress.parse(server)
 
-    // A pairing code opened from outside the app goes into the field like a typed one.
+    // A pairing code opened from outside the app (a link, the camera app) may come from anyone. The phone contacts
+    // nothing before the person says so, and then treats the address like a typed one: a link vouches for no key.
+    var offered by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(chat.pairing) {
-        chat.pairing?.let { server = it; chat.pairingTaken() }
+        chat.pairing?.let { offered = it; step = 0; chat.pairingTaken() }
     }
     LaunchedEffect(pairingCode, server) {
         if (!pairingCode) return@LaunchedEffect
@@ -165,7 +170,11 @@ fun SignInScreen(chat: ChatHost, accountFor: String? = null) {
     // Spec §5.4: a server on a third party's host is refused before anything is sent to it.
     val listed = address?.let { ThirdPartyList.app.refusing(it.host) }
     // Warn tier: a tunnel or cloud host in the path. Allowed, after a one-time explanation per server.
-    val warnings = address?.let { ThirdPartyWarnings.of(it.origin, disc?.api, disc) }.orEmpty()
+    val warnings = address?.let {
+        val at = it.origin.substringAfter("://")
+        ThirdPartyWarnings.of(it.origin, disc?.api, disc) +
+            listOfNotNull(if (Routes.sharedRange(it.host)) ThirdPartyWarnings.via(null, at, unknown = true) else null)
+    }.orEmpty()
     var warning by remember { mutableStateOf(false) }
     val ready = address != null && listed == null && untrusted == null && (!address.plainHttp || chat.cleartextAllowed(address.host)) && username.isNotBlank() && password.length >= (if (registering) 8 else 1) && !busy
 
@@ -215,8 +224,6 @@ fun SignInScreen(chat: ChatHost, accountFor: String? = null) {
         ThirdPartyWarningDialog(warnings, onDismiss = { warning = false }, onContinue = { warning = false; submit(acknowledged = true) })
     }
 
-    // Server first (§4.1): the address and what the phone found there; then the account on it.
-    var step by rememberSaveable { mutableStateOf(if (accountFor != null || chat.lastServer.isNotBlank() && chat.lastUsername.isNotBlank()) 1 else 0) }
     val reachable = address != null && disc != null && listed == null && untrusted == null &&
         (!address.plainHttp || chat.cleartextAllowed(address.host))
     // Spec §5.4's loopback test-mode exception: a test-mode server at localhost (adb reverse) shows as secure.
@@ -246,19 +253,24 @@ fun SignInScreen(chat: ChatHost, accountFor: String? = null) {
                 }
                 chat.signedOutNotice?.let { NBanner(it, tone = NTone.Warning) }
                 NTextField(
-                    server, { server = it; error = null }, label = "Server address", keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go,
+                    server, { server = it; error = null; offered = null }, label = "Server address", keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go,
                     placeholder = "chat.home.example", icon = NIcons.Server,
                     helper = "Whoever runs your household's server can tell you this. A pairing code works too.",
-                    onSubmit = { if (reachable) step = 1 },
+                    onSubmit = { if (reachable && offered == null) step = 1 },
                 )
                 when {
+                    offered != null -> OfferedServerCard(
+                        offered.orEmpty().substringAfter("://"),
+                        onContinue = { server = offered.orEmpty().substringAfter("://"); offered = null; error = null },
+                        onDismiss = { offered = null },
+                    )
                     pairingCode -> if (discError != null) NMeta(discError.orEmpty(), color = Nilaya.colors.warning) else NMeta("Checking the server this code is for…")
                     ownCertificate && discError == null -> OwnCertificateCard(address?.host.orEmpty(), busy, onCheck = ::check)
-                    else -> ServerCheck(chat, server, address, disc, discError, listed, untrusted, lock, warnings, verified = confirmed?.fingerprint)
+                    else -> ServerCheck(chat, server, address, disc, discError, listed, untrusted, lock, warnings, verified = confirmed != null)
                 }
                 Spacer(Modifier.weight(1f))
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    NButton("Continue", onClick = { step = 1 }, enabled = reachable, modifier = Modifier.fillMaxWidth())
+                    NButton("Continue", onClick = { step = 1 }, enabled = reachable && offered == null, modifier = Modifier.fillMaxWidth())
                     NText(
                         "Nothing is sent until you sign in.", style = Nilaya.type.meta.copy(textAlign = TextAlign.Center), color = Nilaya.colors.muted,
                         modifier = Modifier.fillMaxWidth(),
@@ -341,7 +353,7 @@ private fun ServerCheck(
     untrusted: Pair<String, String>?,
     lock: LockState,
     warnings: List<com.amolven.hcp.core.api.ThirdPartyWarning>,
-    verified: String? = null,
+    verified: Boolean = false,
 ) {
     if (address == null) {
         if (server.isNotBlank()) ServerHint(chat, server, address, d, discError, listed, untrusted)
@@ -367,7 +379,7 @@ private fun ServerCheck(
         else -> lock.label
     }
     val line = buildString {
-        if (verified != null) append("Its code is checked. ")
+        if (verified) append("It has the code you checked. ")
         append(if (providers.isEmpty()) "Reached directly. " else "Reached through ${providers.joinToString(" and ")}. ")
         append("Server runs ${listOfNotNull(d.server?.name ?: "an HCP server", d.server?.version).joinToString(" ")}.")
     }
@@ -377,6 +389,27 @@ private fun ServerCheck(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 NText(title, style = Nilaya.type.bodyLargeStrong)
                 NText(line, style = Nilaya.type.body, color = Nilaya.colors.muted)
+            }
+        }
+    }
+}
+
+/**
+ * A pairing link was opened. Anyone can make one that leads to a server of theirs, so the person sees where it goes
+ * before the phone contacts anything.
+ */
+@Composable
+fun OfferedServerCard(host: String, onContinue: () -> Unit, onDismiss: () -> Unit) {
+    NCard(modifier = Modifier.fillMaxWidth(), padding = 16.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            NText("Use the server at $host?", style = Nilaya.type.bodyLargeStrong)
+            NText(
+                "A pairing link asks for this. Go on only if it came from someone in your household: whoever runs that server gets the password you type.",
+                style = Nilaya.type.body, color = Nilaya.colors.muted,
+            )
+            NButtonRow {
+                NButton("Don't use it", onClick = onDismiss, style = NButtonStyle.Text)
+                NButton("Use this server", onClick = onContinue)
             }
         }
     }

@@ -28,10 +28,18 @@ data class TlsStatement(
     val spki: List<String> = emptyList(),
     val time: Long = 0,
     val sig: String = "",
+    /** The nonce this phone sent, and the signature that covers it too: the statement was made just now. */
+    val nonce: String? = null,
+    @kotlinx.serialization.SerialName("nonce_sig") val nonceSig: String? = null,
 ) {
-    /** What the signature covers, one field per line (the server's `tlsbind.Statement.Text`). */
-    fun signedText(): String = listOf(
-        "HCP-TLS-v1",
+    /** What [sig] covers, one field per line (the server's `tlsbind.Statement.Text`). */
+    fun signedText(): String = text("HCP-TLS-v1")
+
+    /** What [nonceSig] covers: the same fields and the nonce. */
+    fun nonceText(): String = text("HCP-TLS-v2") + "\n" + nonce.orEmpty()
+
+    private fun text(kind: String): String = listOf(
+        kind,
         host.lowercase(),
         tls,
         binding?.ifEmpty { null } ?: "-",
@@ -57,9 +65,9 @@ data class TlsPin(val key: String, val fingerprint: String = "", val verified: B
 /**
  * The phone's own side of the connection it asked on: the [host] (and port) it sent the request to, the TLS version
  * it negotiated ([tls], `TLSv1.3`, or null for plain HTTP), its channel [binding] (null when the phone can't read it),
- * the leaf certificate's pin [spki] as it saw it, and its clock in Unix seconds.
+ * the leaf certificate's pin [spki] as it saw it, its clock in Unix seconds, and the [nonce] it sent.
  */
-data class TlsSeen(val host: String, val tls: String?, val binding: String?, val spki: String?, val now: Long)
+data class TlsSeen(val host: String, val tls: String?, val binding: String?, val spki: String?, val now: Long, val nonce: String? = null)
 
 /** What the app concluded about its connection. */
 enum class TlsCheck {
@@ -95,7 +103,10 @@ data class TlsResult(val check: TlsCheck, val pin: TlsPin? = null, val fingerpri
 }
 
 object TlsBinding {
-    /** How far a statement's time may be from the phone's clock (seconds); further, it was replayed. */
+    /**
+     * How far a statement's time may be from the phone's clock (seconds), when nothing better shows that it was made
+     * just now: an older server, which ignores the nonce.
+     */
     const val MAX_SKEW = 300L
 
     /** A Host value without its port, lowercased. */
@@ -113,8 +124,13 @@ object TlsBinding {
      * The app's side: [st] as received; [pin] the key the app holds; [verify] checks an Ed25519 signature (the
      * platform's, or the app's own); [seen] the phone's own side of that connection. Once a key is pinned it fails
      * closed (spec §5.4): whatever a party in the middle does to the statement is [TlsCheck.Terminated].
+     *
+     * The statement has to be about now, but the server's clock need not be right (no internet, no time server): its
+     * binding is this connection's own, or it signed the phone's nonce. [fresh]: the caller has proof of its own.
      */
-    fun check(st: TlsStatement?, pin: TlsPin?, verify: (key: String, text: String, sig: String) -> Boolean, seen: TlsSeen): TlsResult {
+    fun check(
+        st: TlsStatement?, pin: TlsPin?, verify: (key: String, text: String, sig: String) -> Boolean, seen: TlsSeen, fresh: Boolean = false,
+    ): TlsResult {
         if (st == null || pin == null) return TlsResult(TlsCheck.Unchecked, pin, st?.fingerprint)
         // The loopback test-mode exception (spec §5.4, [Loopback]): plain http to a test-mode server at a loopback
         // address never leaves the phone, and there is no TLS to check. Nothing to conclude, and nothing red.
@@ -123,9 +139,13 @@ object TlsBinding {
         }
         if (st.key.isNotEmpty() && st.key != pin.key) return TlsResult(TlsCheck.KeyChanged, pin, pin.fingerprint.ifEmpty { null })
         val fp = st.fingerprint.ifEmpty { pin.fingerprint }.ifEmpty { null }
-        val signed = st.sig.isNotEmpty() && runCatching { verify(pin.key, st.signedText(), st.sig) }.getOrDefault(false)
+        fun signed(text: String, sig: String?) = !sig.isNullOrEmpty() && runCatching { verify(pin.key, text, sig) }.getOrDefault(false)
         val host = hostOnly(st.host)
-        if (!signed || host.isEmpty() || host != hostOnly(seen.host) || kotlin.math.abs(seen.now - st.time) > MAX_SKEW) {
+        val now = fresh ||
+            (!seen.binding.isNullOrEmpty() && st.binding == seen.binding) ||
+            (!seen.nonce.isNullOrEmpty() && st.nonce == seen.nonce && signed(st.nonceText(), st.nonceSig)) ||
+            kotlin.math.abs(seen.now - st.time) <= MAX_SKEW
+        if (!signed(st.signedText(), st.sig) || host.isEmpty() || host != hostOnly(seen.host) || !now) {
             return TlsResult(TlsCheck.Terminated, pin, fp)
         }
         val c = when (st.tls) {

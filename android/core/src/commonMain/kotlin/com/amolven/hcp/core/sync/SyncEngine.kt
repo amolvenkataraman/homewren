@@ -258,7 +258,7 @@ class SyncEngine(
                             "events" -> {
                                 val events = obj["events"]?.let { Hcp.json.decodeFromJsonElement(ListSerializer(Event.serializer()), it) }.orEmpty()
                                 val next = obj["next"]?.jsonPrimitive?.longOrNull
-                                withContext(storeContext) { store.applyEvents(events, next) }
+                                withContext(storeContext) { store.applyEvents(events, next, obj["now"]?.jsonPrimitive?.content) }
                                 if (!live) {
                                     live = true
                                     becameLive = true
@@ -321,7 +321,7 @@ class SyncEngine(
                 try {
                     val after = withContext(storeContext) { store.lastSeq }
                     val page = api.events(after, 30)
-                    withContext(storeContext) { store.applyEvents(page.events, page.next) }
+                    withContext(storeContext) { store.applyEvents(page.events, page.next, page.now) }
                     // No ephemeral events over long-polling: refresh presence with each page instead.
                     if (!live) {
                         try {

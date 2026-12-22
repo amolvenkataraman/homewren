@@ -67,6 +67,26 @@ class RoutesTest {
     }
 
     @Test
+    fun a_wrong_server_clock_does_not_matter_when_something_better_shows_it_is_now() {
+        val old = statement().copy(time = 5)
+        assertEquals(TlsCheck.EndToEnd, check(old), "this connection's binding")
+        assertEquals(TlsCheck.EndToEnd, check(old, seen(binding = null)), "the pinned certificate")
+        assertNull(check(old, seen(binding = "x")), "another connection's")
+        fun first(st: TlsStatement, seen: TlsSeen) = Routes.check(lan, st, pin, { _, _, _ -> true }, seen, known = false)?.check
+        assertNull(first(old, seen(binding = null)), "a certificate nobody knew, and an old statement")
+        val asked = seen(binding = null).copy(nonce = "n1")
+        assertEquals(TlsCheck.EndToEnd, first(old.copy(nonce = "n1", nonceSig = "s"), asked))
+        assertNull(first(old.copy(nonce = "n2", nonceSig = "s"), asked), "an answer to someone else")
+        assertNull(first(old.copy(nonce = "n1"), asked), "not signed")
+        assertEquals("HCP-TLS-v2\n192.168.1.10\nserver\nb\nsha256/lan\n5\nn1", old.copy(nonce = "n1").nonceText()) // as the server's tlsbind
+        // At the public address, too: the operator's proxy, and the nonce.
+        val proxy = statement(tls = "proxy", spki = listOf("sha256/le"), binding = null, host = "chat.home.example").copy(time = 5)
+        val at = seen(spki = "sha256/le", host = "chat.home.example").copy(nonce = "n1")
+        assertNull(check(proxy, at, viaName))
+        assertEquals(TlsCheck.ProxyPin, check(proxy.copy(nonce = "n1", nonceSig = "s"), at, viaName))
+    }
+
+    @Test
     fun the_public_certificate_at_home_is_checked_against_the_key_too() {
         val st = statement(tls = "proxy", spki = listOf("sha256/le"), binding = null, host = "chat.home.example")
         val at = seen(spki = "sha256/le", host = "chat.home.example")
@@ -111,6 +131,12 @@ class RoutesTest {
         assertEquals("Tailscale", tail.warnings.single().provider)
         assertEquals(LockState.ThirdParty, lock("some-new-vpn.example").state)
         assertEquals(HostCategory.MIDDLEMAN, assertNotNull(ThirdPartyWarnings.via("ts.net", "x")).level)
+        // Whatever the server said, a name on the list counts; an address nobody can place is never green.
+        assertEquals("Tailscale", assertNotNull(ThirdPartyWarnings.via(null, "box.tail1234.ts.net:8443")).provider)
+        val unknown = assertNotNull(ThirdPartyWarnings.via(null, "100.110.0.9:8443", unknown = true))
+        assertTrue(ThirdPartyWarnings.isUnknownVpn(unknown.provider) && !unknown.decrypts)
+        assertNull(ThirdPartyWarnings.via(null, "100.101.0.1:8443"), "the server knows it is the household's own")
+        assertEquals(listOf(true, true, false, false, false), listOf("100.64.0.1", "100.127.9.9", "100.63.0.1", "100.128.0.1", "100.64.example").map(Routes::sharedRange))
         // A provider in front of the public address stays red at home, however well the local connection checks out.
         assertEquals(LockState.NotSecure, lock(null, at = "https://home.ngrok-free.app").state)
     }

@@ -43,8 +43,10 @@ import okhttp3.TlsVersion
 import java.io.IOException
 import java.net.InetAddress
 import java.net.UnknownHostException
+import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
@@ -97,10 +99,15 @@ object Reach {
     /** Accepts a certificate only by its public key: names, dates and authorities say nothing on a private address. */
     @SuppressLint("CustomX509TrustManager")
     private class PinnedKeys(private val spki: Collection<String>) : X509TrustManager {
+        /** Something else answered with a certificate of its own. */
+        @Volatile var refused = false
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = throw CertificateException("not a server")
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
             val leaf = chain?.firstOrNull() ?: throw CertificateException("no certificate")
-            if (CertificatePinner.pin(leaf) !in spki) throw CertificateException("this isn't the server's certificate")
+            if (CertificatePinner.pin(leaf) !in spki) {
+                refused = true
+                throw CertificateException("this isn't the server's certificate")
+            }
         }
         override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
@@ -173,8 +180,9 @@ object Reach {
     class Asked(val statement: TlsStatement?, val seen: TlsSeen)
 
     /** Asks where this connection's TLS ends; no token goes along. Throws IOException when nothing answered. */
-    fun ask(client: OkHttpClient, api: String): Asked =
-        client.newCall(Request.Builder().url(api.trimEnd('/') + "/tls-binding").build()).execute().use { res ->
+    fun ask(client: OkHttpClient, api: String): Asked {
+        val nonce = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(18).also(SecureRandom()::nextBytes))
+        return client.newCall(Request.Builder().url(api.trimEnd('/') + "/tls-binding?nonce=$nonce").build()).execute().use { res ->
             val st = if (res.isSuccessful) {
                 val body = res.body?.string().orEmpty() // a dropped connection here throws, and isn't "blocked"
                 runCatching { Hcp.json.decodeFromString(TlsStatement.serializer(), body) }.getOrNull()
@@ -189,15 +197,36 @@ object Reach {
                 st,
                 TlsSeen(
                     host, res.header(TlsObserver.LOCAL_TLS), res.header(TlsObserver.LOCAL_BINDING), res.header(TlsObserver.LOCAL_SPKI),
-                    System.currentTimeMillis() / 1000,
+                    System.currentTimeMillis() / 1000, nonce,
                 ),
             )
         }
+    }
 
-    /** [route] on [network], if this phone's server is what answers there; null otherwise. Sends no token. */
+    /**
+     * [route] on [network], if this phone's server is what answers there; null otherwise. Sends no token.
+     *
+     * An unexpected certificate at a pinned address is usually another device on another network. It can also be the
+     * server with a new one (the operator's own files, renewed with a new key), so it gets to prove the server's
+     * long-term key, as at a first sign-in, before the phone gives up on it.
+     */
     suspend fun probe(route: LocalRoute, pin: TlsPin, network: Network? = null): Way? = withContext(Dispatchers.IO) {
+        val keys = PinnedKeys(route.spki)
+        answers(route, pin, network, keys)?.let { return@withContext it }
+        if (!route.pinned || !keys.refused) return@withContext null
+        val now = try {
+            withTimeoutOrNull(PROBE_MS) { identify(route.url, pin.key, network) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: return@withContext null
+        answers(route.copy(spki = listOf(now.spki)), pin, network, PinnedKeys(listOf(now.spki)))
+    }
+
+    private suspend fun answers(route: LocalRoute, pin: TlsPin, network: Network?, keys: PinnedKeys): Way? = withContext(Dispatchers.IO) {
         val client = try {
-            if (route.pinned) pinnedClient(route.url, route.spki, network) else publicCertClient(route, network)
+            if (route.pinned) base(route.url.toHttpUrl(), network).trust(keys).build() else publicCertClient(route, network)
         } catch (e: Exception) {
             return@withContext null
         }
@@ -283,9 +312,9 @@ object Reach {
      * from a statement that covers this very connection. Nothing is trusted yet: the person compares the
      * fingerprint, or [expected] (a pairing code's key) must match.
      */
-    suspend fun identify(origin: String, expected: String? = null): ServerIdentity = withContext(Dispatchers.IO) {
+    suspend fun identify(origin: String, expected: String? = null, network: Network? = null): ServerIdentity = withContext(Dispatchers.IO) {
         val looking = Looking()
-        val look = base(origin.toHttpUrl(), null).trust(looking).build()
+        val look = base(origin.toHttpUrl(), network).trust(looking).build()
         try {
             runInterruptible { look.newCall(Request.Builder().url("$origin/").head().build()).execute().close() }
         } catch (e: IOException) {
@@ -293,7 +322,7 @@ object Reach {
         }
         val spki = looking.spki ?: throw IOException("No certificate.")
         val route = LocalRoute(LocalRoute.PINNED, origin, spki = listOf(spki))
-        val client = pinnedClient(origin, route.spki)
+        val client = pinnedClient(origin, route.spki, network)
         val api = HcpApi.discover(ktor(client), ServerAddress(origin)).api
         if (ServerAddress.parse(api)?.origin != origin) throw NotVerifiedException()
         val asked = runInterruptible { ask(client, api) }
@@ -302,7 +331,7 @@ object Reach {
         if (expected != null && expected != key) {
             throw NotVerifiedException("Another server answers at ${origin.substringAfter("://")}, not the one the pairing code is for.")
         }
-        Routes.check(route, asked.statement, TlsPin(key, fingerprint), Ed25519::verify, asked.seen)
+        Routes.check(route, asked.statement, TlsPin(key, fingerprint), Ed25519::verify, asked.seen, known = false)
             ?.takeIf { it.check == TlsCheck.EndToEnd } ?: throw NotVerifiedException()
         ServerIdentity(origin, key, fingerprint, spki)
     }
@@ -310,5 +339,5 @@ object Reach {
 
 /** The server at an address couldn't prove who it is: something else answers there, or sits in between. */
 class NotVerifiedException(
-    message: String = "Couldn't check this server: something else may be answering at this address, or the phone's clock is wrong.",
+    message: String = "Couldn't check this server: something else may be answering at this address.",
 ) : IllegalArgumentException(message)

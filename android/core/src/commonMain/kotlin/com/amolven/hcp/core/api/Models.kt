@@ -355,6 +355,8 @@ data class Device(
 @Serializable
 data class SyncSnapshot(
     val seq: Long = 0,
+    /** The server's clock, which the times in here are by. */
+    val now: String? = null,
     val conversations: List<Conversation> = emptyList(),
     val messages: Map<String, List<Message>> = emptyMap(),
     /** Calls in progress in our conversations (Calls profile). */
@@ -365,7 +367,7 @@ data class SyncSnapshot(
 data class MessagePage(val messages: List<Message> = emptyList(), val more: Boolean = false)
 
 @Serializable
-data class EventPage(val next: Long = 0, val events: List<Event> = emptyList())
+data class EventPage(val next: Long = 0, val now: String? = null, val events: List<Event> = emptyList())
 
 @Serializable
 data class SearchResult(val messages: List<Message> = emptyList())

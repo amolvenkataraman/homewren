@@ -70,6 +70,18 @@ interface StoreEffects {
 class ChatStore(
     private val now: () -> Long = System::currentTimeMillis,
 ) {
+    private var ahead = 0L
+
+    /**
+     * Now, by the server's clock, which `started_at` and the like are by. A server without internet and without a
+     * battery clock can be years off, and a call must ring all the same.
+     */
+    fun serverNow(): Long = now() + ahead
+
+    private fun readClock(at: String?) {
+        ahead = com.amolven.hcp.core.text.Times.parse(at)?.let { it.toEpochMilliseconds() - now() } ?: 0
+    }
+
     var me: User? = null
         private set
     var deviceId: String = ""
@@ -443,7 +455,8 @@ class ChatStore(
     // ---------------------------------------------------------------- events (§8)
 
     /** Applies a batch from `/events` or a WebSocket `events` frame; anything at or below [lastSeq] is skipped. */
-    fun applyEvents(events: List<Event>, next: Long? = null) {
+    fun applyEvents(events: List<Event>, next: Long? = null, at: String? = null) {
+        readClock(at)
         for (ev in events) {
             if (ev.seq in 1..lastSeq) continue
             try {
@@ -647,6 +660,7 @@ class ChatStore(
 
     /** Rebuilds everything from `GET /sync` (§8, "Starting point"): follow from its seq afterwards. */
     fun bootstrap(snapshot: SyncSnapshot) {
+        readClock(snapshot.now)
         val pendings = entries.values.flatMap { it.pending }
         entries.clear()
         for (c in snapshot.conversations) mergeConv(c)

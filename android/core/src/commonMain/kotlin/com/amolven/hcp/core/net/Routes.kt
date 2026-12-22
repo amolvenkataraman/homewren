@@ -21,11 +21,18 @@ data class LocalRoute(
     val spki: List<String> = emptyList(),
     /** The third-party list's entry for the company whose VPN this address belongs to (`ts.net`); null for none. */
     val via: String? = null,
+    /** In the range Tailscale and others use, and the server can't tell whose VPN it is. */
+    @kotlinx.serialization.SerialName("via_unknown") val viaUnknown: Boolean = false,
+    /** Not on the server's list: the address this phone signed in at. */
+    val kept: Boolean = false,
 ) {
     val pinned: Boolean get() = kind == PINNED
 
     /** The IP address to dial, for `public_cert`. */
     val connectHost: String? get() = connect?.substringBeforeLast(':')?.removeSurrounding("[", "]")
+
+    /** The host whose network counts: where the phone connects to. */
+    val host: String get() = (if (pinned) Urls.parse(url)?.host else connectHost).orEmpty()
 
     /** As shown to people: `192.168.1.10:8443`. */
     val shown: String get() = if (pinned) url.substringAfter("://") else connect.orEmpty()
@@ -73,19 +80,36 @@ object Routes {
         }.distinct().take(MAX)
     }
 
+    /** An IPv4 address in 100.64.0.0/10, which Tailscale and other VPNs hand out. */
+    fun sharedRange(host: String): Boolean =
+        ipv4.matches(host) && host.startsWith("100.") && host.split('.')[1].toInt() in 64..127
+
+    /**
+     * The addresses to keep from [list], and with them the one this phone signed in at ([kept], if any): it works, so
+     * it stays even when the server doesn't list it (a name on the router, the machine around a container).
+     */
+    fun keep(list: AddressList, pin: TlsPin?, origin: String, kept: LocalRoute?): List<LocalRoute> {
+        val listed = usable(list, pin, origin).map { it.copy(kept = false) }
+        if (kept == null || listed.any { it.url == kept.url && it.pinned }) return listed
+        // Every address of the server's own listener has the same certificate.
+        val spki = listed.firstOrNull { it.pinned }?.spki ?: kept.spki
+        return listed + kept.copy(kept = true, spki = spki, viaUnknown = sharedRange(kept.host))
+    }
+
     /**
      * Whether the server that answered at [route] is this phone's: its signed statement [st] checked against the key
      * the phone holds (§4.1 "Using them"). Anything else than a clean result means the address isn't the server here.
      *
      * On a pinned address a phone that can't read its channel binding (Android 10 and 11) still has proof: the server
      * signed that the key of the certificate it saw ([TlsSeen.spki]) is its own, and only the holder of that key
-     * could finish the handshake.
+     * could finish the handshake. That also makes the time in the statement beside the point, unless the certificate
+     * wasn't known before ([known] false).
      */
-    fun check(route: LocalRoute, st: TlsStatement?, pin: TlsPin, verify: (String, String, String) -> Boolean, seen: TlsSeen): TlsResult? {
-        val r = TlsBinding.check(st, pin, verify, seen)
+    fun check(route: LocalRoute, st: TlsStatement?, pin: TlsPin, verify: (String, String, String) -> Boolean, seen: TlsSeen, known: Boolean = true): TlsResult? {
         if (st == null) return null
+        val mine = route.pinned && st.tls == TlsStatement.AT_SERVER && seen.spki != null && seen.spki in st.spki && seen.spki in route.spki
+        val r = TlsBinding.check(st, pin, verify, seen, fresh = mine && known)
         if (route.pinned) {
-            val mine = st.tls == TlsStatement.AT_SERVER && seen.spki != null && seen.spki in st.spki && seen.spki in route.spki
             if (!mine) return null
             return when (r.check) {
                 TlsCheck.EndToEnd -> r
@@ -109,7 +133,7 @@ object Routes {
 }
 
 /** Where the app is connected now, for the screens: at a [local] address or the public one; [at] as shown to people. */
-data class ReachState(val local: Boolean, val at: String, val via: String? = null)
+data class ReachState(val local: Boolean, val at: String, val via: String? = null, val viaUnknown: Boolean = false)
 
 /** Who answered at an address nobody vouches for yet: its key and what a person compares. */
 data class ServerIdentity(val origin: String, val key: String, val fingerprint: String, val spki: String)

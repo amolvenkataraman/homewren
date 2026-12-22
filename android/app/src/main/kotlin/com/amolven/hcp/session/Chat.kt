@@ -158,8 +158,14 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
             return ThirdPartyWarnings.of(s.origin, s.api, store.discovery ?: s.discovery, HostAllowlist.app.mediaUrls) + viaWarning()
         }
 
-    /** The local address in use is on a company's VPN (Tailscale); a VPN of one's own is nobody else's. */
-    private fun viaWarning(): List<ThirdPartyWarning> = listOfNotNull(_reach.value?.let { ThirdPartyWarnings.via(it.via, it.at) })
+    /** The address in use is, or may be, on a company's VPN (Tailscale); a VPN of one's own is nobody else's. */
+    private fun viaWarning(): List<ThirdPartyWarning> = listOfNotNull(_reach.value?.let { ThirdPartyWarnings.via(it.via, it.at, unknown = it.viaUnknown) })
+
+    /** The address in use, for the screens and the lock. One the server's list says nothing about has only itself to go by. */
+    private fun reachOf(way: Way): ReachState {
+        val r = way.route ?: return ReachState(false, way.shown, viaUnknown = Routes.sharedRange(way.shown.substringBefore(':')))
+        return ReachState(true, way.shown, r.via, r.viaUnknown)
+    }
 
     override val userCaHosts: StateFlow<Set<String>> get() = TlsObserver.userCaHosts
 
@@ -320,9 +326,12 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
     override var pairing by mutableStateOf<String?>(null)
         private set
 
-    /** A pairing code opened from the camera app or a link: it fills in the sign-in screen, while signed out. */
+    /**
+     * A pairing code opened from the camera app or a link, while signed out. Anyone can make one, so the sign-in
+     * screen takes only its address, and asks before contacting it.
+     */
     fun offerPairing(code: String) {
-        if (saved == null && PairingCode.isOne(code)) pairing = code.trim()
+        if (saved == null && PairingCode.isOne(code)) pairing = PairingCode.parse(code)?.url ?: return NNotices.show("That pairing code isn't complete.")
         else if (saved != null) NNotices.show("Already signed in. Sign out first to use a pairing code.")
     }
 
@@ -369,7 +378,8 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
         if (register) anon.register(name, password, displayName?.trim())
         val login = anon.login(name, password, deviceName())
         val pin = trusted?.takeIf { it.origin == address.origin }?.let { TlsPin(it.key, it.fingerprint, verified = true) }
-        val s = SavedSession(address.origin, disc.api, login.token, login.device.id, name, login.user, disc, pin, listOfNotNull(way?.route))
+        val route = way?.route?.let { it.copy(viaUnknown = Routes.sharedRange(it.host)) } // until the server says more
+        val s = SavedSession(address.origin, disc.api, login.token, login.device.id, name, login.user, disc, pin, listOfNotNull(route))
         trusted = null
         withContext(main) {
             wipeLocal()
@@ -456,7 +466,7 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
         // With several addresses (§4.1), nothing goes anywhere until one of them has been checked.
         val first = if (s.routes.isEmpty()) Reach.publicWay(s.origin, s.api) else null
         Reach.way = first
-        _reach.value = first?.let { ReachState(false, it.shown) }
+        _reach.value = first?.let(::reachOf)
         val sc = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope = sc
         val api = HcpApi(
@@ -601,7 +611,7 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
             return
         }
         Reach.way = way
-        _reach.value = ReachState(way.route != null, way.shown, way.route?.via)
+        _reach.value = reachOf(way)
         _tls.value = way.tls
         cs.api.endpoint = HcpApi.Endpoint(way.ktor, way.api)
         now?.drop()
@@ -981,15 +991,18 @@ class Chat private constructor(private val context: Context) : ChatListener, Cha
 
         /**
          * [s] with the addresses the server just listed. Signed in at a local address (no internet that day): its
-         * public address becomes the session's, and the local one stays as one of its local addresses.
+         * public address becomes the session's, and the local one stays as one of its local addresses, whether or
+         * not the server lists it. Another server's list changes nothing.
          */
         internal fun adopt(s: SavedSession, list: AddressList): SavedSession {
+            if (s.tlsPin == null || list.key != s.tlsPin.key) return s
             val pub = list.public?.let(ServerAddress::parse)?.takeIf { !it.plainHttp }
             val api = list.api?.trimEnd('/')
-            val move = pub != null && api != null && ServerAddress.parse(api)?.origin == pub.origin &&
-                list.key == s.tlsPin?.key && list.addresses.any { it.pinned && it.url == s.origin }
+            // Signed in at an address with the server's own certificate, which it proved with this key.
+            val here = s.routes.firstOrNull { it.pinned && it.url == s.origin }
+            val move = here != null && pub != null && api != null && ServerAddress.parse(api)?.origin == pub.origin
             val at = if (move) s.copy(origin = pub!!.origin, api = api!!) else s
-            return at.copy(routes = Routes.usable(list, s.tlsPin, at.origin))
+            return at.copy(routes = Routes.keep(list, s.tlsPin, at.origin, here ?: s.routes.firstOrNull { it.kept }))
         }
 
         @SuppressLint("StaticFieldLeak") // the application context

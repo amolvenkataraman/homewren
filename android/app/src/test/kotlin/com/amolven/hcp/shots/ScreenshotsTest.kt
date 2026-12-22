@@ -641,7 +641,12 @@ class ScreenshotsTest {
         shot("local-page-away-font130-360dp", width = 360, fontScale = 1.3f) { Insets { AccountScreen(chat, nav(), start = "local") } }
         chat.showForReview(session(home, homeMedia).copy(tlsPin = pin))
         shot("local-page-none", light = true) { Insets { AccountScreen(chat, nav(), start = "local") } }
-        chat.showForReview(session(home, homeMedia))
+        val far = com.amolven.hcp.core.net.ReachState(true, "100.110.0.9:8443", viaUnknown = true)
+        chat.showForReview(saved, reach = far)
+        shot("local-lock-unknown-vpn", light = true) { Sheet({ App(chat) }) { SecurityContent(chat.security()!!, localAt = far.at) } }
+        chat.showForReview(null)
+        chat.offerPairing(com.amolven.hcp.core.net.PairingCode("https://192.168.1.10:8443", pin.key).encode())
+        shot("local-link-offered", waitMs = 1200) { com.amolven.hcp.ui.SignInScreen(chat) }
         chat.showForReview(saved, conn = ConnState.Offline, vpnBlocks = true)
         shot("local-vpn-blocks", waitMs = 2600) { App(chat) }
         shot("local-page-vpn-blocks", light = true) { Insets { AccountScreen(chat, nav(), start = "local") } }

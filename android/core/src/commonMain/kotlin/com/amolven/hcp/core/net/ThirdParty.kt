@@ -214,9 +214,18 @@ object ThirdPartyWarnings {
     /**
      * The warning for a local address on a company's VPN (§4.1 `via`): amber for Tailscale and the like. Null for the
      * LAN and a VPN of one's own. An entry the app doesn't know is still a third party.
+     *
+     * The address itself counts too, whatever the server said: a name on the list, or ([unknown]) one in the range
+     * Tailscale shares with others when nobody can tell whose it is.
      */
-    fun via(host: String?, at: String, list: ThirdPartyList = ThirdPartyList.app): ThirdPartyWarning? {
-        if (host.isNullOrBlank()) return null
+    fun via(host: String?, at: String, list: ThirdPartyList = ThirdPartyList.app, unknown: Boolean = false): ThirdPartyWarning? {
+        val named = ThirdPartyList.normalize(at)?.let(list::warning)
+        if (named != null && named.host != host) return via(named.host, at, list)
+        if (host.isNullOrBlank()) {
+            return if (!unknown) null else ThirdPartyWarning(
+                about = "server", host = at, provider = UNKNOWN_PROVIDER, level = HostCategory.MIDDLEMAN, why = UNKNOWN_VPN,
+            )
+        }
         val e = list.warning(host)
         val category = e?.category.orEmpty()
         return ThirdPartyWarning(
@@ -224,6 +233,14 @@ object ThirdPartyWarnings {
             level = if (e == null) HostCategory.MIDDLEMAN else list.level(category), why = list.why(category),
         )
     }
+
+    private const val UNKNOWN_PROVIDER = "an unknown VPN"
+
+    /** Whether [provider] stands for a VPN nobody can name ([via]). */
+    fun isUnknownVpn(provider: String?): Boolean = provider == UNKNOWN_PROVIDER
+
+    private const val UNKNOWN_VPN = "This address is in a range that VPN companies such as Tailscale use, and your server can't tell whose VPN it is. " +
+        "A company's VPN sees who connects and when. If your household runs the VPN itself, whoever runs the server can say so (HCP_LOCAL_VPN=own)."
 
     /** One short line about a warning: "Through Tailscale · laptop.tail1234.ts.net", "Calls through AWS · …". */
     fun line(w: ThirdPartyWarning): String {

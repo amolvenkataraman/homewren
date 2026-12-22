@@ -33,6 +33,21 @@ class CallsTest {
     // ---------------------------------------------------------------- ringing
 
     @Test
+    fun a_call_rings_though_the_clocks_disagree() {
+        val phone = 1_800_000_000_000L
+        val store = com.amolven.hcp.core.state.ChatStore { phone }
+        assertEquals(phone, store.serverNow())
+        // The server lost its clock in a power cut: its call started "in 2020", three seconds ago.
+        store.applyEvents(emptyList(), null, "2020-01-01T00:00:03Z")
+        val c = com.amolven.hcp.core.api.Call(id = "k_1", conv = "c_1", by = "alice", state = "ringing", startedAt = "2020-01-01T00:00:00Z")
+        assertTrue(Calls.shouldRing(c, { false }, store.serverNow()))
+        assertFalse(Calls.shouldRing(c, { false }, phone))
+        assertEquals(42_000, Calls.ringDeadline(c, store.serverNow()) - store.serverNow())
+        store.applyEvents(emptyList(), null) // an older server doesn't say
+        assertEquals(phone, store.serverNow())
+    }
+
+    @Test
     fun `rings for someone else's ringing call, young enough`() {
         assertTrue(Calls.shouldRing(call(), ::isMe, now))
         // Not our own call (started on any of our devices).

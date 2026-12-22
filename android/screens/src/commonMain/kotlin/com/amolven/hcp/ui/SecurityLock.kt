@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.Dp
 import com.amolven.hcp.core.api.ConvParty
 import com.amolven.hcp.core.api.Conversation
 import com.amolven.hcp.core.api.has
+import com.amolven.hcp.core.net.ThirdPartyWarnings
 import com.amolven.hcp.core.net.ConvLevel
 import com.amolven.hcp.core.net.ConvLock
 import com.amolven.hcp.core.net.HostAllowlist
@@ -165,14 +166,15 @@ private fun ThirdPartySheet(own: String?, warnings: List<com.amolven.hcp.core.ap
     val c = Nilaya.colors
     val byProvider = warnings.groupBy { it.provider ?: it.listed ?: it.host ?: "A third party" }
     val names = byProvider.keys.toList()
-    LockHeading(LockState.ThirdParty)
+    val unknown = names.size == 1 && ThirdPartyWarnings.isUnknownVpn(names[0])
+    if (unknown) LockHeading(LockState.ThirdParty, "Through an unknown VPN") else LockHeading(LockState.ThirdParty)
     BasicText(
         buildAnnotatedString {
             fun bold(t: String) = withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(t) }
             append("You reach "); bold(own ?: "your server"); append(" through ")
             names.forEachIndexed { i, n -> if (i > 0) append(if (i == names.lastIndex) " and " else ", "); bold(n) }
             append(". ")
-            append(if (names.size == 1) names[0] else "They")
+            append(if (unknown) "It may be your household's own. Whoever runs it" else if (names.size == 1) names[0] else "They")
             append(" can see metadata, but not messages: who talks, and when, but not what's said.")
         },
         style = Nilaya.type.bodyLarge.copy(color = c.fg),

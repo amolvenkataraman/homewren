@@ -77,7 +77,7 @@ interface ChatHost {
     /** Checks the server a pairing code (`hcppair1:…`) names against the code's key, and trusts it for this sign-in. */
     suspend fun pair(code: String): com.amolven.hcp.core.net.ServerIdentity = throw UnsupportedOperationException()
 
-    /** A pairing code opened from outside the app, for the sign-in screen to take. */
+    /** The server address in a pairing code opened from outside the app: for the person to accept or not, before any contact. */
     val pairing: String? get() = null
     fun pairingTaken() {}
 
