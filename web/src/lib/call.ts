@@ -19,7 +19,7 @@
 import { api, getSession } from './api'
 import { S, changed, isMe, onCallEvent, onMyPresence, personName, quiet, serverNow } from './store'
 import { recordingTone, startRing, stopRing } from './ring'
-import { endedText, mayRecord, type Recording, type RecordingFrame } from './recording'
+import { endedText, isStarter, mayRecord, type Recording, type RecordingFrame } from './recording'
 import { onCallSignal, sendCallOp } from './sync'
 import { failure, isBridged } from './phone'
 import { callTookOver, mayLeave, offerVoicemail, startVoicemail } from './voicemail'
@@ -164,10 +164,16 @@ const join = (m: Media) => sendCallOp({ op: 'call.join', call: m.call, sid: m.si
 
 let noteTimer: ReturnType<typeof setTimeout> | undefined
 let told = '' // the recording whose tone this person heard
+let telling = '' // the one whose tone sounds now
+
+/** Whether the mark for this recording is on the page, in a place that is shown (Recording.tsx). */
+const markShown = (id: string) =>
+  [...document.querySelectorAll(`[data-recording="${CSS.escape(id)}"]`)].some((el) => (el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : el.getClientRects().length > 0))
 
 /**
  * The server records nothing until this device confirms, so confirming is a
- * promise: the tone was played and the mark is on the screen.
+ * promise: the tone sounded to its end and the mark is on
+ * the page. Until it does, the server asks again every two seconds.
  */
 async function onRecording(m: Media, f: RecordingFrame) {
   if (f.state === 'off') {
@@ -180,7 +186,7 @@ async function onRecording(m: Media, f: RecordingFrame) {
       C.recordingNote = ''
       emit()
     }, 8000)
-    void recordingTone('end')
+    void recordingTone('end', m.sinkId)
     emit()
     return
   }
@@ -190,19 +196,22 @@ async function onRecording(m: Media, f: RecordingFrame) {
     emit()
   }
   if (told !== f.id) {
-    if (!(await recordingTone('start'))) {
+    if (telling === f.id) return // asked again while it sounds
+    telling = f.id
+    const heard = await recordingTone('start', m.sinkId)
+    telling = ''
+    if (!heard) {
       C.audioBlocked = true // a tap lets this page make sound; the server asks again
       emit()
       return
     }
     told = f.id
   }
-  await new Promise((r) => setTimeout(r)) // the mark is drawn
-  if (M === m && C.recording?.id === f.id) sendCallOp({ op: 'call.recording_ok', call: m.call, sid: m.sid, id: f.id })
+  if (M === m && C.recording?.id === f.id && markShown(f.id)) sendCallOp({ op: 'call.recording_ok', call: m.call, sid: m.sid, id: f.id })
 }
 
 /** Whether to offer "Record" in this call. */
-export const canRecord = () => !!C.call && C.phase === 'live' && C.call.state === 'active' && mayRecord(S.disc?.calls?.recording, isMe(C.call.by))
+export const canRecord = () => !!C.call && C.phase === 'live' && C.call.state === 'active' && mayRecord(S.disc?.calls?.recording, isStarter(C.call, isMe))
 
 /** Record the call, or stop (anyone in it may). */
 export async function toggleRecording() {

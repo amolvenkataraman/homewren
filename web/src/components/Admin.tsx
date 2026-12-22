@@ -506,7 +506,7 @@ function Settings() {
             {(
               [
                 ['anyone', 'Anyone in the call', 'Every app sounds a tone and shows who is recording, and anyone in the call can stop it.'],
-                ['starter', 'Only the person who started the call', 'Everyone in it is told in the same way.'],
+                ['starter', 'Only the person who started the call', 'On a phone line, also whoever answered it. Everyone in it is told in the same way.'],
                 ['off', 'Nobody', 'Calls can’t be recorded on this server.'],
               ] as const
             ).map(([v, title, hint]) => (

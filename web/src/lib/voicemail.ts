@@ -175,6 +175,18 @@ export function sendVoicemail() {
   cancelVoicemail()
 }
 
+/** Out of sight the microphone is off: what was said so far waits to be heard and sent. */
+export function wentAway() {
+  if (V.phase === 'recording') void finish('Stopped because you left this page.')
+  else if (V.phase === 'starting') {
+    run++ // the microphone, if it comes, is let go of
+    V.phase = 'offer'
+    changed()
+  }
+}
+document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && wentAway())
+addEventListener('pagehide', wentAway)
+
 /** Sign-out, or a call that starts: never keep the microphone. */
 export function callTookOver() {
   if (V.phase === 'recording') void finish('Stopped because of a call.')

@@ -10,7 +10,7 @@
 let ctx: AudioContext | null = null
 let timer: ReturnType<typeof setInterval> | undefined
 
-function tone(c: AudioContext, freq: number, at: number, dur: number, gain: number) {
+function tone(c: AudioContext, freq: number, at: number, dur: number, gain: number, to: AudioNode = c.destination) {
   const osc = c.createOscillator()
   const g = c.createGain()
   osc.type = 'sine'
@@ -18,9 +18,10 @@ function tone(c: AudioContext, freq: number, at: number, dur: number, gain: numb
   g.gain.setValueAtTime(0, at)
   g.gain.linearRampToValueAtTime(gain, at + 0.02)
   g.gain.exponentialRampToValueAtTime(0.0001, at + dur)
-  osc.connect(g).connect(c.destination)
+  osc.connect(g).connect(to)
   osc.start(at)
   osc.stop(at + dur + 0.05)
+  return osc
 }
 
 export function startRing(kind: 'incoming' | 'ringback') {
@@ -51,23 +52,48 @@ export function startRing(kind: 'incoming' | 'ringback') {
 }
 
 let dings: AudioContext | null = null
+let via: { node: MediaStreamAudioDestinationNode; el: HTMLAudioElement } | null = null
+
+type Sink = { setSinkId?: (id: string) => Promise<void> }
+
+/** Where to play so that it comes out where the call does (sinkId, '' the default). */
+async function output(c: AudioContext, sinkId: string): Promise<AudioNode> {
+  const own = c as AudioContext & Sink
+  if (own.setSinkId) {
+    await own.setSinkId(sinkId)
+    return c.destination
+  }
+  if (!sinkId) return c.destination
+  // Browsers that can only choose the output of an <audio> element.
+  if (!via) {
+    via = { node: c.createMediaStreamDestination(), el: new Audio() }
+    via.el.srcObject = via.node.stream
+  }
+  await (via.el as HTMLAudioElement & Sink).setSinkId?.(sinkId)
+  await via.el.play()
+  return via.node
+}
 
 /**
- * The tone for a recording that starts (or ends, lower and once). Resolves
- * to whether it was heard: a page the browser keeps silent must not say
- * that its person was told (§6.9).
+ * The tone for a recording that starts (or ends, lower and once), on the
+ * call's output. Resolves once it has sounded to the end, to whether it did:
+ * a page the browser keeps silent must not say that its person was told
+ * (§6.9).
  */
-export async function recordingTone(kind: 'start' | 'end'): Promise<boolean> {
+export async function recordingTone(kind: 'start' | 'end', sinkId = ''): Promise<boolean> {
   try {
-    dings ??= new AudioContext()
-    if (dings.state !== 'running') await Promise.race([dings.resume(), new Promise((r) => setTimeout(r, 500))])
-    if (dings.state !== 'running') return false
-    const t = dings.currentTime + 0.02
-    if (kind === 'start') {
-      tone(dings, 988, t, 0.35, 0.3)
-      tone(dings, 988, t + 0.3, 0.5, 0.3)
-    } else tone(dings, 494, t, 0.4, 0.2)
-    return true
+    const c = (dings ??= new AudioContext())
+    if (c.state !== 'running') await Promise.race([c.resume(), new Promise((r) => setTimeout(r, 500))])
+    if (c.state !== 'running') return false
+    const to = await output(c, sinkId)
+    const t = c.currentTime + 0.02
+    if (kind === 'start') tone(c, 988, t, 0.35, 0.3, to)
+    const last = kind === 'start' ? tone(c, 988, t + 0.3, 0.5, 0.3, to) : tone(c, 494, t, 0.4, 0.2, to)
+    const ended = new Promise<boolean>((r) => last.addEventListener('ended', () => r(true)))
+    if (!(await Promise.race([ended, new Promise<boolean>((r) => setTimeout(() => r(false), 3000))]))) return false
+    // What was played still has to reach the ear (long with Bluetooth).
+    await new Promise((r) => setTimeout(r, 1000 * Math.min(c.outputLatency || 0, 1)))
+    return c.state === 'running'
   } catch {
     return false
   }

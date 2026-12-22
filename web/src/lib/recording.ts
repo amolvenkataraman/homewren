@@ -12,6 +12,9 @@ export type Recording = { id: string; by: string; since: number }
 /** Who may record a call here (discovery's `calls.recording`). */
 export type RecordingPolicy = 'anyone' | 'starter' | 'off'
 
+/** Who counts as having started a call: on a phone line, whoever answered here (only they can be in it). */
+export const isStarter = (call: { by: string; remote?: unknown }, isMe: (addr: string) => boolean) => isMe(call.by) || !!call.remote
+
 /** Whether to offer the button: the server decides again when it's pressed. */
 export function mayRecord(policy: RecordingPolicy | undefined, startedByMe: boolean): boolean {
   return policy === 'anyone' || (policy === 'starter' && startedByMe)
