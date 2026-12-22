@@ -6,6 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"sync"
 	"time"
 
 	"hcpd/internal/safe"
@@ -47,6 +50,7 @@ type Recording struct {
 }
 
 // Recorder takes the call's sound while everyone knows (*callrec.Recorder).
+// Packet must not wait: the call does while it runs.
 type Recorder interface {
 	Packet(src any, payloadType uint8, seq uint16, ts uint32, payload []byte, now time.Time)
 }
@@ -69,6 +73,33 @@ type recording struct {
 	ended  chan struct{} // closed when it's over
 	reason string
 	who    string
+	heard  map[string]bool // users with a confirmed session while it ran
+}
+
+// tap is the way to the recorder. It is open only while every session in the
+// room has confirmed, and only for the tracks of those sessions. Changing it
+// waits for the packets being handed over (never for the recorder, which
+// only queues them), so what the recorder got is exactly what was sent while
+// the gate was open.
+type tap struct {
+	mu   sync.RWMutex
+	to   Recorder
+	from map[*participant]bool
+}
+
+func (t *tap) set(to Recorder, from map[*participant]bool) {
+	t.mu.Lock()
+	t.to, t.from = to, from
+	t.mu.Unlock()
+}
+
+// record hands a packet of u's sound to the recorder, if there is one now.
+func (r *room) record(u *upTrack, pt uint8, seq uint16, ts uint32, payload []byte, now time.Time) {
+	r.tap.mu.RLock()
+	defer r.tap.mu.RUnlock()
+	if r.tap.to != nil && r.tap.from[u.owner] && !u.stopped.Load() {
+		r.tap.to.Packet(u, pt, seq, ts, payload, now)
+	}
 }
 
 type recordingFrame struct {
@@ -134,11 +165,9 @@ func (s *SFU) AskRecording(ctx context.Context, callID string, in Recording) err
 	r.rec = rec
 	for _, p := range r.people {
 		p.recOK, p.recAsked = false, now
+		p.send(r.recordingFrame(p, rec)) // under r.mu, as all of them: never "on" after "off"
 	}
 	r.mu.Unlock()
-	for _, p := range r.list() {
-		p.send(r.recordingFrame(p, rec))
-	}
 	t := time.NewTimer(recordAskWait)
 	defer t.Stop()
 	select {
@@ -214,6 +243,15 @@ func (s *SFU) ConfirmRecording(callID, device, sid, id string) error {
 	return nil
 }
 
+// SetRecordingHeard sets what is told who had a confirmed session during a
+// recording: everyone so far, each time someone is added, and once more
+// before the recording's end is told.
+func (s *SFU) SetRecordingHeard(fn func(callID, id string, users []string)) {
+	s.presenceMu.Lock()
+	s.onRecHeard = fn
+	s.presenceMu.Unlock()
+}
+
 // SetRecordingEnded sets what is told when a recording that had begun ends,
 // however it ended. It is called on its own goroutine.
 func (s *SFU) SetRecordingEnded(fn func(callID, id, reason, who string)) {
@@ -235,10 +273,48 @@ func (r *room) gateLocked() {
 			close(r.rec.ready)
 		}
 	}
-	if open && r.rec.to != nil {
-		r.tap.Store(&r.rec.to)
-	} else {
-		r.tap.Store(nil)
+	if r.rec != nil && r.rec.to != nil {
+		r.heardLocked()
+	}
+	if !open || r.rec.to == nil {
+		r.tap.set(nil, nil)
+		return
+	}
+	from := make(map[*participant]bool, len(r.people))
+	for _, p := range r.people {
+		from[p] = true
+	}
+	r.tap.set(r.rec.to, from)
+}
+
+// heardLocked notes who has a confirmed session while the recording runs:
+// the people it is for. A bridge's own session is nobody's.
+func (r *room) heardLocked() {
+	rec, n := r.rec, len(r.rec.heard)
+	for _, p := range r.people {
+		if p.recOK && !p.who.Carrier {
+			if rec.heard == nil {
+				rec.heard = map[string]bool{}
+			}
+			rec.heard[p.who.User] = true
+		}
+	}
+	if len(rec.heard) == n {
+		return
+	}
+	users := slices.Collect(maps.Keys(rec.heard))
+	go func() {
+		defer safe.Recover("call recording people")
+		r.sfu.tellHeard(r.id, rec.ID, users)
+	}()
+}
+
+func (s *SFU) tellHeard(callID, id string, users []string) {
+	s.presenceMu.Lock()
+	fn := s.onRecHeard
+	s.presenceMu.Unlock()
+	if fn != nil {
+		fn(callID, id, users)
 	}
 }
 
@@ -246,28 +322,28 @@ func (r *room) gateLocked() {
 // notice; the gate is closed until it confirms.
 func (r *room) tellRecording(p *participant) {
 	r.mu.Lock()
-	rec, over := r.rec, r.lastRec
+	rec := r.rec
 	if rec == nil || r.people[p.who.Device] != p {
-		r.mu.Unlock()
-		if over != nil && p.who.Notices {
-			p.send(r.overFrame(p, over)) // it may have ended while they were away
+		if r.lastRec != nil && p.who.Notices {
+			p.send(r.overFrame(p, r.lastRec)) // it may have ended while they were away
 		}
+		r.mu.Unlock()
 		return
 	}
 	p.recOK, p.recAsked = false, time.Now()
 	r.gateLocked()
+	if p.who.Notices {
+		p.send(r.recordingFrame(p, rec))
+	}
 	r.mu.Unlock()
 	if !p.who.Notices {
 		r.stopRecording(rec.ID, RecUnsupported, p.who.Addr)
-		return
 	}
-	p.send(r.recordingFrame(p, rec))
 }
 
 // recordingTick repeats unconfirmed notices and gives up on a newcomer that
 // never confirms.
 func (r *room) recordingTick(now time.Time) {
-	var again []*participant
 	r.mu.Lock()
 	rec, late := r.rec, ""
 	gone := false
@@ -281,10 +357,10 @@ func (r *room) recordingTick(now time.Time) {
 			}
 		}
 	}
-	if rec != nil && r.ticks%int(recordResend/time.Second) == 0 {
+	if rec != nil && !gone && r.ticks%int(recordResend/time.Second) == 0 {
 		for _, p := range r.people {
 			if !p.recOK {
-				again = append(again, p)
+				p.send(r.recordingFrame(p, rec))
 			}
 		}
 	}
@@ -292,10 +368,6 @@ func (r *room) recordingTick(now time.Time) {
 	r.mu.Unlock()
 	if gone {
 		r.stopRecording(rec.ID, RecUnconfirmed, late)
-		return
-	}
-	for _, p := range again {
-		p.send(r.recordingFrame(p, rec))
 	}
 }
 
@@ -307,19 +379,21 @@ func (r *room) stopRecording(id, reason, who string) bool {
 		return false
 	}
 	r.rec, r.lastRec = nil, rec
-	r.tap.Store(nil)
+	r.tap.set(nil, nil)
 	rec.reason, rec.who = reason, who
 	close(rec.ended)
 	began := rec.to != nil
-	r.mu.Unlock()
-	for _, p := range r.list() {
+	users := slices.Collect(maps.Keys(rec.heard))
+	for _, p := range r.people {
 		if p.who.Notices {
 			p.send(r.overFrame(p, rec))
 		}
 	}
+	r.mu.Unlock()
 	if began {
 		go func() {
 			defer safe.Recover("call recording end")
+			r.sfu.tellHeard(r.id, rec.ID, users)
 			r.sfu.presenceMu.Lock()
 			fn := r.sfu.onRecEnd
 			r.sfu.presenceMu.Unlock()

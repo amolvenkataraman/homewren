@@ -5,6 +5,8 @@ package sfu
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -151,6 +153,16 @@ func TestRecordingNeedsEveryone(t *testing.T) {
 
 func TestRecordingGate(t *testing.T) {
 	s, h, ends, ps := recRig(t, "alice", "bob")
+	var mu sync.Mutex
+	var users []string
+	s.SetRecordingHeard(func(_, id string, u []string) {
+		mu.Lock()
+		if len(u) > len(users) {
+			users = slices.Sorted(slices.Values(u))
+		}
+		mu.Unlock()
+	})
+	isFor := func() string { mu.Lock(); defer mu.Unlock(); return strings.Join(users, " ") }
 	alice, bob := ps[0], ps[1]
 	begin(t, s, h, alice, bob)
 	waitFor(t, "both recorded", 5*time.Second, func() bool { return h.of("d_alice") > 20 && h.of("d_bob") > 20 })
@@ -166,10 +178,15 @@ func TestRecordingGate(t *testing.T) {
 	if h.of("d_charlie") != 0 {
 		t.Fatal("charlie was recorded before being told")
 	}
+	if got := isFor(); got != alice.who.User+" "+bob.who.User {
+		t.Fatalf("the recording is for %s before charlie confirmed", got)
+	}
 	_ = s.ConfirmRecording("k_rec", "d_charlie", charlie.sid, "another")
 	h.still(t, "after confirming another recording")
 	charlie.told("on", true) // sent again while unconfirmed
 	waitFor(t, "charlie recorded", 5*time.Second, func() bool { return h.of("d_charlie") > 20 })
+
+	waitFor(t, "charlie among those it is for", time.Second, func() bool { return strings.Contains(isFor(), charlie.who.User) })
 
 	// Bob's socket drops: his media and his mark go on. When it is back,
 	// he is told again, and counts again only once he confirms.

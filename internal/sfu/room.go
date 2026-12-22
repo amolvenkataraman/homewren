@@ -6,7 +6,6 @@ import (
 	"slices"
 	"sort"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"hcpd/internal/safe"
@@ -27,9 +26,7 @@ type room struct {
 	lastRec  *recording // the one that ended last: told to who was away then
 	ticks    int
 
-	// tap is the recorder while every session has confirmed the recording,
-	// nil otherwise (recording.go); changed under mu, read per packet.
-	tap atomic.Pointer[Recorder]
+	tap tap // the way to the recorder (recording.go); changed under mu
 }
 
 func newRoom(s *SFU, id string) *room {
@@ -107,6 +104,15 @@ func (r *room) added(p *participant) {
 func (r *room) remove(p *participant) {
 	r.mu.Lock()
 	if r.people[p.who.Device] != p {
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Unlock()
+	for _, u := range p.published() {
+		u.stop() // before the way to the recorder opens for the others
+	}
+	r.mu.Lock()
+	if r.people[p.who.Device] != p { // removed twice at once
 		r.mu.Unlock()
 		return
 	}

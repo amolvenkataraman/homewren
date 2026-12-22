@@ -150,6 +150,7 @@ type SFU struct {
 	presenceMu sync.Mutex
 	onPresence func(callID string)
 	onRecEnd   func(callID, id, reason, who string)
+	onRecHeard func(callID, id string, users []string)
 
 	mu     sync.Mutex
 	rooms  map[string]*room

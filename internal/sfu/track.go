@@ -112,10 +112,8 @@ func (u *upTrack) readLoop() {
 				u.level.add(now, b[0]&0x7f)
 			}
 		}
-		if u.source == 0 {
-			if rec := u.owner.room.tap.Load(); rec != nil && !u.owner.mutedAudio() {
-				(*rec).Packet(u, pkt.PayloadType, pkt.SequenceNumber, pkt.Timestamp, pkt.Payload, now)
-			}
+		if u.source == 0 && !u.owner.mutedAudio() {
+			u.owner.room.record(u, pkt.PayloadType, pkt.SequenceNumber, pkt.Timestamp, pkt.Payload, now)
 		}
 		for _, d := range *u.subs.Load() {
 			d.write(u, pkt)
