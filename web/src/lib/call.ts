@@ -17,9 +17,10 @@
 // answered, on call.ended, or when we decline.
 
 import { api, getSession } from './api'
-import { S, changed, isMe, onCallEvent, onMyPresence, quiet } from './store'
+import { S, changed, isMe, onCallEvent, onMyPresence, personName, quiet } from './store'
 import { startRing, stopRing } from './ring'
 import { onCallSignal, sendCallOp } from './sync'
+import { failure, isBridged } from './phone'
 import type { Call, Message } from './types'
 
 export type Phase = 'idle' | 'incoming' | 'connecting' | 'outgoing' | 'live'
@@ -54,8 +55,10 @@ export const C = {
   minimized: false,
   /** Sound goes to the second audio output (the loudspeaker, where the browser can pick one). */
   speaker: false,
-  /** Just ended (shown as "Call ended · 2:14" for a moment on phones). */
-  ended: null as null | { conv: string; kind: Call['kind']; ms: number },
+  /** Just ended (shown as "Call ended · 2:14" for a moment on phones). `why`: a call through a bridge that got no answer. */
+  ended: null as null | { conv: string; kind: Call['kind']; ms: number; why?: string },
+  /** Dial-pad keys sent in this call. */
+  keys: '',
   /** A call for us that didn't ring because of do not disturb (§6.12): shown quietly. */
   quietCall: null as Call | null,
 }
@@ -169,6 +172,10 @@ function sendMute(m: Media) {
 
 let hangUpLater: ReturnType<typeof setTimeout> | undefined
 function onRoster() {
+  // Through a bridge the far side's state is the server's to say (§10.11):
+  // its bridge is in the room before anyone answers, and comes and goes
+  // when the call is passed on.
+  if (isBridged(C.call)) return
   // Our own other devices joining doesn't mean anyone answered.
   if (C.phase === 'outgoing' && othersInRoom() > 0) goLive()
   // A direct call is over once the other person is gone (our own other devices may still be there).
@@ -314,13 +321,15 @@ function reset() {
   stopRing()
   releaseWakeLock()
   if (C.conv && C.phase !== 'idle' && C.phase !== 'incoming') {
-    C.ended = { conv: C.conv, kind: C.kind, ms: C.since ? Date.now() - C.since : 0 }
+    const why = C.call && !C.since ? failure(C.call) : null
+    C.ended = { conv: C.conv, kind: C.kind, ms: C.since ? Date.now() - C.since : 0, ...(why ? { why } : {}) }
     clearTimeout(endedTimer)
     endedTimer = setTimeout(() => {
       C.ended = null
       emit()
-    }, 1500)
+    }, why ? 5000 : 1500)
   }
+  C.keys = ''
   C.minimized = false
   C.speaker = false
   C.phase = 'idle'
@@ -345,6 +354,8 @@ const RING_FOR = 45_000
  */
 function shouldRing(c: Call): boolean {
   if (c.state !== 'ringing' || isMe(c.by)) return false
+  // The caller is leaving a message: shown in the chat, no longer ringing (§10.11).
+  if (c.remote?.state === 'voicemail') return false
   if (c.participants?.some((a) => isMe(a)) || c.declined?.some((a) => isMe(a))) return false
   const age = Date.now() - Date.parse(c.started_at)
   return !(age > RING_FOR)
@@ -382,6 +393,10 @@ onCallEvent((type, c) => {
   }
   // call.updated
   if (C.phase === 'incoming') {
+    if (c.remote?.state === 'voicemail') {
+      reset()
+      return
+    }
     // Answered or declined on another of our devices (in a group, others
     // declining doesn't stop us ringing).
     if (c.participants.some((a) => isMe(a)) || c.declined?.some((a) => isMe(a))) {
@@ -416,18 +431,28 @@ function goLive() {
 type Joined = { call: Call; media: { v: number; ice_servers: unknown[] } }
 
 /** Start a call in a conversation, or join the one in progress there. */
-export async function startCall(conv: string, kind: Call['kind']) {
+export async function startCall(conv: string, kind: Call['kind'], line?: string) {
   if (C.phase !== 'idle') throw new Error('You’re already in a call.')
   C.phase = 'connecting'
   C.conv = conv
   C.kind = kind
   emit()
   try {
-    const r = await api<Joined>('POST', `/conversations/${enc(conv)}/call`, { body: { kind } })
+    const r = await api<Joined>('POST', `/conversations/${enc(conv)}/call`, { body: { kind, ...(line ? { line } : {}) } })
     C.call = r.call
     C.kind = r.call.kind
     await connect(r, r.call.kind === 'video')
-    if (r.call.state === 'active' || othersInRoom() > 0) goLive()
+    // Events may have come meanwhile: C.call is the newest word (or null: it ended).
+    const now = C.call as Call | null
+    if (!now) return
+    if (isBridged(now)) {
+      // The bridge plays the ringing itself.
+      if (now.state === 'active') goLive()
+      else {
+        C.phase = 'outgoing'
+        emit()
+      }
+    } else if (now.state === 'active' || othersInRoom() > 0) goLive()
     else {
       C.phase = 'outgoing'
       startRing('ringback')
@@ -457,6 +482,36 @@ export async function accept(withVideo: boolean, call: Call | null = C.call) {
     await failed()
     throw err
   }
+}
+
+// ---- calls through a bridge (§10.11) ----
+
+/** Press a dial-pad key in the call. */
+export function pressKey(k: string) {
+  const m = M
+  if (!m || !isBridged(C.call)) return
+  C.keys += k
+  sendCallOp({ op: 'call.dtmf', call: m.call, sid: m.sid, digits: k })
+  emit()
+}
+
+/** Pass the call to someone: 'now', or 'ask' them first with the caller on hold. */
+export async function transferCall(to: string, mode: 'now' | 'ask') {
+  const id = C.call?.id
+  if (!id) return
+  const c = await api<Call>('POST', `/calls/${enc(id)}/transfer`, { body: { to, mode } })
+  if (C.call?.id === id && c.state !== 'ended') {
+    C.call = c
+    emit()
+  }
+}
+/** Asked and agreed: hand the call over. */
+export async function completeTransfer() {
+  if (C.call) await api('POST', `/calls/${enc(C.call.id)}/transfer/complete`)
+}
+/** Take the caller back. */
+export async function cancelTransfer() {
+  if (C.call) await api('DELETE', `/calls/${enc(C.call.id)}/transfer`)
 }
 
 export async function decline() {
@@ -642,6 +697,12 @@ export function callText(m: Message): { text: string; missed: boolean } {
   const iDeclined = !!c.declined?.some((a) => isMe(a))
   const started = Date.parse(c.started_at)
   const ended = c.ended_at ? Date.parse(c.ended_at) : NaN
+  if (caller && failure(c)) return { text: `${Kind} · ${failure(c)!.replace(/\.$/, '')}`, missed: false }
+  // Passed on: whoever took it has the rest in their own log.
+  if (c.transfer && (c.transfer.state === 'sent' || c.transfer.state === 'done')) {
+    const from = c.answered_at ? Date.parse(c.answered_at) : started
+    return { text: `${Kind} · ${fmtDuration(ended - from)} · Passed to ${personName(c.transfer.to)}`, missed: false }
+  }
   switch (c.end_reason) {
     case 'failed':
       return { text: `${Kind} failed`, missed: false }

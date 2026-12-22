@@ -20,17 +20,24 @@ import { convAvatarMark, previewPrefix } from '../lib/marks'
 import { entryNetworks } from './Tier'
 import { MarkedAvatar, PresenceShape, RING } from './Marks'
 import { RequestsButton } from './Requests'
+import { DialPad, phoneLines } from './Phone'
 
 export default function Sidebar({ current, onOpen, onLogout }: { current: string | null; onOpen: (id: string | null) => void; onLogout: () => void }) {
   useStore()
   const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
+  const [dialling, setDialling] = useState(false)
   const entries = [...S.convs.values()].sort((a, b) => activity(b) - activity(a))
 
   return (
     <>
       <div className="flex items-center gap-1 px-3 pb-2 pt-3">
         <AccountMenu onLogout={onLogout} onOpen={(id) => onOpen(id)} />
+        {phoneLines().length > 0 && (
+          <button type="button" className="icon-btn" onClick={() => setDialling(true)} aria-label="Call a number" title="Call a number">
+            <Icon name="keypad" />
+          </button>
+        )}
         <button type="button" className="icon-btn" onClick={() => setCreating(true)} aria-label="New conversation" title="New conversation">
           <Icon name="compose" />
         </button>
@@ -71,6 +78,7 @@ export default function Sidebar({ current, onOpen, onLogout }: { current: string
           </div>
         )}
       </div>
+      <DialPad open={dialling} onClose={() => setDialling(false)} onOpen={onOpen} />
       <NewConversation
         open={creating}
         onClose={() => setCreating(false)}

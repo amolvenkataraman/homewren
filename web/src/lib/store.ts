@@ -15,7 +15,8 @@
 
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
-import type { BridgeObj, Call, Conversation, Discovery, HcpEvent, EphemeralEvent, Member, Message, User } from './types'
+import { numberOf, prettyPhone } from './phone'
+import type { BridgeObj, Call, Conversation, Discovery, HcpEvent, EphemeralEvent, Line, Member, Message, User } from './types'
 import { displayAddr, type RequestInfo } from './reach'
 import { bridgeUserName, bridgeUserOf, isBridgedAddr, stripDomain } from './bridges'
 import { networkLabel } from './features'
@@ -73,6 +74,8 @@ export const S = {
   avatars: new Map<string, string>(),
   /** conversation id → the call in progress there (from call.* events). */
   calls: new Map<string, Call>(),
+  /** The lines I may call from through a bridge (§10.11). */
+  lines: [] as Line[],
   lastSeq: 0,
   conn: 'offline' as ConnState,
   ready: false,
@@ -165,7 +168,8 @@ export function setMe(u: User) {
 }
 export function personName(addr: string): string {
   if (isMe(addr) && S.me) return S.me.display_name || localpart(S.me.addr)
-  return bridgeName(addr) || S.people.get(canon(addr)) || localpart(addr)
+  const tel = numberOf(addr)
+  return bridgeName(addr) || S.people.get(canon(addr)) || (tel ? prettyPhone(tel) : localpart(addr))
 }
 /** A bridge's own user `*net/owner`: "Your Discord bridge", "Alice’s Discord bridge" (else null). */
 export function bridgeName(addr: string): string | null {
@@ -525,6 +529,12 @@ function applyEvent(ev: HcpEvent) {
       if (ev.type === 'msg.new') for (const fn of newMsgListeners) fn(m)
       break
     }
+    case 'msg.status': {
+      // A bridge's delivery report (§10.4): only the sender is told.
+      const m = conv ? S.convs.get(conv)?.msgs.get(d.message) : undefined
+      if (m && isMe(m.from.addr)) upsertMessage({ ...m, undelivered: d.status === 'failed' ? d.reason || '' : undefined })
+      break
+    }
     case 'reaction.added':
     case 'reaction.removed':
       if (conv) applyReaction(conv, d, ev.type === 'reaction.added')
@@ -548,6 +558,9 @@ function applyEvent(ev: HcpEvent) {
       changed()
       break
     }
+    case 'lines.updated':
+      void loadLines()
+      break
     case 'request.new':
     case 'request.removed':
       // User-scoped (§6.10). An accepted request is followed by conv.created.
@@ -771,6 +784,22 @@ export async function bootstrap(disc: Discovery, deviceId: string) {
   await presence
   for (const c of S.calls.values()) for (const fn of callListeners) fn('call.sync', c)
   void refreshRequests()
+  void loadLines()
+}
+
+/** The lines I may call from through a bridge (GET /me/lines, §10.11). */
+export async function loadLines() {
+  if (!S.disc?.profiles?.includes('calls')) return
+  try {
+    S.lines = (await api<Line[]>('GET', '/me/lines')) || []
+    // Whose lines they are, and who may use mine: people here I may have no chat with yet.
+    if (S.lines.some((l) => [l.owner, ...(l.people || []).map((p) => p.addr)].some((a) => !isMe(a) && !S.people.has(canon(a))))) {
+      for (const u of await api<User[]>('GET', '/users', { query: { q: '' } })) if (u.display_name) S.people.set(canon(u.addr), u.display_name)
+    }
+    changed()
+  } catch {
+    // An older server without lines: nothing to show.
+  }
 }
 
 /** Reload pending message requests (GET /requests, §6.10). */
@@ -793,6 +822,7 @@ export function resetStore() {
   S.calls.clear()
   S.requests = []
   S.bridges = null
+  S.lines = []
   S.presence = emptyPresence()
   quotes.clear()
   S.lastSeq = 0

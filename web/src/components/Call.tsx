@@ -32,7 +32,9 @@ import type { Call, Message } from '../lib/types'
 import { Avatar, Icon, showError, type IconName } from './ui'
 import { SecurityLock } from './ThirdParty'
 import { usePhone } from './usePhone'
-import { has } from '../lib/features'
+import { has, isExternal } from '../lib/features'
+import { isBridged, remoteText, transferredText } from '../lib/phone'
+import { InCallPad, PhoneCallButton, TransferBar, TransferDialog, canTransfer } from './Phone'
 
 /** Re-render every second (for durations). */
 export function useNow(ms = 1000) {
@@ -91,8 +93,9 @@ export function IncomingCall({ onOpen }: { onOpen: (conv: string) => void }) {
         </div>
         <p className="mt-4 text-xl font-semibold max-md:mt-6 max-md:text-3xl">{caller}</p>
         <p className="mt-1 text-sm text-white/70 max-md:text-base">
-          Incoming {video ? 'video' : 'voice'} call{group ? ` · ${group}` : ''}
+          Incoming {video ? 'video' : 'voice'} call{group ? ` · ${group}` : call.line ? ` · ${call.line.label}` : ''}
         </p>
+        {call.transferred_from && <p className="mt-2 text-sm font-medium text-emerald-300 max-md:text-base">{transferredText(call, personName)}</p>}
         <div className="mt-6 flex items-start justify-center gap-6 max-md:mt-auto max-md:gap-8">
           <RoundButton label="Decline" icon="phoneOff" tone="red" onClick={act(decline)} />
           <RoundButton label={video ? 'Voice only' : 'Accept'} icon="phone" tone="green" onClick={act(() => answer(false))} autoFocus />
@@ -253,16 +256,25 @@ export function labelsFor(e: ReturnType<typeof S.convs.get>, people: Peer[]): Ma
 
 // ---------------------------------------------------------------------------
 
+/** One line on how the call is going. */
+export function callStatus(now: number): string {
+  if (C.phase === 'live') return duration(C.since || now, now)
+  if (C.call && isBridged(C.call) && C.phase === 'outgoing') return remoteText(C.call)
+  return C.phase === 'outgoing' ? 'Ringing…' : 'Connecting…'
+}
+
 /** The in-call view, shown above the chat of the conversation in the call. */
 export function CallStage() {
   useStore()
   const now = useNow()
+  const [pad, setPad] = useState(false)
+  const [xfer, setXfer] = useState(false)
   if (!inCall()) return null
   const e = S.convs.get(C.conv)
   const people = participants()
   const lp = localPeer()
-  const status =
-    C.phase === 'connecting' ? 'Connecting…' : C.phase === 'outgoing' ? 'Ringing…' : duration(C.since || now, now)
+  const status = callStatus(now)
+  const bridged = isBridged(C.call)
   const title = e ? convTitle(e) : 'Call'
   const labels = labelsFor(e, people)
   const tiles: { key: string; p: Peer; screen: boolean; label: string }[] = []
@@ -299,16 +311,25 @@ export function CallStage() {
           </div>
         )}
         {tiles.map((t) => (
-          <Tile key={t.key} p={t.p} screen={t.screen} label={t.label} ringing={C.phase === 'outgoing'} />
+          <Tile key={t.key} p={t.p} screen={t.screen} label={t.label} ringing={C.phase === 'outgoing' && !bridged} />
         ))}
+        {pad && bridged && <InCallPad onClose={() => setPad(false)} />}
       </div>
+      {bridged && (
+        <div className="px-4 pb-3">
+          <TransferBar />
+        </div>
+      )}
       <div className="flex flex-wrap items-start justify-center gap-4 px-4 pb-4">
         <RoundButton small label={lp?.isMicrophoneEnabled === false ? 'Unmute' : 'Mute'} icon={lp?.isMicrophoneEnabled === false ? 'micOff' : 'mic'} tone={lp?.isMicrophoneEnabled === false ? 'on' : 'plain'} pressed={lp?.isMicrophoneEnabled === false} onClick={act(toggleMic)} />
-        <RoundButton small label={lp?.isCameraEnabled ? 'Camera off' : 'Camera on'} icon={lp?.isCameraEnabled ? 'video' : 'videoOff'} tone={lp?.isCameraEnabled ? 'plain' : 'on'} pressed={!lp?.isCameraEnabled} onClick={act(toggleCamera)} />
+        {bridged && <RoundButton small label="Keypad" icon="keypad" tone={pad ? 'on' : 'plain'} pressed={pad} onClick={() => setPad((v) => !v)} />}
+        {bridged && canTransfer() && <RoundButton small label="Transfer" icon="transfer" tone="plain" onClick={() => setXfer(true)} />}
+        {!bridged && <RoundButton small label={lp?.isCameraEnabled ? 'Camera off' : 'Camera on'} icon={lp?.isCameraEnabled ? 'video' : 'videoOff'} tone={lp?.isCameraEnabled ? 'plain' : 'on'} pressed={!lp?.isCameraEnabled} onClick={act(toggleCamera)} />}
         {lp?.isCameraEnabled && C.cameras > 1 && <RoundButton small label="Switch" icon="switchCam" tone="plain" onClick={act(switchCamera)} />}
-        {canShareScreen() && <RoundButton small label={lp?.isScreenShareEnabled ? 'Stop sharing' : 'Share screen'} icon="screen" tone={lp?.isScreenShareEnabled ? 'on' : 'plain'} pressed={!!lp?.isScreenShareEnabled} onClick={act(toggleScreen)} />}
-        <RoundButton small label="Leave" icon="phoneOff" tone="red" onClick={act(() => hangUp())} />
+        {!bridged && canShareScreen() && <RoundButton small label={lp?.isScreenShareEnabled ? 'Stop sharing' : 'Share screen'} icon="screen" tone={lp?.isScreenShareEnabled ? 'on' : 'plain'} pressed={!!lp?.isScreenShareEnabled} onClick={act(toggleScreen)} />}
+        <RoundButton small label={bridged ? 'Hang up' : 'Leave'} icon="phoneOff" tone="red" onClick={act(() => hangUp())} />
       </div>
+      <TransferDialog open={xfer} onClose={() => setXfer(false)} />
     </section>
   )
 }
@@ -372,7 +393,7 @@ export function CallBar({ current, onReturn }: { current: string | null; onRetur
   const now = useNow()
   const phone = usePhone()
   if (phone && inCall() && C.minimized) {
-    const st = C.phase === 'live' ? duration(C.since || now, now) : C.phase === 'outgoing' ? 'Ringing…' : 'Calling…'
+    const st = callStatus(now)
     return (
       <button
         type="button"
@@ -390,7 +411,7 @@ export function CallBar({ current, onReturn }: { current: string | null; onRetur
   if (phone || !inCall() || current === C.conv) return null
   const e = S.convs.get(C.conv)
   const muted = localPeer()?.isMicrophoneEnabled === false
-  const status = C.phase === 'live' ? duration(C.since || now, now) : C.phase === 'outgoing' ? 'Ringing…' : 'Connecting…'
+  const status = callStatus(now)
   return (
     <div className="flex items-center gap-2 bg-emerald-700 px-3 py-1 text-sm text-white">
       <Icon name={C.kind === 'video' ? 'video' : 'phone'} className="size-4 shrink-0" />
@@ -428,10 +449,12 @@ export function CallButtons({ conv }: { conv: string }) {
         onClick={() => accept(ongoing.kind === 'video', ongoing).catch(showError)}
         className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-emerald-600 px-3 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
       >
-        <Icon name={ongoing.kind === 'video' ? 'video' : 'phone'} className="size-4" /> Join call
+        <Icon name={ongoing.kind === 'video' ? 'video' : 'phone'} className="size-4" /> {ongoing.remote?.state === 'voicemail' ? 'Pick up' : 'Join call'}
       </button>
     )
   }
+  // Through a bridge: voice only, from one of my lines (§10.11).
+  if (isExternal(S.convs.get(conv)?.info)) return <PhoneCallButton conv={conv} disabled={busy} />
   return (
     <>
       <button type="button" className="icon-btn" disabled={busy} onClick={() => startCall(conv, 'audio').catch(showError)} aria-label="Start voice call" title="Voice call">

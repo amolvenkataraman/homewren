@@ -43,6 +43,7 @@ import { C } from '../lib/call'
 import { has, isExternal, memberNetwork, networkLabel } from '../lib/features'
 import { badgeNet, bubbleTone, convAvatarMark, headerSubtitle } from '../lib/marks'
 import { FeatureNotice, entryNetworks } from './Tier'
+import { CallsOnlyBar } from './Phone'
 import { MarkedAvatar, RING } from './Marks'
 import { stateText } from '../lib/presence'
 
@@ -127,7 +128,7 @@ export default function ChatView({
         </button>
       </header>
 
-      <FeatureNotice e={e} />
+      {!e.info.calls_only && <FeatureNotice e={e} />}
 
       {C.conv === convId && <CallStage />}
 
@@ -148,6 +149,9 @@ export default function ChatView({
         {typingNames.length ? subtitle : ''}
       </p>
 
+      {e.info.calls_only ? (
+        <CallsOnlyBar conv={convId} />
+      ) : (
       <Composer
         e={e}
         mode={mode}
@@ -160,6 +164,7 @@ export default function ChatView({
           if (m) setMode({ kind: 'edit', m })
         }}
       />
+      )}
     </section>
   )
 }
@@ -416,7 +421,7 @@ function MessageList({
         ) : e.eph.length || e.pending.length ? (
           ''
         ) : (
-          'No messages yet. Say hello!'
+          e.info.calls_only ? 'No calls yet.' : 'No messages yet. Say hello!'
         )}
       </div>
       <ol className="flex flex-col" aria-label="Messages">

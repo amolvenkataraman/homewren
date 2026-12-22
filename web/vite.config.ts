@@ -17,7 +17,8 @@ const CSP = [
   "style-src 'self'",
   "img-src * blob: data:",
   // Call audio and video play from MediaStreams (srcObject; mediastream: in some browsers).
-  "media-src 'self' blob: mediastream:",
+  // Voicemail and other audio files come from the person's server, as images do.
+  "media-src * blob: mediastream:",
   "connect-src * ws: wss:",
   "font-src 'self'",
   "manifest-src 'self'",
