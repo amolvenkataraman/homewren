@@ -40,7 +40,7 @@ fun statusExplanation(s: OwnStatus): String = when (s) {
     OwnStatus.Auto -> "Online while you use HCP, away when you don't."
     OwnStatus.Away -> "You'll appear away, even while you use HCP."
     OwnStatus.Dnd -> "No notification sounds or pop-ups; calls show in the app without ringing. Mentions still count as unread."
-    OwnStatus.Invisible -> "You'll appear offline, but you can still use HCP as usual."
+    OwnStatus.Invisible -> "You'll appear offline to everyone, here and on other servers, but you can still use HCP as usual."
 }
 
 /**

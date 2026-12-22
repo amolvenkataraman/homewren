@@ -874,6 +874,25 @@ class ScreenshotsTest {
                 com.amolven.hcp.ui.StatusSheet(com.amolven.hcp.core.state.OwnStatus.Dnd, onDismiss = {}, onPick = { _, _ -> }, initialPick = com.amolven.hcp.core.state.OwnStatus.Dnd)
             }
             shot("android-account-dnd-$suffix", light = light) { Insets { AccountScreen(chat, nav()) } }
+            shot("android-status-sharing-$suffix", light = light) {
+                Insets {
+                    Column(Modifier.fillMaxSize().background(Nilaya.colors.bg)) {
+                        com.amolven.nilaya.ui.NAppBar("Your status", onBack = {})
+                        com.amolven.hcp.ui.StatusSharingContent(
+                            com.amolven.hcp.core.state.StatusSharing(
+                                enabled = true,
+                                connections = listOf(
+                                    com.amolven.hcp.core.state.ShareConnection("hcp", "charlie.example", level = "secure", shared = true),
+                                    com.amolven.hcp.core.state.ShareConnection("xmpp", "jabber.example", level = "platform", shared = true),
+                                    com.amolven.hcp.core.state.ShareConnection("bridge", "Matrix", net = "matrix", level = "middleman", why = "One chat there has an amber or red lock, and this network shows your status in every chat."),
+                                    com.amolven.hcp.core.state.ShareConnection("bridge", "Discord", net = "discord", level = "compromised", why = "Its lock is amber or red."),
+                                ),
+                            ),
+                            onChange = {},
+                        )
+                    }
+                }
+            }
             shot("android-bridges-$suffix", light = light) { Insets { com.amolven.hcp.ui.BridgesScreen(access, onBack = {}, store = chat.store) } }
             shot("android-admin-people-$suffix", light = light) {
                 Insets {

@@ -22,6 +22,7 @@ import com.amolven.hcp.core.api.Reaching
 import com.amolven.hcp.core.api.RequestInfo
 import com.amolven.hcp.core.api.Strangers
 import com.amolven.hcp.core.api.userMessage
+import com.amolven.hcp.core.state.StatusSharing
 import com.amolven.hcp.core.sync.ChatSession
 import com.amolven.hcp.session.Chat
 import com.amolven.nilaya.ui.NBanner
@@ -58,6 +59,40 @@ private suspend fun guarded(host: String, onError: (String?) -> Unit, block: sus
         throw e
     } catch (e: Exception) {
         onError(e.userMessage(host))
+    }
+}
+
+/** "Your status": whether it also shows on other servers and networks (§6.12), and where. */
+@Composable
+fun StatusSharingPage(cs: ChatSession?, host: String) {
+    val scope = rememberCoroutineScope()
+    var sharing by remember { mutableStateOf<StatusSharing?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(cs) { if (cs != null) guarded(host, { error = it }) { sharing = cs.api.statusSharing() } }
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        error?.let { NBanner(it, modifier = Modifier.padding(horizontal = 16.dp), tone = NTone.Danger) }
+        val s = sharing
+        if (s != null) {
+            StatusSharingContent(s) { on -> scope.launch { guarded(host, { error = it }) { cs?.api?.setStatusSharing(on)?.let { sharing = it } } } }
+        } else if (error == null) {
+            NMeta("Loading…", modifier = Modifier.padding(16.dp))
+        }
+    }
+}
+
+/** [StatusSharingPage] without a server: the switch, and each connection with its lock and whether the status goes there. */
+@Composable
+fun StatusSharingContent(s: StatusSharing, onChange: (Boolean) -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        NSwitchRow("Show on other servers and networks", s.enabled, onChange)
+        NMeta(
+            "People you have a chat with see whether you're online, away or in do not disturb. Never over an amber or red lock. Invisible looks like offline.",
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        if (s.connections.isNotEmpty()) NSectionLabel("Your connections", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+        s.connections.forEach { c ->
+            NListRow(c.name, meta = c.note, leading = { ConvLockBadge(c.lock, size = 40.dp, description = c.lock.label) })
+        }
     }
 }
 

@@ -151,6 +151,13 @@ class HcpApi(
             if (until != null) put("until", until) else put("until", kotlinx.serialization.json.JsonNull)
         }, com.amolven.hcp.core.state.PresenceInfo.serializer())
 
+    /** Whether my status shows on other servers and networks, and where. */
+    suspend fun statusSharing(): com.amolven.hcp.core.state.StatusSharing =
+        call(HttpMethod.Get, "/me/status-sharing", null, com.amolven.hcp.core.state.StatusSharing.serializer())
+
+    suspend fun setStatusSharing(enabled: Boolean): com.amolven.hcp.core.state.StatusSharing =
+        call(HttpMethod.Put, "/me/status-sharing", buildJsonObject { put("enabled", enabled) }, com.amolven.hcp.core.state.StatusSharing.serializer())
+
     suspend fun users(query: String): List<User> =
         call(HttpMethod.Get, "/users", null, ListSerializer(User.serializer())) { parameter("q", query) }
 

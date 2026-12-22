@@ -101,6 +101,32 @@ class PresenceTest {
     }
 
     @Test
+    fun `people on other HCP servers show what their server reported, and nothing when unknown`() {
+        val s = store()
+        s.applyEphemeral(event(snapshot))
+        assertNull(s.presenceOf("bob@b.example", network = "hcp"), "never offline: nobody said")
+        s.applyEphemeral(event("""{"type":"presence","data":{"addr":"bob@b.example","state":"dnd"}}"""))
+        assertEquals(PresenceState.Dnd, s.presenceOf("bob@b.example", network = "hcp"))
+        assertEquals(PresenceState.Dnd, s.presenceOf("bob@b.example"))
+        assertNull(s.presenceOf("bob@b.example", network = "xmpp"))
+        assertNull(s.presenceOf("xmpp:bob@b.example"))
+        s.applyEphemeral(event("""{"type":"presence","data":{"addr":"bob@b.example","state":"offline"}}"""))
+        assertNull(s.presenceOf("bob@b.example", network = "hcp"))
+    }
+
+    @Test
+    fun `status sharing says where, why not, and an unknown lock reads as red`() {
+        val s = Hcp.json.decodeFromString(
+            com.amolven.hcp.core.state.StatusSharing.serializer(),
+            """{"enabled":true,"connections":[{"kind":"hcp","name":"b.example","level":"secure","shared":true},
+               {"kind":"bridge","name":"Matrix","net":"matrix","level":"platform","shared":true},
+               {"kind":"bridge","name":"Discord","net":"discord","level":"mauve","shared":false,"why":"Its lock is red."}]}""",
+        )
+        assertEquals(listOf("Shown to people there you have a chat with.", "Shown on your account there.", "Not shown. Its lock is red."), s.connections.map { it.note })
+        assertEquals(com.amolven.hcp.core.net.ConvLevel.Compromised, s.connections[2].lock)
+    }
+
+    @Test
     fun `bridged people show what their bridge reported, and nothing when unknown`() {
         assertTrue(Presence.bridgedPerson("matrix/bob:example.org"))
         assertTrue(Presence.bridgedPerson("discord/80351110224678912", kind = "bridged"))
