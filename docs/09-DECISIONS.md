@@ -2,6 +2,23 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-24: full review of the web app and the server (owner)
+The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.
+- **A write outlives its client.** A dropped connection could cancel a request between its commit and the moment others are told, so a message was stored but nobody was nudged. Writes now run to the end.
+- **The first sign-up is admin only when nobody else can reach the server:** both the public URL and the listen address must be this machine's own. Before, the URL alone decided, and a test server on the LAN with the default URL gave admin to whoever came first.
+- **Disabling a person stops their bots.** Their tokens went on working.
+- **Pairing never replaces a paired server's key.** Someone with a fresh invite could name a known domain and take its place.
+- **One bad event no longer stops a server's feed.** Malformed events and missing files from another server were retried forever, holding up everything behind them.
+- **A group always has an owner,** and bridged people don't count towards the group limit (a big Matrix room couldn't be mirrored).
+- **People's names come from their own server only.**
+- **A direct call ends when one of the two hangs up,** also before their sound connected. The other was left alone in it. Groups go on until the last one leaves.
+- **Joining a Matrix room can be picked up again.** If the join worked but reading the room failed, the room stayed without its name, members and encryption. The bridge now remembers unfinished joins.
+- **Web: the Back button closes what is on top** (a dialog, a photo) before it leaves the chat (`web/src/lib/dialogs.ts`).
+- **Web: a second caller during a call is shown quietly** with "Hang up and answer", and a call given up while the browser still asked for the microphone no longer starts anyway.
+- **Web: search results and quotes always land on their message** (`askJump` in `web/src/lib/store.ts`), and the app is back within about 5 seconds of the server's return, where it could take 30.
+- **The docs** start at `00-HOW-IT-WORKS.md`. XMPP moved out of the README to `13-XMPP.md`.
+- **Known and left alone:** uploads sent at the same moment can go slightly over the quota; unpairing leaves connections already open to private addresses until they close; a household's bridge can change the name of a bridged person two people here both know.
+
 ## 2026-12-22: calls with XMPP apps (owner)
 The owner asked for XMPP calls after calls between HCP servers. Household XMPP apps first; spec §14.14; `internal/xmpp/jingle.go`, `internal/sfu/app.go`.
 - **The server is the other end of every call**, so XMPP and HCP apps mix freely, and what is written, pushed and allowed is the same code (`internal/api/xmpp_calls.go` uses the HTTP handlers).

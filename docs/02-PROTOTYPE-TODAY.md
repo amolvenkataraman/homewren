@@ -1,5 +1,7 @@
 # Phase 0: the core prototype
 
+> **History.** Finished in December 2026. Kept for its numbered acceptance tests, which the integration tests refer to. For how things work now, read [`00-HOW-IT-WORKS.md`](00-HOW-IT-WORKS.md).
+
 Budget: 3–5 days (the original one-day plan was too tight for 18 acceptance tests and a PWA). Testing runs locally on the dev laptop; phones come later.
 
 ## Goal

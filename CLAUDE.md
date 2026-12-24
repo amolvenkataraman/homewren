@@ -1,7 +1,7 @@
 # CLAUDE.md: working rules for this repo
 
 ## What this is
-The reference server for an open chat protocol (working name **HCP**) built for households: one server in your house holds every message, and phones and laptops are thin windows onto it. Read `docs/01-PROJECT.md` for the why. The current task is in `docs/02-PROTOTYPE-TODAY.md`. Decisions that changed the original handoff are logged in `docs/09-DECISIONS.md`.
+The reference server for an open chat protocol (working name **HCP**) built for households: one server in your house holds every message, and phones and laptops are thin windows onto it. Read `docs/00-HOW-IT-WORKS.md` for how it works and `docs/01-PROJECT.md` for the why. Decisions that changed the original handoff are logged in `docs/09-DECISIONS.md`.
 
 ## Stack (decided, don't relitigate)
 - **Go 1.24+** (the dev laptop has 1.27.5 in `~/.local/go`), one static binary. Use the stdlib `net/http` router (Go 1.22+ method and path patterns). Don't add a web framework.
@@ -28,7 +28,7 @@ internal/tlscert          TLS certificate loading and reloading
 deploy/, docker-compose.yml, Dockerfile   container setup (Caddy terminates TLS in compose)
 migrations/               SQL
 spec/                     protocol spec and JSON Schemas (licensed separately, see docs/07)
-docs/                     project docs (docs/10-PERFORMANCE.md: load-test results)
+docs/                     project docs (start with 00-HOW-IT-WORKS.md; 03 has every setting; 10 the load tests)
 internal/push             Web Push (RFC 8291 encryption, VAPID)
 internal/sfu              the calls' media server, in-process (Pion WebRTC SFU: ICE-lite, host candidates only)
 internal/sfu/link.go      calls between servers (spec §12.11): one media link per server to the call's host; internal/api/fed_calls.go keeps it
@@ -48,6 +48,7 @@ android/                  Kotlin/Compose app (texts and calls); see android/READ
 - **The spec is the contract.** If code and `spec/PROTOCOL-v0.1.md` disagree, either fix the code or update the spec in the same change, and say which in the commit message.
 - **The spec is also published** as a claude.ai artifact (slug `d5ead6b9-7b27-450c-b67b-96c4ae4321ca`). After changing the spec, run `python3 tools/spec_html.py spec/PROTOCOL-v0.1.md <out>/index.html` and republish that file to the same slug.
 - **Addresses depend on context.** Store localparts only; render bare addresses outside conversations and in `off` conversations, qualified ones in `on`/`locked` conversations (spec §3.2). Accept bare usernames everywhere.
+- **A write outlives its client.** Requests other than GET run on a context that a dropped connection doesn't cancel (`internal/api/deadline.go`), so what is stored is always announced.
 - **Every write is idempotent.** Message sends carry `txn`; the pair (device, txn) is unique, and a retry returns the original message.
 - **The host assigns order.** Never trust client timestamps for ordering. Per-conversation `n` and global event `seq` come from the database inside one transaction.
 - **Events commit in seq order.** `seq` comes only from the `event_seq` counter row via `store.appendEvent`; never a sequence, never a direct insert into `events`. Lock order: conversation row, then `event_seq`, taken last. Lock conversation and message rows with `FOR NO KEY UPDATE`, never `FOR UPDATE`: event and message inserts take foreign-key `KEY SHARE` locks after `event_seq`, and `FOR UPDATE` blocks those (a real deadlock the tests caught).

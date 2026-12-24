@@ -1,4 +1,6 @@
-# Reference server architecture
+# Settings and internals
+
+For the overview, read [`00-HOW-IT-WORKS.md`](00-HOW-IT-WORKS.md) first.
 
 ## Shape
 One Go process: HTTP API, WebSocket hub and migration runner. One Postgres database. Files on disk under `HCP_DATA_DIR` (default `./data`). The server is **API-only**: web clients are separate static apps hosted anywhere, calling it cross-origin (CORS), like webmail and a mail server.
@@ -22,14 +24,11 @@ One Go process: HTTP API, WebSocket hub and migration runner. One Postgres datab
 | `HCP_LOCAL_CERT`, `HCP_LOCAL_KEY` | made by hcpd, kept in `HCP_DATA_DIR` | Certificate files of your own for that listener. Renew them with the same key (docs/12) |
 | `HCP_LOCAL_VPN` | unset | `own`: you run the VPN behind this server's `100.64.0.0/10` addresses yourself. Needed only when hcpd can't see that VPN's interface (a container); apps otherwise show an amber lock there, because Tailscale uses the same range |
 | `HCP_LOCAL_PROXY` | off | Where the reverse proxy answers for the public name on your network: `ip`, `ip:port` or `auto`, comma-separated. Phones connect there with the normal certificate, without DNS. Needs `HCP_PUBLIC_URL` |
-| `HCP_ALLOW_REGISTER` | `false` | `true` opens self-registration (the default for the Admin › Settings value). On a public (non-loopback) `HCP_PUBLIC_URL`, hcpd refuses to start with registration open unless this is `true`, and then logs a warning; `false` closes a registration left open in Admin › Settings. On a public server the first account is **not** made admin: create it with `hcpd -create-admin <name>` (only a loopback test setup keeps "first sign-up is admin"). Bots default to admins only (Admin › Settings) |
+| `HCP_ALLOW_REGISTER` | `false` | `true` opens self-registration (the default for the Admin › Settings value). On a public (non-loopback) `HCP_PUBLIC_URL`, hcpd refuses to start with registration open unless this is `true`, and then logs a warning; `false` closes a registration left open in Admin › Settings. On a public server the first account is **not** made admin: create it with `hcpd -create-admin <name>`. Only when both `HCP_LISTEN` and `HCP_PUBLIC_URL` are this machine's own (`127.0.0.1`, `localhost`) does the first sign-up become the admin. Bots default to admins only (Admin › Settings) |
 | `HCP_GROUP_LIMIT` | `50` | Cap on group size, set by the admin (lower it if you like) |
 | `HCP_UPLOAD_MAX` | `26214400` | Max upload bytes |
 | `HCP_UPLOAD_QUOTA` | `2147483648` (2 GiB) | Bytes of files one account may hold (each file counted once per account, a file already held costs nothing); `0` for no cap. Applies to paired servers' uploads for their people too. Past it: `limit.upload_quota` |
 | `DATABASE_URL` `pool_max_conns` | `16` | Database connections; add `?pool_max_conns=N` to the URL to change it |
-| (none) | | Third parties are refused like plaintext (spec §5.4); there is deliberately no setting. Admins can add hosts in Server administration |
-
-hcpd warns at startup about any `HCP_*` variable it doesn't read (a typo such as `HCP_ALLOW_REGISTRATION`; the list is `internal/config/known.go`). `hcpd -version` prints the release and the build's commit (from `-ldflags "-X main.revision=…"` or Go's VCS stamp), which discovery also reports as `server.version`. Startup logs each migration it applies; it refuses a database with migrations the binary doesn't know (an older binary on a newer schema) and warns when an applied migration file has changed.
 | `HCP_PUSH_HOSTS` | (none: push off) | Your own UnifiedPush distributor(s), `host` or `host:port`, comma-separated. Vendor push services (Google, Apple, Mozilla, Microsoft…) are refused |
 | `HCP_AUTH_BURST` | `10` | Login and sign-up attempts per client address before rate limiting (refills one per 6 s) |
 | `HCP_CALLS` | `on` | The Calls profile (spec §6.9). hcpd is its own media server (`internal/sfu`, a Pion WebRTC SFU in the same process): no LiveKit, no TURN or STUN, no other server. `off` turns calls off |
@@ -51,6 +50,13 @@ hcpd warns at startup about any `HCP_*` variable it doesn't read (a typo such as
 | `HCP_XMPP_COMPONENT_LISTEN` | off | The component port for XMPP gateways (XEP-0114, spec §14.13), such as `127.0.0.1:5347`. Needs `HCP_XMPP=on`. Must be the loopback or `localhost` (a LAN address with `HCP_XMPP_COMPONENT_LAN=on`): component streams aren't encrypted. Only gateways registered as bridges connect; secrets derive from `component.key` in `HCP_DATA_DIR` |
 | `HCP_XMPP_COMPONENT_LAN` | `off` | `on` lets the component port listen on, and accept, a private (LAN) address. Anyone on the LAN can read the traffic |
 | `HCP_XMPP_COMPONENT_ANY_ADDRESS` | `off` | `on` lets the component port listen on, and accept, any address. Only behind your own encrypted tunnel |
+| `HCP_BRIDGE_BURST`, `HCP_BRIDGE_RATE` | `300`, `50` | Requests each external bridge may make in a burst, and then each second |
+| `HCP_PUSH_ALLOW_PRIVATE` | `false` | Let push go to a distributor at a private address |
+| `HCP_PUSH_SUBJECT` | `HCP_PUBLIC_URL` | The contact address push requests carry |
+
+Third parties are refused like plaintext (spec §5.4), and there is deliberately no setting for it. Admins can add hosts in Server administration.
+
+hcpd warns at startup about any `HCP_*` variable it doesn't read (a typo such as `HCP_ALLOW_REGISTRATION`; the list is `internal/config/known.go`). `hcpd -version` prints the release and the build's commit (from `-ldflags "-X main.revision=…"` or Go's VCS stamp), which discovery also reports as `server.version`. Startup logs each migration it applies; it refuses a database with migrations the binary doesn't know (an older binary on a newer schema) and warns when an applied migration file has changed.
 
 Call timing is in `config.Config`, not the environment: ring for 45 s before a call is missed, and end a call 10 s after its last media session goes. Presence comes straight from the media connections (no polling); a 1 s sweep only handles those deadlines and drops the media of people who are no longer members.
 
@@ -69,7 +75,6 @@ See `migrations/0001_init.sql`. Main tables:
 - `server_meta` (optional domain, media signing key)
 - `conversations.federation` (`off` / `on` / `locked`); conversation IDs never embed a domain, and `host` is NULL for conversations this server hosts
 - `messages.seq` (the seq of its `msg.new`), so history and search use the same membership ranges as events
-- `protocol_ids` (later: our message id ↔ XMPP stanza-id ↔ Matrix event id ↔ provider id)
 - XMPP (`migrations/0007_xmpp.sql`): `xmpp_resources` (user, resource → device: each XMPP resource is an HCP device), `xmpp_message_ids` (the XMPP side of `protocol_ids`: the id an XMPP client gave a message; our stanza-id is the message id), `xmpp_uploads` (HTTP upload slots and download links → files), `xmpp_remote_cursors` (how far each contact on another XMPP server has been sent their events), `xmpp_push` (XEP-0357 registrations per device: app server, node, secret options), `xmpp_blocks` (XEP-0191 block lists: JIDs and domains elsewhere)
 - `calls` (`migrations/0003_calls.sql`: conversation, kind, caller and caller's device, state, times, current `participants`, everyone who `joined`, who `declined`; at most one not-ended call per conversation), and `messages.call_id` for the `hcp.call` log message. Call mutations lock the conversation row, then the call row, then `event_seq`
 
@@ -134,11 +139,5 @@ In one `REPEATABLE READ, READ ONLY` transaction: read `event_seq.v`, the user's 
 ## Search
 `messages.tsv` is a generated `tsvector` (`simple` config so names and mixed languages work; Devanagari tokenizes correctly, checked on Postgres 16 in both UTF-8 and C locales). Query with `websearch_to_tsquery('simple', $q)`, joined to the visibility rules (current or past membership range), newest first, limit 50. Also match `body->>'text' ILIKE '%' || $q || '%'` through the `pg_trgm` index, for partial words and Hinglish spellings; at household volume both are instant.
 
-## Web client
-- A separate React + TypeScript + Tailwind app in `web/`, built with Vite and hosted anywhere (it may move to its own repository). The user types a server address; the client reads `/.well-known/hcp` there and calls the absolute `api` URL. The service worker caches only the client's own shell, never API or media responses.
-- State: the token in `localStorage` (prototype), conversations and messages in memory, rebuilt from `GET /v1/sync` on load. Store the last `seq` in memory and resync on reconnect. Upsert messages by `id`.
-- Images load through the signed `url` on each file reference.
-- All user content via `textContent`. Render spans by building text nodes, never HTML strings.
-
-## Later: how XMPP and Matrix attach
-They are front doors that translate to the same core. The XMPP layer maps a JID to an address, stanza-id and origin-id to `protocol_ids`, MAM to history paging, and carbons to the event log. The Matrix layer maps rooms to conversations, events to messages, and `/sync` to the event log. Server-held encryption devices live in a `crypto_devices` table owned by the respective layer. Libraries: `mautrix-go` (MPL-2.0; includes goolm, a pure-Go Olm/Megolm) and `mellium.im/xmpp` (BSD-2, pre-1.0). Test against Complement (Matrix) and XMPP Interop Testing.
+## Web client, XMPP and Matrix
+See [`web/README.md`](../web/README.md), [`13-XMPP.md`](13-XMPP.md) and spec §10.10. The XMPP and bridge layers translate to the same core: they write through `internal/store` like the API does, and never insert into `events` themselves.
