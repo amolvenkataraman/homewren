@@ -94,10 +94,28 @@ func (s *Store) FedPeer(ctx context.Context, domain string) (FedPeer, bool, erro
 	return p, err == nil, err
 }
 
+// FedPeerKeyOK refuses a pairing that would replace a paired server's key:
+// whoever holds an invite could otherwise take over its conversations. An
+// admin who knows the server really has a new key removes it first.
+func (s *Store) FedPeerKeyOK(ctx context.Context, domain string, key []byte) error {
+	p, ok, err := s.FedPeer(ctx, domain)
+	if err != nil {
+		return err
+	}
+	if ok && p.Trust == TrustPaired && !bytes.Equal(p.Key, key) {
+		return errOtherKey(domain)
+	}
+	return nil
+}
+
+func errOtherKey(domain string) error {
+	return herr.Forbiddenf(domain + " is already paired with another key. If that server was really set up anew, remove it from the paired servers first, then pair again")
+}
+
 // SaveFedPeer records a pairing (trust paired) or an open peer's key (trust
 // open, cached until KeyExpires). The feed cursor is kept across key changes:
 // it counts the peer's events, not its keys. Pairing upgrades an open peer and
-// its users to paired; an open key never replaces a paired one.
+// its users to paired; nothing replaces a paired one's key.
 func (s *Store) SaveFedPeer(ctx context.Context, p FedPeer) error {
 	if p.Trust == "" {
 		p.Trust = TrustPaired
@@ -107,10 +125,16 @@ func (s *Store) SaveFedPeer(ctx context.Context, p FedPeer) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO fed_peers (domain, url, key, sas, trust, key_expires) VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (domain) DO UPDATE SET url=EXCLUDED.url, key=EXCLUDED.key, sas=EXCLUDED.sas, trust=EXCLUDED.trust,
 				key_expires=EXCLUDED.key_expires, status = CASE WHEN EXCLUDED.trust = 'paired' THEN 'paired' ELSE fed_peers.status END
-			WHERE EXCLUDED.trust = 'paired' OR fed_peers.trust = 'open'`,
+			WHERE fed_peers.trust = 'open' OR (EXCLUDED.trust = 'paired' AND EXCLUDED.key = fed_peers.key)`,
 			p.Domain, p.URL, p.Key, p.SAS, p.Trust, p.KeyExpires)
-		if err != nil || tag.RowsAffected() == 0 {
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			if p.Trust == TrustPaired {
+				return errOtherKey(p.Domain)
+			}
+			return nil
 		}
 		_, err = tx.Exec(ctx, `UPDATE users SET trust=$2 WHERE domain=$1 AND network='hcp' AND trust <> $2`, p.Domain, p.Trust)
 		return err
@@ -261,6 +285,13 @@ func (s *Store) CreateFedInvite(ctx context.Context, adminID string, secretHash 
 	return err
 }
 
+// FedInviteOpen reports whether an invite is unused and unexpired.
+func (s *Store) FedInviteOpen(ctx context.Context, secretHash []byte) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM fed_invites WHERE secret_hash=$1 AND used_at IS NULL AND expires_at > now())`, secretHash).Scan(&ok)
+	return ok, err
+}
+
 // UseFedInvite spends an unexpired, unused invite. ok is false otherwise.
 func (s *Store) UseFedInvite(ctx context.Context, secretHash []byte, domain string) (bool, error) {
 	tag, err := s.Pool.Exec(ctx, `UPDATE fed_invites SET used_at=now(), used_by=$2
@@ -334,8 +365,9 @@ func (s *Store) RemoteUser(ctx context.Context, addr string) (User, bool, error)
 // EnsureRemoteUser creates (or renames) the local row of a remote user.
 func (s *Store) EnsureRemoteUser(ctx context.Context, addr, name string) (User, error) {
 	var u User
+	_, own, _ := cutLast(strings.ToLower(strings.TrimSpace(addr)), "@") // the name is that server's own answer
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		id, _, err := s.resolveFedUser(ctx, tx, addr, name, true)
+		id, _, err := s.resolveFedUser(ctx, tx, own, addr, name, true)
 		if err != nil {
 			return err
 		}
@@ -347,8 +379,10 @@ func (s *Store) EnsureRemoteUser(ctx context.Context, addr, name string) (User, 
 
 // resolveFedUser maps a qualified address from a peer to a user row: one of
 // this server's users when the domain is ours, otherwise a remote user,
-// created when create is set. ok is false for an unknown user.
-func (s *Store) resolveFedUser(ctx context.Context, q querier, addr, name string, create bool) (string, bool, error) {
+// created when create is set. ok is false for an unknown user. from is the
+// server that says so: a known person's name changes only on their own
+// server's word.
+func (s *Store) resolveFedUser(ctx context.Context, q querier, from, addr, name string, create bool) (string, bool, error) {
 	a := strings.ToLower(strings.TrimSpace(addr))
 	if rest, ok := strings.CutPrefix(a, "xmpp:"); ok {
 		// Someone the host reaches over XMPP (spec §3.2): an XMPP contact here too.
@@ -379,7 +413,7 @@ func (s *Store) resolveFedUser(ctx context.Context, q querier, addr, name string
 	}
 	err := q.QueryRow(ctx, `SELECT id FROM users WHERE localpart=$1 AND domain IS NOT NULL`, a).Scan(&id)
 	if err == nil {
-		if create && name != "" {
+		if name = clipName(name); create && name != "" && from == dom {
 			if _, err := q.Exec(ctx, `UPDATE users SET display_name=$2 WHERE id=$1 AND display_name <> $2`, id, name); err != nil {
 				return "", false, err
 			}
@@ -437,6 +471,14 @@ func remoteID(ctx context.Context, q querier, key string) (string, error) {
 	return id, err
 }
 
+func clipName(name string) string {
+	name = strings.TrimSpace(name)
+	if r := []rune(name); len(r) > 100 {
+		name = string(r[:100])
+	}
+	return name
+}
+
 func upsertRemoteUser(ctx context.Context, q querier, r RemoteUser) (User, error) {
 	a := StripScheme(strings.ToLower(strings.TrimSpace(r.Addr)))
 	lp, dom, qualified := cutLast(a, "@")
@@ -446,10 +488,7 @@ func upsertRemoteUser(ctx context.Context, q querier, r RemoteUser) (User, error
 	if r.Network == "" || (r.Trust != TrustPaired && r.Trust != TrustOpen) {
 		return User{}, herr.BadRequestf("a remote user needs a network and a trust")
 	}
-	name := strings.TrimSpace(r.DisplayName)
-	if len([]rune(name)) > 100 {
-		name = string([]rune(name)[:100])
-	}
+	name := clipName(r.DisplayName)
 	newName := name
 	if newName == "" {
 		newName = lp
@@ -1258,7 +1297,7 @@ func (s *Store) CreateReplica(ctx context.Context, peer string, c *Conversation,
 		var mems []mem
 		local, onPeer := 0, 0
 		for _, m := range c.Members {
-			id, ok, err := s.resolveFedUser(ctx, tx, m.Addr, m.DisplayName, true)
+			id, ok, err := s.resolveFedUser(ctx, tx, peer, m.Addr, m.DisplayName, true)
 			if err != nil {
 				return err
 			}
@@ -1341,7 +1380,7 @@ func (s *Store) CreateReplica(ctx context.Context, peer string, c *Conversation,
 		// host's word only, so it counts for nothing here.
 		by := ""
 		if trigger != "" {
-			if id, ok, err := s.resolveFedUser(ctx, tx, trigger, "", false); err == nil && ok {
+			if id, ok, err := s.resolveFedUser(ctx, tx, peer, trigger, "", false); err == nil && ok {
 				for _, m := range mems {
 					if m.id == id && m.remote {
 						by = id
@@ -1461,7 +1500,7 @@ func (s *Store) ApplyFedEvent(ctx context.Context, peer string, e Event) (*Appli
 			if err := json.Unmarshal(e.Data, &d); err != nil {
 				return err
 			}
-			uid, ok, err := s.resolveFedUser(ctx, tx, d.Addr, d.DisplayName, true)
+			uid, ok, err := s.resolveFedUser(ctx, tx, peer, d.Addr, d.DisplayName, true)
 			if err != nil || !ok {
 				return err
 			}
@@ -1493,7 +1532,7 @@ func (s *Store) ApplyFedEvent(ctx context.Context, peer string, e Event) (*Appli
 			if err := json.Unmarshal(e.Data, &d); err != nil {
 				return err
 			}
-			uid, ok, err := s.resolveFedUser(ctx, tx, d.Addr, "", false)
+			uid, ok, err := s.resolveFedUser(ctx, tx, peer, d.Addr, "", false)
 			if err != nil || !ok {
 				return err
 			}
@@ -1539,7 +1578,7 @@ func (s *Store) ApplyFedEvent(ctx context.Context, peer string, e Event) (*Appli
 				return err
 			}
 			add := e.Type == "reaction.added"
-			uid, ok, err := s.resolveFedUser(ctx, tx, d.Addr, "", add)
+			uid, ok, err := s.resolveFedUser(ctx, tx, peer, d.Addr, "", add)
 			if err != nil || !ok {
 				return err
 			}
@@ -1562,7 +1601,7 @@ func (s *Store) ApplyFedEvent(ctx context.Context, peer string, e Event) (*Appli
 			if err := json.Unmarshal(e.Data, &d); err != nil {
 				return err
 			}
-			uid, ok, err := s.resolveFedUser(ctx, tx, d.Addr, "", false)
+			uid, ok, err := s.resolveFedUser(ctx, tx, peer, d.Addr, "", false)
 			if err != nil || !ok {
 				return err
 			}
@@ -1716,7 +1755,13 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 			return err
 		}
 	}
-	files := []FileRef{}
+	files, stored := []FileRef{}, []FileRef{}
+	if len(m.Files) > maxFiles {
+		return herr.BadRequestf("too many files")
+	}
+	if m.Fallback != nil && len([]rune(*m.Fallback)) > maxText {
+		return herr.BadRequestf("fallback is too long")
+	}
 	if !m.Deleted {
 		for _, f := range m.Files {
 			if !ids.ValidFile(f.ID) {
@@ -1726,10 +1771,11 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM files WHERE id=$1)`, f.ID).Scan(&have); err != nil {
 				return err
 			}
-			if !have {
-				return errors.New("file " + f.ID + " has not been fetched")
+			ref := FileRef{ID: f.ID, Mime: f.Mime, Size: f.Size, Name: f.Name, W: f.W, H: f.H, DurationMS: f.DurationMS}
+			files = append(files, ref)
+			if have { // otherwise its host couldn't give it (fed.fetchFile): downloading it is not_found
+				stored = append(stored, ref)
 			}
-			files = append(files, FileRef{ID: f.ID, Mime: f.Mime, Size: f.Size, Name: f.Name, W: f.W, H: f.H, DurationMS: f.DurationMS})
 		}
 	}
 	filesJSON, _ := json.Marshal(files)
@@ -1773,7 +1819,7 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 		replyTo, origin, m.Edited, m.Deleted, m.TS.Sent, recv, callID, voicemail); err != nil {
 		return err
 	}
-	for _, f := range files {
+	for _, f := range stored {
 		if _, err := tx.Exec(ctx, `INSERT INTO message_files (message_id, file_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, m.ID, f.ID); err != nil {
 			return err
 		}
@@ -1784,7 +1830,7 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 				continue
 			}
 			for _, a := range addrs {
-				uid, ok, err := s.resolveFedUser(ctx, tx, a, "", true)
+				uid, ok, err := s.resolveFedUser(ctx, tx, peer, a, "", true)
 				if err != nil || !ok {
 					continue
 				}
@@ -1821,7 +1867,7 @@ func (s *Store) ExpectFedEcho(msgID string) {
 func (s *Store) fedSender(ctx context.Context, tx pgx.Tx, convID, peer string, m *Message, echo string) (string, error) {
 	addr := strings.ToLower(strings.TrimSpace(m.From.Addr))
 	forged := herr.Forbiddenf(peer + " can't speak for " + addr + " in " + convID)
-	id, ok, err := s.resolveFedUser(ctx, tx, addr, "", false)
+	id, ok, err := s.resolveFedUser(ctx, tx, peer, addr, "", false)
 	if err != nil {
 		return "", err
 	}
@@ -1830,7 +1876,7 @@ func (s *Store) fedSender(ctx context.Context, tx pgx.Tx, convID, peer string, m
 		if _, dom, _ := strings.Cut(addr, "@"); dom != peer || strings.Contains(addr, ":") {
 			return "", forged
 		}
-		if id, ok, err = s.resolveFedUser(ctx, tx, addr, "", true); err != nil || !ok {
+		if id, ok, err = s.resolveFedUser(ctx, tx, peer, addr, "", true); err != nil || !ok {
 			return "", err
 		}
 		return id, nil

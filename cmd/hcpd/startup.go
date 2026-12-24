@@ -20,7 +20,7 @@ import (
 // public server the first account to sign up is not made admin
 // (store.FirstUserAdmin), so say how to make one.
 func checkRegistration(ctx context.Context, cfg config.Config, st *store.Store) error {
-	public := !store.LoopbackURL(cfg.PublicURL)
+	public := !cfg.OnlyThisMachine()
 	if public && st.Settings().Registration == "open" {
 		switch {
 		case cfg.AllowRegister:

@@ -170,6 +170,8 @@ func (s *Server) kickBuiltin() {
 	}
 }
 
+const noteSealed = "Its saved login doesn't open with this server's bridges key. Log in again."
+
 // builtinSource is the Server as the hosts' Source.
 type builtinSource struct{ s *Server }
 
@@ -196,8 +198,10 @@ func (src builtinSource) Wants(ctx context.Context, net string) ([]bridgehost.Wa
 				return nil, fmt.Errorf("reading bridge %s's saved login: %w", b.ID, err)
 			}
 			if err != nil {
-				s.builtin.log.Warn("a built-in bridge's secrets don't open", "bridge", b.ID, "err", err)
-				_ = s.st.SetBuiltinNote(ctx, b.ID, "Its saved login doesn't open with this server's bridges key. Log in again.")
+				if b.Builtin.Note == nil || *b.Builtin.Note != noteSealed {
+					s.builtin.log.Warn("a built-in bridge's secrets don't open", "bridge", b.ID, "err", err)
+					_ = s.st.SetBuiltinNote(ctx, b.ID, noteSealed)
+				}
 				continue
 			}
 			w.Account = acct
@@ -656,12 +660,16 @@ func (s *Server) builtinLogin(w http.ResponseWriter, r *http.Request) {
 	// A new login replaces the old device, which runs on until the new one
 	// is logged in and saved: a wrong password costs nothing.
 	var old *bridgehost.Account
+	var lost string
 	if b.Builtin.Device != nil {
 		var err error
 		var bad *badSecretError
 		if old, err = s.openAccount(ctx, b); err != nil && !errors.As(err, &bad) {
 			herr.Write(w, err)
 			return
+		}
+		if bad != nil { // nothing here can sign it out any more
+			lost = *b.Builtin.Device
 		}
 	}
 	pickle := make([]byte, 32)
@@ -734,6 +742,10 @@ func (s *Server) builtinLogin(w http.ResponseWriter, r *http.Request) {
 		out["warning"] = "Logged in, but the recovery key or passphrase didn't verify the new device. Verify it from another Matrix app, or log in again with the right key."
 	case !a.Verified:
 		out["warning"] = "Logged in. Without a recovery key or passphrase the new device isn't verified: other Matrix apps may mark it, and older encrypted messages stay unreadable here. Verify it from another Matrix app, or log in again with the key."
+	}
+	if lost != "" {
+		w, _ := out["warning"].(string)
+		out["warning"] = strings.TrimSpace(w + " The session from before, " + lost + ", is still signed in on your account: remove it in another Matrix app.")
 	}
 	writeJSON(w, 200, out)
 }

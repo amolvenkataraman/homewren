@@ -133,6 +133,7 @@ func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 	e.srv = httptest.NewUnstartedServer(nil)
 	e.srv.Start()
 	e.cfg.PublicURL = e.srv.URL
+	st.FirstUserAdmin = true
 	if err := st.Init(ctx, e.cfg.PublicURL); err != nil {
 		t.Fatal(err)
 	}

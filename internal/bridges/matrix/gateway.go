@@ -140,6 +140,7 @@ type account struct {
 	since  string // the /sync position in memory (the saved one may lag, see keys.go)
 	keys   *keyWaits
 	synced bool
+	joined bool // no accepted invitation is waiting to be joined (finishJoins)
 }
 
 // New makes a Gateway over a bridge's store. Call Hello, then Start.

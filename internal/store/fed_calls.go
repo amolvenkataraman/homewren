@@ -151,7 +151,7 @@ func (s *Store) applyFedCall(ctx context.Context, tx pgx.Tx, convID, peer string
 	people := func(addrs []string) ([]string, error) {
 		out := []string{}
 		for _, a := range addrs {
-			id, ok, err := s.resolveFedUser(ctx, tx, a, "", false)
+			id, ok, err := s.resolveFedUser(ctx, tx, peer, a, "", false)
 			if herr.As(err) != nil {
 				continue
 			}
@@ -317,7 +317,7 @@ func (s *Store) EndReplicaCall(ctx context.Context, peer, convID, callID string)
 // (ExpectFedCall). The host can't make our people call anyone.
 func (s *Store) fedCaller(ctx context.Context, tx pgx.Tx, convID, peer, addr string) (string, error) {
 	forged := herr.Forbiddenf(peer + " can't say that " + addr + " called in " + convID)
-	id, ok, err := s.resolveFedUser(ctx, tx, addr, "", false)
+	id, ok, err := s.resolveFedUser(ctx, tx, peer, addr, "", false)
 	if err != nil {
 		return "", err
 	}

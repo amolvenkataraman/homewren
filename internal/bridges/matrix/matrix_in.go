@@ -251,12 +251,56 @@ func (g *Gateway) onInvites(ctx context.Context, a *account, resp *mautrix.RespS
 			g.log.Warn("handling a Matrix invitation failed", "room", room, "err", err)
 		}
 	}
+	return g.finishJoins(ctx, a)
+}
+
+// finishJoins joins the rooms onInvite accepted. A join that fails, or that
+// a restart cuts short, is done again from the start by the next round, so a
+// portal never stays without its members, name, encryption and servers.
+func (g *Gateway) finishJoins(ctx context.Context, a *account) error {
+	if a.joined {
+		return nil
+	}
+	rooms, err := g.st.MarkedKeys(ctx, markJoin)
+	if err != nil {
+		return err
+	}
+	for _, room := range rooms {
+		err := g.guard("joining a room", func() error {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			mu := g.roomLock(room)
+			mu.Lock()
+			defer mu.Unlock()
+			p := g.st.Portal(room)
+			if p == nil || p.Request != "" {
+				return nil
+			}
+			return g.joinPortal(ctx, a, p)
+		})
+		if err != nil {
+			if transient(err) {
+				return err
+			}
+			g.log.Warn("joining a Matrix room failed", "room", room, "err", err)
+		}
+		if _, err := g.st.Unmark(ctx, markJoin, room); err != nil {
+			return err
+		}
+	}
+	a.joined = true
 	return nil
+}
+
+// joinLater marks an accepted invitation for finishJoins.
+func (g *Gateway) joinLater(ctx context.Context, a *account, room string) error {
+	a.joined = false
+	return g.st.MarkNow(ctx, markJoin, room)
 }
 
 // onInvite handles an invitation to the owner's account. The portal is
 // created with invited_by, so the owner's contact rules decide (spec
-// §10.4): a normal portal (the account joins at once), a request they
+// §10.4): a normal portal (the account joins next, finishJoins), a request they
 // accept or decline in HCP (the account joins only after accepting), or a
 // refusal (the invitation is left unanswered). Callers hold g.mu.
 func (g *Gateway) onInvite(ctx context.Context, a *account, room id.RoomID, inv *invite) error {
@@ -267,13 +311,7 @@ func (g *Gateway) onInvite(ctx context.Context, a *account, room id.RoomID, inv 
 		if p.Request != "" {
 			return nil
 		}
-		done, err := g.joining(ctx, a)
-		if err != nil {
-			return err
-		}
-		defer done()
-		_, err = a.cli.JoinRoomByID(ctx, room) // our join arrives in the timeline and adds the member
-		return err
+		return g.joinLater(ctx, a, p.RoomID)
 	}
 	ghost, err := g.ensureGhost(ctx, nil, room, id.UserID(inv.Inviter), "")
 	if err != nil {
@@ -310,7 +348,7 @@ func (g *Gateway) onInvite(ctx context.Context, a *account, room id.RoomID, inv 
 	if p.Request != "" {
 		return g.refreshServers(ctx, p) // waits in the owner's Requests until they answer
 	}
-	return g.joinPortal(ctx, a, p)
+	return g.joinLater(ctx, a, p.RoomID)
 }
 
 // joinPortal joins a's account to a portal's room and brings the HCP side

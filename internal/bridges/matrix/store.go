@@ -107,6 +107,7 @@ const (
 	markEvent  = "event"  // a Matrix event handled
 	markCmd    = "cmd"    // an owner's command answered
 	markInvite = "invite" // an invitation the owner's rules refused (kept)
+	markJoin   = "join"   // an accepted invitation whose room isn't joined and read yet
 	markEcho   = "echo"   // a change made in hcpd, to skip when it comes back
 	markPart   = "part"   // an HCP message with some of its files sent
 	markRan    = "ran"    // the bridge has run as this device here (kept)
@@ -550,6 +551,24 @@ func (s *Store) Marked(ctx context.Context, kind, key string) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// MarkedKeys lists the keys of a kind marked with MarkNow, oldest first.
+func (s *Store) MarkedKeys(ctx context.Context, kind string) ([]string, error) {
+	rows, err := s.q().QueryContext(ctx, `SELECT key FROM marks WHERE bridge_id=$1 AND kind=$2 ORDER BY at, key`, s.bridge, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		keys = append(keys, k)
+	}
+	return keys, rows.Err()
 }
 
 // Unmark forgets a mark; it reports whether there was one.

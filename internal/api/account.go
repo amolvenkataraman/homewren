@@ -264,6 +264,11 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	for _, d := range revoked {
 		s.hub.KillDevice(out.ID, d)
 	}
+	if req.Disabled != nil && *req.Disabled {
+		for _, a := range s.st.AgentsOf(out.ID) {
+			s.hub.KillDevice(a.UserID, a.DeviceID)
+		}
+	}
 	s.afterLeaving(r.Context(), out.ID, out.Left, out.Wake)
 	writeJSON(w, 200, out)
 }
@@ -280,7 +285,7 @@ func (s *Server) adminUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	// A server others can reach opens sign-up only when its operator said so
 	// in the environment too (hcpd refuses to start otherwise).
-	if req.Registration != nil && *req.Registration == "open" && !s.cfg.AllowRegister && !s.cfg.Insecure && !store.LoopbackURL(s.cfg.PublicURL) {
+	if req.Registration != nil && *req.Registration == "open" && !s.cfg.AllowRegister && !s.cfg.Insecure && !s.cfg.OnlyThisMachine() {
 		herr.Write(w, herr.Forbiddenf("open registration on a public server needs HCP_ALLOW_REGISTER=true in the server's environment"))
 		return
 	}

@@ -46,6 +46,9 @@ type Homeserver struct {
 	// before it is sent (what names it: sync, messages, members), as a
 	// broken or hostile homeserver would.
 	Mangle func(what, user string, body []byte) []byte
+	// Refuse, if set, may answer a client request with a status of its own
+	// (0: go on), as a homeserver that fails halfway through something.
+	Refuse func(user string, r *http.Request) int
 	// FailSend, if set, may refuse PUT …/send: a status other than 0 is
 	// the answer, with M_FORBIDDEN (4xx) or M_UNKNOWN (5xx).
 	FailSend func(room, sender, txn string) int
@@ -243,6 +246,12 @@ func (hs *Homeserver) auth(fn func(http.ResponseWriter, *http.Request, session))
 		if !ok {
 			mxErr(w, 401, "M_UNKNOWN_TOKEN", "unknown token")
 			return
+		}
+		if hs.Refuse != nil {
+			if status := hs.Refuse(s.user, r); status != 0 {
+				mxErr(w, status, "M_UNKNOWN", "the fake refused this request")
+				return
+			}
 		}
 		fn(w, r, s)
 	}
@@ -895,6 +904,16 @@ func (hs *Homeserver) buildSync(s session, tok string, since int) (map[string]an
 		found = true
 	}
 	for roomID, r := range joined {
+		if hs.newlyJoined(s.user, roomID, start) {
+			var before []any
+			var pos []int
+			for _, it := range hs.stream[:start] {
+				if it.room == roomID && !it.presence && it.toUser == "" && !it.ephemeral {
+					before, pos = append(before, it.evt), append(pos, it.pos)
+				}
+			}
+			r.timeline, r.pos = append(before, r.timeline...), append(pos, r.pos...)
+		}
 		tl := map[string]any{"events": nonNil(r.timeline), "limited": false}
 		if hs.TimelineLimit > 0 && len(r.timeline) > hs.TimelineLimit {
 			cut := len(r.timeline) - hs.TimelineLimit
@@ -916,6 +935,28 @@ func (hs *Homeserver) buildSync(s session, tok string, since int) (map[string]an
 		"device_unused_fallback_key_types": []string{"signed_curve25519"},
 	}
 	return resp, found
+}
+
+// newlyJoined reports whether user joined the room in the stream from start
+// on. As on a real server, the room's timeline then goes back before the
+// join: messages sent between the invitation and the join are in it.
+func (hs *Homeserver) newlyJoined(user, room string, start int) bool {
+	was, now := false, false
+	for i, it := range hs.stream {
+		if it.room != room || it.evt == nil || it.evt.Type != "m.room.member" || it.evt.StateKey == nil || *it.evt.StateKey != user {
+			continue
+		}
+		var c struct {
+			Membership string `json:"membership"`
+		}
+		_ = json.Unmarshal(it.evt.Content, &c)
+		is := c.Membership == "join"
+		if i >= start && is && !was {
+			now = true
+		}
+		was = is
+	}
+	return now
 }
 
 // ReleaseToDevice delivers the to-device messages HoldToDevice kept back.

@@ -11,11 +11,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/netip"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -47,9 +46,10 @@ type Store struct {
 	shareHook    atomic.Pointer[func()]                     // SetShareChanged (mirror.go)
 	ephTxns      ephTxns                                    // persist:false sends seen lately, by (device, txn) (ephemeral.go)
 
-	// FirstUserAdmin: the first account to sign up becomes the admin. Init
-	// sets it only for a loopback public URL (a test setup); a public
-	// server gets its admin from hcpd -create-admin.
+	// FirstUserAdmin: the first account to sign up becomes the admin. Set
+	// before Init, only for a server nobody else can reach
+	// (config.OnlyThisMachine); any other gets its admin from
+	// hcpd -create-admin.
 	FirstUserAdmin bool
 
 	// SetBuiltinState (builtin.go)
@@ -155,7 +155,6 @@ func (s *Store) Init(ctx context.Context, publicURL string) error {
 		return fmt.Errorf("bad media_key in server_meta: %w", err)
 	}
 	s.Signer = media.NewSigner(kb, publicURL)
-	s.FirstUserAdmin = LoopbackURL(publicURL)
 	if err := s.LoadBlockedHosts(ctx); err != nil {
 		return err
 	}
@@ -166,21 +165,6 @@ func (s *Store) Init(ctx context.Context, publicURL string) error {
 		return err
 	}
 	return s.loadSettings(ctx)
-}
-
-// LoopbackURL reports whether a URL's host is localhost or a loopback
-// address: a test setup nobody else can reach.
-func LoopbackURL(u string) bool {
-	p, err := url.Parse(u)
-	if err != nil {
-		return false
-	}
-	h := p.Hostname()
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return true
-	}
-	a, err := netip.ParseAddr(h)
-	return err == nil && a.Unmap().IsLoopback()
 }
 
 // Federation states of a conversation.
@@ -241,5 +225,9 @@ func (s *Store) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	if err := fn(tx); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	// A caller that gives up now must not leave it unknown whether this
+	// happened: the commit is always seen through.
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	return tx.Commit(cctx)
 }

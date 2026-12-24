@@ -441,7 +441,7 @@ func (s *SFU) Join(callID string, who Who, sid string, sig Signal) error {
 		if old.sid == sid {
 			old.attach(sig) // the same session from a new socket (a reconnect)
 			if who.Codec != "" {
-				old.room.setCodec(who.Codec)
+				old.room.useCodec(who.Codec)
 			}
 			return nil
 		}

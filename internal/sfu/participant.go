@@ -356,6 +356,12 @@ func (p *participant) takeTrack(src int, u *upTrack) {
 		u.readLoop()
 	}()
 	p.room.publish(u)
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed { // while it was being published: close may have missed it
+		p.room.unpublish(u)
+	}
 }
 
 // subscribe gives this participant u: a free slot of its kind, or a new one
@@ -382,8 +388,8 @@ func (p *participant) subscribe(u *upTrack) {
 		}
 	}
 	if free != nil {
+		free.setSource(u) // while p.mu is held: two tracks at once mustn't take the same slot
 		p.mu.Unlock()
-		free.setSource(u)
 		u.addSub(free)
 		return
 	}

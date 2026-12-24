@@ -1345,9 +1345,6 @@ func (s *Store) CreatePortal(ctx context.Context, b *Bridge, in PortalInput) (*C
 	if in.Type == "direct" && len(others) != 1 {
 		return nil, false, herr.BadRequestf("a direct portal pairs its owner with one bridged user")
 	}
-	if len(others)+1 > s.Settings().GroupLimit {
-		return nil, false, herr.New(herr.GroupSize, "group would exceed the size limit")
-	}
 	convID := ids.New(ids.Conversation)
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		var directKey *string

@@ -284,6 +284,11 @@ func (s *Server) fromRemote(ctx context.Context, el *Element) {
 				r.mu.Unlock()
 			}
 			r.handlePresence(el)
+			r.mu.Lock()
+			if _, in := r.rooms[to.local]; !in { // refused, or it left
+				delete(r.roomTo, to.local)
+			}
+			r.mu.Unlock()
 		case "message":
 			r.handleMessage(el)
 		case "iq":

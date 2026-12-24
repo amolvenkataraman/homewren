@@ -768,6 +768,50 @@ func TestHelloAndRateLimit(t *testing.T) {
 // An invitation from a stranger becomes a request when the person's rules
 // say so (spec §6.10, §10.4 invited_by): the account joins only after they
 // accept, and a declined request rejects the invitation.
+// A join that fails partway is finished later, wherever it stopped, also by
+// a bridge started anew; what was written meanwhile arrives.
+func TestInviteJoinedLater(t *testing.T) {
+	for _, fails := range []string{"/join", "/joined_members"} {
+		t.Run(fails, func(t *testing.T) {
+			e := setup(t)
+			charlie := e.hs.Client(t, charlieMX)
+			dave := e.hs.Client(t, daveMX)
+			resp, err := charlie.CreateRoom(e.ctx, &mautrix.ReqCreateRoom{Name: "Club", Invite: []id.UserID{aliceMX, daveMX}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			room := resp.RoomID
+			if _, err := dave.JoinRoomByID(e.ctx, room); err != nil {
+				t.Fatal(err)
+			}
+			e.hs.Refuse = func(user string, r *http.Request) int {
+				if user == aliceMX && (strings.HasSuffix(r.URL.Path, fails) || fails == "/join" && strings.Contains(r.URL.Path, "/join/")) {
+					return 503
+				}
+				return 0
+			}
+			if err := e.gw.SyncOnce(e.ctx, 0); err == nil {
+				t.Fatal("the sync went on though the room couldn't be joined")
+			}
+			text(charlie, e.ctx, t, room, "anyone here?")
+			e.hs.Refuse = nil
+			e.restart()
+			e.pump()
+			conv := e.h.ConvByRemote(room.String())
+			if got := strings.Join(texts(e.h.Messages(conv)), ","); got != "anyone here?" {
+				t.Fatalf("messages %q", got)
+			}
+			p := e.gw.st.Portal(room.String())
+			if len(p.Members) != 3 {
+				t.Fatalf("members %v, want Alice, Charlie and Dave", p.Members)
+			}
+			if left, err := e.gw.st.MarkedKeys(e.ctx, markJoin); err != nil || len(left) != 0 {
+				t.Fatalf("still waiting to join %v, %v", left, err)
+			}
+		})
+	}
+}
+
 func TestInviteAsRequest(t *testing.T) {
 	e := setup(t)
 	e.h.SetStrangers("alice", "requests")

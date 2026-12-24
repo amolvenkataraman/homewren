@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"strings"
@@ -26,16 +27,33 @@ func bodyDeadline(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions || r.Body == nil || r.Body == http.NoBody {
 		return
 	}
-	d := BodyReadTimeout
-	switch p := r.URL.Path; {
-	case p == "/v1/media", p == "/v1/fed/media", strings.HasPrefix(p, "/v1/xmpp-upload/"), strings.HasSuffix(p, "/import"):
-		d = UploadReadTimeout
-	}
+	d := bodyTimeout(r)
 	rc := http.NewResponseController(w)
 	if rc.SetReadDeadline(time.Now().Add(d)) != nil {
 		return // not supported by this writer (tests' recorders)
 	}
 	r.Body = &deadlineBody{ReadCloser: r.Body, rc: rc}
+}
+
+func bodyTimeout(r *http.Request) time.Duration {
+	switch p := r.URL.Path; {
+	case p == "/v1/media", p == "/v1/fed/media", strings.HasPrefix(p, "/v1/xmpp-upload/"), strings.HasSuffix(p, "/import"):
+		return UploadReadTimeout
+	}
+	return BodyReadTimeout
+}
+
+// finishWrites detaches a write from its connection: once it has started, it
+// runs to the end even if the client hangs up. Otherwise a phone losing its
+// signal as its message commits would leave the message stored with nobody
+// told about it. Reads (the long-poll and the WebSocket too) still stop with
+// their client.
+func finishWrites(r *http.Request) (*http.Request, context.CancelFunc) {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+		return r, func() {}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), bodyTimeout(r)+2*time.Minute)
+	return r.WithContext(ctx), cancel
 }
 
 // deadlineBody lifts the read deadline once the body has been read to the end.

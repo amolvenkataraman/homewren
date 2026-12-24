@@ -46,7 +46,7 @@ func durOr(d, def time.Duration) time.Duration {
 
 // writeCallMedia answers start and join: the call, and how to set up its
 // media (the client then sends call.join on its WebSocket; spec §6.9).
-func (s *Server) writeCallMedia(w http.ResponseWriter, _ *auth.Principal, res *store.CallResult) {
+func (s *Server) writeCallMedia(w http.ResponseWriter, res *store.CallResult) {
 	writeJSON(w, http.StatusOK, callResp{Call: res.Call, Media: callMedia{V: 2, ICEServers: []any{}}})
 }
 
@@ -76,7 +76,7 @@ func (s *Server) startCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.afterCall(r.Context(), res, p)
-	s.writeCallMedia(w, p, res)
+	s.writeCallMedia(w, res)
 }
 
 // GET /v1/conversations/{id}/call: the call in progress, or null (404 for non-members).
@@ -104,7 +104,7 @@ func (s *Server) joinCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.afterCall(r.Context(), res, p)
-	s.writeCallMedia(w, p, res)
+	s.writeCallMedia(w, res)
 }
 
 // POST /v1/calls/{id}/decline, /leave and /end answer 204.
@@ -132,15 +132,16 @@ func (s *Server) endCall(ctx context.Context, p *auth.Principal, id string) (*st
 	return s.st.EndCall(ctx, p.User, id)
 }
 
-// leaveCall applies the hint (this device left) together with who the
-// media server has connected, so the call ends at once when the leaver was
-// the last one in it, and closes this device's media session.
+// callLeft tells the XMPP side that someone here left a call.
 func (s *Server) callLeft(call, user string) {
 	if s.OnCallLeft != nil {
 		s.OnCallLeft(call, user)
 	}
 }
 
+// leaveCall applies the hint (this device left) together with who the
+// media server has connected, so the call ends at once when the leaver was
+// the last one in it, and closes this device's media session.
 func (s *Server) leaveCall(ctx context.Context, p *auth.Principal, id string) (*store.CallResult, error) {
 	res, err := s.st.LeaveCall(ctx, p.User, p.DeviceID, id, s.media.Connected(id))
 	if err == nil {

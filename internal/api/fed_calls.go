@@ -363,7 +363,7 @@ func (s *Server) forwardCall(w http.ResponseWriter, r *http.Request, host, convI
 		fail(err)
 		return
 	}
-	s.writeCallMedia(w, p, &store.CallResult{Call: mine})
+	s.writeCallMedia(w, &store.CallResult{Call: mine})
 }
 
 func (s *Server) leftCall(host, convID, callID, as string) {

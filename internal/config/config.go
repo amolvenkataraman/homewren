@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -107,6 +108,29 @@ const (
 	DefaultCallRingTimeout = 45 * time.Second
 	DefaultCallEmptyGrace  = 10 * time.Second
 )
+
+// OnlyThisMachine: nobody else can reach the server, because both its public
+// URL and the address it listens on are this machine's own. Only then may the
+// first person to sign up become the admin.
+func (c Config) OnlyThisMachine() bool {
+	host, _, err := net.SplitHostPort(c.Listen)
+	return err == nil && Loopback(host) && LoopbackURL(c.PublicURL)
+}
+
+// Loopback reports whether a host is localhost or a loopback address.
+func Loopback(h string) bool {
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(h)
+	return err == nil && a.Unmap().IsLoopback()
+}
+
+// LoopbackURL reports whether a URL's host is this machine's own.
+func LoopbackURL(u string) bool {
+	p, err := url.Parse(u)
+	return err == nil && Loopback(p.Hostname())
+}
 
 // CallsEnabled reports whether the Calls profile is on.
 func (c Config) CallsEnabled() bool { return c.Calls }

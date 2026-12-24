@@ -581,11 +581,14 @@ func (s *Store) AddMember(ctx context.Context, me User, convID, addr string) (*C
 		} else if ok {
 			return nil // already a member: idempotent
 		}
+		// The limit is for people: a room on another network has the members it has.
 		var count int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM members WHERE conv_id=$1 AND left_seq IS NULL`, convID).Scan(&count); err != nil {
+		var bridged bool
+		if err := tx.QueryRow(ctx, `SELECT count(*), (SELECT u.kind = 'bridged' FROM users u WHERE u.id = $2)
+			FROM members mb JOIN users m ON m.id = mb.user_id AND m.kind <> 'bridged' WHERE mb.conv_id=$1 AND mb.left_seq IS NULL`, convID, uid).Scan(&count, &bridged); err != nil {
 			return err
 		}
-		if count+1 > s.Settings().GroupLimit {
+		if count+1 > s.Settings().GroupLimit && !bridged {
 			return herr.New(herr.GroupSize, "group would exceed the size limit")
 		}
 		if err := s.checkRemoteMember(ctx, tx, convID, uid, fed); err != nil {
@@ -701,6 +704,16 @@ func (s *Store) RemoveMember(ctx context.Context, me User, convID, addr string) 
 			return ErrRelay("people from other servers or networks are in this group, and it needs an owner from this server: " +
 				"lock the group or remove them first")
 		}
+		if promoted, err := s.keepOwner(ctx, tx, convID); err != nil {
+			return err
+		} else if promoted {
+			c, err := s.convSnapshot(ctx, tx, convID)
+			if err != nil {
+				return err
+			}
+			_, err = appendEvent(ctx, tx, &convID, nil, "conv.updated", c)
+			return err
+		}
 		return s.tierEvent(ctx, tx, convID, tierBefore)
 	})
 	if err != nil {
@@ -711,6 +724,20 @@ func (s *Store) RemoveMember(ctx context.Context, me User, convID, addr string) 
 	}
 	c, err := s.GetConversation(ctx, me.ID, convID)
 	return c, uid, seq, err
+}
+
+// keepOwner makes the person from this server who has been in a group the
+// longest its owner when the last owner has left it (spec §6.4): otherwise
+// nobody could ever remove someone or change it again. A bridge's portal
+// is the bridge's to look after.
+func (s *Store) keepOwner(ctx context.Context, tx pgx.Tx, convID string) (bool, error) {
+	tag, err := tx.Exec(ctx, `UPDATE members SET role='owner' WHERE conv_id=$1 AND left_seq IS NULL AND user_id = (
+			SELECT mb.user_id FROM members mb JOIN users u ON u.id = mb.user_id
+			WHERE mb.conv_id=$1 AND mb.left_seq IS NULL AND mb.hold IS NULL AND u.kind = 'person' AND u.domain IS NULL AND u.disabled_at IS NULL
+			ORDER BY mb.joined_seq, u.localpart LIMIT 1)
+		AND NOT EXISTS (SELECT 1 FROM members WHERE conv_id=$1 AND left_seq IS NULL AND role='owner')
+		AND EXISTS (SELECT 1 FROM conversations WHERE id=$1 AND bridge_id IS NULL AND host IS NULL)`, convID)
+	return tag.RowsAffected() > 0, err
 }
 
 // MemberIDs returns the user IDs of a conversation's current members, plus

@@ -77,6 +77,7 @@ type Bot struct {
 
 	OwnerID  string `json:"-"`
 	DeviceID string `json:"-"`
+	ownerOff bool   // the owner's account is disabled
 }
 
 // Info is the bot's description (spec §6.1).
@@ -147,7 +148,7 @@ type botReg struct {
 }
 
 const botCols = `b.user_id, u.localpart, u.display_name, u.avatar, o.localpart, b.owner_id, b.device_id, b.about, b.public, b.reads,
-	b.reaches, b.commands, b.allow_refused, b.created_at, b.disabled_at IS NOT NULL, b.deleted_at IS NOT NULL`
+	b.reaches, b.commands, b.allow_refused, b.created_at, b.disabled_at IS NOT NULL, b.deleted_at IS NOT NULL, o.disabled_at IS NOT NULL`
 
 const botFrom = `FROM bots b JOIN users u ON u.id = b.user_id JOIN users o ON o.id = b.owner_id`
 
@@ -157,7 +158,7 @@ func scanBot(r pgx.Row) (*Bot, error) {
 	var reaches []string
 	var cmds []byte
 	if err := r.Scan(&b.ID, &b.Addr, &b.DisplayName, &b.Avatar, &info.Owner, &b.OwnerID, &b.DeviceID, &info.About, &info.Public, &info.Reads,
-		&reaches, &cmds, &b.AllowRefused, &b.CreatedAt, &b.Disabled, &b.Deleted); err != nil {
+		&reaches, &cmds, &b.AllowRefused, &b.CreatedAt, &b.Disabled, &b.Deleted, &b.ownerOff); err != nil {
 		return nil, err
 	}
 	b.CreatedAt = b.CreatedAt.UTC()
@@ -214,6 +215,9 @@ func (s *Store) botByLP(lp string) *Bot {
 	}
 	return nil
 }
+
+// live: the bot can act and be used.
+func (b *Bot) live() bool { return b != nil && !b.Disabled && !b.ownerOff && !b.Blocked() }
 
 // botInfo is the description userKind adds to a bot's User.
 func (s *Store) botInfo(userID string) *BotInfo {
@@ -765,6 +769,8 @@ func (s *Store) checkBotJoin(ctx context.Context, q querier, convID, adderID, us
 	switch {
 	case b.Disabled:
 		return errBot(b.DisplayName + " is disabled by an admin")
+	case b.ownerOff:
+		return errBot(b.DisplayName + " is off: its owner's account is disabled")
 	case b.Blocked():
 		r := b.refusedHost()
 		return errBot(b.DisplayName + " sends what it reads to " + r.Host + ", a refused third party; an admin must approve it before it can join conversations")
@@ -1094,7 +1100,7 @@ func (s *Store) ConvCommands(ctx context.Context, viewerID, convID string) ([]Co
 	out := []ConvCommand{}
 	for _, x := range list {
 		b := s.BotOf(x.id)
-		if b == nil || b.Disabled || b.Blocked() {
+		if !b.live() {
 			continue
 		}
 		for _, c := range b.Commands {
@@ -1137,7 +1143,7 @@ const InteractionTTL = 15 * time.Minute
 // current member of the conversation.
 func (s *Store) liveBotMember(ctx context.Context, q querier, convID, userID string) (*Bot, error) {
 	b := s.BotOf(userID)
-	if b == nil || b.Disabled || b.Blocked() {
+	if !b.live() {
 		return nil, herr.NotFoundf("no such bot here")
 	}
 	if _, ok, err := memberRole(ctx, q, convID, userID); err != nil {
@@ -1230,10 +1236,11 @@ func (s *Store) checkOptions(ctx context.Context, q querier, convID, fed string,
 	return out, nil
 }
 
-// purgeInteractions removes interactions a day old: their options can hold
-// what people typed, and a bot answers within 15 minutes.
-func (s *Store) purgeInteractions(ctx context.Context) {
-	s.Pool.Exec(ctx, `DELETE FROM interactions WHERE created_at < now() - interval '1 day'`)
+// PurgeInteractions removes interactions a day old: their options can hold
+// what people typed, and a bot answers within 15 minutes. Run hourly.
+func (s *Store) PurgeInteractions(ctx context.Context) error {
+	_, err := s.Pool.Exec(ctx, `DELETE FROM interactions WHERE created_at < now() - interval '1 day'`)
+	return err
 }
 
 // Invoke records a command invocation for the bot (interaction.new, to it
@@ -1296,7 +1303,6 @@ func (s *Store) Invoke(ctx context.Context, me User, deviceID, convID string, in
 	if id, ok, err := replay(); ok || err != nil {
 		return id, false, b.ID, err
 	}
-	s.purgeInteractions(ctx)
 	id := ids.New(ids.Interaction)
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		if _, _, err := lockConv(ctx, tx, convID); err != nil {
@@ -1365,7 +1371,6 @@ func (s *Store) Press(ctx context.Context, me User, deviceID, msgID, action stri
 	if err != nil {
 		return "", "", "", herr.BadRequestf("the bot that sent this is no longer here")
 	}
-	s.purgeInteractions(ctx)
 	id := ids.New(ids.Interaction)
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		if _, _, err := lockConv(ctx, tx, convID); err != nil {

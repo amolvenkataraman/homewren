@@ -291,7 +291,7 @@ Principle 10 is enforced with a shared list and two actions.
 - `members` lists current members, with each one's display name and read marker. Clients show people by display name, looking up a message's `from.addr` among the members.
 - `GET /v1/conversations` adds `last_message` (the latest message the viewer can see, possibly a tombstone) and `unread` to each.
 - A **direct** conversation has exactly two members, no title, and is unique per pair: creating it again returns the existing one. Both members are owners.
-- A **group** has a title (optional) and at most `limits.group_size` members. The creator is its owner.
+- A **group** has a title (optional) and at most `limits.group_size` members. Bridged people don't count, so a large room on another network can be a portal. The creator is its owner.
 - A remote member (§12.8) adds `network` (`hcp`, `xmpp`, or a bridge's `net`) and `trust` (`paired` or `open`).
 - `members` entries carry the member's `kind` (§6.1), absent for people, and bridged members their `bridged` `{net, remote}`. A bridge's portal (§10.4), or a conversation with a bridge's own user, adds `bridges` (§10.7).
 - `history` says what members can read: `joined` (default) means messages from when they joined; `shared` means the whole conversation. See §6.4.
@@ -325,9 +325,10 @@ Every conversation is local only when created. Opening it to federation is a del
 - **Messages** (history, search, `last_message`, file access, replying, reacting) follow the conversation's `history` setting:
   - `joined` (default): a member sees messages sent while they were a member.
   - `shared`: a member sees every message sent up to the time they left (all of them, while they are still a member), including messages from before they joined.
-- Past members can still page the history they could see, but nothing sent after they left.
+- Past members can still page the history they could see, but nothing sent after they left. They see those messages as they are now: an edit, a reaction or a deletion made later shows for them too.
 - An owner changes the setting with `PATCH /v1/conversations/{id}` `{"history": …}`; it applies to the whole history at once (switching to `shared` reveals earlier messages to current members) and emits `conv.updated`. Direct conversations ignore it.
 - Any member can add members and rename a group. An owner can remove anyone; anyone can remove themselves. `member.removed` is delivered to the removed user and is the last event they get for that conversation.
+- **A group always has an owner here.** When its last owner on this server leaves or is removed, the person on this server who has been in it longest becomes one, and a `conv.updated` says so. Bridged people, bots and people on other servers don't inherit it.
 - A new member's read marker starts at the conversation's current `last_n`.
 
 ### 6.5 Message
@@ -355,8 +356,8 @@ See `schemas/message.schema.json`. Example:
 ```
 Rules:
 - `txn` appears only on the viewer's own messages (any of their devices), wherever messages are served: the send response, events, history and `GET /messages/{id}`. A client matches it with `from.device` to replace its pending copy. Other members never see it.
-- `type` is `msg.text` (needs non-empty `body.text`), `msg.file` (needs at least one file; `body` is an optional caption), or a namespaced extension type such as `org.example.poll`, which MUST include `fallback` (plain text). Types starting with `hcp.` are reserved for messages the server writes (`hcp.call` and `hcp.recording`, §6.9, which have no `body`); clients can't send or edit them (`bad_request`).
-- `body.text` is at most 16,000 code points. `body.spans` offsets count Unicode code points in `body.text`, and `e` is exclusive. Span types: `bold`, `italic`, `code`, `link` (with an `http`, `https` or `mailto` `href`), and `mention` (with `addr`). No HTML anywhere.
+- `type` is `msg.text` (needs non-empty `body.text`), `msg.file` (needs at least one file; `body` is an optional caption), or a namespaced extension type such as `org.example.poll`, which MUST include `fallback` (plain text). `fallback` is at most 16,000 code points. Types starting with `hcp.` are reserved for messages the server writes (`hcp.call` and `hcp.recording`, §6.9, which have no `body`); clients can't send or edit them (`bad_request`).
+- `body.text` is at most 16,000 code points. `body.spans` offsets count Unicode code points in `body.text`, and `e` is exclusive. Span types: `bold`, `italic`, `code`, `link` (with an `http`, `https` or `mailto` `href`), and `mention` (with `addr`). All the `href`s and `addr`s of a message together are at most 64 KiB. No HTML anywhere.
 - At most 20 `files`. `reply_to` must be a message in the same conversation that the sender can see.
 - `n` is assigned by the host, starts at 1 per conversation, and has no gaps. Deleted messages keep their `n`.
 - `ts.recv` is authoritative; `ts.sent` is the client's claim.
@@ -392,7 +393,7 @@ Push wakes a device; it never carries message content. It goes only to a push di
 - An account is an **admin** or not. A server SHOULD NOT make the first account that signs up an admin when others can reach it (anyone could be first); the reference server makes admins from the command line (`hcpd -create-admin <username>`), and makes the first sign-up an admin only on a loopback test setup.
 - `GET /admin/users` → `[{id, addr, display_name, kind?, admin, disabled, reach, created_at, last_seen, devices}]`: this server's people and bots (`kind: "bot"`). Bridged people and bridges' own users are not accounts to manage here: an admin sees them with their bridges (§10.1, `GET /admin/bridges`). People on other servers aren't listed either.
 - `POST /admin/users` `{username, password, display_name?, admin?, reach?}` → `201`. Works when registration is closed. `reach` (§6.10) defaults to `open`.
-- `PATCH /admin/users/{addr}` `{display_name?, admin?, disabled?, password?, reach?}`. Disabling revokes the account's tokens and push subscriptions. A server MUST refuse to remove or disable its last admin (`forbidden`). Lowering `reach` makes the account leave every conversation now outside it, with `member.removed`; the answer lists them in `left: [{id, title}]`. Raising it changes nothing retroactively. Only people have a reach (`bad_request` for bots and bridged users).
+- `PATCH /admin/users/{addr}` `{display_name?, admin?, disabled?, password?, reach?}`. Disabling revokes the account's tokens and push subscriptions. A server MUST refuse to remove or disable its last admin (`forbidden`). Lowering `reach` makes the account leave every conversation now outside it, with `member.removed`; the answer lists them in `left: [{id, title}]`. Raising it changes nothing retroactively. Only people have a reach (`bad_request` for bots and bridged users). `admin`, `disabled` and `password` don't apply to bots either (`bad_request`): `PATCH /admin/bots/{addr}` manages those (§11).
 - `GET /admin/settings` and `PATCH /admin/settings` `{registration: "open"|"closed", group_limit, call_recording: "anyone"|"starter"|"off"}`. Group limit is 2 to 500; lowering it doesn't remove anyone. `call_recording` says who may record a call (§6.9); on a call through a bridge (§10.11) the `starter` is the person here who is in it, also when the call came from outside. There is no setting that records calls by itself, and none that hides a recording from the people in it.
 - Every other endpoint answers `forbidden` to non-admins.
 
@@ -419,7 +420,7 @@ A call belongs to a conversation and has at most one at a time. Media never goes
 | `GET /conversations/{id}/call` | | `200` with the call in progress, or `null` when there is none |
 | `POST /calls/{id}/join` | | `{call, media}`: answer, rejoin, or join from another device. `not_found` once the call has ended |
 | `POST /calls/{id}/decline` | | `204`. Adds you to `declined`. In a direct conversation this ends the call (`declined`); in a group the call goes on, unless every other member has now declined before anyone answered, which ends it as `declined`. The caller can't decline (`bad_request`) |
-| `POST /calls/{id}/leave` | | `204`. This device hung up: its media session closes |
+| `POST /calls/{id}/leave` | | `204`. This device hung up: its media session closes. In a direct call that was answered, the call ends once one of the two has left with all their devices |
 | `POST /calls/{id}/end` | | `204`. Ends it for everyone: the caller, or an owner of a group (anyone else: `forbidden`). Ending an ended call does nothing |
 | `POST /calls/{id}/recording` | | `200` with the Call once it is being recorded (Recording, below). From a device in the call. `forbidden` when the admin doesn't allow it, `conflict.call` when someone may not have been told, or it is recorded already, `limit.upload_quota` when there is no room |
 | `DELETE /calls/{id}/recording` | | `204`. Stops it: anyone in the call may |
@@ -995,7 +996,7 @@ A bot is an account driven by a program, as on Discord. Examples: a weather look
   - `DELETE /bots/{addr}` → `204` deletes the bot. It leaves every conversation (`member.removed`), its token, commands and webhooks go, and its messages stay under its name. Its username stays taken.
 - **Who can make bots** is discovery's `bots.create`, which is `everyone`, `admins` (the default: a bot's webhook is a public URL) or `off`. The admin sets it with `PATCH /admin/settings` `{bots}`. Existing bots keep working.
 - **Admin oversight.** `GET /admin/bots` lists every bot, deleted ones included. `PATCH /admin/bots/{addr}` `{disabled?, allow_refused?}` → Bot controls one:
-  - `disabled: true` stops its token (its connections close). It stays in its conversations, silent, and can't be added anywhere until it is `false` again.
+  - `disabled: true` stops its token (its connections close). Disabling the bot's owner does the same to all of their bots, for as long as the owner is disabled. It stays in its conversations, silent, and can't be added anywhere until it is `false` again.
   - `allow_refused` approves a bot that reaches a refused host (below). Setting it back to `false` makes such a bot leave every conversation.
 - A bot is a User with `kind: "bot"` and `bot: {owner, about, public, reads, reaches}` (§6.1).
 - **Finding bots.** `GET /users` lists public bots and your own bots, never other people's private ones.
@@ -1115,6 +1116,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
 - **Open.** Any HCP server that allows the open tier MAY federate with another that does, without pairing, the way mail and XMPP servers do.
   - The server is identified by its domain. Its key is `federation.key` in `https://<domain>/.well-known/hcp` (§4), fetched over TLS with a certificate valid for that domain from a public CA, and its URL is `federation.url`.
   - Servers cache an open peer's key for at most an hour. A request whose signature fails with a cached key makes the receiver fetch the key again, once.
+  - Looking up an unknown server means a request to a domain the caller chose, so a receiver SHOULD limit how many an address can cause (the reference server: 20, then one every 10 seconds).
   - Anyone who controls the domain's web server can act as that server. So a conversation with an open-tier server is `platform` ("Unverified server", §5.4).
   - A server MUST NOT connect to an open-tier peer at a loopback, private, link-local, CGNAT or other non-public address, judged on the resolved address after DNS. Otherwise anyone with a domain could point it at the household's own network. Paired servers may use private addresses (a LAN or VPN), and so may the URL in an invite an admin pasted.
 - **Upgrading.** Pairing with a server already known through the open tier upgrades it to paired in place. Conversations, people and the feed cursor stay as they are.
@@ -1133,6 +1135,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
   3. A checks the signature against the key in the body, spends the invite (`forbidden` if it is unknown, used or expired), stores B, and answers `{domain, url, key, nonce}`, signed with its own key. `nonce` is 16 random bytes (base64url) that A chooses only after it has received B's key.
   4. B checks that the answer is signed by the key in the invite and names the same domain, then stores A → `201` peer.
   5. Both admins now see the same **comparison code** (`sas`), six digits such as `482 913`: SHA-256 over `hcp-fed-sas-v1`, the two public keys in byte order, the secret and the nonce, reduced to six digits. The nonce stops anyone who intercepted the invite from trying about a million keys of their own until one gives matching digits: they must commit to a key before learning the nonce. They read it to each other by phone or in person. Different codes mean someone in the middle used the invite: remove the peer and pair again.
+  6. **Pairing never replaces a key.** When either side already has a paired peer at that domain with another key, pairing fails (`forbidden`), so an invite can't be used to take over a known server's name. An admin removes the old peer first. A server checks that an invite is known and unused before it makes any request to the URL in the caller's body.
 - **Peers.**
   - `GET /admin/federation/peers` → `[{domain, url, key, fingerprint, sas, trust, status, version, features, via, cursor, last_ok, last_error, warning?}]`. `trust` is `paired` or `open`; `via` names a third-party proxy seen in front of the peer.
   - `PATCH /admin/federation/peers/{domain}` `{status: "paired" | "disabled"}` pauses or resumes a peer. A disabled peer's requests get `federation.unpaired`, and it isn't pulled.
@@ -1194,6 +1197,8 @@ Federation lets people on different HCP servers share conversations. It keeps th
   - Messages are upserted by id. `msg.new` stores the message with the host's `n` (a tombstone if it is already deleted). `msg.edited` replaces the body. `msg.deleted` purges the body, files, reactions and revisions. Membership, reactions and read markers are mirrored.
   - Every change writes a local event, so apps see it.
   - A server accepts events only for conversations the sending server hosts.
+  - **Names.** What a person is called comes from their own server. A name another server gives them is used only when the person isn't known here yet.
+  - **An event that can't be applied** (malformed, or outside the limits of §6.5) is skipped and logged, so one bad event never holds up those after it. A failure on the receiving side, such as its database being away, is retried.
 - `GET /fed/info` → `{version, features}`: the server's protocol version and the features it carries across servers (§2.1). Pulling servers fetch it when they start pulling and refresh it regularly (the reference server: every 6 hours).
 
 ### 12.6 Writes to the host
@@ -1206,13 +1211,15 @@ Federation lets people on different HCP servers share conversations. It keeps th
   - `update` `{title?, federation?, history?, federation_peers?}`;
   - the `call_` operations of §12.11.
   - `id` (1 to 128 bytes) makes retries safe. The host answers a repeated `id` with its first answer, for 7 days.
-- The host checks each write as it would for its own users, and answers with the usual errors (§9).
+- The host checks each write as it would for its own users, and answers with the usual errors (§9). It refuses `origin` and `actions` on a message (`bad_request`), as those belong to bridges and bots, which don't cross servers.
 - `seq` is the host's event `seq` for the write, or 0 when nothing changed. The calling server pulls until its cursor reaches it before it answers its app.
 
 ### 12.7 Files
 - Files flow to the host by upload, and from the host by fetch.
 - Before it forwards a message with files, the sender's server uploads each one with `POST /fed/media`: the raw bytes, their `Content-Type`, and `HCP-Fed-As: <username>` → File.
 - A server that receives a message with files fetches each one it lacks with `GET /fed/media/{id}`. The host allows it when a user on the caller's domain uploaded the file or can see a message that carries it. The server checks the hash, stores the file, and serves it to its own apps, which only ever download from their own server.
+  - When the host doesn't have the file, refuses it, or sends other bytes, the message is kept without it: its file reference stays, without a `url`, and apps show that the file isn't available.
+  - Files for a request nobody has accepted, beyond the first 20 messages, or declined, aren't fetched.
 
 ### 12.8 People on other servers
 - A server keeps one record for each remote person, made when they first appear (added to a conversation, or in a peer's feed). It holds their qualified address, their display name, the `network` that reaches them (`hcp`, or `xmpp` for XMPP server-to-server contacts) and their server's `trust` (`paired` or `open`).
@@ -1453,6 +1460,7 @@ An XMPP app signed in here can call, and be called by, the server's other people
 - **Not carried in v0.1:** group calls, calls through a bridge or with someone on another HCP server (these ring in HCP apps only, and an app's `<propose/>` to one is rejected), ICE restart (an app that changes networks has to call again), adding a picture to a voice call (`content-reject`), and recording: these apps can't show that a call is recorded, so a call with one isn't (§6.9, `unsupported`).
 
 ## Appendix: changes from the first draft
+- Review of 24 December 2026: limits on `fallback` and on links and mentions (§6.5); a group always has an owner (§6.4); bridged people don't count towards the group size (§6.1); disabling a person stops their bots (§11); pairing never replaces a key, and names come only from a person's own server (§12).
 - Status outside the server (§6.12, 21 December 2026): over a yellow lock or better, to people with an accepted chat, with a per-person switch (`/me/status-sharing`); `POST /fed/presence` (§12.10) and the feature `presence` between servers; `GET /bridge/owner/presence` (§10.3); XMPP contacts elsewhere and gateways get the combined presence instead of an app's own (§14.3, §14.13). Before, presence never left the server.
 - Presence (§6.12): online, idle, do not disturb, invisible and offline among the people on one server, Discord's model; a stored status with an expiry; `mobile` when only phones are in use; a `presence` WebSocket op and ephemeral `presence` and `presence.snapshot` events; `GET /presence`, `GET` and `PUT /me/status`; quiet pushes in do not disturb; XMPP apps as devices and the combined presence from the resource `hcp`; bridges' `connected`. `GET /users` and `GET /admin/users` no longer list bridges' own users or bridged people.
 - The Federation profile (§12), replacing the outline: two tiers (paired servers with pinned keys and a comparison code; open servers known by their domain's published key), Ed25519-signed requests and responses over TLS, one host per conversation with replicas elsewhere, a pull feed (`/fed/events`) with a saved cursor, forwarded writes with idempotency ids, files uploaded to and fetched from the host, `federation_peers` per conversation, and the errors `federation.unpaired`, `federation.peer_not_allowed` and `federation.unavailable`. Versions and features (§2.1): `version` and `features` in discovery, and per-conversation `features` as what every party supports. Conversation `tier` and `security`, and the five lock levels (`local`, `secure`, `platform`, `middleman`, `compromised`, §5.4). "Later profiles" is now §13.

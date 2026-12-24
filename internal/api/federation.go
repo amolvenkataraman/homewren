@@ -84,6 +84,7 @@ func (s *Server) EnableFederation(ctx context.Context, o FedOptions) error {
 	}
 	f := fed.New(s.st, s.disk, id, fed.Options{Domain: s.cfg.Domain, URL: o.URL, Mode: o.Mode, RootCAs: o.RootCAs,
 		VerifyDomain: o.VerifyDomain, DiscoveryURL: o.DiscoveryURL, UploadMax: s.cfg.UploadMax, PollTimeout: o.PollTimeout, OpenAllowPrivate: o.OpenAllowPrivate})
+	f.ClientIP = s.clientIP
 	f.OnApplied = func(res *store.Applied) { s.fedApplied(ctx, res) }
 	s.fed = f
 	s.mirror.SetSender(store.ShareHCP, s.sendFedPresence) // mirror.go
@@ -575,6 +576,12 @@ func (s *Server) fedSend(w http.ResponseWriter, r *http.Request, peer store.FedP
 		return
 	}
 	req.Persist = nil // ephemeral messages don't cross servers in v0.1
+	// Only a server's own bridges and bots set these (spec §10.4, §11.6),
+	// and neither works in conversations hosted elsewhere.
+	if req.Origin != nil || req.Actions != nil {
+		herr.Write(w, herr.BadRequestf("origin and actions don't cross servers"))
+		return
+	}
 	// A request holds at most store.MaxHeldMessages (spec §6.10).
 	if full, err := s.st.RequestFull(r.Context(), convID); err != nil {
 		herr.Write(w, err)
@@ -789,8 +796,11 @@ func (s *Server) fedDownload(w http.ResponseWriter, r *http.Request, peer store.
 		herr.Write(w, err)
 		return
 	}
-	f, ferr := os.Open(s.disk.Path(id))
-	if !ok || !have || ferr != nil {
+	var f *os.File
+	if ok && have {
+		f, err = os.Open(s.disk.Path(id))
+	}
+	if f == nil || err != nil {
 		herr.Write(w, herr.NotFoundf("no such file"))
 		return
 	}
@@ -805,7 +815,7 @@ type fedStream struct {
 	mime string
 }
 
-// --- forwarding client writes in conversations hosted elsewhere ---// --- forwarding client writes in conversations hosted elsewhere ---
+// --- forwarding client writes in conversations hosted elsewhere ---
 
 // fedRoute wraps authenticated client handlers. Writes in a replica (a
 // conversation hosted on another server) go to the host; requests that name
@@ -1037,7 +1047,11 @@ func (s *Server) forwardSend(w http.ResponseWriter, r *http.Request, local http.
 		local(w, r)
 		return
 	}
-	if err := in.Validate(); err != nil {
+	err = in.Validate()
+	if err == nil {
+		err = agentFields(p, &in)
+	}
+	if err != nil {
 		herr.Write(w, err)
 		return
 	}

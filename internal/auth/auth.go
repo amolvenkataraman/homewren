@@ -10,7 +10,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"net/http"
 	"runtime/debug"
@@ -221,6 +220,3 @@ func Middleware(st *store.Store, next http.HandlerFunc) http.HandlerFunc {
 func WithPrincipal(ctx context.Context, p *Principal) context.Context {
 	return context.WithValue(ctx, ctxKey{}, p)
 }
-
-// ErrNoPrincipal is returned when a handler runs without auth.
-var ErrNoPrincipal = errors.New("no principal")

@@ -68,7 +68,8 @@ func (s *Store) DeviceByToken(ctx context.Context, tokenHash []byte) (string, Us
 	var seen *time.Time
 	err := s.Pool.QueryRow(ctx, `SELECT d.id, d.last_seen, u.id, u.localpart, u.display_name, u.avatar, u.kind
 		FROM devices d JOIN users u ON u.id = d.user_id
-		WHERE d.token_hash=$1 AND d.revoked_at IS NULL AND u.disabled_at IS NULL`, tokenHash).
+		WHERE d.token_hash=$1 AND d.revoked_at IS NULL AND u.disabled_at IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM bots b JOIN users o ON o.id = b.owner_id WHERE b.user_id = u.id AND o.disabled_at IS NOT NULL)`, tokenHash).
 		Scan(&dev, &seen, &u.ID, &lp, &u.DisplayName, &u.Avatar, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", u, herr.New(herr.AuthRequired, "missing or bad token")

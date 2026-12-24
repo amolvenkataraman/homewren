@@ -84,26 +84,40 @@ func TestCheckRegistration(t *testing.T) {
 	}
 	// Loopback test setups keep the old behaviour.
 	lo := testStore(t, "http://127.0.0.1:8080", true)
-	if err := checkRegistration(ctx, config.Config{PublicURL: "http://127.0.0.1:8080"}, lo); err != nil {
+	if err := checkRegistration(ctx, config.Config{PublicURL: "http://127.0.0.1:8080", Listen: "127.0.0.1:8080"}, lo); err != nil {
 		t.Fatalf("loopback: %v", err)
 	}
 }
 
-// Finding 6: on a public server the first sign-up is not made admin; on a
-// loopback test setup it still is.
-func TestFirstUserAdminOnlyOnLoopback(t *testing.T) {
-	ctx := context.Background()
+// Only a server nobody else can reach makes its first sign-up the admin: a
+// server on the wifi with the default (localhost) public URL doesn't.
+func TestOnlyThisMachine(t *testing.T) {
 	for _, tc := range []struct {
-		url   string
-		admin bool
-	}{{"https://chat.example.org", false}, {"http://localhost:8443", true}, {"http://[::1]:8080", true}, {"http://192.168.1.10:8080", false}} {
-		st := testStore(t, tc.url, true)
+		listen, url string
+		want        bool
+	}{
+		{"127.0.0.1:8443", "http://localhost:8443", true}, {"[::1]:8080", "http://[::1]:8080", true}, {"localhost:1", "https://127.0.0.1:1", true},
+		{":8443", "https://localhost:8443", false}, {"0.0.0.0:8443", "https://localhost:8443", false}, {"192.168.1.10:8443", "https://localhost:8443", false},
+		{"127.0.0.1:8443", "https://chat.example.org", false},
+	} {
+		if got := (config.Config{Listen: tc.listen, PublicURL: tc.url}).OnlyThisMachine(); got != tc.want {
+			t.Errorf("%s with %s: %v, want %v", tc.listen, tc.url, got, tc.want)
+		}
+	}
+}
+
+// The first sign-up becomes the admin only when main said so.
+func TestFirstUserAdmin(t *testing.T) {
+	ctx := context.Background()
+	st := testStore(t, "http://localhost:8443", true)
+	for _, want := range []bool{false, true} {
+		st.FirstUserAdmin = want
 		u, err := st.CreateUser(ctx, "alice", "Alice", "x")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ok, _ := st.IsAdmin(ctx, u.ID); ok != tc.admin {
-			t.Errorf("%s: first user admin = %v, want %v", tc.url, ok, tc.admin)
+		if ok, _ := st.IsAdmin(ctx, u.ID); ok != want {
+			t.Errorf("first user admin = %v, want %v", ok, want)
 		}
 		st.Pool.Exec(ctx, `DELETE FROM users`)
 	}

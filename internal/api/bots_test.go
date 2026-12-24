@@ -552,6 +552,9 @@ func TestBOT4Commands(t *testing.T) {
 	if _, err := e.pool.Exec(context.Background(), `UPDATE interactions SET created_at = now() - interval '2 days' WHERE id=$1`, id); err != nil {
 		t.Fatal(err)
 	}
+	if err := e.st.PurgeInteractions(context.Background()); err != nil { // hcpd runs it hourly
+		t.Fatal(err)
+	}
 	invoke(bob, "i2", map[string]any{"item": "bread"})
 	ints = evOfType(bot.poll(botFeed, 0).Events, "interaction.new")
 	if len(ints) != 2 || !strings.Contains(string(ints[0].Data), `"expired":true`) || strings.Contains(string(ints[0].Data), "milk") {

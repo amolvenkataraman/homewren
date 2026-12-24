@@ -86,6 +86,7 @@ func (p *peer) told(state string, confirm bool) recordingFrame {
 
 func begin(t *testing.T, s *SFU, h *heard, ps ...*peer) {
 	t.Helper()
+	n := h.all() // from an earlier recording
 	asked := make(chan error, 1)
 	go func() {
 		asked <- s.AskRecording(context.Background(), "k_rec", Recording{ID: "r1", By: "alice", Since: time.Now()})
@@ -98,7 +99,7 @@ func begin(t *testing.T, s *SFU, h *heard, ps ...*peer) {
 	if err := <-asked; err != nil {
 		t.Fatal(err)
 	}
-	if h.all() != 0 {
+	if h.all() != n {
 		t.Fatal("sound was recorded before the recording began")
 	}
 	if err := s.BeginRecording("k_rec", "r1", h); err != nil {

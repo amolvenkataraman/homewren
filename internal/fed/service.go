@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"hcpd/internal/herr"
+	"hcpd/internal/limit"
 	"hcpd/internal/media"
 	"hcpd/internal/safe"
 	"hcpd/internal/store"
@@ -75,6 +76,12 @@ type Service struct {
 	// OnApplied is called after a peer's event changed something here (to
 	// wake clients and send pushes).
 	OnApplied func(*store.Applied)
+	// ClientIP says where a request came from, also behind a proxy.
+	ClientIP func(*http.Request) string
+
+	// lookups bounds the discovery fetches that requests from servers not
+	// verified yet can cause, for each address they come from.
+	lookups *limit.Limiter
 
 	down  downPeers // peers that couldn't be reached a moment ago (down.go)
 	mu    sync.Mutex
@@ -119,7 +126,9 @@ func New(st *store.Store, disk *media.Disk, id *Identity, opt Options) *Service 
 			// A signature covers one path; never follow a redirect.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		locks: map[string]*sync.Mutex{}, loops: map[string]context.CancelFunc{}, wakeCh: make(chan struct{})}
+		locks: map[string]*sync.Mutex{}, loops: map[string]context.CancelFunc{}, wakeCh: make(chan struct{}),
+		lookups:  limit.New(20, 10*time.Second),
+		ClientIP: func(r *http.Request) string { return r.RemoteAddr }}
 	return f
 }
 
@@ -430,7 +439,6 @@ type discovery struct {
 	} `json:"federation"`
 }
 
-// fetchDiscovery reads a domain's discovery document over WebPKI TLS.
 // FallbackFunc reaches someone on another network by address.
 type FallbackFunc func(ctx context.Context, addr string) (store.User, error)
 
@@ -458,6 +466,7 @@ func IsNotHCP(err error) bool {
 	return errors.As(err, &n)
 }
 
+// fetchDiscovery reads a domain's discovery document over WebPKI TLS.
 func (f *Service) fetchDiscovery(ctx context.Context, domain string) (*discovery, error) {
 	u := f.opt.DiscoveryURL(domain)
 	if !strings.HasPrefix(u, "https://") {
@@ -578,6 +587,14 @@ func (f *Service) PeerFor(ctx context.Context, r *http.Request) (store.FedPeer, 
 	if err := CheckEnvelope(r, f.opt.Domain); err != nil {
 		return store.FedPeer{}, store.ErrUnpaired(err.Error())
 	}
+	p, ok, err := f.st.FedPeer(ctx, from)
+	if err != nil {
+		return p, err
+	}
+	known := ok && (p.Trust == store.TrustPaired || (p.KeyExpires != nil && time.Now().Before(*p.KeyExpires)))
+	if !known && f.openOK() && !f.lookups.Allow(limit.IPKey(f.ClientIP(r))) {
+		return store.FedPeer{}, &herr.Error{Code: herr.RateLimited, Message: "too many servers to verify, try again shortly", RetryAfter: 10}
+	}
 	return f.usablePeer(ctx, from)
 }
 
@@ -587,6 +604,9 @@ func (f *Service) VerifyHash(ctx context.Context, r *http.Request, p store.FedPe
 	err := VerifyRequestHash(r, sum, p.Key, f.opt.Domain)
 	if errors.Is(err, ErrBadSignature) && p.Trust == store.TrustOpen && f.openOK() {
 		// The open peer may have a new key: refetch once.
+		if !f.lookups.Allow(limit.IPKey(f.ClientIP(r))) {
+			return p, store.ErrUnpaired(err.Error())
+		}
 		var err2 error
 		if p, err2 = f.openPeer(ctx, p.Domain); err2 == nil {
 			err = VerifyRequestHash(r, sum, p.Key, f.opt.Domain)
@@ -642,10 +662,8 @@ func (f *Service) Pair(ctx context.Context, invite string) (store.FedPeer, error
 	if inv.Domain == f.opt.Domain {
 		return store.FedPeer{}, herr.BadRequestf("that invite is from this server")
 	}
-	for _, h := range []string{inv.Domain} {
-		if err := thirdparty.Check(h, "federate with"); err != nil {
-			return store.FedPeer{}, &herr.Error{Code: herr.TransportThirdParty, Message: err.Error(), HTTP: 403}
-		}
+	if err := thirdparty.Check(inv.Domain, "federate with"); err != nil {
+		return store.FedPeer{}, &herr.Error{Code: herr.TransportThirdParty, Message: err.Error(), HTTP: 403}
 	}
 	if err := thirdparty.CheckURL(inv.URL, "federate with"); err != nil {
 		var tp *thirdparty.Error
@@ -656,6 +674,9 @@ func (f *Service) Pair(ctx context.Context, invite string) (store.FedPeer, error
 	}
 	key, _ := ParseKey(inv.Key)
 	secret, _ := b64.DecodeString(inv.Secret)
+	if err := f.st.FedPeerKeyOK(ctx, inv.Domain, key); err != nil {
+		return store.FedPeer{}, err
+	}
 	if f.opt.VerifyDomain {
 		if err := f.verifyDomain(ctx, inv.Domain, key); err != nil {
 			return store.FedPeer{}, err
@@ -694,6 +715,8 @@ func (f *Service) Pair(ctx context.Context, invite string) (store.FedPeer, error
 	return p, err
 }
 
+func errInvite() error { return herr.Forbiddenf("that invite is unknown, used or expired") }
+
 // AcceptPair answers POST /fed/pair (the inviting side). The request is
 // signed with the key it carries, which proves the sender holds it.
 func (f *Service) AcceptPair(ctx context.Context, r *http.Request, body []byte) ([]byte, error) {
@@ -725,6 +748,15 @@ func (f *Service) AcceptPair(ctx context.Context, r *http.Request, body []byte) 
 	if err != nil || len(secret) != 32 {
 		return nil, herr.BadRequestf("bad secret")
 	}
+	// Before anything is fetched or spent for a stranger.
+	if ok, err := f.st.FedInviteOpen(ctx, SecretHash(secret)); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, errInvite()
+	}
+	if err := f.st.FedPeerKeyOK(ctx, req.Domain, key); err != nil {
+		return nil, err
+	}
 	if f.opt.VerifyDomain {
 		if err := f.verifyDomain(ctx, req.Domain, key); err != nil {
 			return nil, err
@@ -735,7 +767,7 @@ func (f *Service) AcceptPair(ctx context.Context, r *http.Request, body []byte) 
 		return nil, err
 	}
 	if !ok {
-		return nil, herr.Forbiddenf("that invite is unknown, used or expired")
+		return nil, errInvite()
 	}
 	// Chosen only now, after the joiner's key arrived (see SAS).
 	nonce := make([]byte, 16)
@@ -998,9 +1030,28 @@ func (f *Service) notify(res *store.Applied) {
 
 // skippable: errors about the event's content, which retrying can't fix.
 func skippable(err error) bool {
-	e := herr.As(err)
-	return e != nil && (e.Code == herr.BadRequest || e.Code == herr.Forbidden || e.Code == herr.NotFound)
+	if e := herr.As(err); e != nil {
+		return e.Code == herr.BadRequest || e.Code == herr.Forbidden || e.Code == herr.NotFound
+	}
+	var (
+		syntax *json.SyntaxError
+		typ    *json.UnmarshalTypeError
+		when   *time.ParseError
+		db     interface{ SQLState() string }
+	)
+	if errors.As(err, &db) { // values Postgres can't hold (22) or that break a rule (23)
+		return strings.HasPrefix(db.SQLState(), "22") || strings.HasPrefix(db.SQLState(), "23")
+	}
+	return errors.As(err, &syntax) || errors.As(err, &typ) || errors.As(err, &when)
 }
+
+// noFile: this file will never come, so its message is kept without it.
+type noFile struct{ why string }
+
+func (e noFile) Error() string { return e.why }
+
+// maxFetch is how many files of one message are fetched (spec §6.5).
+const maxFetch = 20
 
 func (f *Service) applyOne(ctx context.Context, p store.FedPeer, e store.Event) error {
 	if e.Conv == nil {
@@ -1031,9 +1082,21 @@ func (f *Service) applyOne(ctx context.Context, p store.FedPeer, e store.Event) 
 	}
 	if strings.HasPrefix(e.Type, "msg.") {
 		var m store.Message
-		if json.Unmarshal(e.Data, &m) == nil && !m.Deleted {
-			for _, fr := range m.Files {
-				if err := f.fetchFile(ctx, p, fr.ID); err != nil {
+		if json.Unmarshal(e.Data, &m) == nil && !m.Deleted && len(m.Files) > 0 {
+			// Not for a message that won't be kept (spec §6.10).
+			full, err := f.st.RequestFull(ctx, convID)
+			if err != nil {
+				return err
+			}
+			for _, fr := range m.Files[:min(len(m.Files), maxFetch)] {
+				if full {
+					break
+				}
+				err := f.fetchFile(ctx, p, fr.ID)
+				var gone noFile
+				if errors.As(err, &gone) {
+					log.Printf("federation: %s has no file for message %s: %v", p.Domain, m.ID, err)
+				} else if err != nil {
 					return err
 				}
 			}
@@ -1086,7 +1149,8 @@ func (f *Service) snapshot(ctx context.Context, p store.FedPeer, convID string) 
 }
 
 // fetchFile downloads a file from the host (GET /fed/media/{id}) unless it
-// is already here, and checks its hash.
+// is already here, and checks its hash. The error is a noFile when asking
+// again wouldn't help.
 func (f *Service) fetchFile(ctx context.Context, p store.FedPeer, id string) error {
 	if _, ok, err := f.st.FileInfo(ctx, id); err != nil {
 		return err
@@ -1102,14 +1166,20 @@ func (f *Service) fetchFile(ctx context.Context, p store.FedPeer, id string) err
 		return err
 	}
 	if err := res.Err(); err != nil {
+		if res.Status == http.StatusNotFound || res.Status == http.StatusForbidden || res.Status == http.StatusRequestEntityTooLarge {
+			return noFile{err.Error()}
+		}
 		return err
+	}
+	if int64(len(res.Body)) > f.opt.UploadMax {
+		return noFile{fmt.Sprintf("%s is larger than this server takes (HCP_UPLOAD_MAX)", id)}
+	}
+	if media.IDOf(res.Body) != id { // before it touches the disk
+		return noFile{"the wrong bytes for " + id}
 	}
 	info, err := f.disk.Save(bytes.NewReader(res.Body), res.Header.Get("Content-Type"), f.opt.UploadMax)
 	if err != nil {
 		return err
-	}
-	if info.ID != id {
-		return fmt.Errorf("%s sent the wrong bytes for %s", p.Domain, id)
 	}
 	return f.st.RecordFedFile(ctx, info)
 }

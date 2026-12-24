@@ -69,8 +69,6 @@ func (r *room) useCodec(want string) string {
 	return want
 }
 
-func (r *room) setCodec(want string) { r.useCodec(want) }
-
 func (r *room) get(device string) *participant {
 	r.mu.Lock()
 	defer r.mu.Unlock()

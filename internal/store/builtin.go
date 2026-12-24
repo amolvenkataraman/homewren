@@ -92,6 +92,9 @@ func (s *Store) liveBuiltin(c *Bridge) {
 		bi.State = "logged_out"
 	default:
 		bi.State = "starting"
+		if bi.Note != nil { // what stopped it, until it runs again
+			bi.State = "error"
+		}
 		if fn := s.builtinState.Load(); fn != nil {
 			if st, note := (*fn)(c); st != "" {
 				bi.State = st

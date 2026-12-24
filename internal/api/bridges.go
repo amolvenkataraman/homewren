@@ -14,16 +14,16 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"math"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"hcpd/internal/auth"
 	"hcpd/internal/bridgehost"
+	"hcpd/internal/config"
 	"hcpd/internal/herr"
 	"hcpd/internal/ids"
+	"hcpd/internal/limit"
 	"hcpd/internal/store"
 )
 
@@ -43,48 +43,16 @@ func newBridgeToken() (string, []byte, error) {
 	return tok, auth.HashToken(tok), nil
 }
 
-// --- rate limit: one token bucket per bridge (spec §10.2) ---
-
-type bucket struct {
-	tokens float64
-	last   time.Time
-}
-
-// bridgeLimiter is keyed by bridge or bot id: few keys, no eviction needed.
-type bridgeLimiter struct {
-	mu    sync.Mutex
-	burst float64
-	rate  float64 // tokens a second
-	b     map[string]*bucket
-}
-
-func newBridgeLimiter(burst int, rate float64) *bridgeLimiter {
+// newBridgeLimit is each bridge's request budget (spec §10.2).
+func newBridgeLimit(cfg config.Config) *limit.Limiter {
+	burst, rate := cfg.BridgeBurst, cfg.BridgeRate
 	if burst <= 0 {
 		burst = 300
 	}
 	if rate <= 0 {
 		rate = 50
 	}
-	return &bridgeLimiter{burst: float64(burst), rate: rate, b: map[string]*bucket{}}
-}
-
-// take spends one token, or says how many seconds until one is available.
-func (l *bridgeLimiter) take(id string) (bool, int) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	b := l.b[id]
-	if b == nil {
-		b = &bucket{tokens: l.burst, last: now}
-		l.b[id] = b
-	}
-	b.tokens = math.Min(l.burst, b.tokens+now.Sub(b.last).Seconds()*l.rate)
-	b.last = now
-	if b.tokens < 1 {
-		return false, int(math.Ceil((1 - b.tokens) / l.rate))
-	}
-	b.tokens--
-	return true, 0
+	return limit.New(burst, time.Duration(float64(time.Second)/rate))
 }
 
 // --- acting as users ---
@@ -148,7 +116,7 @@ func (s *Server) bridgeAct(next http.HandlerFunc) http.HandlerFunc {
 		}
 		// The built-in worker has its own lane (the private socket) outside
 		// the bridges' rate budget (spec §10.10).
-		if ok, wait := s.bridgeLimit.take(b.ID); !private && !ok {
+		if ok, wait := s.bridgeLimit.Take(b.ID); !private && !ok {
 			herr.Write(w, &herr.Error{Code: herr.RateLimited, Message: "this bridge is sending too fast", RetryAfter: wait})
 			return
 		}

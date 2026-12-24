@@ -70,7 +70,7 @@ func newAccount(ctx context.Context, tx pgx.Tx, lp, name string, hash *string, a
 // HasAdmin reports whether any enabled admin account exists.
 func (s *Store) HasAdmin(ctx context.Context) (bool, error) {
 	var ok bool
-	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE admin AND disabled_at IS NULL)`).Scan(&ok)
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE admin AND disabled_at IS NULL AND kind = 'person' AND domain IS NULL)`).Scan(&ok)
 	return ok, err
 }
 
@@ -145,12 +145,6 @@ func (s *Store) PasswordHash(ctx context.Context, userID string) (string, error)
 	var h string
 	err := s.Pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id=$1`, userID).Scan(&h)
 	return h, err
-}
-
-// SetPassword replaces the user's password hash.
-func (s *Store) SetPassword(ctx context.Context, userID, hash string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE users SET password_hash=$2 WHERE id=$1`, userID, hash)
-	return err
 }
 
 // ChangePassword replaces the user's password hash and ends every other
@@ -273,15 +267,18 @@ func (s *Store) AdminUpdateUser(ctx context.Context, addr string, u AdminUserUpd
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7262002)`); err != nil {
 			return err
 		}
-		var id string
-		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE localpart=$1`, lp).Scan(&id); errors.Is(err, pgx.ErrNoRows) {
+		var id, kind string
+		if err := tx.QueryRow(ctx, `SELECT id, kind FROM users WHERE localpart=$1`, lp).Scan(&id, &kind); errors.Is(err, pgx.ErrNoRows) {
 			return herr.NotFoundf("no such user")
 		} else if err != nil {
 			return err
 		}
+		if kind != "person" && (u.Admin != nil || u.Disabled != nil || u.PasswordHash != nil) {
+			return herr.BadRequestf("that is for people's accounts: bots and bridges have their own pages under Admin")
+		}
 		if (u.Admin != nil && !*u.Admin) || (u.Disabled != nil && *u.Disabled) {
 			var others bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE admin AND disabled_at IS NULL AND id <> $1)`, id).Scan(&others); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE admin AND disabled_at IS NULL AND kind = 'person' AND domain IS NULL AND id <> $1)`, id).Scan(&others); err != nil {
 				return err
 			}
 			if !others {
@@ -315,7 +312,35 @@ func (s *Store) AdminUpdateUser(ctx context.Context, addr string, u AdminUserUpd
 		out.Left, out.Wake = left, wake
 		return err
 	})
+	if err == nil && u.Disabled != nil { // their bots and bridges stop or start with them
+		if err = s.ReloadBots(ctx); err == nil {
+			err = s.ReloadBridges(ctx)
+		}
+	}
 	return out, revoked, err
+}
+
+// AgentDevice is the session of a bot or bridge.
+type AgentDevice struct{ UserID, DeviceID string }
+
+// AgentsOf lists the sessions of the bots and bridges a person owns.
+func (s *Store) AgentsOf(ownerID string) []AgentDevice {
+	var out []AgentDevice
+	if r := s.bots.Load(); r != nil {
+		for _, b := range r.byUser {
+			if b.OwnerID == ownerID {
+				out = append(out, AgentDevice{b.ID, b.DeviceID})
+			}
+		}
+	}
+	if r := s.bridges.Load(); r != nil {
+		for _, b := range r.byUser {
+			if b.OwnerID == ownerID {
+				out = append(out, AgentDevice{b.UserID, b.DeviceID})
+			}
+		}
+	}
+	return out
 }
 
 // AdminCreateUser makes an account, whatever the registration setting.

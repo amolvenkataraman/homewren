@@ -74,6 +74,12 @@ func (l *Limiter) Len() int { l.mu.Lock(); defer l.mu.Unlock(); return len(l.b) 
 
 // Allow takes a token for key, or reports false when there is none.
 func (l *Limiter) Allow(key string) bool {
+	ok, _ := l.Take(key)
+	return ok
+}
+
+// Take is Allow that also says how many seconds until the next token.
+func (l *Limiter) Take(key string) (bool, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -91,10 +97,10 @@ func (l *Limiter) Allow(key string) bool {
 	}
 	b.last = now
 	if b.tokens < 1 {
-		return false
+		return false, RetryAfter(time.Duration((1 - b.tokens) * float64(l.refill)))
 	}
 	b.tokens--
-	return true
+	return true, 0
 }
 
 // evict makes room. Called with mu held, only when the map is full.
@@ -122,6 +128,9 @@ func (l *Limiter) evict(now time.Time) {
 	}
 	delete(l.b, fullest)
 }
+
+// maxUser is the longest name Backoff remembers (usernames are at most 64).
+const maxUser = 64
 
 // Backoff slows down password guessing against one account, whichever
 // addresses the guesses come from. After Free failures in a row, each further
@@ -185,6 +194,9 @@ func (b *Backoff) Wait(user string) time.Duration {
 
 // Fail records a failed password and returns the wait it now imposes.
 func (b *Backoff) Fail(user string) time.Duration {
+	if len(user) > maxUser { // no account has such a name, and it would take our memory
+		return 0
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()

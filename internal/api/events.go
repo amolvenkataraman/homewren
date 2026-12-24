@@ -204,6 +204,12 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 
 	sub := s.hub.Subscribe(p.User.ID, p.DeviceID, true)
 	defer s.hub.Unsubscribe(sub)
+	// Signed out between the check above and now: nothing would close this
+	// socket later.
+	if _, err := auth.Resolve(ctx, s.st, tok); err != nil {
+		c.Close(websocket.StatusPolicyViolation, "auth failed")
+		return
+	}
 
 	// Presence (spec §6.12): a connected socket is a device. A person's
 	// counts as active until it says otherwise; a bridge's makes it running.

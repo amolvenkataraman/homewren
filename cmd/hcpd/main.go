@@ -93,6 +93,7 @@ func run() error {
 	if cfg.AllowRegister {
 		st.Defaults.Registration = "open" // the default is closed (finding 6)
 	}
+	st.FirstUserAdmin = cfg.OnlyThisMachine()
 	if err := st.Init(ctx, cfg.PublicURL); err != nil {
 		return err
 	}
@@ -374,7 +375,8 @@ func connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	return nil, lastErr
 }
 
-// collectGarbage removes unreferenced uploads older than 24 hours, hourly.
+// collectGarbage removes unreferenced uploads and bots' interactions older
+// than 24 hours, hourly.
 func collectGarbage(ctx context.Context, st *store.Store, disk *media.Disk) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
@@ -384,9 +386,12 @@ func collectGarbage(ctx context.Context, st *store.Store, disk *media.Disk) {
 			log.Printf("media gc: %v", err)
 		}
 		for _, id := range ids {
-			if err := disk.Remove(id); err != nil {
+			if err := disk.RemoveOld(id, 24*time.Hour); err != nil {
 				log.Printf("media gc: remove %s: %v", id, err)
 			}
+		}
+		if err := st.PurgeInteractions(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("old bot interactions: %v", err)
 		}
 		select {
 		case <-ctx.Done():

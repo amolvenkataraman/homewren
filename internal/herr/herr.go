@@ -101,6 +101,10 @@ func BadRequestf(msg string) *Error { return New(BadRequest, msg) }
 // errors become a generic 500 and are logged.
 func Write(w http.ResponseWriter, err error) {
 	e := As(err)
+	var db interface{ SQLState() string } // a Postgres error
+	if e == nil && errors.As(err, &db) && (db.SQLState() == "22021" || db.SQLState() == "22P05") {
+		e = BadRequestf("text can't contain NUL characters")
+	}
 	if e == nil {
 		log.Printf("internal error: %v", err)
 		e = New(Internal, "internal error")

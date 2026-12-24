@@ -81,7 +81,7 @@ func (s *Store) Send(ctx context.Context, me User, deviceID, convID string, in *
 	if err != nil {
 		return nil, false, 0, err
 	}
-	m, err := s.Message(ctx, me.ID, msgID)
+	m, err := s.Message(context.WithoutCancel(ctx), me.ID, msgID) // stored: its members must hear of it
 	return m, true, seq, err
 }
 

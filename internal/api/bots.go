@@ -37,13 +37,13 @@ func newSecret(prefix string) (string, []byte, error) {
 // Bots send at most 5 messages in a burst, then 1 a second, in each
 // conversation (spec §11.4): sends, answers and webhook posts.
 const (
-	botBurst = 5
-	botRate  = 1
+	botBurst  = 5
+	botRefill = time.Second
 )
 
 // botSlow spends one of the bot's sends in a conversation, or says rate_limited.
 func (s *Server) botSlow(botID, convID string) error {
-	if ok, wait := s.botLimit.take(botID + "|" + convID); !ok {
+	if ok, wait := s.botLimit.Take(botID + "|" + convID); !ok {
 		return &herr.Error{Code: herr.RateLimited, Message: "this bot is sending too fast in this conversation", RetryAfter: wait}
 	}
 	return nil

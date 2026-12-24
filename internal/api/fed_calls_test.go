@@ -124,10 +124,8 @@ func TestFedCallMedia(t *testing.T) {
 					return k.State == "active" && slices.Equal(k.Participants, []string{"alice@a.example", "bob@b.example"})
 				})
 			}
-			// One hangs up; the other is told, and hanging up too ends the call at both ends.
+			// One hangs up: that ends the call at both ends (spec §6.9).
 			x.to.must("POST", "/v1/calls/"+k.ID+"/leave", nil, nil)
-			x.from.waitCall(conv, func(k store.Call) bool { return slices.Equal(k.Participants, []string{x.fromAt}) })
-			x.from.must("POST", "/v1/calls/"+k.ID+"/leave", nil, nil)
 			for _, c := range []*client{alice, bob} {
 				eventually(t, "the log entry", func() bool {
 					m := c.newest(conv)

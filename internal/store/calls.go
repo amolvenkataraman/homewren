@@ -593,7 +593,12 @@ func (s *Store) LeaveCall(ctx context.Context, me User, deviceID, callID string,
 			}
 			return nil
 		}
-		if len(k.Participants) == 0 && (len(k.Joined) > 0 || me.ID == k.CallerID) {
+		gone := !slices.Contains(k.Participants, me.ID) && (slices.Contains(k.Joined, me.ID) || me.ID == k.CallerID)
+		switch {
+		case len(k.Participants) == 0 && (len(k.Joined) > 0 || me.ID == k.CallerID),
+			// One of two hung up: nobody is left alone in a call, also when
+			// the one who hung up was never connected.
+			k.State == CallActive && k.ConvType == "direct" && gone:
 			k.end(k.hangupReason(), time.Now())
 		}
 		return nil

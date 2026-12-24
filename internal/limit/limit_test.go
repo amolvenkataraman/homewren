@@ -139,3 +139,24 @@ func TestLogFailure(t *testing.T) {
 		t.Fatalf("log line %q", line)
 	}
 }
+
+// A made-up name of a megabyte isn't kept: it would let a stranger fill the
+// server's memory from the sign-in page.
+func TestBackoffForgetsLongNames(t *testing.T) {
+	b := NewBackoff()
+	b.Fail(strings.Repeat("x", 1<<20))
+	b.Fail("alice")
+	if len(b.m) != 1 {
+		t.Fatalf("%d names kept, want only alice", len(b.m))
+	}
+}
+
+func TestTakeSaysWhenToComeBack(t *testing.T) {
+	l := New(1, 10*time.Second)
+	if ok, _ := l.Take("a"); !ok {
+		t.Fatal("the first is allowed")
+	}
+	if ok, wait := l.Take("a"); ok || wait < 9 || wait > 10 {
+		t.Fatalf("second: %v, wait %d s", ok, wait)
+	}
+}

@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "golang.org/x/image/webp"
@@ -40,6 +41,7 @@ type Info struct {
 // thumbnails under dir/thumbs/ab/cd/<sha256>.jpg or .png.
 type Disk struct {
 	dir    string
+	mu     sync.Mutex // between an upload finding its file stored and RemoveOld
 	thumbs thumbState
 }
 
@@ -72,6 +74,31 @@ var (
 	ErrTooLarge = errors.New("file too large")
 	ErrEmpty    = errors.New("empty upload")
 )
+
+// renew marks a stored file as just uploaded, so that RemoveOld leaves it.
+func (d *Disk) renew(path string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := time.Now()
+	return os.Chtimes(path, now, now) == nil
+}
+
+// RemoveOld removes a file that nothing refers to any more, unless the same
+// bytes were uploaded again within age.
+func (d *Disk) RemoveOld(id string, age time.Duration) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if st, err := os.Stat(d.Path(id)); err == nil && time.Since(st.ModTime()) < age {
+		return nil
+	}
+	return d.Remove(id)
+}
+
+// IDOf is the id of these bytes.
+func IDOf(b []byte) string {
+	h := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(h[:])
+}
 
 // Save streams r to a temp file while hashing, then renames it into place.
 // The same bytes always give the same id.
@@ -115,7 +142,7 @@ func (d *Disk) Save(r io.Reader, declared string, max int64) (Info, error) {
 		}
 	}
 	dst := d.Path(info.ID)
-	if _, err := os.Stat(dst); err == nil {
+	if d.renew(dst) {
 		return info, nil // already stored
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {

@@ -151,6 +151,7 @@ func newEnvFor(t *testing.T, dom string, cert tls.Certificate, opts ...func(*xmp
 	e.srv = httptest.NewUnstartedServer(nil)
 	e.srv.Start()
 	cfg.PublicURL = e.srv.URL
+	st.FirstUserAdmin = true
 	if err := st.Init(ctx, cfg.PublicURL); err != nil {
 		t.Fatal(err)
 	}

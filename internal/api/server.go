@@ -64,11 +64,11 @@ type Server struct {
 
 	fed *fed.Service // nil: Federation profile off (federation.go)
 
-	bridgeLimit       *bridgeLimiter // Bridges profile: each bridge's request budget (bridges.go)
+	bridgeLimit       *limit.Limiter // Bridges profile: each bridge's request budget (bridges.go)
 	recordLimit       *limiter       // recordings each person may start (recording.go)
 	bridgeCallLimit   *limiter       // incoming calls each bridge may start (bridge_calls.go)
 	bridgeMissedLimit *limiter       // and those it may log that ring nobody
-	botLimit          *bridgeLimiter // Bots profile: each bot's sends per conversation (bots.go)
+	botLimit          *limit.Limiter // Bots profile: each bot's sends per conversation (bots.go)
 	openTimeout       time.Duration  // Bridges profile: how long open-chat waits for a bridge (bridges_open.go)
 
 	reach reachState // reach, contact rules, requests and lookup (reach.go)
@@ -90,7 +90,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 		burst = 10
 	}
 	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: newLimiter(burst, 6*time.Second), fails: limit.NewBackoff(), mux: http.NewServeMux(), closing: make(chan struct{}),
-		bridgeLimit: newBridgeLimiter(cfg.BridgeBurst, cfg.BridgeRate), botLimit: newBridgeLimiter(botBurst, botRate),
+		bridgeLimit: newBridgeLimit(cfg), botLimit: limit.New(botBurst, botRefill),
 		recordLimit: newLimiter(recordBurst, recordRefill), linkLimit: newLimiter(linkBurst, linkRefill), bridgeCallLimit: newLimiter(bridgeCallBurst, bridgeCallRefill), bridgeMissedLimit: newLimiter(bridgeMissedBurst, bridgeCallRefill)}
 	s.setFeatures()              // spec §2.1 (federation.go)
 	s.loadPresence()             // spec §6.12 (presence.go)
@@ -308,6 +308,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bodyDeadline(w, r) // deadline.go
+	r, done := finishWrites(r)
+	defer done()
 	s.mux.ServeHTTP(w, r)
 }
 

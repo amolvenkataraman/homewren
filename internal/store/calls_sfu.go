@@ -18,13 +18,6 @@ import (
 // itself who may have a media session in a call, and ends calls whose
 // media died with a restart.
 
-// CallMediaCheck says whether this device may have a media session in the
-// call: the call hasn't ended, the user is a current, non-held member of
-// its conversation (held members are never in calls, §6.10), the account
-// isn't disabled, the device isn't revoked, and the account is a person:
-// bots, bridges' own users and bridged people are never in calls (spec
-// §6.9), whichever door the request came through. It returns the user's
-// address in the conversation's form (§3.2). Anything else is not_found.
 // personOnly limits users u to people: not a bot, not bridged, not a bridge's own user.
 const personOnly = `u.kind = 'person' AND NOT EXISTS (SELECT 1 FROM bridges br WHERE br.user_id = u.id)`
 
@@ -35,6 +28,13 @@ const personOnly = `u.kind = 'person' AND NOT EXISTS (SELECT 1 FROM bridges br W
 // (spec §14.14).
 const signedIn = `((u.disabled_at IS NULL AND d.revoked_at IS NULL) OR (u.network = 'xmpp' AND u.domain IS NOT NULL AND d.name = 'federation'))`
 
+// CallMediaCheck says whether this device may have a media session in the
+// call: the call hasn't ended, the user is a current, non-held member of
+// its conversation (held members are never in calls, §6.10), the account
+// isn't disabled, the device isn't revoked, and the account is a person:
+// bots, bridges' own users and bridged people are never in calls (spec
+// §6.9), whichever door the request came through. It returns the user's
+// address in the conversation's form (§3.2). Anything else is not_found.
 func (s *Store) CallMediaCheck(ctx context.Context, me User, deviceID, callID string) (string, error) {
 	if !ids.ValidCall(callID) {
 		return "", herr.NotFoundf("no such call")

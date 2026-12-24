@@ -251,7 +251,8 @@ type Origin struct {
 func (in *SendInput) Persistent() bool { return in.Persist == nil || *in.Persist }
 
 const (
-	maxText  = 16000
+	maxText  = 16000 // code points: body.text and fallback
+	maxRefs  = 65536 // bytes: all of a body's hrefs and addrs together
 	maxSpans = 500
 	maxFiles = 20
 	maxTxn   = 128
@@ -281,6 +282,9 @@ func (in *SendInput) Validate() error {
 		}
 	default:
 		return herr.BadRequestf("unknown message type")
+	}
+	if in.Fallback != nil && utf8.RuneCountInString(*in.Fallback) > maxText {
+		return herr.BadRequestf("fallback is too long")
 	}
 	if in.Body != nil {
 		if err := in.Body.Validate(); err != nil {
@@ -342,7 +346,11 @@ func (b *Body) Validate() error {
 	if len(b.Spans) > maxSpans {
 		return herr.BadRequestf("too many spans")
 	}
+	refs := 0
 	for _, sp := range b.Spans {
+		if refs += len(sp.Href) + len(sp.Addr); refs > maxRefs {
+			return herr.BadRequestf("the spans' links and addresses are too long")
+		}
 		if sp.S < 0 || sp.E < sp.S || sp.E > n {
 			return herr.BadRequestf("span offsets out of range")
 		}

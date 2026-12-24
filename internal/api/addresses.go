@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
+	"hcpd/internal/config"
 	"hcpd/internal/fed"
 	"hcpd/internal/herr"
 	"hcpd/internal/localaccess"
-	"hcpd/internal/store"
 )
 
 // Local access (spec §4.1): the server at its LAN and VPN addresses, for
@@ -44,7 +44,7 @@ func (s *Server) Fingerprint(ctx context.Context) (string, error) {
 
 // publicOrigin is the address others reach the server at, "" when there is none.
 func (s *Server) publicOrigin() string {
-	if !strings.HasPrefix(s.cfg.PublicURL, "https://") || store.LoopbackURL(s.cfg.PublicURL) {
+	if !strings.HasPrefix(s.cfg.PublicURL, "https://") || config.LoopbackURL(s.cfg.PublicURL) {
 		return ""
 	}
 	return s.cfg.PublicURL

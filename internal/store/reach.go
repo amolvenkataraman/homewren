@@ -1273,7 +1273,7 @@ func (s *Store) replicaReach(ctx context.Context, tx pgx.Tx, convID, uid, by str
 		return err
 	}
 	if p.local() {
-		byID, _, err := s.resolveFedUser(ctx, tx, by, "", false)
+		byID, _, err := s.resolveFedUser(ctx, tx, "", by, "", false)
 		if err != nil {
 			byID = ""
 		}

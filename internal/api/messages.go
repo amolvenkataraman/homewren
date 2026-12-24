@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"hcpd/internal/auth"
 	"hcpd/internal/herr"
 	"hcpd/internal/store"
 )
@@ -25,6 +26,25 @@ type ephemeralEvent struct {
 	Data any       `json:"data"`
 }
 
+// agentFields checks the parts of a message only bridges and bots may set:
+// origin, the bridge's statement of where it came from (spec §10.4), and
+// buttons (§11.6).
+func agentFields(p *auth.Principal, in *store.SendInput) error {
+	if in.Origin != nil {
+		if p.Bridge == nil {
+			return herr.BadRequestf("origin is set by bridges only")
+		}
+		if in.Origin.Net != p.Bridge.Net {
+			return herr.BadRequestf("origin.net must be the bridge's network, " + p.Bridge.Net)
+		}
+		in.Origin.Imported = false // only backfill imports
+	}
+	if in.Actions != nil && p.Bot == nil {
+		return herr.BadRequestf("only bots send buttons")
+	}
+	return nil
+}
+
 func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	convID := r.PathValue("id")
@@ -33,25 +53,11 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
-	// origin is the bridge's statement of where a message came from (spec §10.4).
-	if in.Origin != nil {
-		switch {
-		case p.Bridge == nil:
-			herr.Write(w, herr.BadRequestf("origin is set by bridges only"))
-			return
-		case in.Origin.Net != p.Bridge.Net:
-			herr.Write(w, herr.BadRequestf("origin.net must be the bridge's network, "+p.Bridge.Net))
-			return
-		}
-		in.Origin.Imported = false // only backfill imports
-	}
-	// Buttons are for bots (spec §11.6), and bots send at a bounded rate in
-	// each conversation (§11.4).
-	if in.Actions != nil && p.Bot == nil {
-		herr.Write(w, herr.BadRequestf("only bots send buttons"))
+	if err := agentFields(p, &in); err != nil {
+		herr.Write(w, err)
 		return
 	}
-	if p.Bot != nil {
+	if p.Bot != nil { // bots send at a bounded rate in each conversation (§11.4)
 		if err := s.botSlow(p.Bot.ID, convID); err != nil {
 			herr.Write(w, err)
 			return

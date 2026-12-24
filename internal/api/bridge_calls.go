@@ -247,7 +247,7 @@ func (s *Server) bridgeStartCall(w http.ResponseWriter, r *http.Request, b *stor
 		return
 	}
 	s.afterCall(r.Context(), res, nil)
-	s.writeCallMedia(w, nil, res)
+	s.writeCallMedia(w, res)
 }
 
 func (s *Server) bridgeCalls(w http.ResponseWriter, r *http.Request, b *store.Bridge) {
