@@ -6,21 +6,22 @@
 // always may. Your reach is set by an admin and shown read-only.
 
 import { useEffect, useState, type FormEvent } from 'react'
-import { api } from '../lib/api'
+import { ApiError, api } from '../lib/api'
 import { REACH_TEXT, STRANGERS_TEXT, type ContactRules, type NetworkRule, type Strangers } from '../lib/reach'
-import { Spinner, showError } from './ui'
+import { Spinner, errorText, showError } from './ui'
 
 export default function WhoCanMessage() {
   const [rules, setRules] = useState<ContactRules | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState('')
 
   useEffect(() => {
     api<ContactRules>('GET', '/me/contact-rules')
       .then(setRules)
-      .catch(() => setFailed(true))
+      .catch((e) => setFailed(e instanceof ApiError && e.status === 404 ? 'old' : errorText(e)))
   }, [])
 
-  if (failed) return null // an older server: nothing to set
+  if (failed === 'old') return null // an older server: nothing to set
+  if (failed) return <p className="text-sm text-muted">{failed}</p>
   if (!rules)
     return (
       <div className="flex justify-center py-3 text-muted">
@@ -44,7 +45,7 @@ export default function WhoCanMessage() {
         {REACH_TEXT[rules.reach]}
         <span className="text-muted"> (set by an admin)</span>
       </p>
-      {!networks.length && <p className="text-sm text-muted">Only people on this server can message you.</p>}
+      {!networks.length && <p className="text-sm text-muted">This server isn’t connected to others yet, so only people on it can message you.</p>}
       {networks.map((n) => (
         <fieldset key={n.network} className="rounded-xl border border-line p-3">
           <legend className="px-1 text-sm font-medium">{n.label}</legend>

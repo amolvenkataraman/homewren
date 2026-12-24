@@ -296,6 +296,7 @@ async function startPolling() {
   polling = true
   setConn('polling')
   let delay = 1000
+  let down = false
   let presenceAt = 0
   while (polling && running) {
     // No ephemeral events while long-polling: refresh presence now and then.
@@ -306,13 +307,20 @@ async function startPolling() {
     pollAbort = new AbortController()
     try {
       const r = await api<{ next: number; now?: string; events: HcpEvent[] }>('GET', '/events', {
-        query: { after: S.lastSeq, timeout: 30 },
+        query: { after: S.lastSeq, timeout: down ? 0 : 30 }, // after an outage: just ask whether it is back
         signal: pollAbort.signal,
       })
       if (!polling) break
       applyEvents(r.events, r.next, r.now)
       setConn('polling')
       delay = 1000
+      if (down) {
+        // The server is back: so is the WebSocket, probably (calls need it).
+        down = false
+        wsFails = 0
+        backoff = 1000
+        connectWS()
+      }
     } catch (err) {
       if ((err as Error).name === 'AbortError' || !polling) break
       if (err instanceof ApiError && err.status === 401) break
@@ -321,9 +329,10 @@ async function startPolling() {
         continue
       }
       setConn('offline')
+      down = true
       if (err instanceof NetworkError) void findWay()
       await new Promise((res) => setTimeout(res, delay))
-      delay = Math.min(delay * 2, 30000)
+      delay = Math.min(delay * 2, 10000)
     }
   }
   polling = false

@@ -31,7 +31,7 @@ import { fmtTime } from '../lib/text'
 import { mayLeave, rowOffers, startVoicemail } from '../lib/voicemail'
 import { ringNotification } from '../lib/notify'
 import type { Call, Message } from '../lib/types'
-import { Avatar, Icon, showError, type IconName } from './ui'
+import { Avatar, Floating, Icon, showError, type IconName } from './ui'
 import { SecurityLock } from './ThirdParty'
 import { usePhone } from './usePhone'
 import { has, isExternal } from '../lib/features'
@@ -102,7 +102,7 @@ export function IncomingCall({ onOpen }: { onOpen: (conv: string) => void }) {
         <RecordedAlready call={call} className="mt-3 text-sm font-medium text-red-200 max-md:justify-center max-md:text-base" />
         <div className="mt-6 flex items-start justify-center gap-6 max-md:mt-auto max-md:gap-8">
           <RoundButton label="Decline" icon="phoneOff" tone="red" onClick={act(decline)} />
-          <RoundButton label={video ? 'Voice only' : 'Accept'} icon="phone" tone="green" onClick={act(() => answer(false))} autoFocus />
+          <RoundButton label={video ? 'Voice only' : 'Accept'} icon="phone" tone="green" onClick={act(() => answer(false))} />
           {video && <RoundButton label="Video" icon="video" tone="green" onClick={act(() => answer(true))} />}
         </div>
       </div>
@@ -111,24 +111,26 @@ export function IncomingCall({ onOpen }: { onOpen: (conv: string) => void }) {
 }
 
 /**
- * Do not disturb (§6.12): a call for us that didn't ring. A quiet bar, no
- * sound and no full-screen view; it goes when the call is answered
+ * A call for us that didn't ring, because of do not disturb (§6.12) or
+ * because we're in another one. A quiet bar, no sound; it goes when the call is answered
  * elsewhere, declined, ends (and is then logged as missed) or dismissed.
  */
 export function QuietCall({ onOpen }: { onOpen: (conv: string) => void }) {
   useStore()
   const call = C.quietCall
-  if (!call || C.phase !== 'idle') return null
+  if (!call || C.phase === 'incoming') return null
+  const busy = C.phase !== 'idle'
   const { caller, group } = callerOf(call)
   const video = call.kind === 'video'
   return (
-    <div role="status" className="fixed left-1/2 top-3 z-40 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-3 rounded-2xl border border-line bg-panel py-2 pl-4 pr-2 shadow-xl">
+    <Floating show={call.id} role="status" className="left-1/2 top-3 w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2">
+      <div className="flex items-center gap-3 rounded-2xl border border-line bg-panel py-2 pl-4 pr-2 shadow-xl">
       <Icon name={video ? 'video' : 'phone'} className="size-4 shrink-0 text-muted" />
       <span className="min-w-0 text-sm">
         <span className="block truncate font-medium">
           {caller} is calling{group ? ` · ${group}` : ''}
         </span>
-        <span className="block truncate text-xs text-muted">Not ringing: you’re in do not disturb</span>
+        <span className="block truncate text-xs text-muted">{busy ? 'You’re in another call' : 'Not ringing: you’re in do not disturb'}</span>
         <RecordedAlready call={call} className="text-xs" />
       </span>
       <button
@@ -137,10 +139,10 @@ export function QuietCall({ onOpen }: { onOpen: (conv: string) => void }) {
         onClick={() => {
           C.quietCall = null
           onOpen(call.conv)
-          accept(false, call).catch(showError)
+          void (busy ? hangUp() : Promise.resolve()).then(() => accept(false, call)).catch(showError)
         }}
       >
-        Join
+        {busy ? 'Hang up and answer' : 'Join'}
       </button>
       <button
         type="button"
@@ -154,7 +156,8 @@ export function QuietCall({ onOpen }: { onOpen: (conv: string) => void }) {
       >
         <Icon name="close" className="size-4" />
       </button>
-    </div>
+      </div>
+    </Floating>
   )
 }
 
@@ -172,16 +175,22 @@ function TopLayer({ label, children }: { label: string; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const d = ref.current
-    if (d && !d.open) d.showModal()
+    if (d && !d.open) {
+      d.showModal()
+      // On the dialog, not a button: someone typing when a call comes in
+      // must not decline or accept it with the space bar.
+      d.focus()
+    }
     return () => d?.close()
   }, [])
   return (
     <dialog
       ref={ref}
+      tabIndex={-1}
       role="alertdialog"
       aria-label={label}
       onCancel={(e) => e.preventDefault()}
-      className="m-0 hidden size-full max-h-none max-w-none items-center justify-center bg-transparent p-4 open:flex max-md:p-0 backdrop:bg-black/70 backdrop:backdrop-blur-sm motion-safe:animate-[pop_160ms_ease-out]"
+      className="m-0 hidden size-full outline-none max-h-none max-w-none items-center justify-center bg-transparent p-4 open:flex max-md:p-0 backdrop:bg-black/70 backdrop:backdrop-blur-sm motion-safe:animate-[pop_160ms_ease-out]"
     >
       {children}
     </dialog>
@@ -460,7 +469,7 @@ export function CallButtons({ conv }: { conv: string }) {
         title={ongoing.recording ? `This call is being recorded by ${isMe(ongoing.recording.by) ? 'you' : personName(ongoing.recording.by)}` : undefined}
         className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-emerald-600 px-3 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
       >
-        <Icon name={ongoing.kind === 'video' ? 'video' : 'phone'} className="size-4" /> {ongoing.remote?.state === 'voicemail' ? 'Pick up' : 'Join call'}
+        <Icon name={ongoing.kind === 'video' ? 'video' : 'phone'} className="size-4" /> {ongoing.remote?.state === 'voicemail' ? 'Pick up' : <span>Join<span className="hidden @md/head:inline"> call</span></span>}
       </button>
     )
   }

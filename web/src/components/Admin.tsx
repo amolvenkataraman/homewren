@@ -17,7 +17,7 @@ import type { RecordingPolicy } from '../lib/recording'
 import type { AdminUser, BridgeObj, Reach, User } from '../lib/types'
 import { REACH_TEXT } from '../lib/reach'
 import { AdminAgents } from './Agents'
-import { Icon, Modal, Spinner, confirmAction, showError, toast } from './ui'
+import { CloseButton, confirmAction, Icon, Modal, showError, Spinner, toast } from './ui'
 
 const enc = encodeURIComponent
 
@@ -28,9 +28,7 @@ export default function AdminDialog({ open, onClose }: { open: boolean; onClose:
       <div className="flex items-center gap-3">
         <Icon name="shield" className="size-5 text-muted" />
         <h2 className="flex-1 text-lg font-semibold">Server administration</h2>
-        <button type="button" className="icon-btn -mr-2" onClick={onClose} aria-label="Close">
-          <Icon name="close" />
-        </button>
+        <CloseButton />
       </div>
       <div role="tablist" aria-label="Administration" className="mt-4 inline-grid grid-cols-2 gap-1 rounded-xl bg-raised p-1 sm:grid-cols-5">
         {(['people', 'settings', 'blocked', 'federation', 'agents'] as const).map((t) => (
@@ -158,11 +156,14 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
         <Spinner />
       </div>
     )
+  const bots = users.filter((u) => u.kind === 'bot').length
+  const people = users.length - bots
   return (
     <div>
       <div className="mb-3 flex items-center justify-between gap-2">
         <p className="text-sm text-muted">
-          {users.length} {users.length === 1 ? 'person' : 'people'} on this server
+          {people} {people === 1 ? 'person' : 'people'}
+          {bots > 0 && ` and ${bots} ${bots === 1 ? 'bot' : 'bots'}`} on this server
           {bridgeCount > 0 && (
             <>
               {' · '}
@@ -172,7 +173,7 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
             </>
           )}
         </p>
-        <button type="button" className="btn-primary" onClick={() => setCreating((c) => !c)} aria-expanded={creating}>
+        <button type="button" className="btn-primary shrink-0 whitespace-nowrap" onClick={() => setCreating((c) => !c)} aria-expanded={creating}>
           <Icon name="plus" className="size-4" /> New person
         </button>
       </div>
@@ -184,23 +185,23 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
           }}
         />
       )}
-      <div className="overflow-x-auto rounded-xl border border-line">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-raised text-xs uppercase tracking-wide text-muted">
+      <div className="rounded-xl border border-line">
+        <table className="w-full table-fixed text-left text-sm">
+          <thead className="text-xs uppercase tracking-wide text-muted">
             <tr>
               <th scope="col" className="px-3 py-2 font-semibold">
                 Person
               </th>
-              <th scope="col" className="hidden px-3 py-2 font-semibold sm:table-cell">
+              <th scope="col" className="hidden w-32 px-3 py-2 font-semibold sm:table-cell">
                 Status
               </th>
-              <th scope="col" className="hidden px-3 py-2 font-semibold md:table-cell">
+              <th scope="col" className="hidden w-32 px-3 py-2 font-semibold md:table-cell">
                 Last seen
               </th>
-              <th scope="col" className="hidden px-3 py-2 text-right font-semibold md:table-cell">
+              <th scope="col" className="hidden w-24 px-3 py-2 text-right font-semibold md:table-cell">
                 Devices
               </th>
-              <th scope="col" className="px-3 py-2">
+              <th scope="col" className="w-16 px-2 py-2">
                 <span className="sr-only">Actions</span>
               </th>
             </tr>
@@ -227,7 +228,7 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
                     <label className="mt-1.5 flex items-center gap-2 text-xs text-muted">
                       Reaches
                       <select
-                        className="rounded-lg border border-line bg-bg px-2 py-1 text-xs text-fg"
+                        className="w-full min-w-0 max-w-60 rounded-lg border border-line bg-bg px-2 py-1 text-xs text-fg"
                         value={u.reach}
                         disabled={busy === u.addr}
                         onChange={(e) => setReach(u, e.target.value as Reach)}
@@ -264,7 +265,7 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
                     <span className="inline-flex size-11 items-center justify-center text-muted">
                       <Spinner className="size-4" />
                     </span>
-                  ) : (
+                  ) : u.kind === 'bot' ? null : (
                     <RowMenu
                       label={`Actions for ${u.display_name || u.addr}`}
                       items={[
@@ -296,6 +297,7 @@ function Badges({ u }: { u: AdminUser }) {
 
 function RowMenu({ label, items }: { label: string; items: { label: string; run: () => void; danger?: boolean }[] }) {
   const [open, setOpen] = useState(false)
+  const [up, setUp] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
@@ -303,6 +305,19 @@ function RowMenu({ label, items }: { label: string; items: { label: string; run:
     document.addEventListener('pointerdown', onDown)
     return () => document.removeEventListener('pointerdown', onDown)
   }, [open])
+  const toggle = () => {
+    // Upwards when there's no room below in the dialog (it would be cut off).
+    const at = ref.current?.getBoundingClientRect()
+    const box = ref.current?.closest('dialog')?.getBoundingClientRect()
+    setUp(!!at && !!box && at.bottom + items.length * 44 + 16 > box.bottom && at.top - box.top > items.length * 44)
+    setOpen((o) => !o)
+  }
+  // Escape closes the menu, not the dialog around it.
+  const onKey = (e: { key: string; preventDefault(): void }) => {
+    if (e.key !== 'Escape' || !open) return
+    e.preventDefault()
+    setOpen(false)
+  }
   return (
     <div ref={ref} className="relative inline-block text-left">
       <button
@@ -311,13 +326,13 @@ function RowMenu({ label, items }: { label: string; items: { label: string; run:
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
+        onClick={toggle}
+        onKeyDown={onKey}
       >
         <Icon name="more" />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-20 mt-1 w-48 rounded-xl border border-line bg-panel p-1 shadow-xl" onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
+        <div role="menu" className={`absolute right-0 z-20 w-48 rounded-xl border border-line bg-panel p-1 shadow-xl ${up ? 'bottom-full mb-1' : 'top-full mt-1'}`} onKeyDown={onKey}>
           {items.map((it) => (
             <button
               key={it.label}

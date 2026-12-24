@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { createConversation } from '../lib/actions'
 import { S, openSettings, sameAddr } from '../lib/store'
 import type { User } from '../lib/types'
-import { Icon, Modal, Spinner } from './ui'
+import { CloseButton, Icon, Modal, Spinner } from './ui'
 import PeoplePicker from './PeoplePicker'
 import { confirmAgentAdd } from './Agents'
 
@@ -63,9 +63,7 @@ export default function NewConversation({ open, onClose, onCreated }: { open: bo
     <Modal open={open} onClose={onClose} label="New conversation">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">New conversation</h2>
-        <button type="button" className="icon-btn -mr-2" onClick={onClose} aria-label="Close">
-          <Icon name="close" />
-        </button>
+        <CloseButton />
       </div>
 
       <div role="radiogroup" aria-label="Kind of conversation" className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-raised p-1">
@@ -75,6 +73,14 @@ export default function NewConversation({ open, onClose, onCreated }: { open: bo
             type="button"
             role="radio"
             aria-checked={type === t}
+            tabIndex={type === t ? 0 : -1}
+            onKeyDown={(e) => {
+              if (!e.key.startsWith('Arrow')) return
+              e.preventDefault()
+              const other = e.currentTarget.nextElementSibling || e.currentTarget.previousElementSibling
+              ;(other as HTMLElement).click()
+              ;(other as HTMLElement).focus()
+            }}
             onClick={() => {
               setType(t)
               if (t === 'direct') setPicked((p) => p.slice(0, 1))

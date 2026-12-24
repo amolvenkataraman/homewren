@@ -144,7 +144,7 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
   const localVideo = camera(lp)
   const videoCall = C.kind === 'video' || !!lp?.isCameraEnabled
   const bridged = isBridged(C.call)
-  const status = C.phase === 'connecting' ? 'Calling…' : callStatus(now)
+  const status = C.phase === 'connecting' && (!C.call || isMe(C.call.by)) ? 'Calling…' : callStatus(now)
   const [pad, setPad] = useState(false)
   const [xfer, setXfer] = useState(false)
   const fill = !group && !!remoteVideo // their video fills the screen
@@ -183,7 +183,7 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
           <TransferBar />
         </div>
       )}
-      <div className={`flex items-start justify-center ${bridged ? 'gap-4' : 'gap-7'}`}>
+      <div className={`flex items-start justify-center max-[379px]:gap-2 ${bridged ? 'gap-4' : 'gap-7'}`}>
         <RoundButton size="lg" label="Mute" icon={muted ? 'micOff' : 'mic'} tone={muted ? 'on' : 'plain'} pressed={muted} onClick={act(toggleMic)} />
         {videoCall ? (
           <>

@@ -19,7 +19,7 @@ import { MyBridges } from './Bridges'
 import LocalAccess from './LocalAccess'
 import { fmtListTime } from '../lib/text'
 import type { Device, User } from '../lib/types'
-import { Avatar, Icon, Modal, Spinner, confirmAction, showError, toast } from './ui'
+import { Avatar, CloseButton, confirmAction, Icon, Modal, showError, Spinner, toast } from './ui'
 
 export default function AccountDialog({
   open,
@@ -42,9 +42,7 @@ export default function AccountDialog({
     <Modal open={open} onClose={onClose} label="Account settings" size="lg">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">Account</h2>
-        <button type="button" className="icon-btn -mr-2" onClick={onClose} aria-label="Close">
-          <Icon name="close" />
-        </button>
+        <CloseButton />
       </div>
       <div className="mt-4 max-h-[calc(100dvh-9rem)] space-y-7 overflow-y-auto pr-1">
         <Profile />
@@ -256,7 +254,8 @@ function Password() {
       setOld('')
       setNext('')
       setAgain('')
-      toast('Password changed.', 'info')
+      toast('Password changed. Your other devices were signed out.', 'info')
+      window.dispatchEvent(new Event('hcp:devices'))
     } catch (err) {
       showError(err)
     } finally {
@@ -305,6 +304,9 @@ function Devices({ onLogout }: { onLogout: () => void }) {
   const load = () => api<Device[]>('GET', '/me/devices').then((d) => setList(d || []), showError)
   useEffect(() => {
     void load()
+    const again = () => void load()
+    window.addEventListener('hcp:devices', again) // a new password signed the others out
+    return () => window.removeEventListener('hcp:devices', again)
   }, [])
   async function revoke(d: Device) {
     const ok = await confirmAction({

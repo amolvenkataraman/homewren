@@ -95,11 +95,12 @@ export function externalPeople(c: MarkConv, isMe: IsMe): { member: Member; net: 
 }
 
 /** What a conversation's own avatar carries: the other person's network (direct), a count (group), or nothing. */
-export type AvatarMark = { kind: 'net'; net: string } | { kind: 'count'; n: number } | null
+export type AvatarMark = { kind: 'net'; net: string } | { kind: 'count'; n: number } | { kind: 'bot' } | null
 
 export function convAvatarMark(c: MarkConv, isMe: IsMe): AvatarMark {
   const x = unwrap(c)
   if (!x) return null
+  if (x.type !== 'group' && x.members?.some((m) => m.kind === 'bot' && !isMe(m.addr))) return { kind: 'bot' }
   const ext = externalPeople(x, isMe)
   if (!ext.length) return null
   if (x.type === 'group') return { kind: 'count', n: ext.length }
@@ -152,7 +153,8 @@ export function headerSubtitle(c: MarkConv, isMe: IsMe, list?: NetworkInfo[]): s
   const members = x.members || []
   if (x.type === 'group') {
     const nets = list ?? networks(x)
-    const base = people(members.length)
+    const bots = members.filter((m) => m.kind === 'bot').length
+    const base = people(members.length - bots) + (bots ? `, ${bots} ${bots === 1 ? 'bot' : 'bots'}` : '')
     if (!isExternal(x)) return base
     const labels = nets.length ? nets.map((n) => inSentence(n.label)) : ['another network']
     return `${base} · on ${joinAnd(labels)} too`
@@ -163,7 +165,7 @@ export function headerSubtitle(c: MarkConv, isMe: IsMe, list?: NetworkInfo[]): s
   const own = bridgeUserOf(other.addr)
   if (own) return `Bridge to ${networkLabel(own.net, bridgeName(x, own.net))}`
   const net = badgeNet(x, other, isMe)
-  if (!net) return `@${displayAddr(other.addr)}`
+  if (!net) return (other.kind === 'bot' ? 'Bot · ' : '') + `@${displayAddr(other.addr)}`
   if (net === TEL) {
     const n = prettyPhone(numberOf(other.addr) || remoteName(other))
     const what = x.calls_only ? 'Phone, calls only' : 'Phone'

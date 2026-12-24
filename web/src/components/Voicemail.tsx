@@ -54,7 +54,7 @@ export function VoicemailHost() {
                 <button type="button" className="btn-secondary" onClick={cancelVoicemail}>
                   Not now
                 </button>
-                <button type="button" className="btn-primary" autoFocus onClick={() => void startVoicemail(c)}>
+                <button type="button" className="btn-primary" autoFocus data-autofocus onClick={() => void startVoicemail(c)}>
                   <Icon name="mic" className="size-4" /> {V.note ? 'Try again' : 'Leave a message'}
                 </button>
               </div>
@@ -82,7 +82,7 @@ export function VoicemailHost() {
                 <button type="button" className="btn-secondary" onClick={cancelVoicemail}>
                   Cancel
                 </button>
-                <button type="button" className="btn-primary" autoFocus onClick={() => void finish()}>
+                <button type="button" className="btn-primary" autoFocus data-autofocus onClick={() => void finish()}>
                   <span className="size-3 rounded-[2px] bg-white" aria-hidden="true" /> Stop
                 </button>
               </div>
@@ -100,7 +100,7 @@ export function VoicemailHost() {
                 <button type="button" className="btn-secondary" onClick={() => void startVoicemail(c)}>
                   Redo
                 </button>
-                <button type="button" className="btn-primary" autoFocus onClick={sendVoicemail} disabled={!V.url}>
+                <button type="button" className="btn-primary" autoFocus data-autofocus onClick={sendVoicemail} disabled={!V.url}>
                   <Icon name="send" className="size-4" /> Send
                 </button>
               </div>

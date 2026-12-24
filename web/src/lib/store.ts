@@ -324,7 +324,7 @@ export function mergeConv(data: Conversation): Entry | null {
   }
   for (const m of e.info.members) {
     remember(m.addr, m.display_name, m.avatar_url)
-    if (!m.avatar_url) S.avatars.delete(canon(m.addr)) // they removed it
+    if (!m.avatar) S.avatars.delete(canon(m.addr)) // they removed it
   }
   if (last_message !== undefined) e.lastMessage = last_message
   if (typeof unread === 'number' && !covered(e)) e.unread = unread
@@ -536,6 +536,8 @@ function applyEvent(ev: HcpEvent) {
     case 'msg.deleted': {
       const m: Message = { ...d, conv: d.conv || conv }
       upsertMessage(m)
+      if (m.interaction && ev.type === 'msg.new') botAnswered({ id: m.interaction.id })
+      else if (ev.type !== 'msg.new') botAnswered({ edited: m.id })
       if (ev.type === 'msg.new') for (const fn of newMsgListeners) fn(m)
       break
     }
@@ -586,6 +588,13 @@ function applyEvent(ev: HcpEvent) {
   }
 }
 
+/** A bot answered an interaction, says it's working on it, or changed the message a button was on (§11.7). */
+type BotAnswer = { id?: string; working?: boolean; edited?: string }
+let botAnswered: (a: BotAnswer) => void = () => {}
+export function onBotAnswer(fn: (a: BotAnswer) => void) {
+  botAnswered = fn
+}
+
 const newMsgListeners = new Set<(m: Message) => void>()
 /** Local notifications follow stored new messages (msg.new events) through this. */
 export function onNewMessage(fn: (m: Message) => void) {
@@ -614,7 +623,11 @@ export function applyEphemeral(ev: EphemeralEvent) {
     else e.typing.delete(canon(addr))
     changed()
   } else if (ev.type === 'msg.new' && ev.data) {
+    if (ev.data.interaction) botAnswered({ id: ev.data.interaction.id })
     addEphemeral({ ...ev.data, conv: ev.data.conv || ev.conv, persist: false })
+  } else if (ev.type === 'interaction.updated') {
+    botAnswered({ id: ev.data?.id, working: true })
+    changed()
   } else if (ev.type === 'presence.snapshot') {
     S.presence = applySnapshot(S.presence, ev.data, S.disc?.domain)
     mineChanged()
@@ -726,15 +739,24 @@ export function loadConv(id: string): Promise<void> {
 }
 
 /** Page backwards: GET messages?before=<lowest n>&limit=50. */
-export async function loadOlder(id: string): Promise<void> {
+const olderRunning = new Map<Entry, Promise<void>>()
+
+/** Load a page of older messages. Asked again meanwhile, it waits for the same page. */
+export function loadOlder(id: string, limit = 50): Promise<void> {
   const e = S.convs.get(id)
-  if (!e || e.loadingOlder || !e.hasMore) return
+  if (!e || !e.hasMore) return Promise.resolve()
+  let run = olderRunning.get(e)
+  if (!run) olderRunning.set(e, (run = fetchOlder(e, id, limit).finally(() => olderRunning.delete(e))))
+  return run
+}
+
+async function fetchOlder(e: Entry, id: string, limit: number): Promise<void> {
   e.loadingOlder = true
   changed()
   try {
     const lo = lowestN(e)
     const r = await api<{ messages: Message[]; more: boolean }>('GET', `/conversations/${enc(id)}/messages`, {
-      query: { limit: 50, before: lo ?? undefined },
+      query: { limit, before: lo ?? undefined },
     })
     for (const m of r.messages || []) if (!e.msgs.has(m.id)) e.msgs.set(m.id, m)
     e.sorted = null
@@ -864,4 +886,21 @@ export function setConn(c: ConnState) {
 /** Ask the app to open Account settings at a section ("bridges"); Sidebar listens. */
 export function openSettings(section: string) {
   window.dispatchEvent(new CustomEvent('hcp:settings', { detail: section }))
+}
+
+// ---- going to a message (a search result) ----
+// The chat it is in may not be on screen yet, so the wish is kept until its
+// message list takes it.
+let jump: { conv: string; id: string } | null = null
+
+export function askJump(conv: string, id: string) {
+  jump = { conv, id }
+  window.dispatchEvent(new Event('hcp:jump'))
+}
+
+export function takeJump(conv: string): string | null {
+  if (jump?.conv !== conv) return null
+  const { id } = jump
+  jump = null
+  return id
 }

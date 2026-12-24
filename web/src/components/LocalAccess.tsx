@@ -11,7 +11,7 @@ import { qr } from '../lib/qr'
 import { accept, forget, test, type Tested } from '../lib/routes'
 import { changed, useStore } from '../lib/store'
 import { providerName, viaWarning } from '../lib/thirdparty'
-import { Icon, Spinner, toast } from './ui'
+import { copyText, Icon, Spinner, toast } from './ui'
 
 const hostOf = (url: string) => new URL(url).host
 
@@ -184,14 +184,7 @@ function Pairing({ url, serverKey }: { url: string; serverKey: string }) {
   const rows = qr(text)
   const n = rows.length + 8 // four light modules around it, as scanners need
   const path = rows.flatMap((row, r) => row.map((on, c) => (on ? `M${c + 4} ${r + 4}h1v1h-1z` : ''))).join('')
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text)
-      toast('Copied. Paste it as the server address on the phone.', 'info')
-    } catch {
-      toast('Couldn’t copy. Select the code instead.', 'info')
-    }
-  }
+  const copy = () => copyText(text, 'Copied. Paste it as the server address on the phone.')
   return (
     <div className="mt-3 flex flex-col gap-3 border-t border-line pt-3 sm:flex-row sm:items-start">
       <svg viewBox={`0 0 ${n} ${n}`} width={n * 4} height={n * 4} className="shrink-0 self-center bg-white" role="img" aria-label="Pairing code" shapeRendering="crispEdges">

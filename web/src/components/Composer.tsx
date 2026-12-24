@@ -5,12 +5,13 @@
 // "disappearing" toggle that sends persist:false (not saved anywhere).
 //
 // Enter sends, Shift+Enter adds a line, Escape cancels a reply or edit, and
-// ArrowUp in an empty box edits your last message. Typing indicators go out
+// ArrowUp in an empty box edits your last message. `/` lists the bots'
+// commands and `@` the people here (lib/botcmd.ts). Typing indicators go out
 // while you type (at most every 3 s) and stop after 4 s idle or on send.
 
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from 'react'
 import { editMessage, send } from '../lib/actions'
-import { S, changed, nameIn, type Entry } from '../lib/store'
+import { S, changed, nameIn, others, type Entry } from '../lib/store'
 import { sendTyping } from '../lib/sync'
 import { fmtBytes, previewText } from '../lib/text'
 import type { Message } from '../lib/types'
@@ -19,6 +20,9 @@ import { sendGlyph, sendLabel } from '../lib/marks'
 import { Icon, showError, toast } from './ui'
 import { NetBadge, RING } from './Marks'
 import { entryNetworks } from './Tier'
+import { CommandForm, InteractionLines, Suggestions, type Suggestion } from './BotTools'
+import { matchCommands, matchPeople, mentionsOf, typingAt, type BotCommand, type Mention } from '../lib/botcmd'
+import { commandsIn, runCommand } from '../lib/interactions'
 
 export type ComposerMode = { kind: 'reply' | 'edit'; m: Message } | null
 
@@ -50,6 +54,55 @@ export default function Composer({
   const textRef = useRef(text)
   textRef.current = text
   const stash = useRef('') // the draft put aside while editing
+
+  // ---- commands and mentions ----
+  const menuId = useId()
+  const [caret, setCaret] = useState(0)
+  const [cmds, setCmds] = useState<BotCommand[]>([])
+  const [cmd, setCmd] = useState<BotCommand | null>(null)
+  const [at, setAt] = useState(0)
+  const [shut, setShut] = useState('') // Escape closed the menu for this text
+  const mentions = useRef<Mention[]>([])
+  const asked = mode?.kind === 'edit' || text === shut ? null : typingAt(text, caret)
+  const wantCommands = asked?.kind === 'command'
+  useEffect(() => {
+    if (!wantCommands) return
+    let live = true
+    commandsIn(conv).then((l) => live && setCmds(l), () => {})
+    return () => {
+      live = false
+    }
+  }, [wantCommands, conv])
+  const menu: Suggestion[] = !asked
+    ? []
+    : asked.kind === 'command'
+      ? matchCommands(cmds, asked.q).map((c) => ({ key: `${c.bot}/${c.name}`, command: c }))
+      : matchPeople(others(e), asked.q).map((m) => ({ key: m.addr, member: m }))
+  const sel = Math.min(at, menu.length - 1)
+
+  function pick(s: Suggestion) {
+    setAt(0)
+    if (s.command) {
+      setText('')
+      if (s.command.options?.length) setCmd(s.command)
+      else runCommand(conv, s.command, {}).catch(showError)
+      return
+    }
+    if (asked?.kind !== 'mention') return
+    const name = nameIn(e, s.member!.addr)
+    mentions.current = [...mentions.current, { name, addr: s.member!.addr }]
+    const next = `${text.slice(0, asked.from)}@${name} `
+    setText(next + text.slice(caret).replace(/^ /, ''))
+    setCaret(next.length)
+    putCaret.current = next.length
+  }
+  // At once with the new text: a fast typist's next letter mustn't land at the end of the box.
+  const putCaret = useRef(-1)
+  useLayoutEffect(() => {
+    if (putCaret.current < 0) return
+    ta.current?.setSelectionRange(putCaret.current, putCaret.current)
+    putCaret.current = -1
+  }, [text])
 
   // Keep the draft when switching conversations (not the text being edited).
   const editingRef = useRef(false)
@@ -130,7 +183,7 @@ export default function Composer({
     if (mode?.kind === 'edit') {
       if (!body) return toast('A message can’t be empty. Delete it instead.')
       const m = mode.m
-      if (body !== (m.body?.text || '')) editMessage(m, body).catch(showError)
+      if (body !== (m.body?.text || '')) editMessage(m, body, mentionsOf(m.body)).catch(showError)
       setMode(null)
       return
     }
@@ -138,12 +191,14 @@ export default function Composer({
     send({
       conv,
       text: body,
+      mentions: mentions.current,
       replyTo: mode?.kind === 'reply' ? mode.m.id : undefined,
       persist: !ephemeral,
       file: file?.file,
       previewUrl: file?.previewUrl, // the pending row owns it now
     })
     setText('')
+    mentions.current = []
     e.draft = ''
     clearFile(false)
     setMode(null)
@@ -152,6 +207,21 @@ export default function Composer({
   }
 
   function onKeyDown(ev: KeyboardEvent<HTMLTextAreaElement>) {
+    if (menu.length && !ev.nativeEvent.isComposing) {
+      const step = ev.key === 'ArrowDown' ? 1 : ev.key === 'ArrowUp' ? -1 : 0
+      if (step) {
+        ev.preventDefault()
+        return setAt((sel + step + menu.length) % menu.length)
+      }
+      if ((ev.key === 'Enter' && !ev.shiftKey) || ev.key === 'Tab') {
+        ev.preventDefault()
+        return pick(menu[sel])
+      }
+      if (ev.key === 'Escape') {
+        ev.preventDefault()
+        return setShut(text)
+      }
+    }
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.nativeEvent.isComposing) {
       ev.preventDefault()
       submit()
@@ -166,6 +236,9 @@ export default function Composer({
 
   function onChange(ev: ChangeEvent<HTMLTextAreaElement>) {
     setText(ev.target.value)
+    setCaret(ev.target.selectionStart)
+    setAt(0)
+    setShut('')
     if (ev.target.value.trim() && mode?.kind !== 'edit') noteTyping()
     else stopTyping()
   }
@@ -177,6 +250,32 @@ export default function Composer({
       attach(f)
     }
   }
+
+  // Files dropped anywhere on the open chat are attached (App.tsx keeps the browser from opening them).
+  const [dropping, setDropping] = useState(false)
+  const attachRef = useRef(attach)
+  attachRef.current = attach
+  useEffect(() => {
+    if (!canFiles) return
+    const files = (ev: DragEvent) => !!ev.dataTransfer?.types.includes('Files') && !document.querySelector('dialog[open]')
+    const over = (ev: DragEvent) => files(ev) && setDropping(true)
+    const leave = (ev: DragEvent) => !ev.relatedTarget && setDropping(false)
+    const drop = (ev: DragEvent) => {
+      setDropping(false)
+      if (!files(ev)) return
+      ev.preventDefault()
+      if (ev.dataTransfer!.files.length > 1) toast('One file at a time: the first one was attached.', 'info')
+      attachRef.current(ev.dataTransfer!.files[0])
+    }
+    window.addEventListener('dragover', over)
+    window.addEventListener('dragleave', leave)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('dragleave', leave)
+      window.removeEventListener('drop', drop)
+    }
+  }, [canFiles])
 
   function toggleEphemeral() {
     const next = !ephemeral
@@ -192,7 +291,25 @@ export default function Composer({
   const nets = entryNetworks(e)
   const glyph = sendGlyph(e, nets)
   return (
-    <div className="shrink-0 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1 sm:px-4 sm:pb-4">
+    <div className="relative shrink-0 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1 sm:px-4 sm:pb-4">
+      {menu.length > 0 && <Suggestions e={e} list={menu} at={sel} onPick={pick} id={menuId} />}
+      {dropping && (
+        <div className="mx-1 mb-1.5 flex min-h-14 items-center justify-center gap-2 rounded-xl border-2 border-dashed border-accent bg-accent-soft text-sm font-medium" aria-hidden="true">
+          <Icon name="attach" className="size-4" /> Drop to attach
+        </div>
+      )}
+      <InteractionLines e={e} />
+      {cmd && (
+        <CommandForm
+          key={cmd.bot + cmd.name}
+          e={e}
+          cmd={cmd}
+          onClose={() => {
+            setCmd(null)
+            ta.current?.focus()
+          }}
+        />
+      )}
       {mode && (
         <div className="mx-1 mb-1.5 flex items-center gap-2 rounded-xl bg-raised py-1 pl-3 pr-1 text-sm motion-safe:animate-[rise_140ms_ease-out]">
           <Icon name={mode.kind === 'reply' ? 'reply' : 'edit'} className="size-4 shrink-0 text-muted" />
@@ -257,7 +374,14 @@ export default function Composer({
             onChange={onChange}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
-            onBlur={stopTyping}
+            onSelect={(ev) => setCaret(ev.currentTarget.selectionStart)}
+            onBlur={() => {
+              stopTyping()
+              setShut(text)
+            }}
+            aria-controls={menu.length ? menuId : undefined}
+            aria-autocomplete="list"
+            aria-activedescendant={menu.length ? `${menuId}-${sel}` : undefined}
             placeholder={mode?.kind === 'edit' ? 'Edit message' : ephemeral ? 'Disappearing message (not saved)' : file ? 'Add a caption' : 'Message'}
             aria-label="Message"
             className={`max-h-[180px] min-h-11 flex-1 resize-none bg-transparent py-2.5 pl-4 ${canEphemeral ? '' : 'pr-4'} leading-6 text-fg placeholder:text-muted focus:outline-none`}

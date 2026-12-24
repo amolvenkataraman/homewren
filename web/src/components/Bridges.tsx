@@ -12,7 +12,7 @@
 //   - BridgeForm and TokenOnce, shared with the admin's tab (Agents.tsx).
 // Values from the server are rendered as React text only.
 
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, api, getSession } from '../lib/api'
 import { openBridged } from '../lib/actions'
 import { S, avatarOf, loadMyBridges, presenceFor, useStore } from '../lib/store'
@@ -64,7 +64,7 @@ import type { AdminUser, BridgeCreated, BridgeObj, BuiltinLogin, BuiltinOffer, R
 import { MarkedAvatar, NetGlyph, RING } from './Marks'
 import { LevelChip } from './ThirdParty'
 import { LinePeople, SharedLines } from './Phone'
-import { Icon, Spinner, confirmAction, showError, toast } from './ui'
+import { confirmAction, copyText, Icon, showError, Spinner, toast } from './ui'
 
 const enc = encodeURIComponent
 const label = (net: string) => networkLabel(net)
@@ -309,14 +309,18 @@ export function TokenOnce({ bridge, token, secret, onDone }: { bridge: BridgeObj
   const apiBase = getSession()?.api || S.disc?.api || 'https://…/v1'
   const value = token || secret || ''
   const cmd = token ? runCommand(bridge.net, apiBase, token) : ''
-  const copy = (text: string) => navigator.clipboard?.writeText(text).then(() => toast('Copied.', 'info'), showError)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: 'nearest' })
+    box.current?.focus({ preventScroll: true })
+  }, [])
   return (
-    <div className="mb-3 rounded-xl border border-accent bg-accent-soft p-3 text-sm" role="status" aria-label="New bridge token">
+    <div ref={box} tabIndex={-1} data-once className="my-3 rounded-xl border border-accent bg-accent-soft p-3 text-sm outline-none" role="status" aria-label="New bridge token">
       <p className="font-medium">
         {token ? 'The token' : 'The secret'} for {bridge.name} ({bridge.user}). It is shown once: copy it now.
       </p>
       <code className="mt-2 block break-all rounded-lg bg-bg px-2 py-1.5 font-mono text-xs">{value}</code>
-      <button type="button" className="btn-secondary mt-2 min-h-10 text-sm" onClick={() => copy(value)}>
+      <button type="button" className="btn-secondary mt-2 min-h-10 text-sm" onClick={() => copyText(value)}>
         Copy {token ? 'token' : 'secret'}
       </button>
       {cmd && (
@@ -325,7 +329,7 @@ export function TokenOnce({ bridge, token, secret, onDone }: { bridge: BridgeObj
           <code className="mt-1.5 block break-all rounded-lg bg-bg px-2 py-1.5 font-mono text-xs">{cmd}</code>
           {configNote(bridge.net, apiBase) && <p className="mt-1.5 text-xs">{configNote(bridge.net, apiBase)}</p>}
           <p className="mt-1 text-xs text-muted">The setup steps (and what the … stand for) are in {readmeFor(bridge.net)}.</p>
-          <button type="button" className="btn-secondary mt-2 min-h-10 text-sm" onClick={() => copy(cmd)}>
+          <button type="button" className="btn-secondary mt-2 min-h-10 text-sm" onClick={() => copyText(cmd)}>
             Copy command
           </button>
         </>
@@ -764,7 +768,7 @@ function BuiltinCard({ offer, onChanged, onOpenChat }: { offer: BuiltinOffer; on
         {st && <BuiltinBadge state={b!.needs_approval ? 'pending' : st.state} />}
       </div>
 
-      {!offer.available && !b && <p className="mt-2.5 rounded-lg bg-raised px-3 py-2 text-sm text-muted">{sentence(offer.why) || `An admin hasn’t turned on the built-in ${l} bridge for you.`}</p>}
+      {!offer.available && !b && <p className="mt-2.5 rounded-lg bg-raised px-3 py-2 text-sm text-muted">{S.me?.admin ? `The built-in ${l} bridge isn’t on for you. Turn it on in Server administration › Bridges and bots.` : sentence(offer.why) || `An admin hasn’t turned on the built-in ${l} bridge for you.`}</p>}
 
       {b && st && (
         <>

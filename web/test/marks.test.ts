@@ -138,3 +138,13 @@ test('send button: label and badge', () => {
   assert.equal(sendGlyph(household), null)
   assert.equal(sendLabel({ tier: 'external', members: [] } as any), 'Send over another network')
 })
+
+test('bots are marked, and not counted as people', () => {
+  const bot = member('chores', { kind: 'bot' })
+  const direct = { type: 'direct', tier: 'hcp', federation: 'off', security: { level: 'local' }, members: [member('alice'), bot] } as any
+  assert.deepEqual(convAvatarMark(direct, isMe), { kind: 'bot' })
+  assert.equal(headerSubtitle(direct, isMe), 'Bot · @chores')
+  const group = { ...household, members: [...household.members, bot] }
+  assert.equal(convAvatarMark(group, isMe), null)
+  assert.match(headerSubtitle(group, isMe), /^3 people, 1 bot/)
+})

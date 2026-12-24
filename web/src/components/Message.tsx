@@ -15,6 +15,7 @@ import type { FileRef, Message } from '../lib/types'
 import { Icon, Spinner, openViewer } from './ui'
 import { MarkedAvatar, RING } from './Marks'
 import { mineToneClass, type BubbleTone } from '../lib/marks'
+import { MessageButtons } from './BotTools'
 
 export type MsgAction = 'menu' | 'reactions' | 'reply' | 'edit' | 'react' | 'jump' | 'retry' | 'discard'
 
@@ -38,6 +39,12 @@ export interface RowProps {
   badgeNet?: string
   /** The tone of our bubbles (lib/marks.ts): full accent, slightly discoloured, or much more. */
   tone?: BubbleTone
+  /** The sender is a bot: a badge, and its buttons (§11.8). */
+  isBot?: boolean
+  /** The button we pressed that the bot hasn't answered yet. */
+  busyButton?: string
+  /** "Alice used /weather" over a bot's answer, or empty. */
+  usedLine?: string
   avatarUrl?: string
   showName: boolean
   quoted: Message | null
@@ -57,7 +64,6 @@ export interface RowProps {
   myReactions: string // keys we reacted with, joined by \n (stable for memo)
   reactionNames: string // per-key names for titles, joined (stable for memo)
   onAction: (a: MsgAction, m: Message, arg?: string | HTMLElement | MenuAt) => void
-  onMediaLoad: () => void
 }
 
 const isCoarse = () => window.matchMedia?.('(pointer: coarse)').matches
@@ -163,12 +169,13 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
           {p.nameTag && <span className="font-normal"> · {p.nameTag}</span>}
         </span>
       )}
-      <div className={`flex max-w-full items-end gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
-        {p.isGroup && !mine && <span className="w-8 shrink-0">{last && <MarkedAvatar name={p.name} seed={m.from.addr} url={p.avatarUrl} size="sm" mark={p.badgeNet ? { kind: 'net', net: p.badgeNet } : null} ring={RING.bg} />}</span>}
-        <div className={`flex min-w-0 max-w-[min(34rem,78vw)] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+      {p.usedLine && <span className={`mb-1 text-xs text-muted ${p.isGroup ? 'ml-11' : 'ml-1'}`}>{p.usedLine}</span>}
+      <div className={`relative flex max-w-full items-end gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
+        {p.isGroup && !mine && <span className="w-8 shrink-0">{last && <MarkedAvatar name={p.name} seed={m.from.addr} url={p.avatarUrl} size="sm" mark={p.badgeNet ? { kind: 'net', net: p.badgeNet } : p.isBot ? { kind: 'bot' } : null} ring={RING.bg} />}</span>}
+        <div className={`flex min-w-0 max-w-[min(34rem,78cqw)] flex-col ${mine ? 'items-end' : 'items-start'}`}>
           {mediaOnly ? (
             <div ref={bubbleRef} onClick={onBubbleClick} {...pressHandlers} className={`flex flex-col gap-1 ${mine ? 'items-end' : 'items-start'}`} title={full}>
-              <Images files={images} m={m} onLoad={p.onMediaLoad} className={`rounded-[18px] ${tail}`} />
+              <Images files={images} m={m} className={`rounded-[18px] ${tail}`} />
             </div>
           ) : (
             <div
@@ -196,7 +203,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
                       </span>
                     </button>
                   )}
-                  {images.length > 0 && <Images files={images} m={m} onLoad={p.onMediaLoad} className="rounded-2xl" />}
+                  {images.length > 0 && <Images files={images} m={m} className="rounded-2xl" />}
                   {others.map((f) =>
                     f.mime?.startsWith('audio/') && safeMediaUrl(f.url) ? (
                       <VoiceMessage key={f.id} f={f} seconds={m.voicemail?.seconds} voicemail={!!m.voicemail} recording={recording} mine={mine && !eph} />
@@ -221,6 +228,8 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
               )}
             </div>
           )}
+
+          <MessageButtons m={m} busy={p.busyButton || ''} />
 
           {reactions.length > 0 && (
             <div className={`relative z-[1] -mt-1 flex flex-wrap gap-1 ${mine ? 'justify-end pr-1' : 'pl-1'}`}>
@@ -261,8 +270,10 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
 
         {interactive && (
           <div
-            className={`flex shrink-0 items-center gap-0.5 self-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100 pointer-coarse:hidden ${
-              mine ? 'flex-row-reverse' : ''
+            // Beside the bubble where there's room; else floating over its top
+            // edge, so it never narrows the text.
+            className={`pointer-events-none absolute -top-6 z-[2] flex shrink-0 items-center gap-0.5 rounded-full border border-line bg-panel opacity-0 shadow-md transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 pointer-coarse:hidden @3xl/chat:static @3xl/chat:self-center @3xl/chat:border-0 @3xl/chat:bg-transparent @3xl/chat:shadow-none ${
+              mine ? 'right-0 flex-row-reverse' : p.isGroup ? 'left-10' : 'left-0'
             }`}
           >
             {p.canReact && m.persist !== false && (
@@ -299,7 +310,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
         <span className={`mt-0.5 flex items-center gap-1 text-[11px] text-muted ${!mine && p.isGroup ? 'ml-11' : 'mx-1'}`}>
           {eph && (
             <>
-              <Icon name="timer" className="size-3" /> Disappearing · not saved
+              {m.private ? <Icon name="lock" className="size-3" /> : <Icon name="timer" className="size-3" />} {m.private ? 'Only you can see this · not saved' : 'Disappearing · not saved'}
             </>
           )}
           {eph && m.edited && ' · '}
@@ -307,7 +318,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
         </span>
       )}
       {mine && !m.deleted && m.undelivered !== undefined && (
-        <span role="status" className="mr-1 mt-1 flex max-w-[min(34rem,78vw)] items-start gap-1 text-right text-xs text-red-600 dark:text-red-400">
+        <span role="status" className="mr-1 mt-1 flex max-w-[min(34rem,78cqw)] items-start gap-1 text-right text-xs text-red-600 dark:text-red-400">
           <Icon name="alert" className="mt-px size-3.5 shrink-0" />
           <span>Not delivered{m.undelivered ? `: ${m.undelivered}` : ''}</span>
         </span>
@@ -322,19 +333,19 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
  * Bubbles show the server's thumbnail (`thumb`, at most 640 px); the viewer
  * and download use the full `url`.
  */
-function Images({ files, m, className, onLoad }: { files: FileRef[]; m: Message; className: string; onLoad: () => void }) {
-  if (files.length === 1) return <Img f={files[0]} m={m} onLoad={onLoad} className={className} open={() => openViewer(files, 0)} />
+function Images({ files, m, className }: { files: FileRef[]; m: Message; className: string }) {
+  if (files.length === 1) return <Img f={files[0]} m={m} className={className} open={() => openViewer(files, 0)} />
   return (
-    <div className={`grid w-[min(20rem,70vw)] grid-cols-2 gap-0.5 overflow-hidden ${className}`}>
+    <div className={`grid w-[min(20rem,70cqw)] grid-cols-2 gap-0.5 overflow-hidden ${className}`}>
       {files.map((f, i) => (
-        <Img key={f.id} f={f} m={m} onLoad={onLoad} tile className={files.length % 2 && i === 0 ? 'col-span-2' : ''} open={() => openViewer(files, i)} />
+        <Img key={f.id} f={f} m={m} tile className={files.length % 2 && i === 0 ? 'col-span-2' : ''} open={() => openViewer(files, i)} />
       ))}
     </div>
   )
 }
 
 /** Inline image from a signed URL (works in <img> directly). */
-function Img({ f, m, className, onLoad, open, tile }: { f: FileRef; m: Message; className: string; onLoad: () => void; open: () => void; tile?: boolean }) {
+function Img({ f, m, className, open, tile }: { f: FileRef; m: Message; className: string; open: () => void; tile?: boolean }) {
   const src = safeMediaUrl(f.thumb) || safeMediaUrl(f.url)!
   const retried = useRef(false)
   const [gen, setGen] = useState(0) // bumped to remount (and so reload) the <img>
@@ -354,7 +365,6 @@ function Img({ f, m, className, onLoad, open, tile }: { f: FileRef; m: Message; 
         decoding="async"
         style={style}
         className={`block bg-raised object-cover ${tile ? 'size-full' : `h-auto max-h-80 max-w-full ${className}`}`}
-        onLoad={onLoad}
         onError={() => {
           // Signed URLs expire after some hours: fetch the message again once
           // (GET /messages/{id}) for fresh URLs, then load the image again.
@@ -409,7 +419,7 @@ export function PendingRow({
   return (
     <li className={`flex flex-col items-end px-3 sm:px-5 ${first ? 'mt-3' : 'mt-0.5'}`}>
       <div
-        className={`max-w-[min(34rem,78vw)] rounded-[20px] ${tail} px-3.5 py-2 text-[15px] leading-snug ${
+        className={`max-w-[min(34rem,78cqw)] rounded-[20px] ${tail} px-3.5 py-2 text-[15px] leading-snug ${
           eph ? 'border-2 border-dashed border-accent bg-accent-soft text-fg' : mineToneClass(tone)
         } ${p.status === 'failed' ? 'opacity-60' : 'opacity-75'}`}
       >

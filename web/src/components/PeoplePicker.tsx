@@ -96,11 +96,12 @@ export default function PeoplePicker({
         value={q}
         onChange={(e) => setQ(e.target.value)}
         ref={input}
-        placeholder={bridged === 'open' ? (phone ? 'Name, address or phone number' : 'Name, address, or matrix/…') : 'Name, username or address'}
+        placeholder={bridged === 'open' && S.bridges?.length ? (phone ? 'Name, address or phone number' : 'Name, address, or matrix/…') : 'Name, username or address'}
         autoCapitalize="none"
         autoCorrect="off"
         spellCheck={false}
         autoFocus={autoFocus}
+        data-autofocus={autoFocus || undefined}
       />
       {emergency && (
         <p role="alert" className="mt-2 px-2 text-sm font-medium text-red-600 dark:text-red-400">

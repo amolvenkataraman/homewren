@@ -172,6 +172,12 @@ export interface Message {
   voicemail?: { call: string; seconds: number }
   /** On hcp.recording messages (§6.9). No files: we weren't in that call. */
   recording?: { call: string; seconds: number }
+  /** A bot's buttons (§11.6). */
+  actions?: { id: string; label: string; style?: 'default' | 'primary' | 'danger' }[]
+  /** A bot's answer to someone's command or button (§11.7). */
+  interaction?: { id: string; by: string; command?: string }
+  /** An answer only we were sent; never stored. */
+  private?: boolean
   /** Only on our own: a bridge couldn't deliver it, and why (may be empty, §10.4). */
   undelivered?: string
 }

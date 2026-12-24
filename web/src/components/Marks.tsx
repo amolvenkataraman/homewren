@@ -15,7 +15,7 @@ import type { ReactNode } from 'react'
 import { networkLabel } from '../lib/features'
 import { glyphFor, type AvatarMark, type Glyph } from '../lib/marks'
 import { stateText, type Presence } from '../lib/presence'
-import { Avatar } from './ui'
+import { Avatar, Icon } from './ui'
 
 const circle = (x: number, y: number, r: number) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`
 // A round speech bubble with its tail at the lower left.
@@ -72,6 +72,7 @@ const TOP = { sm: 'smTop', md: 'mdTop', lg: 'lgTop' } as const
 /** A badge's tooltip: "On XMPP", "2 people on other networks". */
 export function badgeTitle(mark: NonNullable<AvatarMark>): string {
   if (mark.kind === 'count') return mark.n === 1 ? '1 person on another network' : `${mark.n} people on other networks`
+  if (mark.kind === 'bot') return 'Bot'
   const label = networkLabel(mark.net)
   return `On ${label === 'Another network' ? 'another network' : label}`
 }
@@ -89,6 +90,9 @@ export function NetBadge({ mark, size, ring }: { mark: NonNullable<AvatarMark> |
     title = badgeTitle(mark)
   } else if (mark.kind === 'net') {
     inner = <NetGlyph glyph={glyphFor(mark.net)} className={b.glyph} />
+    title = badgeTitle(mark)
+  } else if (mark.kind === 'bot') {
+    inner = <Icon name="bot" className={b.glyph} />
     title = badgeTitle(mark)
   } else inner = <NetGlyph glyph={mark.glyph} className={b.glyph} />
   return (

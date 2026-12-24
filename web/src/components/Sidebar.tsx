@@ -4,7 +4,7 @@
 
 import { memo, useEffect, useRef, useState } from 'react'
 import { api, getSession } from '../lib/api'
-import { S, activity, avatarOf, convTitle, isMe, lastMsg, nameIn, personName, presenceFor, setMyStatus, useStore, type Entry } from '../lib/store'
+import { S, activity, askJump, avatarOf, convTitle, isMe, lastMsg, nameIn, personName, presenceFor, setMyStatus, useStore, type Entry } from '../lib/store'
 import { STATUS_CHOICES, fmtUntil, myShown, stateText, untilChoices, type Status } from '../lib/presence'
 import { fmtListTime, previewText } from '../lib/text'
 import type { Message } from '../lib/types'
@@ -208,8 +208,7 @@ function SearchResults({ q, onOpen }: { q: string; onOpen: (id: string) => void 
               onClick={() => {
                 if (!e) return showError(new Error('You’re no longer in that conversation.'))
                 onOpen(m.conv)
-                // Ask the chat view to scroll to the message once it's open.
-                setTimeout(() => window.dispatchEvent(new CustomEvent('hcp:jump', { detail: { conv: m.conv, id: m.id, n: m.n } })), 50)
+                askJump(m.conv, m.id)
               }}
             >
               <span className="flex items-baseline gap-2 text-xs text-muted">
@@ -217,7 +216,7 @@ function SearchResults({ q, onOpen }: { q: string; onOpen: (id: string) => void 
                 <span className="ml-auto shrink-0">{fmtListTime(m.ts.recv)}</span>
               </span>
               <span className="mt-0.5 block text-xs text-muted">{e ? nameIn(e, m.from.addr) : personName(m.from.addr)}</span>
-              <span className="mt-0.5 line-clamp-2 block text-sm">
+              <span className="mt-0.5 line-clamp-2 text-sm">
                 <Highlight text={previewText(m)} q={q} />
               </span>
             </button>
@@ -312,7 +311,7 @@ function AccountMenu({ onLogout, onOpen }: { onLogout: () => void; onOpen: (id: 
         </span>
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-1 max-h-[calc(100dvh-5rem)] w-80 overflow-y-auto rounded-2xl border border-line bg-panel p-2 shadow-xl motion-safe:animate-[pop_120ms_ease-out]">
+        <div className="absolute left-0 top-full z-30 mt-1 max-h-[calc(100dvh-5rem)] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl border border-line bg-panel p-2 shadow-xl motion-safe:animate-[pop_120ms_ease-out]">
           <div className="px-3 py-2">
             <p className="truncate font-semibold">{me.display_name}</p>
             <p className="truncate text-sm text-muted">@{me.addr}</p>
@@ -337,7 +336,7 @@ function AccountMenu({ onLogout, onOpen }: { onLogout: () => void; onOpen: (id: 
               setOpen(false)
               setDialog('account')
             }}
-            className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left hover:bg-raised"
+            className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-sm hover:bg-raised"
           >
             <Icon name="user" className="size-4" />
             Account settings
@@ -349,13 +348,13 @@ function AccountMenu({ onLogout, onOpen }: { onLogout: () => void; onOpen: (id: 
                 setOpen(false)
                 setDialog('admin')
               }}
-              className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left hover:bg-raised"
+              className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-sm hover:bg-raised"
             >
               <Icon name="shield" className="size-4" />
               Server administration
             </button>
           )}
-          <button type="button" onClick={onLogout} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-red-600 hover:bg-raised dark:text-red-400">
+          <button type="button" onClick={onLogout} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-sm text-red-600 hover:bg-raised dark:text-red-400">
             <Icon name="logout" className="size-4" />
             Log out
           </button>
@@ -368,6 +367,7 @@ function AccountMenu({ onLogout, onOpen }: { onLogout: () => void; onOpen: (id: 
           onClose={() => {
             setDialog('')
             setSection('')
+            setTimeout(() => trigger.current?.focus())
           }}
           onOpenChat={(id) => {
             setDialog('')
@@ -377,7 +377,7 @@ function AccountMenu({ onLogout, onOpen }: { onLogout: () => void; onOpen: (id: 
           onLogout={onLogout}
         />
       )}
-      {dialog === 'admin' && <AdminDialog open onClose={() => setDialog('')} />}
+      {dialog === 'admin' && <AdminDialog open onClose={() => (setDialog(''), void setTimeout(() => trigger.current?.focus()))} />}
     </div>
   )
 }

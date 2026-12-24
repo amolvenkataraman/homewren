@@ -39,7 +39,7 @@ import { BridgeForm, Hosts, TokenOnce } from './Bridges'
 import { LevelChip } from './ThirdParty'
 import { LinePeople } from './Phone'
 import { TEL } from '../lib/phone'
-import { Icon, Spinner, confirmAction, showError, toast } from './ui'
+import { confirmAction, copyText, Icon, showError, Spinner, toast } from './ui'
 
 const enc = encodeURIComponent
 
@@ -66,14 +66,14 @@ function Badge({ children, tone = 'muted' }: { children: React.ReactNode; tone?:
 /** A bot's token, shown once, with a copy button. */
 function BotTokenOnce({ what, token, onDone }: { what: string; token: string; onDone: () => void }) {
   return (
-    <div className="mb-3 rounded-xl border border-accent bg-accent-soft p-3 text-sm" role="status">
+    <div data-once className="mb-3 rounded-xl border border-accent bg-accent-soft p-3 text-sm" role="status">
       <p className="font-medium">The token for {what}. It is shown once: copy it into the program’s configuration now.</p>
       <code className="mt-2 block break-all rounded-lg bg-bg px-2 py-1.5 font-mono text-xs">{token}</code>
       <div className="mt-2 flex gap-2">
         <button
           type="button"
           className="btn-secondary min-h-10 text-sm"
-          onClick={() => navigator.clipboard?.writeText(token).then(() => toast('Copied.', 'info'), showError)}
+          onClick={() => copyText(token)}
         >
           Copy
         </button>
@@ -214,7 +214,7 @@ function BuiltinNetCard({ n, people, onSaved }: { n: BuiltinNet; people: AdminUs
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{n.name}</span>
         <span className="text-xs text-muted">
-          {n.federated ? 'federated' : 'one company'} · {n.bridges === 0 ? 'nobody has connected yet' : n.bridges === 1 ? '1 person connected' : `${n.bridges} people connected`}
+          {n.federated ? 'many servers' : 'one company'} · {n.bridges === 0 ? 'nobody has connected yet' : n.bridges === 1 ? '1 person connected' : `${n.bridges} people connected`}
         </span>
         {n.mode === 'off' ? <Badge>Off</Badge> : <Badge tone="accent">On</Badge>}
       </div>
@@ -439,7 +439,7 @@ function Bridges() {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{b.name}</span>
                   <span className="text-xs text-muted">
-                    {b.owner ? `Owner @${b.owner}` : 'No owner'} · {b.user} · {b.federated ? 'federated' : 'one company'}
+                    {b.owner ? `Owner @${b.owner}` : 'No owner'} · {b.user} · {b.federated ? 'many servers' : (b.reaches || []).some((r) => r.action === 'refuse') ? 'one company' : 'one service'}
                   </span>
                   {st === 'approval' ? <Badge tone="amber">Needs approval</Badge> : st !== 'active' ? <Badge tone="red">{STATUS_TEXT[st]}</Badge> : null}
                   {!b.owner && !b.deleted && <Badge tone="red">Needs an owner</Badge>}
@@ -627,6 +627,7 @@ function Bots() {
       {token && <BotTokenOnce what={token.what} token={token.token} onDone={() => setToken(null)} />}
       {adding && (
         <MakeBot
+          onCancel={() => setAdding(false)}
           onDone={async (t) => {
             setAdding(false)
             if (t) setToken(t)
@@ -697,7 +698,7 @@ function Bots() {
   )
 }
 
-function MakeBot({ onDone }: { onDone: (t?: { what: string; token: string }) => Promise<void> }) {
+function MakeBot({ onCancel, onDone }: { onCancel: () => void; onDone: (t?: { what: string; token: string }) => Promise<void> }) {
   const [username, setUsername] = useState('')
   const [name, setName] = useState('')
   const [reads, setReads] = useState<'mentions' | 'all'>('mentions')
@@ -746,7 +747,10 @@ function MakeBot({ onDone }: { onDone: (t?: { what: string; token: string }) => 
         <input type="checkbox" checked={pub} onChange={(e) => setPub(e.target.checked)} className="size-4 accent-[var(--c-accent)]" />
         Anyone here can add it to their conversations
       </label>
-      <div className="sm:col-span-2">
+      <div className="flex justify-end gap-2 sm:col-span-2">
+        <button type="button" className="btn-secondary" onClick={onCancel}>
+          Cancel
+        </button>
         <button type="submit" className="btn-primary" disabled={busy || !valid}>
           {busy && <Spinner className="size-4" />} Make bot
         </button>

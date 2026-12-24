@@ -16,7 +16,7 @@ import type { Discovery, User } from '../lib/types'
 import { ProviderRows, RefusedInline, WarnGate } from './ThirdParty'
 import { homeHost } from '../lib/addresses'
 import { testModeWaived } from '../lib/security'
-import { Icon, Spinner } from './ui'
+import { errorText, Icon, Spinner } from './ui'
 
 export default function Login({ note, onDone }: { note: string; onDone: () => void }) {
   const [mode, setMode] = useState<'login' | 'register'>('login')
@@ -119,7 +119,7 @@ export default function Login({ note, onDone }: { note: string; onDone: () => vo
       } else if (err instanceof ApiError && err.code === 'forbidden' && mode === 'register') {
         setError(err.message || 'This server doesn’t allow new accounts.')
       } else {
-        setError((err as Error).message || 'Something went wrong.')
+        setError(errorText(err))
       }
     } finally {
       setBusy(false)
@@ -152,7 +152,7 @@ export default function Login({ note, onDone }: { note: string; onDone: () => vo
                 className="field"
                 placeholder="chat.home.example"
                 value={server}
-                onChange={(e) => setServer(e.target.value)}
+                onChange={(e) => (setServer(e.target.value), setError(''))}
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
@@ -170,7 +170,8 @@ export default function Login({ note, onDone }: { note: string; onDone: () => vo
                 id="username"
                 className="field"
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                onChange={(e) => (setUsername(e.target.value), setError(''))}
+                autoFocus={!!server}
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
@@ -195,7 +196,7 @@ export default function Login({ note, onDone }: { note: string; onDone: () => vo
                 type="password"
                 className="field"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => (setPassword(e.target.value), setError(''))}
                 autoComplete={reg ? 'new-password' : 'current-password'}
                 minLength={reg ? 8 : undefined}
                 required

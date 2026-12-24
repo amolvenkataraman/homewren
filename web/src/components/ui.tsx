@@ -4,6 +4,9 @@
 // in-page confirm (we never use alert/confirm/prompt).
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { closed, opened } from '../lib/dialogs'
+import { sentence } from '../lib/bridges'
 import { hueFor, initials, safeMediaUrl } from '../lib/text'
 import type { FileRef } from '../lib/types'
 
@@ -159,6 +162,7 @@ export function Modal({
   children,
   className = '',
   size = 'md',
+  center,
 }: {
   open: boolean
   onClose: () => void
@@ -166,30 +170,62 @@ export function Modal({
   children: ReactNode
   className?: string
   size?: 'md' | 'lg' | 'xl'
+  /** In the middle, for a short question. Others hang from the top, so they don't jump when their content grows. */
+  center?: boolean
 }) {
   const width = { md: 'w-[min(100vw-1.5rem,28rem)]', lg: 'w-[min(100vw-1.5rem,36rem)]', xl: 'w-[min(100vw-1.5rem,60rem)]' }[size]
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const d = ref.current
     if (!d) return
-    if (open && !d.open) d.showModal()
+    if (open && !d.open) {
+      d.showModal() // focuses the first button; React's autoFocus came too early, while it was hidden
+      d.querySelector<HTMLElement>('[data-autofocus]')?.focus()
+    }
     if (!open && d.open) d.close()
   }, [open])
+  // Something shown only once is still on it (a new token): ask first.
+  const tryClose = useRef(async () => true)
+  tryClose.current = async () => {
+    if (ref.current?.querySelector('[data-once]') && !(await confirmAction({ title: 'Close without copying it?', body: 'It is shown only this once. You can make a new one later.', action: 'Close', danger: true }))) return false
+    onClose()
+    return true
+  }
+  // The browser's Back closes the dialog, not the chat behind it.
+  useEffect(() => {
+    if (!open) return
+    const id = opened(() => tryClose.current())
+    return () => closed(id)
+  }, [open])
+  const downOutside = useRef(false)
   return (
     <dialog
       ref={ref}
       aria-label={label}
       onCancel={(e) => {
         e.preventDefault()
-        onClose()
+        void tryClose.current()
+      }}
+      onPointerDown={(e) => {
+        downOutside.current = e.target === ref.current
       }}
       onClick={(e) => {
-        if (e.target === ref.current) onClose() // backdrop click
+        // A click on the backdrop, not the end of selecting text inside.
+        if (e.target === ref.current && downOutside.current) void tryClose.current()
       }}
-      className={`m-auto ${width} max-h-[calc(100dvh-1.5rem)] rounded-2xl border border-line bg-panel p-0 text-fg shadow-2xl backdrop:bg-black/50 motion-safe:animate-[pop_160ms_ease-out] ${className}`}
+      className={`${center ? 'm-auto max-h-[calc(100dvh-1.5rem)]' : 'mx-auto mb-auto mt-3 max-h-[calc(100dvh-1.5rem)] sm:mt-[8dvh] sm:max-h-[84dvh]'} ${width} rounded-2xl border border-line bg-panel p-0 text-fg shadow-2xl backdrop:bg-black/50 motion-safe:animate-[pop_160ms_ease-out] ${className}`}
     >
       {open && <div className="p-5">{children}</div>}
     </dialog>
+  )
+}
+
+/** A dialog's own X: closes it as Escape does. */
+export function CloseButton() {
+  return (
+    <button type="button" className="icon-btn -mr-2" onClick={(e) => e.currentTarget.closest('dialog')?.dispatchEvent(new Event('cancel', { cancelable: true }))} aria-label="Close">
+      <Icon name="close" />
+    </button>
   )
 }
 
@@ -211,7 +247,53 @@ export function toast(text: string, kind: Toast['kind'] = 'error') {
   setTimeout(() => dismissToast(id), kind === 'error' ? 7000 : 4000)
 }
 export function showError(err: unknown) {
-  toast((err as Error)?.message || String(err), 'error')
+  toast(errorText(err), 'error')
+}
+/** An error as a sentence: the server's messages start in lower case (spec §9). */
+export function errorText(err: unknown): string {
+  return sentence((err as Error)?.message || String(err))
+}
+
+/** Copy to the clipboard. Browsers offer it only to https pages (and localhost), so say when it can't be done. */
+export async function copyText(text: string, done = 'Copied.') {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast(done, 'info')
+  } catch {
+    toast('The browser didn’t allow copying here. Select the text and copy it yourself.')
+  }
+}
+
+/**
+ * Something above everything else, an open dialog included. It is a popover
+ * inside the topmost dialog: outside it, the dialog would make it inert.
+ */
+export function Floating({ show, className, children, ...rest }: { show: string | number | false; className: string; children: ReactNode } & { role?: string; 'aria-live'?: 'polite' }) {
+  const [host, setHost] = useState<Element | null>(null)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const find = () => setHost([...document.querySelectorAll('dialog[open]')].at(-1) || null)
+    find()
+    const later = () => setTimeout(find)
+    document.addEventListener('close', later, true)
+    document.addEventListener('toggle', later, true)
+    return () => {
+      document.removeEventListener('close', later, true)
+      document.removeEventListener('toggle', later, true)
+    }
+  }, [show])
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof el.showPopover !== 'function') return
+    if (el.matches(':popover-open')) el.hidePopover()
+    if (show) el.showPopover() // shown again: back on top
+  }, [show, host])
+  return createPortal(
+    <div ref={ref} popover="manual" className={`fixed m-0 border-0 bg-transparent p-0 text-fg [&:not(:popover-open)]:hidden ${className}`} {...rest}>
+      {children}
+    </div>,
+    host || document.body,
+  )
 }
 function dismissToast(id: number) {
   toasts = toasts.filter((t) => t.id !== id)
@@ -226,24 +308,8 @@ export function Toaster() {
     },
     () => toasts,
   )
-  // Toasts live in a manual popover so they sit in the top layer, above an
-  // open <dialog> and its backdrop. Re-showing moves it back on top.
-  const ref = useRef<HTMLDivElement>(null)
-  const count = list.length
-  const newest = list[list.length - 1]?.id
-  useEffect(() => {
-    const el = ref.current
-    if (!el || typeof el.showPopover !== 'function') return
-    if (el.matches(':popover-open')) el.hidePopover()
-    if (count) el.showPopover()
-  }, [count, newest])
   return (
-    <div
-      ref={ref}
-      popover="manual"
-      className="pointer-events-none fixed inset-x-0 top-3 z-50 m-0 flex h-auto w-full max-w-none flex-col items-center gap-2 overflow-visible border-0 bg-transparent p-0 px-3 text-fg [&:not(:popover-open)]:hidden"
-      aria-live="polite"
-    >
+    <Floating show={list[list.length - 1]?.id || false} className="pointer-events-none inset-x-0 top-3 flex h-auto w-full max-w-none flex-col items-center gap-2 overflow-visible px-3" aria-live="polite">
       {list.map((t) => (
         <div
           key={t.id}
@@ -258,7 +324,7 @@ export function Toaster() {
           </button>
         </div>
       ))}
-    </div>
+    </Floating>
   )
 }
 
@@ -294,13 +360,13 @@ export function ConfirmHost() {
     r?.resolve(v)
   }
   return (
-    <Modal open={!!req} onClose={() => done(false)} label={shown?.title || 'Confirm'}>
+    <Modal open={!!req} onClose={() => done(false)} label={shown?.title || 'Confirm'} center>
       {shown && (
         <>
           <h2 className="text-lg font-semibold">{shown.title}</h2>
           {shown.body && <p className="mt-2 text-sm text-muted">{shown.body}</p>}
           <div className="mt-5 flex justify-end gap-2">
-            <button type="button" autoFocus onClick={() => done(false)} className="btn-secondary">
+            <button type="button" data-autofocus onClick={() => done(false)} className="btn-secondary">
               Cancel
             </button>
             <button type="button" onClick={() => done(true)} className={shown.danger ? 'btn-danger' : 'btn-primary'}>
@@ -339,9 +405,18 @@ export function ViewerHost() {
   useEffect(() => {
     const d = ref.current
     if (!d) return
-    if (req && !d.open) d.showModal()
+    if (req && !d.open) {
+      d.showModal()
+      d.querySelector<HTMLElement>('[data-autofocus]')?.focus()
+    }
     if (!req && d.open) d.close()
   }, [req])
+  const viewing = !!req
+  useEffect(() => {
+    if (!viewing) return
+    const id = opened(async () => (setViewer(null), true))
+    return () => closed(id)
+  }, [viewing])
   const f = req?.files[req.index]
   const url = safeMediaUrl(f?.url)
   const many = (req?.files.length || 0) > 1
@@ -372,7 +447,7 @@ export function ViewerHost() {
                 <Icon name="download" />
               </a>
             )}
-            <button type="button" autoFocus onClick={() => setViewer(null)} className="inline-flex size-11 items-center justify-center rounded-full hover:bg-white/10" aria-label="Close viewer">
+            <button type="button" data-autofocus onClick={() => setViewer(null)} className="inline-flex size-11 items-center justify-center rounded-full hover:bg-white/10" aria-label="Close viewer">
               <Icon name="close" />
             </button>
           </div>

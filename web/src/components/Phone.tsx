@@ -32,7 +32,7 @@ import {
 import { S, avatarOf, loadLines, personName, useStore } from '../lib/store'
 import { safeMediaUrl } from '../lib/text'
 import type { AdminUser, BridgeObj, FileRef, Line, LineUse } from '../lib/types'
-import { Avatar, Icon, Modal, Spinner, confirmAction, showError, toast } from './ui'
+import { Avatar, CloseButton, confirmAction, Icon, Modal, showError, Spinner, toast } from './ui'
 
 const enc = encodeURIComponent
 const KEYS: [string, string][] = [
@@ -140,9 +140,7 @@ export function DialPad({ open, onClose, onOpen }: { open: boolean; onClose: () 
     <Modal open={open} onClose={onClose} label="Call a number">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">Call a number</h2>
-        <button type="button" className="icon-btn -mr-2" onClick={onClose} aria-label="Close">
-          <Icon name="close" />
-        </button>
+        <CloseButton />
       </div>
       <form onSubmit={call}>
         <input
@@ -150,6 +148,7 @@ export function DialPad({ open, onClose, onOpen }: { open: boolean; onClose: () 
           type="tel"
           inputMode="tel"
           autoFocus
+          data-autofocus
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Phone number"
@@ -269,9 +268,7 @@ export function TransferDialog({ open, onClose }: { open: boolean; onClose: () =
     <Modal open={open && people.length > 0} onClose={onClose} label="Transfer the call">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">Transfer the call</h2>
-        <button type="button" className="icon-btn -mr-2" onClick={onClose} aria-label="Close">
-          <Icon name="close" />
-        </button>
+        <CloseButton />
       </div>
       <p className="mt-1 text-sm text-muted">Ask first: you talk to them while the caller is on hold. If nobody takes it, the call comes back to you.</p>
       <ul className="mt-3 divide-y divide-line">

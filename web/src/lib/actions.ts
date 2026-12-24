@@ -28,6 +28,7 @@ import {
 } from './store'
 import type { Body, Conversation, FileRef, Message } from './types'
 import { makeBody, uuid } from './text'
+import type { Mention } from './botcmd'
 import { dropOutbox, loadOutbox, putOutbox, unsent, type OutboxItem } from './outbox'
 import { OPEN_TIMEOUT_MS, memberPath } from './bridges'
 
@@ -36,6 +37,8 @@ const enc = encodeURIComponent
 export interface Draft {
   conv: string
   text: string
+  /** People picked with `@`. */
+  mentions?: Mention[]
   replyTo?: string
   persist: boolean
   file?: File
@@ -50,7 +53,7 @@ export function send(d: Draft) {
     txn: uuid(),
     conv: d.conv,
     type: d.file ? 'msg.file' : 'msg.text',
-    body: text ? makeBody(text) : undefined,
+    body: text ? makeBody(text, d.mentions) : undefined,
     reply_to: d.replyTo,
     persist: d.persist,
     sent: new Date().toISOString(),
@@ -192,8 +195,8 @@ export async function upload(file: File): Promise<FileRef> {
   return api<FileRef>('POST', '/media', { raw: file, contentType: file.type || 'application/octet-stream' })
 }
 
-export async function editMessage(m: Message, text: string) {
-  const body: Body = makeBody(text.trim())
+export async function editMessage(m: Message, text: string, mentions?: Mention[]) {
+  const body: Body = makeBody(text.trim(), mentions)
   const r = await api<Message>('PATCH', `/messages/${enc(m.id)}`, { body: { body } })
   if (r) upsertMessage({ ...r, conv: r.conv || m.conv })
 }
@@ -213,11 +216,15 @@ export async function toggleReaction(m: Message, key: string, mine: boolean) {
 /** POST our read marker if `n` is beyond it. */
 export async function markRead(conv: string, n: number) {
   const e = S.convs.get(conv)
-  if (!e || !n || n <= myReadN(e) || e.readInflight) return
-  e.readInflight = true
+  if (!e || !n || n <= myReadN(e)) return
   markReadLocal(e, n)
+  if (e.readInflight) return // the loop below sends the latest when that one is done
+  e.readInflight = true
   try {
-    await api('POST', `/conversations/${enc(conv)}/read`, { body: { n } })
+    for (let sent = 0; sent < myReadN(e); ) {
+      sent = myReadN(e)
+      await api('POST', `/conversations/${enc(conv)}/read`, { body: { n: sent } })
+    }
   } catch (err) {
     console.warn('read marker', err)
   } finally {

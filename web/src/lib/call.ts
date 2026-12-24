@@ -106,6 +106,8 @@ type Media = {
   queue: Promise<void>
   connected: () => void
   failed: (e: Error) => void
+  /** Someone else has been in the call with us. */
+  met: boolean
   sinkId: string
 }
 
@@ -128,7 +130,11 @@ onCallSignal((f: any) => {
   switch (f.op) {
     case 'call.offer':
       if (f.tracks) m.tracks = f.tracks
-      m.queue = m.queue.then(() => answer(m, String(f.sdp || ''))).catch((e) => m.failed(e instanceof Error ? e : new Error(String(e))))
+      m.queue = m.queue.then(() => answer(m, String(f.sdp || ''))).catch((e) => {
+        if (M !== m) return // hung up meanwhile
+        console.warn('call setup', e)
+        m.failed(new Error('The call’s sound couldn’t be set up.'))
+      })
       break
     case 'call.roster':
       m.tracks = f.tracks || {}
@@ -259,7 +265,25 @@ function sendMute(m: Media) {
   emit()
 }
 
+/**
+ * A direct call is over once the other person is gone. They get a moment to
+ * come back, and longer to arrive: someone who just answered may still be
+ * asked for their microphone.
+ */
 let hangUpLater: ReturnType<typeof setTimeout> | undefined
+function watchAlone() {
+  const m = M
+  if (!m || C.phase !== 'live' || isBridged(C.call) || S.convs.get(C.conv)?.info.type !== 'direct') return
+  clearTimeout(hangUpLater)
+  if (othersInRoom() > 0) {
+    m.met = true
+    return
+  }
+  hangUpLater = setTimeout(() => {
+    if (M === m && othersInRoom() === 0) void hangUp()
+  }, m.met ? 1500 : 30_000)
+}
+
 function onRoster() {
   // Through a bridge the far side's state is the server's to say (§10.11):
   // its bridge is in the room before anyone answers, and comes and goes
@@ -267,16 +291,14 @@ function onRoster() {
   if (isBridged(C.call)) return
   // Our own other devices joining doesn't mean anyone answered.
   if (C.phase === 'outgoing' && othersInRoom() > 0) goLive()
-  // A direct call is over once the other person is gone (our own other devices may still be there).
-  const e = S.convs.get(C.conv)
-  if (e?.info.type === 'direct' && C.phase === 'live' && othersInRoom() === 0) {
-    clearTimeout(hangUpLater)
-    const m = M
-    hangUpLater = setTimeout(() => {
-      if (M === m && othersInRoom() === 0) void hangUp()
-    }, 1500)
-  }
+  watchAlone()
 }
+
+/** The call was hung up, or replaced, while it was still being set up. */
+class Cancelled extends Error {}
+
+/** Counts calls set up or left on this device, so that what an earlier one was waiting for can tell it is too late. */
+let attempt = 0
 
 /** A hidden box for remote audio elements (they play wherever they are). */
 function audioBox(): HTMLElement {
@@ -309,22 +331,30 @@ async function connect(j: Joined, video: boolean) {
     queue: Promise.resolve(),
     connected: () => {},
     failed: () => {},
+    met: false,
     sinkId: '',
   }
   M = m
+  let setupError = ''
   try {
     m.mic = (await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })).getAudioTracks()[0] || null
   } catch {
-    C.error = 'Couldn’t use your microphone. Check the browser’s permission.'
+    setupError = 'Couldn’t use your microphone. Check the browser’s permission.'
   }
-  if (video) {
+  if (video && M === m) {
     try {
       m.cam = await openCamera()
     } catch {
-      C.error = 'Couldn’t use your camera. Check the browser’s permission.'
+      setupError = 'Couldn’t use your camera. Check the browser’s permission.'
     }
   }
-  if (M !== m) return
+  if (M !== m) {
+    // Hung up while the browser was asking: let go of what it gave us.
+    m.mic?.stop()
+    m.cam?.stop()
+    throw new Cancelled()
+  }
+  if (setupError) C.error = setupError
   m.pc.ontrack = (ev) => {
     const mid = ev.transceiver.mid
     if (mid === null) return
@@ -357,6 +387,7 @@ async function connect(j: Joined, video: boolean) {
       }
     }
   })
+  up.catch(() => {}) // handled below, or no longer wanted
   if (!join(m)) throw new Error('Calls need a live connection to your server. Try again in a moment.')
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -364,7 +395,9 @@ async function connect(j: Joined, video: boolean) {
   } finally {
     clearTimeout(timer)
   }
+  if (M !== m) throw new Cancelled()
   m.failed = (e) => {
+    if (M !== m) return
     C.error = e.message
     emit()
   }
@@ -391,8 +424,10 @@ async function countCameras(): Promise<number> {
 async function teardown() {
   const m = M
   M = null
+  attempt++
   clearTimeout(hangUpLater)
   if (!m) return
+  m.failed(new Cancelled()) // still being set up: stop waiting
   sendCallOp({ op: 'call.leave', call: m.call, sid: m.sid })
   for (const t of [m.mic, m.cam, m.screen]) t?.stop()
   m.pc.ontrack = null
@@ -433,6 +468,12 @@ function reset() {
   C.error = ''
   document.getElementById('hcp-call-audio')?.replaceChildren()
   emit()
+  // Someone called meanwhile and still waits: now it rings.
+  const next = C.quietCall
+  if (next && !quiet() && shouldRing(next)) {
+    C.quietCall = null
+    ring(next)
+  }
 }
 
 // ---- events ----
@@ -456,9 +497,25 @@ function shouldRing(c: Call): boolean {
   return !(age > RING_FOR)
 }
 
+function ring(c: Call) {
+  C.phase = 'incoming'
+  C.call = c
+  C.conv = c.conv
+  C.kind = c.kind
+  callTookOver() // a message being recorded waits
+  startRing('incoming')
+  emit()
+}
+
 onCallEvent((type, c) => {
   if (type === 'call.started' || type === 'call.sync') {
-    if (C.phase !== 'idle' || !shouldRing(c)) return
+    if (C.call?.id === c.id || !shouldRing(c)) return
+    // In another call, or answering one: shown quietly (QuietCall).
+    if (C.phase !== 'idle') {
+      C.quietCall = c
+      emit()
+      return
+    }
     // Do not disturb (§6.12): no ringing and no call screen. The call shows
     // quietly in the app (QuietCall) and in its chat ("Join call"); a missed
     // call is logged as usual.
@@ -467,13 +524,7 @@ onCallEvent((type, c) => {
       emit()
       return
     }
-    C.phase = 'incoming'
-    C.call = c
-    C.conv = c.conv
-    C.kind = c.kind
-    callTookOver() // a message being recorded waits
-    startRing('incoming')
-    emit()
+    ring(c)
     return
   }
   if (C.quietCall?.id === c.id) {
@@ -531,6 +582,7 @@ function goLive() {
   C.phase = 'live'
   calling = ''
   C.since ||= Date.now()
+  watchAlone()
   emit()
 }
 
@@ -545,9 +597,11 @@ export async function startCall(conv: string, kind: Call['kind'], line?: string)
   C.phase = 'connecting'
   C.conv = conv
   C.kind = kind
+  const me = ++attempt
   emit()
   try {
     const r = await api<Joined>('POST', `/conversations/${enc(conv)}/call`, { body: { kind, ...(line ? { line } : {}) } })
+    if (me !== attempt) return leaveQuietly(r.call.id)
     C.call = r.call
     C.kind = r.call.kind
     if (isMe(r.call.by) && r.call.state === 'ringing') calling = r.call.id
@@ -569,9 +623,15 @@ export async function startCall(conv: string, kind: Call['kind'], line?: string)
       emit()
     }
   } catch (err) {
+    if (me !== attempt) return // hung up while connecting
     await failed()
     throw err
   }
+}
+
+/** Cancelled before the server's answer came: it has us in the call now, so say that we left. */
+function leaveQuietly(id: string) {
+  if (C.call?.id !== id) void api('POST', `/calls/${enc(id)}/leave`).catch(() => {})
 }
 
 /** Join a call that's ringing here, or rejoin one in progress. */
@@ -583,13 +643,18 @@ export async function accept(withVideo: boolean, call: Call | null = C.call) {
   C.call = call
   C.conv = call.conv
   C.kind = call.kind
+  if (C.quietCall?.id === call.id) C.quietCall = null
+  const me = ++attempt
   emit()
   try {
     const r = await api<Joined>('POST', `/calls/${enc(call.id)}/join`)
+    if (me !== attempt) return leaveQuietly(r.call.id)
     C.call = r.call
     await connect(r, withVideo)
+    if (me !== attempt) return
     goLive()
   } catch (err) {
+    if (me !== attempt) return // hung up while connecting
     await failed()
     throw err
   }

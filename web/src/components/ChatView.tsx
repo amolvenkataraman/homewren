@@ -4,10 +4,11 @@
 //
 // The list shows persisted messages ascending by n, with this session's
 // disappearing messages merged in by time and our pending sends at the end.
-// It keeps the view pinned to the bottom while you're there, keeps your
-// place when older history is prepended, loads older pages when you scroll
-// near the top, and posts the read marker for the highest message on screen
-// while the page is visible.
+// It keeps the view pinned to the bottom while you're there (whenever the
+// content or the space for it changes, and only then), keeps your place when
+// older history is prepended, loads older pages when you scroll near the top,
+// and posts the read marker for the highest message on screen while the page
+// is visible. Scrolled up, a button leads back to the latest message.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { deleteMessage, discard, markRead, retry, toggleReaction } from '../lib/actions'
@@ -29,10 +30,11 @@ import {
   useStore,
   type Entry,
   type Pending,
+  takeJump,
 } from '../lib/store'
 import { fmtSeparator } from '../lib/text'
 import type { Message } from '../lib/types'
-import { Icon, Spinner, confirmAction, showError, toast } from './ui'
+import { confirmAction, copyText, Icon, showError, Spinner, toast } from './ui'
 import { SecurityLock } from './ThirdParty'
 import { MessageRow, PendingRow, TypingRow, type MenuAt, type MsgAction } from './Message'
 import MessageMenu, { type MenuAction } from './MessageMenu'
@@ -47,6 +49,7 @@ import { FeatureNotice, entryNetworks } from './Tier'
 import { CallsOnlyBar } from './Phone'
 import { MarkedAvatar, RING } from './Marks'
 import { stateText } from '../lib/presence'
+import { interactionsIn } from '../lib/interactions'
 
 const RUN_GAP = 3 * 60 * 1000 // same sender within 3 min → one run
 const SEPARATOR_GAP = 15 * 60 * 1000 // a centred time label after 15 min
@@ -100,7 +103,7 @@ export default function ChatView({
 
   return (
     <section className="flex min-w-0 flex-1 flex-col bg-bg" aria-label={`Conversation: ${title}`}>
-      <header className="flex h-16 shrink-0 items-center gap-2 border-b border-line px-2 sm:px-4">
+      <header className="@container/head flex h-16 shrink-0 items-center gap-2 border-b border-line px-2 sm:px-4">
         <button type="button" className="icon-btn sm:hidden" onClick={onBack} aria-label="Back to conversations">
           <Icon name="back" />
         </button>
@@ -188,8 +191,10 @@ function MessageList({
   const scroller = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
   const forceBottom = useRef(true)
+  const jumping = useRef(false) // on the way to a message: passing the end isn't staying there
   const lastHeight = useRef(0)
   const firstKey = useRef<string | null>(null)
+  const [away, setAway] = useState(false) // scrolled well up: offer the way back
   const [menu, setMenu] = useState<{ m: Message; anchor: HTMLElement; at?: { x: number; y: number }; reactOnly?: boolean } | null>(null)
   const [highlight, setHighlight] = useState<string | null>(null)
   const isGroup = e.info.type === 'group'
@@ -204,6 +209,8 @@ function MessageList({
     edit: has(e.info, 'edit'),
     delete: has(e.info, 'delete'),
   }
+
+  const pressed = new Map(interactionsIn(convId).filter((i) => i.message && i.state !== 'silent').map((i) => [i.message, i.action]))
 
   // ---- rows ----
   const persisted = sortedMsgs(e)
@@ -270,9 +277,14 @@ function MessageList({
     const el = scroller.current
     if (!el) return
     const fk = rows.find((r) => r.kind === 'msg')?.key ?? null
-    if (forceBottom.current || atBottom.current) {
+    if (forceBottom.current) {
       el.scrollTop = el.scrollHeight
+      atBottom.current = true
       forceBottom.current = false
+    } else if (atBottom.current) {
+      // Only when something was added: a re-render for another reason must not
+      // undo a small scroll up.
+      if (el.scrollHeight !== lastHeight.current) el.scrollTop = el.scrollHeight
     } else if (fk !== firstKey.current && lastHeight.current) {
       // Older messages were prepended: keep what the user was reading in place.
       el.scrollTop += el.scrollHeight - lastHeight.current
@@ -283,13 +295,30 @@ function MessageList({
     if (el.scrollHeight <= el.clientHeight + 40 && e.hasMore && !e.loadingOlder) loadOlder(convId).catch(showError)
   })
 
+  const toBottom = useCallback(() => {
+    const el = scroller.current
+    if (!el) return
+    atBottom.current = true
+    el.scrollTop = el.scrollHeight
+  }, [])
   useEffect(() => {
     if (bottomTick) {
       forceBottom.current = true
-      const el = scroller.current
-      if (el) el.scrollTop = el.scrollHeight
+      toBottom()
     }
-  }, [bottomTick])
+  }, [bottomTick, toBottom])
+
+  // Pictures load, the message box grows, a keyboard opens, the window
+  // changes: at the bottom, stay there.
+  const list = useRef<HTMLOListElement>(null)
+  useEffect(() => {
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current) toBottom()
+    })
+    if (scroller.current) ro.observe(scroller.current)
+    if (list.current) ro.observe(list.current)
+    return () => ro.disconnect()
+  }, [toBottom])
 
   // ---- read markers ----
   const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -326,7 +355,9 @@ function MessageList({
   const onScroll = () => {
     const el = scroller.current
     if (!el) return
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+    const below = el.scrollHeight - el.scrollTop - el.clientHeight
+    atBottom.current = below < 60 && !jumping.current
+    setAway(below > 400)
     if (el.scrollTop < 400 && e.hasMore && !e.loadingOlder) loadOlder(convId).catch(showError)
     scheduleRead()
   }
@@ -334,25 +365,44 @@ function MessageList({
   // ---- jumping to a message (reply quotes, search results) ----
   const jumpTo = useCallback(
     async (id: string) => {
-      for (let i = 0; i < 20 && !document.getElementById(`m-${id}`); i++) {
+      // We're going elsewhere: don't pull the view back down on the way.
+      forceBottom.current = false
+      atBottom.current = false
+      jumping.current = true
+      for (let i = 0; i < 50 && !document.getElementById(`m-${id}`); i++) {
         const cur = S.convs.get(convId)
         if (!cur?.hasMore) break
-        await loadOlder(convId)
+        try {
+          await loadOlder(convId, i ? 200 : 50)
+        } catch (err) {
+          jumping.current = false
+          throw err
+        }
         await new Promise((r) => requestAnimationFrame(() => r(null)))
       }
       const el = document.getElementById(`m-${id}`)
-      if (!el) return toast('That message isn’t available.', 'info')
+      if (!el) {
+        jumping.current = false
+        return toast('That message isn’t available.', 'info')
+      }
       el.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
       setHighlight(id)
+      // Already in view near the end: nothing scrolls, so look again where we are.
+      setTimeout(() => {
+        jumping.current = false
+        const s = scroller.current
+        if (s) atBottom.current = s.scrollHeight - s.scrollTop - s.clientHeight < 60
+      }, 700)
       setTimeout(() => setHighlight((h) => (h === id ? null : h)), 1700)
     },
     [convId],
   )
   useEffect(() => {
-    const on = (ev: Event) => {
-      const d = (ev as CustomEvent).detail
-      if (d?.conv === convId) void jumpTo(d.id)
+    const on = () => {
+      const id = takeJump(convId)
+      if (id) jumpTo(id).catch(showError)
     }
+    on()
     window.addEventListener('hcp:jump', on)
     return () => window.removeEventListener('hcp:jump', on)
   }, [convId, jumpTo])
@@ -367,7 +417,7 @@ function MessageList({
         setMenu({ m, anchor: arg.el, at: arg.x !== undefined && arg.y !== undefined ? { x: arg.x, y: arg.y } : undefined })
       else if (a === 'reply') onReply(m)
       else if (a === 'edit') onEdit(m)
-      else if (a === 'jump' && typeof arg === 'string') void jumpTo(arg)
+      else if (a === 'jump' && typeof arg === 'string') jumpTo(arg).catch(showError)
       else if (a === 'react' && typeof arg === 'string') {
         const cur = S.convs.get(m.conv)?.msgs.get(m.id) || m
         const mine = Object.entries(cur.reactions || {}).some(([k, l]) => k === arg && l.some((x) => isMe(x)))
@@ -377,22 +427,13 @@ function MessageList({
     [onReply, onEdit, jumpTo],
   )
   const onPending = useCallback((a: 'retry' | 'discard', p: Pending) => (a === 'retry' ? retry(p) : discard(p)), [])
-  const onMediaLoad = useCallback(() => {
-    const el = scroller.current
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight
-  }, [])
 
   async function onMenuAction(a: MenuAction, m: Message, quick?: boolean) {
     setMenu(null)
     if (a === 'reply') onReply(m)
     else if (a === 'edit') onEdit(m)
     else if (a === 'copy') {
-      try {
-        await navigator.clipboard.writeText(m.body?.text || m.fallback || '')
-        toast('Copied.', 'info')
-      } catch {
-        toast('Couldn’t copy (the browser blocked it).')
-      }
+      await copyText(m.body?.text || m.fallback || '')
     } else if (a === 'delete') {
       // Shift+click skips the question.
       const ok = quick || await confirmAction({
@@ -410,6 +451,7 @@ function MessageList({
   const persistedMenu = menuMsg && menuMsg.persist !== false && !menuMsg.deleted
 
   return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
     <div ref={scroller} onScroll={onScroll} className="scroller relative min-h-0 flex-1 overflow-y-auto pb-3" tabIndex={-1}>
       <div className="flex min-h-11 items-center justify-center py-3 text-xs text-muted">
         {e.loadingOlder ? (
@@ -426,7 +468,8 @@ function MessageList({
           e.info.calls_only ? 'No calls yet.' : 'No messages yet. Say hello!'
         )}
       </div>
-      <ol className="flex flex-col" aria-label="Messages">
+      {/* The list and the header are containers, not the whole view: in some browsers a container also traps fixed menus and the call screen. */}
+      <ol ref={list} className="@container/chat flex flex-col" aria-label="Messages">
         {rows.map((r) => {
           if (r.kind === 'sep')
             return (
@@ -444,6 +487,7 @@ function MessageList({
           // People on another network: their network beside their name (spec §10.7)
           // and a badge on their avatar (never on you).
           const mem = isGroup && !r.mine ? memberOf(e, m.from.addr) : undefined
+          const isBot = mem?.kind === 'bot'
           const net = mem && r.showName ? memberNetwork(e.info, mem) : null
           const badge = mem ? badgeNet(e, mem, isMe) : null
           return (
@@ -455,7 +499,10 @@ function MessageList({
               first={r.first}
               last={r.last}
               name={nameIn(e, m.from.addr)}
-              nameTag={net ? networkLabel(net) : ''}
+              nameTag={net ? networkLabel(net) : isBot && r.showName ? 'Bot' : ''}
+              isBot={isBot}
+              busyButton={pressed.get(m.id)}
+              usedLine={m.interaction?.command ? `${nameIn(e, m.interaction.by)} used /${m.interaction.command}` : ''}
               badgeNet={badge || ''}
               tone={tone}
               avatarUrl={avatarOf(m.from.addr)}
@@ -472,7 +519,6 @@ function MessageList({
               myReactions={myKeys(m).join('\n')}
               reactionNames={JSON.stringify(reactNames)}
               onAction={onAction}
-              onMediaLoad={onMediaLoad}
             />
           )
         })}
@@ -499,6 +545,19 @@ function MessageList({
           onAction={(a, quick) => void onMenuAction(a, menuMsg, quick)}
           onClose={closeMenu}
         />
+      )}
+    </div>
+      {(away || (!atBottom.current && e.unread > 0)) && (
+        <button
+          type="button"
+          onClick={toBottom}
+          aria-label={e.unread ? `${e.unread} new, go to the latest message` : 'Go to the latest message'}
+          title="Go to the latest message"
+          className="absolute bottom-3 right-4 z-10 inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border border-line bg-panel px-3 text-sm font-medium shadow-lg hover:bg-raised motion-safe:animate-[pop_120ms_ease-out]"
+        >
+          {e.unread > 0 && <span className="text-accent dark:text-[#8db4ff]">{e.unread > 99 ? '99+' : e.unread} new</span>}
+          <Icon name="chevronDown" />
+        </button>
       )}
     </div>
   )

@@ -22,8 +22,9 @@ import { C, hangUp } from './lib/call'
 import { resumeOutbox, unsentCount } from './lib/actions'
 import { clearOutbox } from './lib/outbox'
 import { dismissUpdate, onUpdateChange, updateAvailable } from './lib/update'
-import { ConfirmHost, Icon, Spinner, Toaster, ViewerHost, toast } from './components/ui'
-import { CallBar, IncomingCall, QuietCall } from './components/Call'
+import { errorText, ConfirmHost, Icon, Spinner, Toaster, ViewerHost, toast } from './components/ui'
+import { onDialogEntry } from './lib/dialogs'
+import { CallBar, IncomingCall, QuietCall, inCall } from './components/Call'
 import { VoicemailHost } from './components/Voicemail'
 import { cancelVoicemail } from './lib/voicemail'
 import { PhoneCall } from './components/PhoneCall'
@@ -88,11 +89,11 @@ export default function App() {
     if (location.hash) history.replaceState(null, '', location.pathname + location.search)
   }, [])
 
-  // Leaving with sends still on their way: ask first. Texts would resume on
+  // Leaving in a call, or with sends still on their way: ask first. Texts would resume on
   // the next load (outbox), but files and ephemeral messages would be lost.
   useEffect(() => {
     const onLeave = (e: BeforeUnloadEvent) => {
-      if (unsentCount() === 0) return
+      if (unsentCount() === 0 && !inCall()) return
       e.preventDefault()
       e.returnValue = '' // older browsers need it set
     }
@@ -155,7 +156,7 @@ export default function App() {
         if (cancelled) return
         if (err instanceof ApiError && err.status === 401) return // wipe() already ran
         if (isThirdPartyRefusal(err)) return reportServerRefused(err)
-        setBootError(err instanceof NetworkError ? `Can’t reach ${new URL(s.origin).host}. Retrying…` : (err as Error).message)
+        setBootError(err instanceof NetworkError ? `Can’t reach ${new URL(s.origin).host}. Retrying…` : err instanceof ApiError && err.status >= 500 ? `${new URL(s.origin).host} isn’t answering properly (${err.status}). Retrying…` : errorText(err))
         setTimeout(() => !cancelled && run(), delay)
         delay = Math.min(delay * 2, 30000)
       }
@@ -231,14 +232,34 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   useStore()
   const [conv, setConv] = useState<string | null>(readHash)
   const [panel, setPanel] = useState(false)
+  const convRef = useRef(conv)
+  convRef.current = conv
 
   useEffect(() => {
-    const onHash = () => setConv(readHash())
+    // Back and Forward move between chats; the details panel is of the one we left.
+    const onHash = () => {
+      const now = readHash()
+      if (now !== convRef.current) setPanel(false)
+      setConv(now)
+    }
     window.addEventListener('hashchange', onHash)
     window.addEventListener('popstate', onHash)
     return () => {
       window.removeEventListener('hashchange', onHash)
       window.removeEventListener('popstate', onHash)
+    }
+  }, [])
+
+  // A file dropped anywhere but on a chat (Composer.tsx) must not replace the app with itself.
+  useEffect(() => {
+    const stop = (ev: DragEvent) => {
+      if (ev.dataTransfer?.types.includes('Files')) ev.preventDefault()
+    }
+    window.addEventListener('dragover', stop)
+    window.addEventListener('drop', stop)
+    return () => {
+      window.removeEventListener('dragover', stop)
+      window.removeEventListener('drop', stop)
     }
   }, [])
 
@@ -270,6 +291,9 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       const url = `${location.pathname}${location.search}#/c/${id}`
       if (readHash() === id) {
         /* already there */
+      } else if (onDialogEntry()) {
+        // Opened from a dialog: the chat takes the place of its entry.
+        history.replaceState(readHash() ? null : { hcpOpened: true }, '', url)
       } else if (readHash()) history.replaceState(history.state, '', url)
       else history.pushState({ hcpOpened: true }, '', url)
     } else if (readHash()) {
@@ -298,6 +322,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         </div>
       )}
       <UpdateBar />
+      <OfflineBar />
       <CallBar current={entry ? conv : null} onReturn={open} />
       <NotifyHint />
       {/* Clipped, not hidden: the details panel starts its slide past the right
@@ -328,6 +353,25 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       <ViewerHost />
       <Toaster />
       <ConfirmHost />
+    </div>
+  )
+}
+
+/** The server can't be reached: say so wherever one is in the app, after a moment (a blip passes by itself). */
+function OfflineBar() {
+  useStore()
+  const down = S.conn === 'offline' || S.conn === 'connecting'
+  const [show, setShow] = useState(false)
+  useEffect(() => {
+    if (!down) return setShow(false)
+    const t = setTimeout(() => setShow(true), 4000)
+    return () => clearTimeout(t)
+  }, [down])
+  if (!show) return null
+  return (
+    <div role="status" className="flex items-center justify-center gap-2 bg-amber-300 px-3 py-1.5 text-center text-sm font-medium text-amber-950">
+      <Spinner className="size-3.5 shrink-0" />
+      No connection to your server. Trying again…
     </div>
   )
 }

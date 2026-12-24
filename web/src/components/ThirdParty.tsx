@@ -20,7 +20,7 @@ import { currentRoute, getSession, lastServer } from '../lib/api'
 import { S, useStore } from '../lib/store'
 import { ThirdPartyError, decrypts, normalizeHost, providerName, isUnknownVpn, refused, viaWarning, type TpWarning } from '../lib/thirdparty'
 import { useWarnings } from '../lib/tpwarn'
-import { Icon, Modal, type IconName } from './ui'
+import { CloseButton, Icon, Modal, type IconName } from './ui'
 import { LEVEL_TEXT, accountLevel, connectionSecure, effectiveLevel, pageSecure, platformLabel, testModeWaived, type ConvLevel, type SecurityParty } from '../lib/security'
 import type { Conversation } from '../lib/types'
 
@@ -122,9 +122,7 @@ function SheetHead({ level, title, onClose }: { level: LockLevel | ConvLevel; ti
       <LockMark level={level} />
       <h2 className="min-w-0 flex-1 text-lg font-semibold leading-tight">{title}</h2>
       {onClose && (
-        <button type="button" className="icon-btn -mr-2" onClick={onClose} aria-label="Close">
-          <Icon name="close" />
-        </button>
+        <CloseButton />
       )}
     </div>
   )
@@ -430,7 +428,7 @@ export function SecurityLock({ place, conv }: { place: 'list' | 'header' | 'call
         data-lock={st.level}
       >
         <Icon name={ICON[st.level]} className="size-3.5 shrink-0" />
-        <span className={`truncate ${place === 'header' ? 'hidden md:inline' : ''}`}>{st.label}</span>
+        <span className={`truncate ${place === 'header' ? 'hidden @xl/head:inline' : ''}`}>{st.label}</span>
       </button>
       {open && <LockSheet st={st} onClose={() => setOpen(false)} />}
     </>
@@ -457,7 +455,7 @@ function ConvLock({ place, st, conv, open, setOpen }: { place: 'list' | 'header'
         data-lock={level}
       >
         <Icon name={C_ICON[level]} className="size-3.5 shrink-0" />
-        <span className={`truncate ${place === 'header' ? 'hidden md:inline' : ''}`}>{label}</span>
+        <span className={`truncate ${place === 'header' ? 'hidden @xl/head:inline' : ''}`}>{label}</span>
       </button>
       {open && <ConvLockSheet st={st} level={level} label={label} parties={parties} onClose={() => setOpen(false)} />}
     </>

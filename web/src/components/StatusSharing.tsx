@@ -4,18 +4,18 @@
 // also shows to people on other servers and networks, and where it does.
 
 import { useEffect, useState } from 'react'
-import { api } from '../lib/api'
+import { ApiError, api } from '../lib/api'
 import { asLevel, shareNote, type Sharing } from '../lib/presence'
 import { LevelChip } from './ThirdParty'
-import { Icon, Spinner, showError } from './ui'
+import { Icon, Spinner, errorText, showError } from './ui'
 
 export default function StatusSharing() {
   const [s, setS] = useState<Sharing | null>(null)
-  const [old, setOld] = useState(false)
+  const [why, setWhy] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     // An older server never shares: say so rather than fail.
-    api<Sharing>('GET', '/me/status-sharing').then(setS, () => setOld(true))
+    api<Sharing>('GET', '/me/status-sharing').then(setS, (e) => setWhy(e instanceof ApiError && e.status === 404 ? 'This server shows your status only to people on it.' : errorText(e)))
   }, [])
   async function toggle() {
     if (!s) return
@@ -28,7 +28,7 @@ export default function StatusSharing() {
       setBusy(false)
     }
   }
-  if (old) return <p className="text-sm text-muted">This server shows your status only to people on it.</p>
+  if (why) return <p className="text-sm text-muted">{why}</p>
   if (!s)
     return (
       <div className="flex justify-center py-4 text-muted">

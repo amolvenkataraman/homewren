@@ -133,6 +133,7 @@ export function serverOrigin(input: string): string {
   } catch {
     throw new Error('That doesn’t look like a server address.')
   }
+  if (/[\s%]/.test(u.hostname) || /\s/.test(s)) throw new Error('That doesn’t look like a server address.')
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('Use an https:// address.')
   return u.origin
 }

@@ -10,7 +10,7 @@ import { S, refreshRequests, useStore } from '../lib/store'
 import { displayAddr, requestLine, type RequestInfo } from '../lib/reach'
 import { networkLabel } from '../lib/features'
 import { fmtListTime } from '../lib/text'
-import { Avatar, Icon, Modal, Spinner, showError } from './ui'
+import { Avatar, CloseButton, Icon, Modal, showError, Spinner } from './ui'
 
 export function RequestsButton({ onOpenConv }: { onOpenConv: (id: string) => void }) {
   useStore()
@@ -46,9 +46,7 @@ function RequestsDialog({ open, onClose, onAccepted }: { open: boolean; onClose:
     <Modal open={open} onClose={onClose} label="Message requests">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">Message requests</h2>
-        <button type="button" className="icon-btn -mr-2" onClick={onClose} aria-label="Close">
-          <Icon name="close" />
-        </button>
+        <CloseButton />
       </div>
       <p className="mt-1 text-sm text-muted">
         People you don't talk to yet. They can't tell whether you've seen their messages until you accept.

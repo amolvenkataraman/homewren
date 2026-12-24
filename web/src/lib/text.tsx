@@ -13,6 +13,7 @@ import { apiBase, getSession } from './api'
 import { fileUrl } from './addresses'
 import { isServerUrl } from './guard'
 import { refused } from './thirdparty'
+import { mentionSpans, type Mention } from './botcmd'
 
 const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
 
@@ -129,8 +130,10 @@ export function linkSpans(text: string): Span[] {
   return spans
 }
 
-export function makeBody(text: string): Body {
-  const spans = linkSpans(text)
+/** A typed message's body: its links, and the people picked with `@`. */
+export function makeBody(text: string, mentions: Mention[] = []): Body {
+  const links = linkSpans(text)
+  const spans: Span[] = [...links, ...mentionSpans(text, mentions, links)].sort((a, b) => a.s - b.s)
   return spans.length ? { text, spans } : { text }
 }
 

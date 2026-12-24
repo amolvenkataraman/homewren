@@ -21,7 +21,7 @@ import { ChatSection, entryNetworks } from './Tier'
 import { MarkedAvatar, RING } from './Marks'
 import { stateText } from '../lib/presence'
 
-const badgeMark = (net: string | null) => (net ? ({ kind: 'net', net } as const) : null)
+const badgeMark = (net: string | null, m: { kind?: string }) => (net ? ({ kind: 'net', net } as const) : m.kind === 'bot' ? ({ kind: 'bot' } as const) : null)
 
 export default function InfoPanel({ convId, onClose }: { convId: string; onClose: () => void }) {
   useStore()
@@ -35,7 +35,7 @@ export default function InfoPanel({ convId, onClose }: { convId: string; onClose
     // edge, and following it there pushed the conversation list off the left.
     ref.current?.focus({ preventScroll: true })
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && !document.querySelector('dialog[open]')) closeRef.current()
+      if (ev.key === 'Escape' && !ev.defaultPrevented && !document.querySelector('dialog[open], [role=menu]')) closeRef.current()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -50,12 +50,12 @@ export default function InfoPanel({ convId, onClose }: { convId: string; onClose
   return (
     <>
       {/* Backdrop on smaller screens; the panel is a column on wide ones. */}
-      <div className="fixed inset-0 z-20 bg-black/40 motion-safe:animate-[pop_150ms_ease-out] lg:hidden" onClick={onClose} aria-hidden="true" />
+      <div className="fixed inset-0 z-20 bg-black/40 motion-safe:animate-[pop_150ms_ease-out] xl:hidden" onClick={onClose} aria-hidden="true" />
       <aside
         ref={ref}
         tabIndex={-1}
         aria-label={isGroup ? 'Members and settings' : 'Conversation details'}
-        className="fixed inset-y-0 right-0 z-30 flex w-full max-w-sm flex-col border-l border-line bg-panel shadow-2xl focus:outline-none motion-safe:animate-[slide-in_200ms_ease-out] lg:static lg:z-auto lg:w-80 lg:shadow-none"
+        className="fixed inset-y-0 right-0 z-30 flex w-full max-w-sm flex-col border-l border-line bg-panel shadow-2xl focus:outline-none motion-safe:animate-[slide-in_200ms_ease-out] xl:static xl:z-auto xl:w-80 xl:shadow-none"
       >
         <div className="flex h-16 shrink-0 items-center justify-between border-b border-line px-4">
           <h2 className="font-semibold">{isGroup ? 'Group info' : 'Details'}</h2>
@@ -182,7 +182,7 @@ function Members({ id }: { id: string }) {
       <ul className="space-y-0.5">
         {members.map((m) => (
           <li key={m.addr} className="flex min-h-12 items-center gap-3 rounded-xl px-1">
-            <MarkedAvatar name={shownName(m)} seed={m.addr} url={avatarOf(m.addr)} size="sm" mark={badgeMark(badgeNet(e, m, isMe))} ring={RING.panel} presence={presenceFor(m)} />
+            <MarkedAvatar name={shownName(m)} seed={m.addr} url={avatarOf(m.addr)} size="sm" mark={badgeMark(badgeNet(e, m, isMe), m)} ring={RING.panel} presence={presenceFor(m)} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium">
                 {shownName(m)}
@@ -190,6 +190,7 @@ function Members({ id }: { id: string }) {
                 {presenceFor(m) && <span className="sr-only">, {stateText(presenceFor(m)!).toLowerCase()}</span>}
               </span>
               <span className="block truncate text-xs text-muted">
+                {m.kind === 'bot' && 'Bot · '}
                 {addrLine(m.addr, S.disc?.domain)}
                 {memberNetwork(e.info, m) && ` · ${networkLabel(memberNetwork(e.info, m))}`}
               </span>
