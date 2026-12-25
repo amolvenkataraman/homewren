@@ -244,6 +244,11 @@ func (s *Store) getConversation(ctx context.Context, q querier, viewerID, convID
 		return nil, err
 	}
 	c.CreatedAt = c.CreatedAt.UTC()
+	pins, err := pinsOf(ctx, q, []string{convID})
+	if err != nil {
+		return nil, err
+	}
+	c.Pins = pins[convID]
 	ms, err := s.membersOf(ctx, q, viewerID, []string{convID})
 	c.Members = ms[convID]
 	s.convTier(c)
@@ -340,12 +345,17 @@ func (s *Store) listConversations(ctx context.Context, q querier, viewerID strin
 	if err != nil {
 		return nil, err
 	}
+	pins, err := pinsOf(ctx, q, cids)
+	if err != nil {
+		return nil, err
+	}
 	msgs, err := s.loadMessages(ctx, q, viewerID, lastIDs)
 	if err != nil {
 		return nil, err
 	}
 	for i := range convs {
 		convs[i].Members = members[convs[i].ID]
+		convs[i].Pins = pins[convs[i].ID]
 		s.convTier(&convs[i])
 		if convs[i].LastMessage != nil {
 			convs[i].LastMessage = msgs[convs[i].LastMessage.ID]

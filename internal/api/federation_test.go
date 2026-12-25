@@ -378,6 +378,7 @@ func TestA42FederationGroup(t *testing.T) {
 	// In any order, and a line each: features come and go on their own.
 	carried := []string{
 		"edit",
+		"pins",
 		"delete",
 		"polls",
 		"reactions",

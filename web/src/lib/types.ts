@@ -116,6 +116,8 @@ export interface Conversation {
   security?: import('./security').ConvSecurity
   /** A chat that carries calls and their log, no messages (§10.11). */
   calls_only?: boolean
+  /** Ids of the pinned messages, newest pin first; absent when there are none (§6.13). */
+  pins?: string[]
   // Only in GET /conversations and GET /sync:
   last_message?: Message | null
   unread?: number

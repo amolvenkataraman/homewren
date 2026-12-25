@@ -554,6 +554,7 @@ func purgeMessage(ctx context.Context, tx pgx.Tx, conv, msgID string) (int64, er
 		`DELETE FROM revisions WHERE message_id=$1`,
 		`DELETE FROM reactions WHERE message_id=$1`,
 		`DELETE FROM message_files WHERE message_id=$1`,
+		`DELETE FROM pins WHERE message_id=$1`,
 	} {
 		if _, err := tx.Exec(ctx, q, msgID); err != nil {
 			return 0, err

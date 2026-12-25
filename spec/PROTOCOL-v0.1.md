@@ -48,6 +48,7 @@ Discovery (§4) carries the protocol `version` (`0.1`) and `features`, the featu
 | `shared_history` | The `shared` history setting (§6.4) | Base |
 | `ephemeral` | Messages that are never stored (`persist: false`) | Base |
 | `search` | Server-side search | Optional |
+| `pins` | Pinned messages (§6.13) | Optional |
 | `calls` | Voice and video calls (§6.9) | Optional |
 | `polls` | Polls (`msg.poll`, §6.5) | Optional |
 | `bots` | Bots (§11) | Optional |
@@ -600,6 +601,14 @@ Bots and bridges get `forbidden` from all of them.
 
 **XMPP** apps take part as devices and see the combined presence (§14.3).
 
+### 6.13 Pinned messages
+Optional; feature `pins` (§2.1). Any current member pins a message for everyone in the conversation, or unpins it: an address, a Wi-Fi password, a timetable.
+- `PUT /messages/{id}/pin` and `DELETE /messages/{id}/pin` → `204`. Bots can't. At most 20 per conversation (`bad_request`). The same again changes nothing.
+- The Conversation has `pins`: the messages' ids, newest pin first, left out when there are none. Each change emits `conv.updated`.
+- `GET /conversations/{id}/pins` → `{messages}`, in the same order: only those the caller can read (§6.4), so someone who joined later may see fewer than `pins` lists.
+- Deleting a message unpins it, without another event: clients drop it when they see `msg.deleted`.
+- **Across servers** the host keeps the pins. A replica takes them from `conv.updated`, leaving out messages it doesn't have.
+
 ## 7. Endpoints (Core, Media, Search)
 All under the `api` base from discovery. Bodies are JSON unless noted. Push and Admin endpoints are in §6.7 and §6.8.
 
@@ -634,6 +643,8 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `POST /messages/{id}/items` | `{item, text?, done?}` | Message: the list with that item changed or added (§6.5) |
 | `POST /messages/{id}/items/remove` | `{items: [id], done?}` | Message: the list without them |
 | `DELETE /messages/{id}` | | Tombstone |
+| `PUT /messages/{id}/pin`, `DELETE /messages/{id}/pin` | | `204` (§6.13) |
+| `GET /conversations/{id}/pins` | | `{messages: […]}`, newest pin first |
 | `PUT /messages/{id}/reactions/{key}` | | `204` |
 | `DELETE /messages/{id}/reactions/{key}` | | `204` |
 | `POST /messages/{id}/vote` | `{options: [n]}` | Message: your choice in a poll (§6.5) |
@@ -659,7 +670,7 @@ An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "dat
 | Type | `data` |
 |---|---|
 | `conv.created` | Conversation (as created) |
-| `conv.updated` | Conversation (as updated: title, federation or history) |
+| `conv.updated` | Conversation (as updated: title, federation, history or pins) |
 | `member.added` | `{addr, by, display_name, role}` |
 | `member.removed` | `{addr, by}` |
 | `msg.new` | Message (current state) |
@@ -1229,7 +1240,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
   - `as` is the sender's username on the calling server, and they must be a current member.
   - `txn` is the idempotency id. The calling server derives it from the sending device and its `txn` (the reference server: `f` plus hex of the first 20 bytes of SHA-256(device id, newline, txn)), so a retry after any failure, even a restart, returns the original.
 - `POST /fed/conversations/{id}/actions` `{id, as, op, …}` → `{seq}` carries every other write:
-  - `edit` `{message, body}`; `delete` `{message}`; `react` and `unreact` `{message, key}`; `read` `{n}`;
+  - `edit` `{message, body}`; `delete` `{message}`; `react` and `unreact` `{message, key}`; `pin` and `unpin` `{message}`; `read` `{n}`;
   - `add_member` `{addr}` and `remove_member` `{addr}`, with qualified addresses;
   - `update` `{title?, federation?, history?, federation_peers?}`;
   - the `call_` operations of §12.11;

@@ -60,6 +60,8 @@ export interface Entry {
   draft: string
   ephemeralMode: boolean
   readInflight: boolean
+  /** Pinned messages, fetched on their own: they may be older than what is loaded. */
+  pinned: Map<string, Message>
 }
 
 export type ConnState = 'connecting' | 'live' | 'polling' | 'offline'
@@ -298,6 +300,7 @@ function newEntry(info: Conversation): Entry {
     draft: '',
     ephemeralMode: false,
     readInflight: false,
+    pinned: new Map(),
   }
 }
 
@@ -311,7 +314,8 @@ export function mergeConv(data: Conversation): Entry | null {
     S.convs.set(data.id, e)
   } else {
     const old = e.info
-    e.info = { ...old, ...info, last_n: Math.max(old.last_n || 0, info.last_n || 0) }
+    // Pins are left out when there are none.
+    e.info = { ...old, ...info, pins: info.pins, last_n: Math.max(old.last_n || 0, info.last_n || 0) }
     if (info.members) {
       // read_n never decreases; keep the higher of what we know.
       e.info.members = info.members.map((m) => {
@@ -372,6 +376,15 @@ export function upsertMessage(m: Message) {
     void loadConv(m.conv)
     return
   }
+  if (e.pinned.has(m.id)) {
+    e.pinned.set(m.id, m)
+    changed()
+  }
+  // Deleting a message unpins it.
+  if (m.deleted && e.info.pins?.includes(m.id)) {
+    e.info = { ...e.info, pins: e.info.pins.filter((id) => id !== m.id) }
+    changed()
+  }
   const prev = e.msgs.get(m.id)
   // A reply quote fetched on its own stays current too.
   if (quotes.has(m.id)) {
@@ -401,6 +414,14 @@ export function upsertMessage(m: Message) {
     else if (!now && was) e.unread = Math.max(0, e.unread - 1)
   }
   recount(e)
+  changed()
+}
+
+/** The pinned messages of a chat, as fetched (Pins.tsx). */
+export function setPinned(conv: string, list: Message[]) {
+  const e = S.convs.get(conv)
+  if (!e) return
+  e.pinned = new Map(list.map((m) => [m.id, m]))
   changed()
 }
 

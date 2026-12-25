@@ -26,6 +26,7 @@ export const FEATURE_INFO = {
   edit: { label: 'Editing messages', icon: 'edit' },
   delete: { label: 'Deleting for everyone', icon: 'trash' },
   read: { label: 'Read receipts', icon: 'check' },
+  pins: { label: 'Pinned messages', icon: 'pin' },
   ephemeral: { label: 'Disappearing messages', icon: 'timer' },
   files: { label: 'Photos and files', icon: 'attach' },
   polls: { label: 'Polls', icon: 'poll' },

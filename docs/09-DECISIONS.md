@@ -2,6 +2,13 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-25: pinned messages (proposed)
+Spec §6.13; `internal/store/pins.go`, `web/src/components/Pins.tsx`.
+- **Anyone in the chat pins and unpins, for everyone.** Proposed: in a household, asking an owner to pin the Wi-Fi password is silly. At most 20.
+- **A pin is only the message's id.** The event says which, never what, so a deleted message leaves nothing in the event log, and deleting unpins.
+- **One line under the header,** which opens to show them in full; a tap goes to the message. A pinned list or poll stays easy to find.
+- **They work across paired servers,** kept by the chat's host. Not offered where someone is on another network.
+
 ## 2026-12-25: household tools, one way in (proposed)
 - **Web: one "+" beside the attach button** holds everything else a message can be. The Android app has no screens for them yet: it shows a poll or a list as text.
 

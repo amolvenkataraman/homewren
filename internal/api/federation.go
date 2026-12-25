@@ -109,6 +109,7 @@ func (s *Server) fedOff() error {
 // set, search, and calls when the Calls profile is on.
 func (s *Server) setFeatures() {
 	f := append(append([]string{}, store.BaseFeatures...), store.FeatSearch, store.FeatBots)
+	f = append(f, store.FeatPins)
 	f = append(f, store.CardFeatures...)
 	if s.media != nil {
 		f = append(f, store.FeatCalls)
@@ -678,6 +679,10 @@ func (s *Server) fedAction(w http.ResponseWriter, r *http.Request, peer store.Fe
 		if err = inConv(); err == nil {
 			_, seq, err = s.st.React(ctx, me, req.Message, req.Key, req.Op == "react")
 		}
+	case "pin", "unpin":
+		if err = inConv(); err == nil {
+			_, seq, err = s.st.Pin(ctx, me, req.Message, req.Op == "pin")
+		}
 	case "read":
 		if req.N == nil {
 			err = herr.BadRequestf("n is required")
@@ -859,7 +864,8 @@ func (s *Server) fedRoute(local http.HandlerFunc) http.HandlerFunc {
 					return
 				}
 			}
-		case "PATCH /v1/messages/{id}", "DELETE /v1/messages/{id}", "PUT /v1/messages/{id}/reactions/{key}", "DELETE /v1/messages/{id}/reactions/{key}":
+		case "PATCH /v1/messages/{id}", "DELETE /v1/messages/{id}", "PUT /v1/messages/{id}/reactions/{key}", "DELETE /v1/messages/{id}/reactions/{key}",
+			"PUT /v1/messages/{id}/pin", "DELETE /v1/messages/{id}/pin":
 			c, h, _, err := s.st.MessageConv(ctx, r.PathValue("id"))
 			if err != nil {
 				herr.Write(w, err)
@@ -964,6 +970,10 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 		req.Op, req.Key = "react", r.PathValue("key")
 	case "DELETE /v1/messages/{id}/reactions/{key}":
 		req.Op, req.Key = "unreact", r.PathValue("key")
+	case "PUT /v1/messages/{id}/pin":
+		req.Op = "pin"
+	case "DELETE /v1/messages/{id}/pin":
+		req.Op = "unpin"
 	case "POST /v1/conversations/{id}/read":
 		var rr readReq
 		if err := readJSON(w, r, &rr); err != nil {

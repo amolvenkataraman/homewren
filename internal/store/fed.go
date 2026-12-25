@@ -669,7 +669,7 @@ var BaseFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, Fe
 
 // FedFeatures is what this implementation carries across HCP servers (v0.1):
 // no ephemeral messages or shared-history backfill yet (spec §12.9).
-var FedFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles, FeatCalls}
+var FedFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles, FeatCalls, FeatPins}
 
 // fedUnknown is what a server is taken to carry until it says.
 var fedUnknown = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles}
@@ -1127,6 +1127,11 @@ func (s *Store) convSnapshotFor(ctx context.Context, q querier, convID, viewerID
 		return nil, err
 	}
 	c.CreatedAt = c.CreatedAt.UTC()
+	pins, err := pinsOf(ctx, q, []string{convID})
+	if err != nil {
+		return nil, err
+	}
+	c.Pins = pins[convID]
 	ms, err := s.membersOf(ctx, q, viewerID, []string{convID})
 	c.Members = ms[convID]
 	if c.Members == nil {
@@ -1354,6 +1359,7 @@ func (s *Store) CreateReplica(ctx context.Context, peer string, c *Conversation,
 		}
 		snap := *c
 		snap.Title, snap.Host = title, &peer
+		snap.Pins = nil // none of its messages are here yet
 		snap.Members = make([]Member, 0, len(mems))
 		uids := make([]string, 0, len(mems))
 		for _, m := range mems {
@@ -1485,7 +1491,11 @@ func (s *Store) ApplyFedEvent(ctx context.Context, peer string, e Event) (*Appli
 			}
 			tag, err := tx.Exec(ctx, `UPDATE conversations SET title=$2, federation=$3, history=$4, federation_peers=$5 WHERE id=$1
 				AND (title IS DISTINCT FROM $2 OR federation <> $3 OR history <> $4 OR federation_peers <> $5)`, convID, title, c.Federation, c.History, c.FederationPeers)
-			if err != nil || tag.RowsAffected() == 0 {
+			if err != nil {
+				return err
+			}
+			pinned, err := applyFedPins(ctx, tx, convID, c.Pins)
+			if err != nil || (tag.RowsAffected() == 0 && !pinned) {
 				return err
 			}
 			snap, err := s.convSnapshot(ctx, tx, convID)
@@ -1657,6 +1667,7 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 				`DELETE FROM revisions WHERE message_id=$1`,
 				`DELETE FROM reactions WHERE message_id=$1`,
 				`DELETE FROM message_files WHERE message_id=$1`,
+				`DELETE FROM pins WHERE message_id=$1`,
 			} {
 				if _, err := tx.Exec(ctx, q, m.ID); err != nil {
 					return err
