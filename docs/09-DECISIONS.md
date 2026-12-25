@@ -14,6 +14,13 @@ Polls and shared lists needed the same thing: a message whose parts several peop
 - **The server writes the fallback, again with every change.** An older server or app shows text that stays right. XMPP and Matrix get the text as it was sent and no corrections: one per vote or tick would be noise there.
 - **The message schema takes any `msg.` type,** so a validator from before polls doesn't refuse them.
 
+## 2026-12-25: polls (proposed)
+Spec §6.5; `internal/store/polls.go`, `web/src/components/Poll.tsx`.
+- **Votes are open**, like reactions: in a family, who can come on Saturday matters more than how many. Proposed; there are no secret polls.
+- **One or several choices, changed or taken back until it is closed.** The question and options can't be changed afterwards: people voted on what they saw.
+- **They work in groups across paired servers** when both run this version. Where someone is on XMPP, a bridge or an older server the app doesn't offer them, as with every feature not everyone has; a poll sent before they joined reads as text there.
+- **Bots may ask but not vote.**
+
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.
 - **A write outlives its client.** A dropped connection could cancel a request between its commit and the moment others are told, so a message was stored but nobody was nudged. Writes now run to the end.

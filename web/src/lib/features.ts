@@ -28,6 +28,7 @@ export const FEATURE_INFO = {
   read: { label: 'Read receipts', icon: 'check' },
   ephemeral: { label: 'Disappearing messages', icon: 'timer' },
   files: { label: 'Photos and files', icon: 'attach' },
+  polls: { label: 'Polls', icon: 'poll' },
   calls: { label: 'Voice and video calls', icon: 'phone' },
   shared_history: { label: 'Sharing earlier history', icon: 'users' },
   bots: { label: 'Bots and commands', icon: 'bot' },

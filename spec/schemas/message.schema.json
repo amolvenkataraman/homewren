@@ -228,6 +228,57 @@
       },
       "additionalProperties": false
     },
+    "poll": {
+      "type": "object",
+      "description": "On msg.poll messages (§6.5). Absent on tombstones, and when an older server passed it on: show the fallback.",
+      "required": [
+        "question",
+        "options",
+        "multiple",
+        "closed"
+      ],
+      "properties": {
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "required": [
+              "text",
+              "votes"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "votes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Addresses, in the order they voted"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "multiple": {
+          "type": "boolean"
+        },
+        "closed": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "recording": {
       "type": "object",
       "description": "On hcp.recording messages: the call it is a recording of (§6.9). files is absent for people who weren't in that call.",

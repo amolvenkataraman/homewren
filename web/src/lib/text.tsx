@@ -149,6 +149,7 @@ export function previewText(m: Message | null | undefined): string {
     if (!f || f.mime?.startsWith('image/')) return 'Photo'
     return f.name || 'File'
   }
+  if (m.poll) return `Poll: ${m.poll.question}`
   return m.fallback || m.body?.text || 'Unsupported message'
 }
 

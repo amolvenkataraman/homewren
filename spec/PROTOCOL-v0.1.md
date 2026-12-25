@@ -49,6 +49,7 @@ Discovery (§4) carries the protocol `version` (`0.1`) and `features`, the featu
 | `ephemeral` | Messages that are never stored (`persist: false`) | Base |
 | `search` | Server-side search | Optional |
 | `calls` | Voice and video calls (§6.9) | Optional |
+| `polls` | Polls (`msg.poll`, §6.5) | Optional |
 | `bots` | Bots (§11) | Optional |
 
 - Every server implements the base features. Optional features are the ones not every server can afford, such as calls, which relay media.
@@ -368,6 +369,11 @@ Rules:
   - The server writes a card's `fallback`, and writes it again with every change, so an app or server that doesn't know the kind shows text that is right. A `fallback` the sender gives is ignored.
   - Each change is made under a lock on the message, one after the other, and emits `msg.edited` with the message as it is now. `edited` stays `false`: nobody rewrote it. `PATCH /messages/{id}` is `bad_request`.
   - Cards have no `body` or `files`, and are always stored (`bad_request` otherwise). They are deleted like any message, with everything in them.
+- **Polls** (`msg.poll`, feature `polls`) are cards. Sent with `poll: {question, options: [text], multiple?}`: a question of at most 300 characters and 2 to 12 different options of at most 100, one line each.
+  - Served as `poll: {question, options: [{text, votes: [addr]}], multiple, closed}`. Votes are open, like reactions: everyone sees who chose what.
+  - `POST /messages/{id}/vote` `{options: [0]}` sets the caller's whole choice, by the options' places from 0: more than one only with `multiple`, `[]` to take it back. Bots don't vote.
+  - The sender or an owner closes it for good. A closed poll keeps its result and takes no votes (`forbidden`).
+  - Between servers (§12.6): `poll_vote` and `poll_close`.
 - **Changing a card.** Any current member may, unless its kind says otherwise. A change that changes nothing, such as a retry, writes no event.
 - **Ephemeral messages** (`persist: false`) are delivered to the conversation's devices connected over WebSocket (except the sending device) and are never stored, returned by history or search, or numbered (`n: 0`). In v0.1 they MUST NOT carry `files` (`bad_request`), because an uploaded file is already stored. `txn` still applies, held in memory for a short window (the reference server keeps it 2 minutes): a retry within it returns the original message (`200`) without delivering it again, and the same `txn` with other content gives `conflict.txn`.
 - **Edits** (sender only) replace `body` and set `edited: true`. The server keeps earlier bodies as revisions, which clients can't read.
@@ -620,6 +626,8 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `DELETE /messages/{id}` | | Tombstone |
 | `PUT /messages/{id}/reactions/{key}` | | `204` |
 | `DELETE /messages/{id}/reactions/{key}` | | `204` |
+| `POST /messages/{id}/vote` | `{options: [n]}` | Message: your choice in a poll (§6.5) |
+| `POST /messages/{id}/close` | `{}` | Message: the poll, closed |
 | `GET /events` | `after=seq&timeout=0..60` | `{next, now, events: [Event]}` |
 | `GET /ws` | WebSocket upgrade | see §8 |
 | `GET /addresses` | | `{key, fingerprint, public, addresses}`: the server's local addresses (§4.1); people only |

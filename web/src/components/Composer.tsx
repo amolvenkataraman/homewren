@@ -22,6 +22,7 @@ import { NetBadge, RING } from './Marks'
 import { entryNetworks } from './Tier'
 import AddMenu, { type AddItem } from './AddMenu'
 import { CommandForm, InteractionLines, Suggestions, type Suggestion } from './BotTools'
+import { PollDialog } from './Poll'
 import { matchCommands, matchPeople, mentionsOf, typingAt, type BotCommand, type Mention } from '../lib/botcmd'
 import { commandsIn, runCommand } from '../lib/interactions'
 
@@ -290,6 +291,7 @@ export default function Composer({
   // ---- the "+" menu ----
   const adds: AddItem[] = []
   const [adding, setAdding] = useState('') // the label of the one that is open
+  if (has(e.info, 'polls')) adds.push({ icon: 'poll', label: 'Poll', dialog: (close) => <PollDialog conv={conv} onClose={close} onSent={onSent} /> })
 
   const canSend = mode?.kind === 'edit' ? !!text.trim() : !!(text.trim() || file)
   // External chats: "Send over XMPP", with the network's badge on the button (lib/marks.ts).

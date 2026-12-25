@@ -76,6 +76,7 @@ const PATHS = {
   // Another network: two nodes joined (the chat leaves HCP for XMPP, Matrix, a bridge).
   net: circle(5.5, 12, 2.5) + circle(18.5, 12, 2.5) + 'M8 12h8',
   bot: 'M5 9h14v10H5zM12 5v4M9 13.5h.01M15 13.5h.01M9.5 16.5h5',
+  poll: 'M4 6h9M4 12h16M4 18h6',
   // The conversation lock's other shapes: with a house (local only) and with a link (another network).
   lockHome: 'M12 10H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h5M5.5 10V6.5a4 4 0 0 1 8 0V9M13 17.5l4.5-4 4.5 4M14.5 16.3V21h6v-4.7',
   lockLink: 'M12 10H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h5M5.5 10V6.5a4 4 0 0 1 8 0V9M16.5 14.5h-1a3 3 0 0 0 0 6h1M19.5 14.5h1a3 3 0 0 1 0 6h-1M16.5 17.5h3',

@@ -379,6 +379,7 @@ func TestA42FederationGroup(t *testing.T) {
 	carried := []string{
 		"edit",
 		"delete",
+		"polls",
 		"reactions",
 		"replies",
 		"read",

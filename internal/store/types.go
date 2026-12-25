@@ -158,6 +158,7 @@ type Message struct {
 	Actions     []Action        `json:"actions,omitempty"`
 	Interaction *InteractionRef `json:"interaction,omitempty"`
 	Private     bool            `json:"private,omitempty"`
+	Poll        *Poll           `json:"poll,omitempty"` // msg.poll (polls.go)
 	Voicemail   *Voicemail      `json:"voicemail,omitempty"`
 	// Recording: what an hcp.recording message is a recording of. Files is
 	// empty for viewers who weren't in that call.
@@ -217,6 +218,7 @@ type SendInput struct {
 	Fallback *string    `json:"fallback"`
 	ReplyTo  *string    `json:"reply_to"`
 	Files    []FileRef  `json:"files"`
+	Poll     *PollInput `json:"poll"` // msg.poll
 	Persist  *bool      `json:"persist"`
 	Sent     *time.Time `json:"sent"`
 	// Origin is set by bridges only (spec §10.4); the API layer checks it.

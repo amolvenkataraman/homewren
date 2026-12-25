@@ -172,6 +172,8 @@ export interface Message {
   voicemail?: { call: string; seconds: number }
   /** On hcp.recording messages (§6.9). No files: we weren't in that call. */
   recording?: { call: string; seconds: number }
+  /** On msg.poll messages (§6.5). Absent when an older server passed it on. */
+  poll?: Poll
   /** A bot's buttons (§11.6). */
   actions?: { id: string; label: string; style?: 'default' | 'primary' | 'danger' }[]
   /** A bot's answer to someone's command or button (§11.7). */
@@ -180,6 +182,14 @@ export interface Message {
   private?: boolean
   /** Only on our own: a bridge couldn't deliver it, and why (may be empty, §10.4). */
   undelivered?: string
+}
+
+/** A question with choices; votes are addresses (§6.5). */
+export interface Poll {
+  question: string
+  options: { text: string; votes: string[] }[]
+  multiple: boolean
+  closed: boolean
 }
 
 export type RemoteState = 'calling' | 'voicemail' | 'dialing' | 'ringing' | 'answered' | 'busy' | 'no_answer' | 'refused' | 'failed'

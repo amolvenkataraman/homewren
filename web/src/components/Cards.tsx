@@ -9,13 +9,14 @@ import type { ReactElement } from 'react'
 import { api } from '../lib/api'
 import { S, upsertMessage, useStore, type Entry } from '../lib/store'
 import type { Message } from '../lib/types'
+import { PollCard } from './Poll'
 
 type CardView = (p: { m: Message; e: Entry }) => ReactElement
 
 /** How a message is shown when it is a card. */
 export function cardView(m: Message): CardView | null {
   if (m.deleted) return null
-  return null
+  return m.poll ? PollCard : null
 }
 
 export function Card({ m, view: View }: { m: Message; view: CardView }) {
