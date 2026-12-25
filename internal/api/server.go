@@ -160,6 +160,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	m.HandleFunc("DELETE /v1/messages/{id}", a(s.del))
 	m.HandleFunc("PUT /v1/messages/{id}/reactions/{key}", a(s.react(true)))
 	m.HandleFunc("DELETE /v1/messages/{id}/reactions/{key}", a(s.react(false)))
+	s.cardRoutes(a) // cards.go
 	m.HandleFunc("GET /v1/events", a(s.events))
 	m.HandleFunc("GET /v1/ws", s.ws)
 	m.HandleFunc("POST /v1/media", a(s.upload))

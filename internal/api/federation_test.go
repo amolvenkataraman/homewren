@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -374,7 +375,17 @@ func TestA42FederationGroup(t *testing.T) {
 		t.Fatalf("B's members: %v %+v", addrs, rb.Security)
 	}
 	// Features: what both servers carry (peers advertise theirs at /fed/info).
-	if strings.Join(rb.Features, ",") != "edit,delete,reactions,replies,read,files,search" {
+	// In any order, and a line each: features come and go on their own.
+	carried := []string{
+		"edit",
+		"delete",
+		"reactions",
+		"replies",
+		"read",
+		"files",
+		"search",
+	}
+	if got := slices.Sorted(slices.Values(rb.Features)); !slices.Equal(got, slices.Sorted(slices.Values(carried))) {
 		t.Fatalf("B's features: %v", rb.Features)
 	}
 	// An older peer that carries less narrows the conversation to what both do.

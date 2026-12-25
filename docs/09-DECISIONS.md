@@ -2,6 +2,18 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-25: household tools, one way in (proposed)
+- **Web: one "+" beside the attach button** holds everything else a message can be. The Android app has no screens for them yet: it shows a poll or a list as text.
+
+## 2026-12-25: household tools, cards (proposed)
+Polls and shared lists needed the same thing: a message whose parts several people change. That is a **card** (spec §6.5; `internal/store/cards.go`, `internal/api/cards.go`, `web/src/components/Cards.tsx`).
+- **One JSON value on the message, changed under its row lock**, rather than tables per kind. Changes made at the same time follow each other, deleting the message removes everything at once, and a new kind needs no migration.
+- **`msg.edited` carries the changes,** so clients, other servers and the event log needed nothing new.
+
+## 2026-12-25: household tools, for apps that don't know them (proposed)
+- **The server writes the fallback, again with every change.** An older server or app shows text that stays right. XMPP and Matrix get the text as it was sent and no corrections: one per vote or tick would be noise there.
+- **The message schema takes any `msg.` type,** so a validator from before polls doesn't refuse them.
+
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.
 - **A write outlives its client.** A dropped connection could cancel a request between its commit and the moment others are told, so a message was stored but nobody was nudged. Writes now run to the end.

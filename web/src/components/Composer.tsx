@@ -20,6 +20,7 @@ import { sendGlyph, sendLabel } from '../lib/marks'
 import { Icon, showError, toast } from './ui'
 import { NetBadge, RING } from './Marks'
 import { entryNetworks } from './Tier'
+import AddMenu, { type AddItem } from './AddMenu'
 import { CommandForm, InteractionLines, Suggestions, type Suggestion } from './BotTools'
 import { matchCommands, matchPeople, mentionsOf, typingAt, type BotCommand, type Mention } from '../lib/botcmd'
 import { commandsIn, runCommand } from '../lib/interactions'
@@ -286,6 +287,10 @@ export default function Composer({
     ta.current?.focus()
   }
 
+  // ---- the "+" menu ----
+  const adds: AddItem[] = []
+  const [adding, setAdding] = useState('') // the label of the one that is open
+
   const canSend = mode?.kind === 'edit' ? !!text.trim() : !!(text.trim() || file)
   // External chats: "Send over XMPP", with the network's badge on the button (lib/marks.ts).
   const nets = entryNetworks(e)
@@ -310,6 +315,7 @@ export default function Composer({
           }}
         />
       )}
+      {adds.find((a) => a.label === adding)?.dialog(() => setAdding(''))}
       {mode && (
         <div className="mx-1 mb-1.5 flex items-center gap-2 rounded-xl bg-raised py-1 pl-3 pr-1 text-sm motion-safe:animate-[rise_140ms_ease-out]">
           <Icon name={mode.kind === 'reply' ? 'reply' : 'edit'} className="size-4 shrink-0 text-muted" />
@@ -362,6 +368,7 @@ export default function Composer({
             <input ref={fileInput} type="file" className="hidden" onChange={(ev) => attach(ev.target.files?.[0])} tabIndex={-1} aria-hidden="true" />
           </>
         ) : null}
+        <AddMenu items={adds} disabled={ephemeral || mode?.kind === 'edit'} onPick={setAdding} />
         <div
           className={`flex min-h-11 min-w-0 flex-1 items-end rounded-[22px] border bg-panel transition-colors focus-within:border-accent ${
             ephemeral ? 'border-2 border-dashed border-accent' : 'border-line'

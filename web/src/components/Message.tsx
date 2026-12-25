@@ -16,6 +16,7 @@ import { Icon, Spinner, openViewer } from './ui'
 import { MarkedAvatar, RING } from './Marks'
 import { mineToneClass, type BubbleTone } from '../lib/marks'
 import { MessageButtons } from './BotTools'
+import { Card, cardView } from './Cards'
 
 export type MsgAction = 'menu' | 'reactions' | 'reply' | 'edit' | 'react' | 'jump' | 'retry' | 'discard'
 
@@ -79,6 +80,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
   const others = files.filter((f) => !images.includes(f))
   const recording = m.type === 'hcp.recording'
   const hasText = !m.deleted && !!(m.body?.text || (!recording && m.type !== 'msg.text' && m.type !== 'msg.file' && m.fallback))
+  const card = cardView(m)
   const mediaOnly = !m.deleted && images.length > 0 && !hasText && !m.reply_to && others.length === 0
 
   let tone: string
@@ -100,7 +102,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
     if (Date.now() - pressed.current < 800) return
     // On touch screens, tapping a bubble opens its menu too (no hover there).
     if (!interactive || !isCoarse()) return
-    if ((ev.target as HTMLElement).closest('a,button,input')) return
+    if ((ev.target as HTMLElement).closest('a,button,input,label')) return
     p.onAction('menu', m, bubbleRef.current || undefined)
   }
   const openAt = (x?: number, y?: number) => {
@@ -133,7 +135,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
   }
   const onPointerDown = (ev: React.PointerEvent) => {
     if (!interactive || ev.pointerType === 'mouse') return
-    if ((ev.target as HTMLElement).closest('a,button,input')) return
+    if ((ev.target as HTMLElement).closest('a,button,input,label')) return
     cancelPress()
     const x = ev.clientX
     const y = ev.clientY
@@ -176,6 +178,10 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
           {mediaOnly ? (
             <div ref={bubbleRef} onClick={onBubbleClick} {...pressHandlers} className={`flex flex-col gap-1 ${mine ? 'items-end' : 'items-start'}`} title={full}>
               <Images files={images} m={m} className={`rounded-[18px] ${tail}`} />
+            </div>
+          ) : card ? (
+            <div ref={bubbleRef} onClick={onBubbleClick} {...pressHandlers} title={full}>
+              <Card m={m} view={card} />
             </div>
           ) : (
             <div

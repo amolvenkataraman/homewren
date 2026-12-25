@@ -37,6 +37,10 @@ func txnHash(convID string, in *SendInput) []byte {
 	for i, f := range in.Files {
 		refs[i] = ref{f.ID, f.Name}
 	}
+	var card any
+	if k, ok := cardKinds[in.Type]; ok {
+		card, _ = k.start(in)
+	}
 	b, _ := json.Marshal(struct {
 		Conv     string
 		Type     string
@@ -46,7 +50,8 @@ func txnHash(convID string, in *SendInput) []byte {
 		Files    []ref
 		Actions  []Action   `json:",omitempty"` // omitted when absent, so older hashes still match
 		VM       *Voicemail `json:",omitempty"`
-	}{convID, in.Type, in.Body, in.Fallback, in.ReplyTo, refs, in.Actions, in.Voicemail})
+		Card     any        `json:",omitempty"`
+	}{convID, in.Type, in.Body, in.Fallback, in.ReplyTo, refs, in.Actions, in.Voicemail, card})
 	h := sha256.Sum256(b)
 	return h[:]
 }
@@ -144,6 +149,10 @@ func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID
 	if in.Origin != nil {
 		origin, _ = json.Marshal(in.Origin)
 	}
+	card, fallback, err := newCard(in)
+	if err != nil {
+		return 0, 0, err
+	}
 	// Lock order: conversation row, then event_seq (inside appendEvent).
 	var n int64
 	var callsOnly bool
@@ -160,10 +169,10 @@ func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID
 		return 0, 0, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO messages (id, conv_id, n, seq, sender_id, device_id, txn, txn_hash, type, body, fallback, files, reply_to, sent_at, origin,
-		to_bots, actions, interaction, voicemail)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
-		msgID, convID, n, seq, me.ID, deviceID, in.Txn, hash, in.Type, in.Body, in.Fallback, filesJSON, in.ReplyTo, in.Sent, origin,
-		toBots, actionsJSON(in.Actions), interactionJSON(in.Interaction), voicemail); err != nil {
+		to_bots, actions, interaction, voicemail, card)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+		msgID, convID, n, seq, me.ID, deviceID, in.Txn, hash, in.Type, in.Body, fallback, filesJSON, in.ReplyTo, in.Sent, origin,
+		toBots, actionsJSON(in.Actions), interactionJSON(in.Interaction), voicemail, card); err != nil {
 		return 0, 0, err
 	}
 	for _, f := range files {
@@ -310,7 +319,7 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 	rows, err := q.Query(ctx, `SELECT m.id, m.conv_id, m.n, u.localpart, c.federation, m.device_id, m.sent_at, m.recv_at, m.type,
 		m.body, m.fallback, m.files, m.reply_to, m.origin, m.edited, m.deleted, m.actions, m.interaction,
 		CASE WHEN (m.sender_id = $1 OR m.device_id IN (SELECT device_id FROM bridges WHERE user_id = $1)) AND m.type NOT LIKE 'hcp.%' THEN m.txn ELSE '' END, m.call_id, m.voicemail, CASE WHEN m.sender_id = $1 THEN m.undelivered END,
-		m.recording, `+inRecordedCall+`
+		m.recording, `+inRecordedCall+`, m.card
 		FROM messages m JOIN users u ON u.id = m.sender_id JOIN conversations c ON c.id = m.conv_id
 		WHERE m.id = ANY($2)`, viewerID, idList)
 	if err != nil {
@@ -320,11 +329,11 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 	for rows.Next() {
 		m := &Message{Persist: true}
 		var lp, fed string
-		var body, files, origin, actions, inter, voicemail, recording []byte
+		var body, files, origin, actions, inter, voicemail, recording, card []byte
 		var heard bool
 		var callID *string
 		if err := rows.Scan(&m.ID, &m.Conv, &m.N, &lp, &fed, &m.From.Device, &m.TS.Sent, &m.TS.Recv, &m.Type,
-			&body, &m.Fallback, &files, &m.ReplyTo, &origin, &m.Edited, &m.Deleted, &actions, &inter, &m.Txn, &callID, &voicemail, &m.Undelivered, &recording, &heard); err != nil {
+			&body, &m.Fallback, &files, &m.ReplyTo, &origin, &m.Edited, &m.Deleted, &actions, &inter, &m.Txn, &callID, &voicemail, &m.Undelivered, &recording, &heard, &card); err != nil {
 			return nil, err
 		}
 		if callID != nil && !m.Deleted {
@@ -375,6 +384,11 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 					return nil, err
 				}
 				m.Interaction.By = s.addr(m.Interaction.By, fed)
+			}
+			if k, ok := cardKinds[m.Type]; ok && len(card) > 0 {
+				if err := k.serve(s, m, card, fed); err != nil {
+					return nil, err
+				}
 			}
 			for i := range m.Files {
 				m.Files[i].URL = s.Signer.URL(m.Files[i].ID, viewerID, time.Now())
@@ -508,6 +522,9 @@ func (s *Store) Edit(ctx context.Context, me User, msgID string, body *Body) (*M
 		if strings.HasPrefix(typ, "hcp.") {
 			return herr.BadRequestf("messages written by the server can't be edited")
 		}
+		if _, ok := cardKinds[typ]; ok {
+			return herr.BadRequestf("a " + typ + " is changed through its own endpoints")
+		}
 		if typ == "msg.text" && strings.TrimSpace(body.Text) == "" {
 			return herr.BadRequestf("msg.text needs body.text")
 		}
@@ -533,7 +550,7 @@ func (s *Store) Edit(ctx context.Context, me User, msgID string, body *Body) (*M
 // revisions go, and msg.deleted is appended.
 func purgeMessage(ctx context.Context, tx pgx.Tx, conv, msgID string) (int64, error) {
 	for _, q := range []string{
-		`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, actions=NULL, interaction=NULL, voicemail=NULL, recording=NULL, undelivered=NULL, deleted=true WHERE id=$1`,
+		`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, actions=NULL, interaction=NULL, voicemail=NULL, recording=NULL, undelivered=NULL, card=NULL, deleted=true WHERE id=$1`,
 		`DELETE FROM revisions WHERE message_id=$1`,
 		`DELETE FROM reactions WHERE message_id=$1`,
 		`DELETE FROM message_files WHERE message_id=$1`,

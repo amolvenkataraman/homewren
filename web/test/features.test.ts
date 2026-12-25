@@ -22,7 +22,15 @@ test('features gate exactly what is listed; unknown names are ignored', () => {
   assert.equal(has(c, 'replies'), true)
   assert.equal(has(c, 'reactions'), false)
   assert.equal(has(c, 'calls'), false)
-  assert.deepEqual(missing(c), ['reactions', 'delete', 'read', 'ephemeral', 'calls', 'shared_history', 'bots'])
+  assert.deepEqual(missing(c), [
+    'reactions',
+    'delete',
+    'read',
+    'ephemeral',
+    'calls',
+    'shared_history',
+    'bots',
+  ])
   // An empty list means nothing beyond plain messages.
   assert.deepEqual(missing({ features: [] } as any).length, FEATURES.length)
 })
@@ -75,6 +83,7 @@ test('missing() counts only what your own server offers', () => {
   // A server without calls or bots: a local chat lacks nothing.
   assert.deepEqual(missing(c, ['edit', 'delete', 'reactions', 'replies', 'read', 'files', 'shared_history', 'ephemeral', 'search']), [])
   // Without discovery features (older server), everything the app knows counts.
-  assert.deepEqual(missing(c), ['calls', 'bots'])
+  assert.deepEqual(missing(c), FEATURES.filter((f) => !c.features.includes(f)))
+  assert.ok(missing(c).includes('calls'))
 })
 

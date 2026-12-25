@@ -364,6 +364,11 @@ Rules:
 - `origin` is set on bridged messages: `{ "net": "tel" | "xmpp" | "matrix" | "whatsapp" | …, "remote_id": "…", "remote_from": "…", "line": "+91…", "imported": true }` (`imported` only on backfilled messages, §10.4).
 - A bot's messages may carry `actions` (buttons, §11.6), and its answers to commands carry `interaction` `{id, by, command?}` (§11.7). A private answer is an ephemeral message with `private: true`, delivered only to the person who asked.
 - `voicemail` `{call, seconds}` marks a `msg.file` with one audio file as left when that call, in the same conversation, went unanswered. Bridges set it (§10.11), and so do apps for calls here (§6.9, Voicemail). Apps show it with the missed call.
+- **Cards** are messages with parts that people change together. Each kind has its own `type`, a field of the same name with its parts, a feature (§2.1) and its own endpoints (§7).
+  - The server writes a card's `fallback`, and writes it again with every change, so an app or server that doesn't know the kind shows text that is right. A `fallback` the sender gives is ignored.
+  - Each change is made under a lock on the message, one after the other, and emits `msg.edited` with the message as it is now. `edited` stays `false`: nobody rewrote it. `PATCH /messages/{id}` is `bad_request`.
+  - Cards have no `body` or `files`, and are always stored (`bad_request` otherwise). They are deleted like any message, with everything in them.
+- **Changing a card.** Any current member may, unless its kind says otherwise. A change that changes nothing, such as a retry, writes no event.
 - **Ephemeral messages** (`persist: false`) are delivered to the conversation's devices connected over WebSocket (except the sending device) and are never stored, returned by history or search, or numbered (`n: 0`). In v0.1 they MUST NOT carry `files` (`bad_request`), because an uploaded file is already stored. `txn` still applies, held in memory for a short window (the reference server keeps it 2 minutes): a retry within it returns the original message (`200`) without delivering it again, and the same `txn` with other content gives `conflict.txn`.
 - **Edits** (sender only) replace `body` and set `edited: true`. The server keeps earlier bodies as revisions, which clients can't read.
 - **Deleting** (sender or an owner) purges the content: the server MUST discard `body`, `fallback`, `files`, `reactions` and every revision, and returns a tombstone (`deleted: true`, with those fields absent). Deleted means gone, not hidden.
@@ -607,7 +612,7 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `PATCH /conversations/{id}` | `{title?, federation?, history?, federation_peers?}` | Conversation |
 | `POST /conversations/{id}/members` | `{addr}` | Conversation |
 | `DELETE /conversations/{id}/members/{addr}` | | Conversation, or `204` when you removed yourself |
-| `POST /conversations/{id}/messages` | `{txn, type, body?, fallback?, reply_to?, files?, persist?, sent?}` | `201` Message; `200` with the original on a retry of the same `txn` |
+| `POST /conversations/{id}/messages` | `{txn, type, body?, fallback?, reply_to?, files?, persist?, sent?}`, or a card's own field (§6.5) | `201` Message; `200` with the original on a retry of the same `txn` |
 | `GET /conversations/{id}/messages` | `before=n&limit=50` (max 200) | `{messages: […], more: bool}`, ascending by `n` |
 | `POST /conversations/{id}/read` | `{n}` | `204` (never decreases) |
 | `GET /messages/{id}` | | Message, if visible to you (§6.4); else `not_found`. Refreshes expired signed URLs and loads reply quotes |
@@ -1209,7 +1214,8 @@ Federation lets people on different HCP servers share conversations. It keeps th
   - `edit` `{message, body}`; `delete` `{message}`; `react` and `unreact` `{message, key}`; `read` `{n}`;
   - `add_member` `{addr}` and `remove_member` `{addr}`, with qualified addresses;
   - `update` `{title?, federation?, history?, federation_peers?}`;
-  - the `call_` operations of §12.11.
+  - the `call_` operations of §12.11;
+  - a card's operations (§6.5), `{op, message, args}`: `args` is the JSON body of the endpoint that does the same (§7). Each kind names its operations.
   - `id` (1 to 128 bytes) makes retries safe. The host answers a repeated `id` with its first answer, for 7 days.
 - The host checks each write as it would for its own users, and answers with the usual errors (§9). It refuses `origin` and `actions` on a message (`bad_request`), as those belong to bridges and bots, which don't cross servers.
 - `seq` is the host's event `seq` for the write, or 0 when nothing changed. The calling server pulls until its cursor reaches it before it answers its app.

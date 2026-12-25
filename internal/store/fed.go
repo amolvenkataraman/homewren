@@ -672,7 +672,7 @@ var BaseFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, Fe
 var FedFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles, FeatCalls}
 
 // fedUnknown is what a server is taken to carry until it says.
-var fedUnknown = FedFeatures[:len(FedFeatures)-1]
+var fedUnknown = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles}
 
 // serverScoped features need no cooperation from other servers: search
 // runs on this server's copy, so peers don't narrow it.
@@ -1638,18 +1638,22 @@ func bodyJSON(b *Body) []byte {
 // is already deleted); a known one is edited or purged if it changed.
 // Deleted means gone on replicas too: body, files, reactions all go.
 func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer string, m *Message, res *Applied, echo string) error {
-	var oldBody []byte
+	card, err := s.adoptCard(m)
+	if err != nil {
+		return err
+	}
+	var oldBody, oldCard []byte
 	var oldFallback *string
 	var oldDeleted, isCall bool
-	err := tx.QueryRow(ctx, `SELECT body, fallback, deleted, call_id IS NOT NULL FROM messages WHERE id=$1 AND conv_id=$2`, m.ID, convID).
-		Scan(&oldBody, &oldFallback, &oldDeleted, &isCall)
+	err = tx.QueryRow(ctx, `SELECT body, fallback, deleted, call_id IS NOT NULL, card FROM messages WHERE id=$1 AND conv_id=$2`, m.ID, convID).
+		Scan(&oldBody, &oldFallback, &oldDeleted, &isCall, &oldCard)
 	if err == nil {
 		switch {
 		case oldDeleted:
 			return nil
 		case m.Deleted:
 			for _, q := range []string{
-				`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, voicemail=NULL, deleted=true WHERE id=$1`,
+				`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, voicemail=NULL, card=NULL, deleted=true WHERE id=$1`,
 				`DELETE FROM revisions WHERE message_id=$1`,
 				`DELETE FROM reactions WHERE message_id=$1`,
 				`DELETE FROM message_files WHERE message_id=$1`,
@@ -1672,7 +1676,7 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 			}
 		}
 		sameFallback := (oldFallback == nil && m.Fallback == nil) || (oldFallback != nil && m.Fallback != nil && *oldFallback == *m.Fallback)
-		if bytes.Equal(bodyJSON(ob), bodyJSON(m.Body)) && sameFallback {
+		if bytes.Equal(bodyJSON(ob), bodyJSON(m.Body)) && sameFallback && sameCard(oldCard, card) {
 			return nil
 		}
 		if m.Body != nil {
@@ -1680,7 +1684,7 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE messages SET body=$2, fallback=$3, edited=$4 WHERE id=$1`, m.ID, m.Body, m.Fallback, m.Edited); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE messages SET body=$2, fallback=$3, edited=$4, card=$5 WHERE id=$1`, m.ID, m.Body, m.Fallback, m.Edited, card); err != nil {
 			return err
 		}
 		_, err = appendEvent(ctx, tx, &convID, nil, "msg.edited", msgRef{ID: m.ID})
@@ -1813,10 +1817,10 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 		recv = time.Now()
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO messages (id, conv_id, n, seq, sender_id, device_id, txn, txn_hash, type, body, fallback, files,
-		reply_to, origin, edited, deleted, sent_at, recv_at, call_id, voicemail)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+		reply_to, origin, edited, deleted, sent_at, recv_at, call_id, voicemail, card)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
 		m.ID, convID, m.N, seq, sender, device, m.ID, h[:], m.Type, body, fallback, filesJSON,
-		replyTo, origin, m.Edited, m.Deleted, m.TS.Sent, recv, callID, voicemail); err != nil {
+		replyTo, origin, m.Edited, m.Deleted, m.TS.Sent, recv, callID, voicemail, card); err != nil {
 		return err
 	}
 	for _, f := range stored {

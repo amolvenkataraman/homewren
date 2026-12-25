@@ -9,8 +9,8 @@
 //  - features: what every party supports. Absent means everything this
 //    client knows (older servers); names it doesn't know are ignored.
 // Every piece of UI for a feature asks has(conv, 'name') and is left out
-// (not greyed) when it's false. A new feature is one more name in FEATURES
-// and FEATURE_INFO plus a has() check where its UI lives.
+// (not greyed) when it's false. A new feature is one more name in
+// FEATURE_INFO plus a has() check where its UI lives.
 //
 // Nothing here looks at which app a local person uses: only the server's
 // tier, members' `network`/`bridged`, and the conversation's `bridges`.
@@ -19,11 +19,8 @@
 
 import type { Conversation, Member } from './types'
 
-export const FEATURES = ['edit', 'delete', 'reactions', 'replies', 'read', 'ephemeral', 'files', 'shared_history', 'bots', 'calls'] as const
-export type Feature = (typeof FEATURES)[number]
-
 /** How the "Read more" list names a missing feature, with an icon (an IconName in components/ui). */
-export const FEATURE_INFO: Record<Feature, { label: string; icon: string }> = {
+export const FEATURE_INFO = {
   reactions: { label: 'Reactions', icon: 'smile' },
   replies: { label: 'Replies', icon: 'reply' },
   edit: { label: 'Editing messages', icon: 'edit' },
@@ -34,7 +31,9 @@ export const FEATURE_INFO: Record<Feature, { label: string; icon: string }> = {
   calls: { label: 'Voice and video calls', icon: 'phone' },
   shared_history: { label: 'Sharing earlier history', icon: 'users' },
   bots: { label: 'Bots and commands', icon: 'bot' },
-}
+} as const satisfies Record<string, { label: string; icon: string }>
+export type Feature = keyof typeof FEATURE_INFO
+export const FEATURES = Object.keys(FEATURE_INFO) as Feature[]
 
 /** A conversation, or a store entry holding one. */
 type ConvLike = Partial<Pick<Conversation, 'tier' | 'features' | 'members' | 'bridges'>> | { info: Partial<Conversation> } | null | undefined
@@ -59,7 +58,7 @@ export function has(c: ConvLike, f: Feature): boolean {
  * means everything this client knows.
  */
 export function missing(c: ConvLike, own?: readonly string[] | null): Feature[] {
-  return (Object.keys(FEATURE_INFO) as Feature[]).filter((f) => (!own || own.includes(f)) && !has(c, f))
+  return FEATURES.filter((f) => (!own || own.includes(f)) && !has(c, f))
 }
 
 /** Someone here is reached through another network (XMPP, Matrix, a bridge). */

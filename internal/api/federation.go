@@ -109,6 +109,7 @@ func (s *Server) fedOff() error {
 // set, search, and calls when the Calls profile is on.
 func (s *Server) setFeatures() {
 	f := append(append([]string{}, store.BaseFeatures...), store.FeatSearch, store.FeatBots)
+	f = append(f, store.CardFeatures...)
 	if s.media != nil {
 		f = append(f, store.FeatCalls)
 	}
@@ -622,6 +623,8 @@ type fedActionReq struct {
 	Federation      *string     `json:"federation,omitempty"`
 	History         *string     `json:"history,omitempty"`
 	FederationPeers *string     `json:"federation_peers,omitempty"`
+	// Args of the card ops (cards.go).
+	Args json.RawMessage `json:"args,omitempty"`
 }
 
 func (s *Server) fedAction(w http.ResponseWriter, r *http.Request, peer store.FedPeer, body []byte) {
@@ -693,7 +696,11 @@ func (s *Server) fedAction(w http.ResponseWriter, r *http.Request, peer store.Fe
 		_, seq, err = s.st.UpdateConversation(ctx, me, convID, store.ConvUpdate{Title: req.Title, Federation: req.Federation,
 			History: req.History, FederationPeers: req.FederationPeers})
 	default:
-		err = herr.BadRequestf("unknown op")
+		if o, ok := cardOpNamed(req.Op); !ok {
+			err = herr.BadRequestf("unknown op")
+		} else if err = inConv(); err == nil {
+			_, seq, err = o.run(ctx, s.st, me, req.Message, req.Args)
+		}
 	}
 	if err != nil {
 		herr.Write(w, err)
@@ -867,6 +874,15 @@ func (s *Server) fedRoute(local http.HandlerFunc) http.HandlerFunc {
 				herr.Write(w, err)
 				return
 			}
+		default:
+			if _, ok := cardOpOf(r.Pattern); ok {
+				c, h, _, err := s.st.MessageConv(ctx, r.PathValue("id"))
+				if err != nil {
+					herr.Write(w, err)
+					return
+				}
+				convID, host = c, h
+			}
 		}
 		if host == nil {
 			local(w, r)
@@ -933,6 +949,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 		return
 	}
 	req := fedActionReq{ID: writeID(), As: p.User.Addr, Message: r.PathValue("id")}
+	answer := "" // the op whose answer this write gets, when not its own
 	switch r.Pattern {
 	case "PATCH /v1/messages/{id}":
 		var e editReq
@@ -975,6 +992,17 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 		}
 		req.Op, req.Message = "update", ""
 		req.Title, req.Federation, req.History, req.FederationPeers = up.Title, up.Federation, up.History, up.FederationPeers
+	default:
+		if o, ok := cardOpOf(r.Pattern); ok {
+			req.Op, answer = o.op, "edit"
+			if err := readJSON(w, r, &req.Args); err != nil {
+				herr.Write(w, err)
+				return
+			}
+		}
+	}
+	if answer == "" {
+		answer = req.Op
 	}
 	body, _ := json.Marshal(req)
 	res, err := s.fed.Forward(ctx, host, "POST", "/fed/conversations/"+convID+"/actions", body, nil)
@@ -990,7 +1018,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 	if err := s.fed.CatchUp(ctx, host, out.Seq); err != nil {
 		log.Printf("federation: catching up with %s: %v", host, err)
 	}
-	switch req.Op {
+	switch answer {
 	case "edit", "delete":
 		m, err := s.st.Message(ctx, p.User.ID, req.Message)
 		if err != nil {

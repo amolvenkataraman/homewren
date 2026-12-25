@@ -276,6 +276,13 @@ func (in *SendInput) Validate() error {
 		if len(in.Files) == 0 {
 			return herr.BadRequestf("msg.file needs at least one file")
 		}
+	case cardKinds[in.Type].start != nil:
+		if in.Body != nil || len(in.Files) > 0 || !in.Persistent() {
+			return herr.BadRequestf("a " + in.Type + " has no body or files, and is stored")
+		}
+		if _, err := cardKinds[in.Type].start(in); err != nil {
+			return err
+		}
 	case extType.MatchString(in.Type):
 		if in.Fallback == nil || strings.TrimSpace(*in.Fallback) == "" {
 			return herr.BadRequestf("extension types need fallback text")
