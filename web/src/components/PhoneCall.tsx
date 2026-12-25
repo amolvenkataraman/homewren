@@ -32,7 +32,7 @@ import {
 } from '../lib/call'
 import type { Peer } from '../lib/call'
 import { S, avatarOf, convTitle, isMe, others, useStore } from '../lib/store'
-import { RoundButton, VideoView, callStatus, duration, inCall, labelsFor, useNow } from './Call'
+import { PausedPicture, QualityMark, RoundButton, VideoView, callStatus, duration, inCall, labelsFor, useNow } from './Call'
 import { SecurityLock } from './ThirdParty'
 import { mayLeave } from '../lib/voicemail'
 import { Avatar, Icon, showError } from './ui'
@@ -239,6 +239,7 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
       </div>
       <div className="flex shrink-0 flex-col items-end gap-2 pt-2">
         <SecurityLock place="call" conv={S.convs.get(C.conv)?.info} />
+        <QualityMark level={lp?.quality} />
         {C.audioBlocked && (
           <button type="button" onClick={act(unlockAudio)} className="rounded-full bg-amber-400 px-3 py-1 text-xs font-semibold text-amber-950">
             Tap to hear the call
@@ -273,6 +274,7 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
       {fill ? (
         <button type="button" className="absolute inset-0 block size-full cursor-default" onClick={() => (shown ? setShown(false) : poke())} aria-label={shown ? 'Hide call controls' : 'Show call controls'}>
           <VideoView track={remoteVideo!} mirror={false} contain={false} />
+          {remote?.cameraPaused && <PausedPicture p={remote} label={labels.get(remote.identity) || 'Someone'} />}
         </button>
       ) : (
         <>
@@ -299,10 +301,13 @@ function GroupTile({ p, label }: { p: Peer; label: string }) {
   const addr = participantAddr(p) || p.identity
   return (
     <div className={`relative flex min-h-0 items-center justify-center overflow-hidden rounded-2xl bg-white/5 ${p.isSpeaking ? 'ring-[3px] ring-emerald-400' : ''}`}>
-      {track ? <VideoView track={track} mirror={p.isLocal} contain={false} /> : <Avatar name={label.replace(/ \(\d+\)$/, '')} seed={addr} url={avatarOf(addr)} size="lg" />}
+      {track && <VideoView track={track} mirror={p.isLocal} contain={false} />}
+      {track && p.cameraPaused && <PausedPicture p={p} label={label} />}
+      {!track && <Avatar name={label.replace(/ \(\d+\)$/, '')} seed={addr} url={avatarOf(addr)} size="lg" />}
       <span className="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-xs">
         {!p.isMicrophoneEnabled && <Icon name="micOff" className="size-3.5 text-red-400" title="Muted" />}
         {label}
+        {!p.isLocal && <QualityMark level={p.quality} whose={label} />}
       </span>
     </div>
   )

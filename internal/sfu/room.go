@@ -30,6 +30,9 @@ type room struct {
 	presMu           sync.Mutex // one presence callback at a time (presence)
 	presOn, presMore bool
 
+	rosterMu  sync.Mutex // one round of rosters (and of an offer's tracks) at a time
+	qualityMu sync.Mutex // one round of tellQuality at a time
+
 	tap tap // the way to the recorder (recording.go); changed under mu
 }
 
@@ -193,6 +196,8 @@ func (r *room) unpublish(u *upTrack) {
 // rosterChanged sends everyone the roster (who's here, what they publish,
 // and which of their own mids carries whom).
 func (r *room) rosterChanged() {
+	r.rosterMu.Lock() // one at a time: an older list must not arrive last
+	defer r.rosterMu.Unlock()
 	ps := r.list()
 	people := make([]rosterEntry, 0, len(ps))
 	for _, p := range ps {
@@ -262,6 +267,9 @@ func (r *room) tick() {
 				}
 				if changed {
 					r.rosterChanged()
+				}
+				if n%8 == 0 {
+					r.tellQuality()
 				}
 			}
 		}

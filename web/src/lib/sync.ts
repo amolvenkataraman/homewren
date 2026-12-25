@@ -220,6 +220,8 @@ function connectWS() {
       case 'call.offer':
       case 'call.roster':
       case 'call.speakers':
+      case 'call.quality':
+      case 'call.small':
       case 'call.recording':
       case 'call.closed':
         callFrame?.(f)

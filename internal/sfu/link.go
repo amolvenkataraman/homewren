@@ -114,8 +114,8 @@ type linkFrame struct {
 }
 
 // linkAPI is the engine of links: full ICE, UDP only, on the shared port.
-func (s *SFU) linkAPI(ips []net.IP, port int) (*webrtc.API, error) {
-	return newAPI(s.fullICE(ips, port), false, markURI)
+func (s *SFU) linkAPI(ips []net.IP, port int) (*engine, error) {
+	return newAPI(s.fullICE(ips, port), forLinks, markURI)
 }
 
 // fullICE: host candidates on the shared media port, and checks of our own.
@@ -136,13 +136,14 @@ func (s *SFU) newLink(opt LinkOptions, host bool) (*link, error) {
 	s.apiMu.Lock()
 	api := s.linked
 	s.apiMu.Unlock()
-	pc, err := api.NewPeerConnection(webrtc.Configuration{ // no ICE servers, ever
-		BundlePolicy: webrtc.BundlePolicyMaxBundle, RTCPMuxPolicy: webrtc.RTCPMuxPolicyRequire})
+	pc, down, err := api.connect()
 	if err != nil {
 		return nil, err
 	}
-	l := &link{opt: opt, host: host, pc: pc, self: &participant{pc: pc}, done: make(chan struct{}), wake: make(chan struct{}, 1), unknown: map[string]time.Time{}, made: time.Now(),
+	l := &link{opt: opt, host: host, pc: pc, self: &participant{pc: pc, down: down}, done: make(chan struct{}), wake: make(chan struct{}, 1), unknown: map[string]time.Time{}, made: time.Now(),
 		people: map[int]*participant{}, tracks: map[uint16]*upTrack{}, marks: map[*upTrack]uint16{}, nums: map[*participant]int{}}
+	down.onReport = func() { l.self.share(time.Now()) }
+	down.onLate = l.self.latePictures
 	for i := range linkAudio + linkVideo {
 		kind := webrtc.RTPCodecTypeAudio
 		if i >= linkAudio {
@@ -154,6 +155,7 @@ func (s *SFU) newLink(opt LinkOptions, host bool) (*link, error) {
 			return nil, err
 		}
 		l.slots = append(l.slots, d)
+		l.self.slots = append(l.self.slots, d)
 		go func(s *webrtc.RTPSender) { // keyframe and bitrate requests, and what repairs loss
 			defer safe.Recover("call link RTCP reader")
 			d.readRTCP(s)
@@ -430,7 +432,9 @@ func (l *link) secondTick(now time.Time) {
 		if now.Sub(l.made) > linkSetup {
 			l.close(ReasonFailed)
 		}
+		return
 	}
+	l.self.share(now)
 }
 
 // ---- what goes out ----
@@ -834,8 +838,9 @@ func (l *link) onTrack(remote *webrtc.TrackRemote, recv *webrtc.RTPReceiver) {
 		l.close(ReasonFailed)
 		return
 	}
+	r := newRepairer(l.pc, remote, l.self.down)
 	for {
-		pkt, _, err := remote.ReadRTP()
+		pkt, lost, err := r.read()
 		if err != nil {
 			return
 		}
@@ -850,27 +855,22 @@ func (l *link) onTrack(remote *webrtc.TrackRemote, recv *webrtc.RTPReceiver) {
 			continue
 		}
 		u.ssrc.Store(uint32(remote.SSRC()))
-		if u.wantKey.Swap(false) {
+		if u.wantKey.Swap(false) || lost {
 			u.keyframe()
 		}
 		u.packet(pkt)
 	}
 }
 
-// onWanted: the other server asks for this much of a track, for its worst
-// subscriber. It limits the publisher here as a subscriber's loss does.
+// onWanted: the other server asks for this much of a track, for the best of
+// its listeners.
 func (d *downTrack) onWanted(r *rtcp.ReceiverEstimatedMaximumBitrate) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.src == nil || d.markExt == 0 || !slices.Contains(r.SSRCs, d.ssrc) {
 		return
 	}
-	cfg := d.src.owner.room.sfu.cfg
-	target := cfg.CameraTarget
-	if d.src.source == 2 {
-		target = cfg.ScreenTarget
-	}
-	d.farFactor = max(0.15, min(1, float64(r.Bitrate)/float64(target)))
+	d.far = max(minTarget, float64(r.Bitrate))
 }
 
 // ---- descriptions ----

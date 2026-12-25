@@ -32,6 +32,7 @@ import { mayLeave, rowOffers, startVoicemail } from '../lib/voicemail'
 import { ringNotification } from '../lib/notify'
 import type { Call, Message } from '../lib/types'
 import { Avatar, Floating, Icon, showError, type IconName } from './ui'
+import { qualityText, type Level } from '../lib/quality'
 import { SecurityLock } from './ThirdParty'
 import { usePhone } from './usePhone'
 import { has, isExternal } from '../lib/features'
@@ -309,6 +310,7 @@ export function CallStage() {
         <span className="shrink-0 tabular-nums text-white/60" aria-live="polite">
           · {status}
         </span>
+        <QualityMark level={lp?.quality} />
         <span className="ml-auto flex min-w-0 shrink-0">
           <SecurityLock place="call" conv={S.convs.get(C.conv)?.info} />
         </span>
@@ -365,7 +367,10 @@ function Tile({ p, screen, label, ringing }: { p: Peer; screen: boolean; label: 
       }`}
     >
       {track ? (
-        <VideoView track={track} mirror={p.isLocal && !screen} contain={screen} />
+        <>
+          <VideoView track={track} mirror={p.isLocal && !screen} contain={screen} />
+          {(screen ? p.screenPaused : p.cameraPaused) && <PausedPicture p={p} label={name} />}
+        </>
       ) : (
         <div className="flex flex-col items-center gap-2">
           <Avatar name={isMe(addr) ? S.me?.display_name || 'You' : name.replace(/ \(\d+\)$/, '')} seed={addr} url={avatarOf(addr)} size="lg" />
@@ -375,8 +380,46 @@ function Tile({ p, screen, label, ringing }: { p: Peer; screen: boolean; label: 
       <span className="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-xs">
         {micOff && <Icon name="micOff" className="size-3.5 text-red-400" title="Muted" />}
         {screen ? `${name} (screen)` : name}
+        {!p.isLocal && !screen && <QualityMark level={p.quality} whose={name} />}
       </span>
     </div>
+  )
+}
+
+/**
+ * How good a connection is, as three bars. Ours is always there, with words
+ * when it isn't good; somebody else's (`whose`) only when it isn't.
+ */
+export function QualityMark({ level, whose }: { level?: Level; whose?: string }) {
+  if (!level || (whose && level === 3)) return null
+  const text = qualityText(level, whose)
+  const tone = { 3: 'text-white/60', 2: 'text-amber-300', 1: 'text-red-400' }[level]
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1.5 ${tone}`} title={text}>
+      <svg viewBox="0 0 12 12" className="size-3 fill-current" role="img" aria-label={text}>
+        <rect x="0" y="8" width="3" height="4" rx="1" />
+        <rect x="4.5" y="4" width="3" height="8" rx="1" opacity={level > 1 ? 1 : 0.3} />
+        <rect x="9" y="0" width="3" height="12" rx="1" opacity={level > 2 ? 1 : 0.3} />
+      </svg>
+      {!whose && level < 3 && (
+        <span aria-hidden className="text-xs">
+          {text}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** Over a picture our connection has no room for: who it is, and why it stands still. The sound goes on. */
+export function PausedPicture({ p, label }: { p: Peer; label: string }) {
+  const addr = participantAddr(p) || p.identity
+  return (
+    <span className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#1d2128] text-center">
+      <Avatar name={label.replace(/ \(\d+\)$/, '')} seed={addr} url={avatarOf(addr)} size="lg" />
+      <span className="px-3 text-sm text-white/70" role="status">
+        Video paused, weak connection
+      </span>
+    </span>
   )
 }
 

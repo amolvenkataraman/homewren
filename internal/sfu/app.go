@@ -53,8 +53,8 @@ func (s *SFU) appAddr(ip netip.Addr) bool {
 	return !ip.IsLinkLocalUnicast() && ip != netip.AddrFrom4([4]byte{255, 255, 255, 255})
 }
 
-func (s *SFU) appAPI(ips []net.IP, port int) (*webrtc.API, error) {
-	return newAPI(s.fullICE(ips, port), false, "urn:ietf:params:rtp-hdrext:sdes:mid")
+func (s *SFU) appAPI(ips []net.IP, port int) (*engine, error) {
+	return newAPI(s.fullICE(ips, port), forApps, "urn:ietf:params:rtp-hdrext:sdes:mid")
 }
 
 func (s *SFU) newApp(who Who, sid string, sig Signal, m AppMedia) (*participant, error) {
@@ -73,13 +73,15 @@ func (s *SFU) newApp(who Who, sid string, sig Signal, m AppMedia) (*participant,
 	}
 	for i, kind := range kinds {
 		if i == 0 || m.Split {
-			pc, err := api.NewPeerConnection(webrtc.Configuration{ // no ICE servers, ever
-				BundlePolicy: webrtc.BundlePolicyMaxBundle, RTCPMuxPolicy: webrtc.RTCPMuxPolicyRequire})
+			pc, down, err := api.connect()
 			if err != nil {
 				p.closePCs()
 				return nil, err
 			}
 			leg.pcs = append(leg.pcs, pc)
+			if i == 0 {
+				p.down = down
+			}
 			first := i == 0
 			pc.OnTrack(func(remote *webrtc.TrackRemote, recv *webrtc.RTPReceiver) {
 				defer safe.Recover("call track")

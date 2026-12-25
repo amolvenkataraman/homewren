@@ -290,6 +290,7 @@ type callOpReq struct {
 	Video     bool              `json:"video"`
 	Screen    bool              `json:"screen"`
 	Notices   []string          `json:"notices"` // call.join: what this device tells its person about ("recording")
+	Small     bool              `json:"small"`   // call.join: this app can send a small copy of its camera
 	ID        string            `json:"id"`      // call.recording_ok: the recording
 }
 
@@ -346,7 +347,7 @@ func (s *Server) callOp(ctx context.Context, wc *wsConn, p *auth.Principal, raw 
 			break
 		}
 		if addr, err = s.st.CallMediaCheck(ctx, p.User, p.DeviceID, op.Call); err == nil {
-			err = s.media.Join(op.Call, sfu.Who{Device: p.DeviceID, User: p.User.ID, Addr: addr, Bridged: bridged, Notices: slices.Contains(op.Notices, "recording")}, op.SID, sink)
+			err = s.media.Join(op.Call, sfu.Who{Device: p.DeviceID, User: p.User.ID, Addr: addr, Bridged: bridged, Notices: slices.Contains(op.Notices, "recording"), Small: op.Small}, op.SID, sink)
 			if err == nil {
 				go s.keepLink(op.Call) // nothing to do for a call hosted here
 			}

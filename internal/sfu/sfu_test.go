@@ -568,3 +568,36 @@ func TestICETCP(t *testing.T) {
 		}
 	}
 }
+
+// Two people who turn something on at the same moment get a slot each: one
+// slot for both would leave one of them unseen or unheard.
+func TestSlotsAtOnce(t *testing.T) {
+	s, _ := newTestSFU(t, Config{})
+	r := &room{sfu: s, id: "k_test"}
+	for i := range 200 {
+		p, err := newParticipant(s, Who{Device: "d_test"}, "sid", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.room = r
+		var ups [4]*upTrack
+		var wg sync.WaitGroup
+		for j := range ups {
+			ups[j] = bareUpTrack(&participant{room: r}, 1, webrtc.RTPCodecTypeVideo, nil)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				p.subscribe(ups[j])
+			}()
+		}
+		wg.Wait()
+		has := map[*upTrack]bool{}
+		for _, d := range p.slotList() {
+			has[d.source()] = true
+		}
+		p.pc.Close()
+		if len(has) != len(ups) || has[nil] {
+			t.Fatalf("try %d: %d of %d have a slot", i, len(has), len(ups))
+		}
+	}
+}

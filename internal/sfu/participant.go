@@ -6,9 +6,9 @@ import (
 	"errors"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/pion/rtcp"
 	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
 
@@ -34,6 +34,7 @@ type participant struct {
 	who   Who
 	sid   string
 	pc    *webrtc.PeerConnection
+	down  *downlink // what pc sends, and what it can carry; nil for people on other servers
 	pubTx [3]*webrtc.RTPTransceiver
 	link  *link // set: someone in the call on another server; they have no PeerConnection here
 
@@ -48,6 +49,20 @@ type participant struct {
 	connected  bool
 	closed     bool
 	candidates int
+
+	small             *upTrack // the small copy of the camera, for listeners on weak links (share.go)
+	smallTx           *webrtc.RTPTransceiver
+	smallOn           int // what it was asked to be, kbit/s; 0: not wanted
+	smallLow          int // the least a listener had room for since smallSet
+	smallAt, smallSet time.Time
+	redIn             bool // asked to send sound with repeats
+	redAt             time.Time
+
+	toldQuality []byte
+
+	shareMu  sync.Mutex
+	sharedAt time.Time
+	short    atomic.Bool // its link carries less than there is for it
 
 	offering bool // an offer is waiting for its answer
 	pending  bool // something changed meanwhile: offer again after the answer
@@ -65,15 +80,11 @@ type participant struct {
 }
 
 func newParticipant(s *SFU, who Who, sid string, sig Signal) (*participant, error) {
-	pc, err := s.engine(who.Bridged).NewPeerConnection(webrtc.Configuration{
-		// No ICE servers, ever (spec §6.9): hcpd offers its own host candidates only.
-		BundlePolicy:  webrtc.BundlePolicyMaxBundle,
-		RTCPMuxPolicy: webrtc.RTCPMuxPolicyRequire,
-	})
+	pc, down, err := s.engine(who.Bridged).connect()
 	if err != nil {
 		return nil, err
 	}
-	p := &participant{who: who, sid: sid, pc: pc, sig: sig, publishing: [3]bool{true, false, false}}
+	p := &participant{who: who, sid: sid, pc: pc, down: down, sig: sig, publishing: [3]bool{true, false, false}}
 	kinds := [3]webrtc.RTPCodecType{webrtc.RTPCodecTypeAudio, webrtc.RTPCodecTypeVideo, webrtc.RTPCodecTypeVideo}
 	for i, k := range kinds {
 		tx, err := pc.AddTransceiverFromKind(k, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly})
@@ -83,6 +94,16 @@ func newParticipant(s *SFU, who Who, sid string, sig Signal) (*participant, erro
 		}
 		p.pubTx[i] = tx
 	}
+	if who.Small && !who.Bridged {
+		tx, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly})
+		if err != nil {
+			pc.Close()
+			return nil, err
+		}
+		p.smallTx = tx
+	}
+	down.onReport = func() { p.share(time.Now()) }
+	down.onLate = p.latePictures
 	pc.OnTrack(p.onTrack)
 	pc.OnConnectionStateChange(p.onState)
 	return p, nil
@@ -130,6 +151,12 @@ func (p *participant) attach(sig Signal) {
 	if offer != "" {
 		p.sendOffer(offer)
 	}
+	p.mu.Lock()
+	if p.smallOn > 0 {
+		p.tellSmall(p.smallOn, time.Now())
+	}
+	p.toldQuality = nil
+	p.mu.Unlock()
 	p.room.tellRecording(p)
 	p.room.rosterChanged()
 }
@@ -273,7 +300,13 @@ func (p *participant) makeOffer() {
 }
 
 func (p *participant) sendOffer(sdpText string) {
-	p.send(frame(offerFrame{Op: "call.offer", Call: p.room.id, SID: p.sid, SDP: sdpText, Tracks: p.trackMap()}))
+	p.room.rosterMu.Lock()
+	defer p.room.rosterMu.Unlock()
+	small := ""
+	if p.smallTx != nil {
+		small = p.smallTx.Mid()
+	}
+	p.send(frame(offerFrame{Op: "call.offer", Call: p.room.id, SID: p.sid, SDP: sdpText, Tracks: p.trackMap(), Small: small}))
 }
 
 // answer applies the client's answer to the outstanding offer.
@@ -325,6 +358,21 @@ func (p *participant) candidate(c webrtc.ICECandidateInit) error {
 // ---- media ----
 
 func (p *participant) onTrack(remote *webrtc.TrackRemote, recv *webrtc.RTPReceiver) {
+	if p.smallTx != nil && p.smallTx.Receiver() == recv {
+		u := newUpTrack(p, 1, remote, recv)
+		u.small = true
+		p.mu.Lock()
+		p.small = u
+		closed := p.closed
+		p.mu.Unlock()
+		if !closed {
+			go func() {
+				defer safe.Recover("call media reader")
+				u.readLoop()
+			}()
+		}
+		return
+	}
 	src := -1
 	for i, tx := range p.pubTx {
 		if tx.Receiver() == recv {
@@ -411,9 +459,9 @@ func (p *participant) subscribe(u *upTrack) {
 			log.Printf("sfu: codec %s for %s: %v", p.codec, p.who.Device, err)
 		}
 	}
+	d.setSource(u) // before anyone else sees the slot: without a source it counts as free
 	p.slots = append(p.slots, d)
 	p.mu.Unlock()
-	d.setSource(u)
 	u.addSub(d)
 	go func(s *webrtc.RTPSender) {
 		defer safe.Recover("call RTCP reader")
@@ -438,6 +486,10 @@ func (p *participant) unsubscribe(u *upTrack) {
 func (p *participant) clearPub(u *upTrack) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.small == u {
+		p.small = nil
+		return false
+	}
 	if p.pub[u.source] == u {
 		p.pub[u.source] = nil
 		return true
@@ -515,7 +567,10 @@ func (p *participant) secondTick(now time.Time) {
 	case resend:
 		p.sendOffer(offer)
 	}
-	p.sendTarget()
+	p.share(now)
+	p.retarget(now, true)
+	p.smallTick(now)
+	p.askRepeats(now)
 }
 
 // refreshLive marks cameras and screens that stopped sending; true if that changed.
@@ -533,32 +588,56 @@ func (p *participant) refreshLive(now time.Time) bool {
 	return changed
 }
 
-// sendTarget asks this publisher's encoder (REMB, which libwebrtc honours
-// as an upper bound alongside its own transport-wide estimate) to stay
-// under the sum of its active sources' targets, scaled down by the worst
-// subscriber's loss so one poor link doesn't drown in packets.
-func (p *participant) sendTarget() {
-	cfg := p.room.sfu.cfg
-	targets := [3]int{cfg.AudioTarget, cfg.CameraTarget, cfg.ScreenTarget}
-	var ssrcs []uint32
-	total := 0.0
-	for _, u := range p.published() {
-		if p.link != nil || p.app != nil { // each track for itself: their server passes it on
-			if ssrc := u.ssrc.Load(); ssrc != 0 && u.kind == webrtc.RTPCodecTypeVideo {
-				_ = u.pc.WriteRTCP([]rtcp.Packet{&rtcp.ReceiverEstimatedMaximumBitrate{
-					Bitrate: float32(float64(targets[u.source]) * u.downFactor()), SSRCs: []uint32{ssrc}}})
-			}
-			continue
+// latePictures: pictures waited so long for a slow link that they were
+// dropped. What follows needs a keyframe.
+func (p *participant) latePictures() {
+	for _, d := range p.slotList() {
+		if d.kind == webrtc.RTPCodecTypeVideo {
+			d.refresh()
 		}
-		ssrcs = append(ssrcs, u.ssrc.Load())
-		t := float64(targets[u.source])
-		if u.kind == webrtc.RTPCodecTypeVideo {
-			t *= u.downFactor()
-		}
-		total += t
 	}
-	if len(ssrcs) == 0 {
+}
+
+const (
+	redInHold = 20 * time.Second
+	redInGap  = 6 * time.Second
+)
+
+// askRepeats has the client send its sound with repeats (RED) while its link
+// loses packets: the order of codecs in our offer decides what it sends.
+func (p *participant) askRepeats(now time.Time) {
+	u := p.audio()
+	if u == nil || u.remote == nil || p.link != nil || p.app != nil || p.who.Bridged {
 		return
 	}
-	_ = p.pc.WriteRTCP([]rtcp.Packet{&rtcp.ReceiverEstimatedMaximumBitrate{Bitrate: float32(total), SSRCs: ssrcs}})
+	loss := u.lossIn.tick()
+	p.mu.Lock()
+	on := p.redIn
+	switch {
+	case loss > redFrom && !on && now.Sub(p.redAt) > redInGap:
+		on = true
+	case loss > redFrom/2:
+		if on {
+			p.redAt = now
+		}
+	case on && now.Sub(p.redAt) > redInHold:
+		on = false
+	}
+	if on == p.redIn {
+		p.mu.Unlock()
+		return
+	}
+	p.redIn, p.redAt = on, now
+	tx := p.pubTx[0]
+	p.mu.Unlock()
+	opus, red := opusCodec, redCodec
+	opus.RTCPFeedback = []webrtc.RTCPFeedback{{Type: webrtc.TypeRTCPFBTransportCC}} // what isn't named here is dropped
+	red.RTCPFeedback = opus.RTCPFeedback
+	order := []webrtc.RTPCodecParameters{opus, red}
+	if on {
+		order = []webrtc.RTPCodecParameters{red, opus}
+	}
+	if err := tx.SetCodecPreferences(order); err == nil {
+		p.negotiate()
+	}
 }
