@@ -79,12 +79,23 @@ func (r *repairer) read() (pkt *rtp.Packet, lost bool, err error) {
 			return nil, lost, err
 		}
 		now := time.Now()
-		if attr.Get(webrtc.AttributeRtxSsrc) == nil {
+		again := attr.Get(webrtc.AttributeRtxSsrc) != nil
+		if !again {
 			r.loss.add(pkt.SequenceNumber)
+		} else if !r.wants(pkt.SequenceNumber) {
+			continue
 		}
 		lost = r.got(pkt.SequenceNumber, now) || lost
 		return pkt, lost, nil
 	}
+}
+
+// wants reports whether a packet that came on the repair stream is of use.
+// Browsers also send what already arrived there again, to see what their link
+// carries. Passed on, those are packets a listener's browser throws away and
+// reports as lost.
+func (r *repairer) wants(seq uint16) bool {
+	return !r.any || r.missing[seq] != nil || int16(seq-r.top) > 0
 }
 
 func (r *repairer) got(seq uint16, now time.Time) (lost bool) {

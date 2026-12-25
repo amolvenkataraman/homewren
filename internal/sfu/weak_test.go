@@ -420,3 +420,23 @@ func TestWhoSetsThePicture(t *testing.T) {
 		}
 	}
 }
+
+// Browsers send packets again that arrived already, to see what their link
+// carries: only a repair of what is missing goes on.
+func TestRepairsAreWantedOnce(t *testing.T) {
+	r := &repairer{missing: map[uint16]*missingPacket{}}
+	now := time.Now()
+	for _, seq := range []uint16{65533, 65534, 1, 2} { // 65535 and 0 got lost
+		r.got(seq, now)
+	}
+	for _, c := range []struct {
+		seq  uint16
+		want bool
+	}{{65534, false}, {2, false}, {0, true}, {0, false}, {65535, true}, {65535, false}, {3, true}, {3, false}} {
+		if got := r.wants(c.seq); got != c.want {
+			t.Errorf("%d: %v", c.seq, got)
+		} else if got {
+			r.got(c.seq, now)
+		}
+	}
+}
