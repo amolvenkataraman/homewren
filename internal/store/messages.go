@@ -653,39 +653,6 @@ func (s *Store) MarkRead(ctx context.Context, me User, convID string, n int64) (
 	return seq, err
 }
 
-// Search finds messages the viewer can see: full-text, or a substring match
-// (pg_trgm) for partial words and transliterated spellings. Newest first.
-func (s *Store) Search(ctx context.Context, viewerID, q, convID string, limit int) ([]*Message, error) {
-	q = strings.TrimSpace(q)
-	if q == "" {
-		return nil, herr.BadRequestf("q is required")
-	}
-	like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
-	// CacheDescribe: planned for these words each time. A prepared statement
-	// gets one plan for all words, a bad one for rare words.
-	rows, err := s.Pool.Query(ctx, `SELECT m.id FROM messages m
-		WHERE NOT m.deleted AND ($4 = '' OR m.conv_id = $4)
-		  AND (m.tsv @@ websearch_to_tsquery('simple', $2) OR (m.body->>'text') ILIKE $3 OR m.fallback ILIKE $3)
-		  AND `+visibleMsg+`
-		ORDER BY m.recv_at DESC LIMIT $5`, pgx.QueryExecModeCacheDescribe, viewerID, q, like, convID, limit)
-	if err != nil {
-		return nil, err
-	}
-	idList, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
-	ms, err := s.loadMessages(ctx, s.Pool, viewerID, idList)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*Message, 0, len(idList))
-	for _, id := range idList {
-		out = append(out, ms[id])
-	}
-	return out, nil
-}
-
 // Typing checks the viewer is a current member and returns their address in
 // this conversation and the IDs of the other current members.
 func (s *Store) Typing(ctx context.Context, me User, convID string) (string, []string, error) {

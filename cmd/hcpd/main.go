@@ -196,6 +196,7 @@ func run() error {
 		log.Printf("ERROR: built-in bridges are off: %v", err)
 	}
 
+	go safe.Loop(ctx, "search index", st.RunSearchIndex)
 	go safe.Loop(ctx, "status mirror", apiSrv.Mirror().Run) // people's status on other servers (spec §6.12)
 
 	// Request contexts end with the drain deadline at the latest (BaseContext);
