@@ -32,6 +32,7 @@ test('features gate exactly what is listed; unknown names are ignored', () => {
     'calls',
     'lists',
     'shared_history',
+    'later',
     'bots',
   ])
   // An empty list means nothing beyond plain messages.

@@ -111,6 +111,7 @@ func (s *Server) setFeatures() {
 	f := append(append([]string{}, store.BaseFeatures...), store.FeatSearch, store.FeatBots)
 	f = append(f, store.FeatPins)
 	f = append(f, store.CardFeatures...)
+	f = append(f, store.FeatLater)
 	if s.media != nil {
 		f = append(f, store.FeatCalls)
 	}
@@ -550,7 +551,8 @@ func (s *Server) fedConv(w http.ResponseWriter, r *http.Request, peer store.FedP
 // user of the peer. txn is the idempotency id the peer derives from the
 // sending device and its txn, so retries return the original.
 type fedSendReq struct {
-	As string `json:"as"`
+	As    string `json:"as"`
+	Later bool   `json:"later,omitempty"` // sent by their server at a chosen time (spec §7.1)
 	store.SendInput
 }
 
@@ -577,6 +579,7 @@ func (s *Server) fedSend(w http.ResponseWriter, r *http.Request, peer store.FedP
 		herr.Write(w, err)
 		return
 	}
+	req.SendInput.Later = req.Later
 	req.Persist = nil // ephemeral messages don't cross servers in v0.1
 	// Only a server's own bridges and bots set these (spec §10.4, §11.6),
 	// and neither works in conversations hosted elsewhere.
@@ -1093,61 +1096,61 @@ func (s *Server) forwardSend(w http.ResponseWriter, r *http.Request, local http.
 		herr.Write(w, err)
 		return
 	}
-	if m, err := s.st.ReplaySend(ctx, p.User, p.DeviceID, convID, &in); err != nil || m != nil {
-		if err != nil {
-			herr.Write(w, err)
-		} else {
-			writeJSON(w, 200, m)
-		}
+	m, created, err := s.sendToHost(ctx, p.User, p.DeviceID, host, convID, &in)
+	if err != nil {
+		herr.Write(w, err)
 		return
 	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, m)
+}
+
+// sendToHost sends a message in a conversation hosted elsewhere, and returns
+// it once the host has numbered it. created is false for a retry.
+func (s *Server) sendToHost(ctx context.Context, me store.User, deviceID, host, convID string, in *store.SendInput) (*store.Message, bool, error) {
+	if m, err := s.st.ReplaySend(ctx, me, deviceID, convID, in); err != nil || m != nil {
+		return m, false, err
+	}
 	for _, f := range in.Files {
-		ok, err := s.st.CanReadFile(ctx, p.User.ID, f.ID)
+		ok, err := s.st.CanReadFile(ctx, me.ID, f.ID)
 		if err != nil {
-			herr.Write(w, err)
-			return
+			return nil, false, err
 		}
 		if !ok {
-			herr.Write(w, herr.BadRequestf("unknown file "+f.ID))
-			return
+			return nil, false, herr.BadRequestf("unknown file " + f.ID)
 		}
-		if err := s.fed.PushFile(ctx, host, p.User.Addr, f.ID); err != nil {
-			herr.Write(w, err)
-			return
+		if err := s.fed.PushFile(ctx, host, me.Addr, f.ID); err != nil {
+			return nil, false, err
 		}
 	}
-	fwd := fedSendReq{As: p.User.Addr, SendInput: in}
-	fwd.Txn = fedTxn(p.DeviceID, in.Txn)
+	fwd := fedSendReq{As: me.Addr, Later: in.Later, SendInput: *in}
+	fwd.Txn = fedTxn(deviceID, in.Txn)
 	body, _ := json.Marshal(fwd)
 	res, err := s.fed.Forward(ctx, host, "POST", "/fed/conversations/"+convID+"/messages", body, nil)
 	if err == nil {
 		err = res.Err()
 	}
 	if err != nil {
-		herr.Write(w, err)
-		return
+		return nil, false, err
 	}
 	var out fedWriteResp
 	if err := json.Unmarshal(res.Body, &out); err != nil || out.Message == nil || out.Message.Conv != convID {
-		herr.Write(w, fed.Unavailable(host+" gave a bad answer"))
-		return
+		return nil, false, fed.Unavailable(host + " gave a bad answer")
 	}
-	s.st.ExpectFedEcho(out.Message.ID) // the feed brings it back as p.User's (spec §12.6)
+	s.st.ExpectFedEcho(out.Message.ID) // the feed brings it back as me's (spec §12.6)
 	if err := s.fed.CatchUp(ctx, host, out.Seq); err != nil {
 		log.Printf("federation: catching up with %s: %v", host, err)
 	}
-	applied, err := s.st.ClaimFedSend(ctx, host, out.Message, p.User, p.DeviceID, &in)
+	applied, err := s.st.ClaimFedSend(ctx, host, out.Message, me, deviceID, in)
 	if err != nil {
-		herr.Write(w, err)
-		return
+		return nil, false, err
 	}
 	if applied.Changed && s.fed.OnApplied != nil {
 		s.fed.OnApplied(applied)
 	}
-	m, err := s.st.Message(ctx, p.User.ID, out.Message.ID)
-	if err != nil {
-		herr.Write(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, m)
+	m, err := s.st.Message(ctx, me.ID, out.Message.ID)
+	return m, true, err
 }

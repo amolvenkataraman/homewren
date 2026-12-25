@@ -56,7 +56,7 @@ func (s *Server) botSlow(botID, convID string) error {
 func botDenied(pattern string) bool {
 	method, path, _ := strings.Cut(pattern, " ")
 	switch {
-	case strings.HasPrefix(path, "/v1/auth/"), path == "/v1/me" && method != "GET", strings.HasPrefix(path, "/v1/me/"),
+	case strings.HasPrefix(path, "/v1/auth/"), strings.Contains(path, "/later"), path == "/v1/me" && method != "GET", strings.HasPrefix(path, "/v1/me/"),
 		strings.HasPrefix(path, "/v1/push/"), strings.HasPrefix(path, "/v1/admin/"),
 		strings.HasPrefix(path, "/v1/calls/"), strings.HasSuffix(path, "/call"), strings.HasSuffix(path, "/pin"),
 		path == "/v1/users", path == "/v1/lookup", path == "/v1/addresses", strings.HasPrefix(path, "/v1/requests"),

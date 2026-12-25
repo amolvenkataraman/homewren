@@ -12,6 +12,15 @@ Spec §6.13; `internal/store/pins.go`, `web/src/components/Pins.tsx`.
 ## 2026-12-25: household tools, one way in (proposed)
 - **Web: one "+" beside the attach button** holds everything else a message can be. The Android app has no screens for them yet: it shows a poll or a list as text.
 
+## 2026-12-25: send later (proposed)
+Spec §7.1; `internal/store/later.go`, `internal/api/later.go`, `web/src/components/Later.tsx`.
+- **The server keeps and sends it,** so a phone that is off or lost doesn't matter. It waits in Postgres like everything else; the loop looks at what is due next and at least every 30 seconds.
+- **Never twice:** it goes through the ordinary way in with a `txn` made of its id, here and at another server's. A crash at any moment leaves either no message or one (`TestLaterRestart`, `TestLaterAcrossServers`).
+- **More than a day late, it isn't sent by itself.** Proposed: after a power cut, "dinner is ready" from Tuesday shouldn't arrive on Friday. The author sees it and chooses. Less than a day late, it goes as soon as the server is back.
+- **It moves no read marker:** nobody should look as if they read the chat at 8:00 because a message went out then. For that, a person's own marker in a chat hosted elsewhere now moves when their server gets the host's answer (`ClaimFedSend`), not from the host's feed.
+- **Works in every chat,** other networks included, as it asks nothing of anyone else. Not for disappearing messages, polls or lists.
+- **Only its author knows.** Others can't tell afterwards that a message was written earlier. Proposed.
+
 ## 2026-12-25: household tools, cards (proposed)
 Polls and shared lists needed the same thing: a message whose parts several people change. That is a **card** (spec §6.5; `internal/store/cards.go`, `internal/api/cards.go`, `web/src/components/Cards.tsx`).
 - **One JSON value on the message, changed under its row lock**, rather than tables per kind. Changes made at the same time follow each other, deleting the message removes everything at once, and a new kind needs no migration.

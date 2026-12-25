@@ -33,6 +33,7 @@ export const FEATURE_INFO = {
   calls: { label: 'Voice and video calls', icon: 'phone' },
   lists: { label: 'Shared lists', icon: 'list' },
   shared_history: { label: 'Sharing earlier history', icon: 'users' },
+  later: { label: 'Send later', icon: 'clock' },
   bots: { label: 'Bots and commands', icon: 'bot' },
 } as const satisfies Record<string, { label: string; icon: string }>
 export type Feature = keyof typeof FEATURE_INFO

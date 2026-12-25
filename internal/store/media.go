@@ -64,6 +64,7 @@ func (s *Store) CollectGarbage(ctx context.Context, grace time.Duration) ([]stri
 		  AND NOT EXISTS (SELECT 1 FROM users WHERE avatar = f.id)
 		  AND NOT EXISTS (SELECT 1 FROM uploads u WHERE u.file_id = f.id AND u.created_at > now() - make_interval(secs => $1))
 		  AND f.created_at < now() - make_interval(secs => $1)
+		  AND NOT EXISTS (SELECT 1 FROM later l WHERE f.id = ANY(l.files))
 		RETURNING f.id`, grace.Seconds())
 	if err != nil {
 		return nil, err

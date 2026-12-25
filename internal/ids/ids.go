@@ -24,6 +24,7 @@ const (
 	Interaction  = "i_" // a bot command or button press (spec §11.5)
 	Webhook      = "w_" // a bot's incoming webhook (spec §11.9)
 	Recording    = "r_" // a call recording in progress (spec §6.9)
+	Later        = "l_" // a message to send later (spec §7.1)
 	Open         = "o_" // a request to open a bridged chat (spec §10.5)
 )
 

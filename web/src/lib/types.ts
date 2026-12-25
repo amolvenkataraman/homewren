@@ -136,6 +136,20 @@ export interface Body {
   spans?: Span[]
 }
 
+/** A message of mine to send later (§7.1). */
+export interface Later {
+  id: string
+  conv: string
+  at: string
+  state: 'waiting' | 'sending' | 'failed'
+  /** Why it failed, or why it is tried again. */
+  error?: string
+  type: string
+  body?: Body
+  reply_to?: string
+  files?: { id: string; name?: string }[]
+}
+
 export interface FileRef {
   id: string
   mime?: string

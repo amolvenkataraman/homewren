@@ -26,6 +26,7 @@ const PATHS = {
   search: circle(11, 11, 7) + 'M20 20l-4-4',
   logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
   globe: circle(12, 12, 9) + 'M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18',
+  clock: circle(12, 12, 9) + 'M12 7v5l3 2',
   lock: 'M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V7a4 4 0 0 1 8 0v4',
   // The security lock's other states: a warning mark inside, and an open shackle.
   // (a smaller lock with a warning triangle at its corner, readable at 14px)

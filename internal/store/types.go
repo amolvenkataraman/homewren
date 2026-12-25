@@ -227,6 +227,9 @@ type SendInput struct {
 	Sent     *time.Time `json:"sent"`
 	// Origin is set by bridges only (spec §10.4); the API layer checks it.
 	Origin *Origin `json:"origin"`
+	// Later: written before, sent now by the server (spec §7.1), so it says
+	// nothing about what its author has read. Not from JSON.
+	Later bool `json:"-"`
 	// BridgeUser is the bridge's own user when a bridge sends (§10.2): files
 	// it uploaded count, and reply_to may be any message the bridge sees,
 	// since the remote sender saw it relayed. Not from JSON.

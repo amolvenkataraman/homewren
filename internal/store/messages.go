@@ -162,8 +162,10 @@ func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID
 	if callsOnly { // someone allowed on a line calls from it, nothing else (§10.11)
 		return 0, 0, herr.Forbiddenf("This chat is for calls only.")
 	}
-	if _, err := tx.Exec(ctx, `UPDATE members SET read_n=$3 WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL AND read_n < $3`, convID, me.ID, n); err != nil {
-		return 0, 0, err
+	if !in.Later {
+		if _, err := tx.Exec(ctx, `UPDATE members SET read_n=$3 WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL AND read_n < $3`, convID, me.ID, n); err != nil {
+			return 0, 0, err
+		}
 	}
 	if seq, err = appendEvent(ctx, tx, &convID, nil, "msg.new", msgRef{ID: msgID}); err != nil {
 		return 0, 0, err

@@ -1815,7 +1815,9 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 	if _, err := tx.Exec(ctx, `UPDATE conversations SET last_n = GREATEST(last_n, $2) WHERE id=$1`, convID, m.N); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE members SET read_n=$3 WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL AND read_n < $3`, convID, sender, m.N); err != nil {
+	// Our own people's markers move in ClaimFedSend, which knows how it was sent.
+	if _, err := tx.Exec(ctx, `UPDATE members SET read_n=$3 WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL AND read_n < $3
+		AND ($4 OR NOT EXISTS (SELECT 1 FROM users WHERE id=$2 AND domain IS NULL))`, convID, sender, m.N, callID != nil); err != nil {
 		return err
 	}
 	seq, err := appendEvent(ctx, tx, &convID, nil, "msg.new", msgRef{ID: m.ID})
@@ -1951,6 +1953,9 @@ func (s *Store) ClaimFedSend(ctx context.Context, peer string, m *Message, me Us
 		}
 		_, err := tx.Exec(ctx, `UPDATE messages SET device_id=$2, txn=$3, txn_hash=$4 WHERE id=$1 AND sender_id=$5`,
 			m.ID, deviceID, in.Txn, txnHash(m.Conv, in), me.ID)
+		if err == nil && !in.Later {
+			_, err = tx.Exec(ctx, `UPDATE members SET read_n=$3 WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL AND read_n < $3`, m.Conv, me.ID, m.N)
+		}
 		return err
 	})
 	return res, err
