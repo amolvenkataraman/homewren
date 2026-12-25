@@ -96,7 +96,7 @@ function LineChoice({ lines, value, onChange }: { lines: Line[]; value: string; 
           From {l.label} · {lineNote(l, personName)}
         </p>
       )}
-      {!l.own && <p className="mt-2 text-xs text-muted">{usageNotice(l, personName)}</p>}
+      {!l.own && <p className="mt-2 text-xs text-muted">{usageNotice(l, personName, !!S.child)}</p>}
     </div>
   )
 }
@@ -223,7 +223,7 @@ export function CallsOnlyBar({ conv }: { conv: string }) {
   return (
     <div className="shrink-0 border-t border-line px-4 py-3 text-sm text-muted" role="note">
       <p className="font-medium text-fg">Calls only</p>
-      <p className="mt-0.5">{l ? `You can call from ${l.label}, but not text. ${usageNotice(l, personName)}` : 'You can’t call from here any more. Your call log stays.'}</p>
+      <p className="mt-0.5">{l ? `You can call from ${l.label}, but not text. ${usageNotice(l, personName, !!S.child)}` : 'You can’t call from here any more. Your call log stays.'}</p>
     </div>
   )
 }
@@ -598,7 +598,7 @@ export function SharedLines() {
           <li key={l.id} className="px-3 py-2.5">
             <p className="text-sm font-medium">{l.label}</p>
             <p className="text-xs text-muted">{lineNote(l, personName)}</p>
-            <p className="mt-1.5 text-xs text-muted">{usageNotice(l, personName)}</p>
+            <p className="mt-1.5 text-xs text-muted">{usageNotice(l, personName, !!S.child)}</p>
           </li>
         ))}
       </ul>

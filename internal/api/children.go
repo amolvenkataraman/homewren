@@ -37,7 +37,11 @@ func (s *Server) childRoutes(a func(http.HandlerFunc) http.HandlerFunc) {
 		payload, _ := json.Marshal(map[string]any{"v": 1, "type": "approval"})
 		s.queuePush(pushJob{users: guardians, payload: payload, opts: push.Options{Topic: push.Topic("approvals")}})
 	})
-	s.st.SetChildChanged(func(ids []string) { s.hub.Wake(ids...) })
+	s.st.SetChildChanged(func(ids []string) {
+		s.hub.Wake(ids...)
+		s.st.LaterAgain(context.Background(), ids) // quiet hours may be over
+		s.wakeLater()
+	})
 }
 
 func childAPI(pattern string) bool {

@@ -17,6 +17,20 @@ import (
 )
 
 // kid marks an account as a child's.
+// kidZone is where the tests' children live: somewhere it is day now, so that
+// the quiet hours every child has at first (21:00 to 07:00) aren't on, at
+// whatever hour the tests run.
+var kidZone = func() *time.Location {
+	if h := time.Now().UTC().Hour(); h >= 7 && h < 20 {
+		return time.UTC
+	}
+	l, err := time.LoadLocation("Etc/GMT-12") // 12 hours ahead, by POSIX's sign
+	if err != nil {
+		panic(err)
+	}
+	return l
+}()
+
 func (admin *client) kid(child *client, stage string, guardians ...*client) store.Child {
 	admin.e.t.Helper()
 	var gs []string
@@ -24,7 +38,7 @@ func (admin *client) kid(child *client, stage string, guardians ...*client) stor
 		gs = append(gs, g.user.Addr)
 	}
 	var c store.Child
-	admin.must("PUT", "/v1/children/"+child.user.Addr, map[string]any{"stage": stage, "guardians": gs, "time_zone": "UTC"}, &c)
+	admin.must("PUT", "/v1/children/"+child.user.Addr, map[string]any{"stage": stage, "guardians": gs, "time_zone": kidZone.String()}, &c)
 	return c
 }
 
@@ -60,7 +74,7 @@ func (g *client) quietNow(child *client, on bool) {
 		g.patchKid(child, map[string]any{"quiet": nil})
 		return
 	}
-	now := time.Now().UTC()
+	now := time.Now().In(kidZone)
 	c := g.patchKid(child, map[string]any{"quiet": map[string]string{"from": now.Add(-2 * time.Hour).Format("15:04"), "to": now.Add(2 * time.Hour).Format("15:04")}})
 	if !c.Quiet.Now {
 		g.e.t.Fatalf("not quiet now: %+v", c.Quiet)
@@ -127,7 +141,7 @@ func TestKD1Marking(t *testing.T) {
 	}
 	mark := meera.poll(0, 0).Next
 	c := root.kid(leo, "approved", meera)
-	if c.Stage != "approved" || c.Rules.NewPeople != "guardians" || c.Rules.Links || c.Quiet.Hours == nil || c.Quiet.Hours.From != "21:00" || c.Quiet.TimeZone != "UTC" || c.Mine {
+	if c.Stage != "approved" || c.Rules.NewPeople != "guardians" || c.Rules.Links || c.Quiet.Hours == nil || c.Quiet.Hours.From != "21:00" || c.Quiet.TimeZone != kidZone.String() || c.Mine {
 		t.Fatalf("defaults: %+v", c)
 	}
 	if !slices.Contains(eventTypes(meera, mark), "child.updated") {

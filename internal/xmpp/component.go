@@ -233,11 +233,12 @@ func (c *compConn) run(parent context.Context) {
 	s.compMu.Lock()
 	old := s.comps[c.domain]
 	s.comps[c.domain] = c
+	// Under the same lock as the map: a connection that ends just as the next one starts must not have the last word.
+	store.SetComponentConnected(c.b.ID, true)
 	s.compMu.Unlock()
 	if old != nil {
 		old.end("conflict", "replaced by a new connection")
 	}
-	store.SetComponentConnected(c.b.ID, true)
 	// The bridge's own user is present while the gateway is connected (spec §6.12).
 	var ps *hub.PresenceSession
 	if c.b.OwnerID != "" {
@@ -251,14 +252,11 @@ func (c *compConn) run(parent context.Context) {
 		ctx: c.ctx, sink: c.send}
 	defer func() {
 		s.compMu.Lock()
-		current := s.comps[c.domain] == c
-		if current {
+		if s.comps[c.domain] == c {
 			delete(s.comps, c.domain)
-		}
-		s.compMu.Unlock()
-		if current {
 			store.SetComponentConnected(c.b.ID, false)
 		}
+		s.compMu.Unlock()
 		s.hub.Unsubscribe(c.sub)
 		ps.Close()
 		c.end("", "")

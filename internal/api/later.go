@@ -81,6 +81,10 @@ func (s *Server) cancelLater(w http.ResponseWriter, r *http.Request) {
 // laterChanged wakes the author's devices, and the loop: what is due next may be another.
 func (s *Server) laterChanged(userID string) {
 	s.hub.Wake(userID)
+	s.wakeLater()
+}
+
+func (s *Server) wakeLater() {
 	select {
 	case s.laterWake <- struct{}{}:
 	default:
@@ -172,7 +176,12 @@ func (s *Server) sendLater(j store.LaterJob) {
 	}
 	rctx, done := context.WithTimeout(context.Background(), 10*time.Second)
 	defer done()
-	if err := s.st.LaterDone(rctx, j, why, again); err != nil {
+	if e := herr.As(err); e != nil && e.Code == store.CodeQuiet {
+		err = s.st.LaterQuiet(rctx, j)
+	} else {
+		err = s.st.LaterDone(rctx, j, why, again)
+	}
+	if err != nil {
 		log.Printf("send later: %s: %v", j.ID, err) // it stays "sending" until the next start, which finds the message by its txn
 	}
 	s.laterChanged(j.User.ID)
@@ -181,6 +190,10 @@ func (s *Server) sendLater(j store.LaterJob) {
 func (s *Server) sendAs(ctx context.Context, j store.LaterJob) error {
 	host, _, err := s.st.ConvHost(ctx, j.Conv)
 	if err != nil {
+		return err
+	}
+	// A child's quiet hours count when it is sent, not when it was written.
+	if err := s.st.CheckQuiet(ctx, j.User.ID, j.Conv); err != nil {
 		return err
 	}
 	now := time.Now().UTC()

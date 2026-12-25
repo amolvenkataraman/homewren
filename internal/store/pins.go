@@ -58,6 +58,9 @@ func (s *Store) Pin(ctx context.Context, me User, msgID string, pin bool) (strin
 			if deleted {
 				return herr.BadRequestf("message is deleted")
 			}
+			if err := s.checkQuiet(ctx, tx, me.ID, convID); err != nil { // spec §6.13
+				return err
+			}
 			var had int
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM pins WHERE conv_id=$1 AND message_id<>$2`, convID, msgID).Scan(&had); err != nil {
 				return err

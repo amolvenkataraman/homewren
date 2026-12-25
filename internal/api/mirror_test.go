@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,12 +127,19 @@ func TestMS1StatesAndInvisible(t *testing.T) {
 // MS2. The lock worsens (a Cloudflare proxy seen in front of the peer):
 // offline once, then nothing; it recovers: the state again.
 func TestMS2LockWorsens(t *testing.T) {
-	a, _, alice, _, _, rec := mirrorPair(t)
+	_, b, alice, _, _, rec := mirrorPair(t)
+	// B's own answers say what is in front of it: each poll of its feed looks.
+	var proxied atomic.Bool
+	direct := b.tls.Config.Handler
+	b.tls.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if proxied.Load() {
+			w.Header().Set("CF-Ray", "8f0a1b2c3d4e5f60-YYZ")
+		}
+		direct.ServeHTTP(w, r)
+	})
 	w := alice.online(t)
 	rec.is(t, "alice online bob@b.example")
-	if err := a.st.SetFedPeerVia(context.Background(), "b.example", "Cloudflare"); err != nil {
-		t.Fatal(err)
-	}
+	proxied.Store(true)
 	rec.is(t, "alice online bob@b.example", "alice offline bob@b.example")
 	w.send(map[string]any{"op": "presence", "active": false})
 	w.send(map[string]any{"op": "presence", "active": true})
@@ -141,9 +150,7 @@ func TestMS2LockWorsens(t *testing.T) {
 	if len(sh.Connections) != 1 || sh.Connections[0].Shared || sh.Connections[0].Level != "compromised" || sh.Connections[0].Why == "" {
 		t.Fatalf("%+v", sh)
 	}
-	if err := a.st.SetFedPeerVia(context.Background(), "b.example", ""); err != nil {
-		t.Fatal(err)
-	}
+	proxied.Store(false)
 	rec.is(t, "alice online bob@b.example", "alice offline bob@b.example", "alice dnd bob@b.example")
 }
 

@@ -283,6 +283,34 @@ func TestXC1Handshake(t *testing.T) {
 	}
 }
 
+// A gateway that comes back just as its old connection ends still counts as
+// connected: the old one's end must not have the last word.
+func TestXC1ReconnectStaysConnected(t *testing.T) {
+	e := newEnv(t, withComponents)
+	alice := e.user("alice")
+	reg := registerComp(t, alice, "telegram", "alice", "Telegram", tgDomain, "telegram.org")
+	last, ans := connectComp(t, e, tgDomain, reg.Secret)
+	for i := range 60 {
+		if ans.Name() != "handshake" {
+			t.Fatalf("connection %d: %s", i, ans)
+		}
+		go last.nc.Close()
+		last, ans = connectComp(t, e, tgDomain, reg.Secret)
+	}
+	time.Sleep(200 * time.Millisecond)
+	var bs []compReg
+	var raw []json.RawMessage
+	alice.call("GET", "/v1/admin/bridges", nil, &raw)
+	for _, b := range raw {
+		var r compReg
+		json.Unmarshal([]byte(`{"bridge":`+string(b)+`}`), &r)
+		bs = append(bs, r)
+	}
+	if len(bs) != 1 || bs[0].Bridge.Component == nil || !bs[0].Bridge.Component.Connected {
+		t.Fatalf("connected, but the admin sees: %s", raw)
+	}
+}
+
 // TestXC2Registration: a component is registered through POST
 // /admin/bridges with its transport and domain; the secret is shown once,
 // there is no token, and a bad or taken domain is refused.

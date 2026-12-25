@@ -345,6 +345,32 @@ func (s *Store) LaterDone(ctx context.Context, j LaterJob, why string, again *ti
 	})
 }
 
+// LaterQuiet puts off a child's message that came due in quiet hours: it
+// goes when they end (spec §7.1). It wasn't tried, so its text can still
+// change.
+func (s *Store) LaterQuiet(ctx context.Context, j LaterJob) error {
+	until, quiet, err := s.quietFor(ctx, s.Pool, j.User.ID, j.Conv, "")
+	if err != nil {
+		return err
+	}
+	why := "Quiet hours until " + until.Format("15:04") + "."
+	if !quiet {
+		until, why = time.Now(), "" // they ended this moment
+	}
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE later SET state='waiting', error=nullif($2, ''), next_try=$3, tries=tries-1 WHERE id=$1`, j.ID, why, until); err != nil {
+			return err
+		}
+		return laterChanged(ctx, tx, j.User.ID)
+	})
+}
+
+// LaterAgain looks again now at what quiet hours put off for these people:
+// a guardian changed them.
+func (s *Store) LaterAgain(ctx context.Context, userIDs []string) {
+	_, _ = s.Pool.Exec(ctx, `UPDATE later SET next_try=at WHERE user_id = ANY($1) AND state='waiting' AND tries=0 AND at <= now() AND next_try > now()`, userIDs)
+}
+
 // NextLater is when the next message is due; ok is false when none waits.
 func (s *Store) NextLater(ctx context.Context) (at time.Time, ok bool, err error) {
 	var t *time.Time

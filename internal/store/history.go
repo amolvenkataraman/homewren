@@ -79,6 +79,11 @@ func newHistory(ctx context.Context, tx pgx.Tx) error {
 		SELECT 1 FROM members mb JOIN users u ON u.id = mb.user_id WHERE mb.conv_id = c.id AND u.network = $2)`, numberJump, NetworkHCP); err != nil {
 		return err
 	}
+	// What was due since the backup may have been sent then: its author decides.
+	if _, err := tx.Exec(ctx, `UPDATE later SET state='failed', error='The server was restored from a backup. This may have been sent before that.'
+		WHERE state IN ('waiting', 'sending') AND next_try <= now()`); err != nil {
+		return err
+	}
 	// The clock times 2^20: past anything an earlier history reached, even
 	// when the same backup is restored twice, and still exact in JavaScript
 	// (below 2^53). With a clock that is far off, at least 2^32 further.

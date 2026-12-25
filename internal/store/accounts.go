@@ -30,7 +30,7 @@ type AdminUser struct {
 	Admin     bool       `json:"admin"`
 	Disabled  bool       `json:"disabled"`
 	CreatedAt time.Time  `json:"created_at"`
-	LastSeen  *time.Time `json:"last_seen"`
+	LastSeen  *time.Time `json:"last_seen"` // never a child's (spec §6.13)
 	Devices   int        `json:"devices"`
 	Reach     string     `json:"reach"` // spec §6.10
 	// Conversations the account left because its reach was lowered.
@@ -215,7 +215,7 @@ func revokeAll(ctx context.Context, q querier, userID string) ([]string, error) 
 }
 
 const adminUserCols = `u.id, u.localpart, u.display_name, u.avatar, u.admin, u.disabled_at IS NOT NULL, u.created_at,
-	(SELECT max(last_seen) FROM devices WHERE user_id = u.id),
+	(SELECT max(last_seen) FROM devices WHERE user_id = u.id AND NOT EXISTS (SELECT 1 FROM children WHERE children.user_id = u.id)),
 	(SELECT count(*) FROM devices WHERE user_id = u.id AND revoked_at IS NULL), u.reach, u.kind`
 
 func scanAdminUser(r pgx.Row) (AdminUser, error) {

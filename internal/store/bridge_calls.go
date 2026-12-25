@@ -1050,12 +1050,14 @@ type LineUsage struct {
 }
 
 // Usage totals the calls of a bridge's lines (bridgeID), or one person's own
-// on every line (userID).
+// on every line (userID). A child's are only for the child: guardians and
+// admins learn nothing of what they do (spec §6.13).
 func (s *Store) Usage(ctx context.Context, bridgeID, userID string, days int) ([]LineUsage, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT to_char(k.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, k.bridge_id || '/' || k.line, u.localpart,
 		count(*)::int, coalesce(sum(extract(epoch FROM coalesce(k.ended_at, now()) - k.answered_at)), 0)::int, sum(k.cost)::float8, max(k.currency)
 		FROM calls k JOIN users u ON u.id = k.person
 		WHERE k.bridge_id IS NOT NULL AND ($1 = '' OR k.bridge_id = $1) AND ($2 = '' OR k.person = $2) AND k.answered_at IS NOT NULL
+		  AND ($2 <> '' OR NOT EXISTS (SELECT 1 FROM children WHERE user_id = k.person))
 		  AND k.started_at > now() - make_interval(days => $3)
 		GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2, 3`, bridgeID, userID, days)
 	if err != nil {

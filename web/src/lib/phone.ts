@@ -159,7 +159,9 @@ export function lineNote(l: Line, name: (addr: string) => string): string {
 }
 
 /** What someone allowed on a line must be told (§10.11). */
-export function usageNotice(l: Line, name: (addr: string) => string): string {
+export function usageNotice(l: Line, name: (addr: string) => string, child = false): string {
+  // A child's calls are in nobody else's list (§6.13).
+  if (child) return `The app shows your calls on ${l.label} to nobody. Whoever runs the phone bridge can find the numbers you call, and they are on the phone company’s bill.`
   return `${name(l.owner)} and the admins see how many calls you make on ${l.label}, how long they last and about what they cost. The app doesn't list the numbers you call, but whoever runs the phone bridge can find them, and they are on the phone company's bill.`
 }
 

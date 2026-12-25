@@ -272,7 +272,7 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
                     <Badges u={u} />
                   </span>
                 </td>
-                <td className="hidden px-3 py-2 text-muted md:table-cell">{u.last_seen ? fmtListTime(u.last_seen) : 'Never'}</td>
+                <td className="hidden px-3 py-2 text-muted md:table-cell">{u.last_seen ? fmtListTime(u.last_seen) : isChild(u) ? '' : 'Never'}</td>
                 <td className="hidden px-3 py-2 text-right tabular-nums text-muted md:table-cell">{u.devices}</td>
                 <td className="px-2 py-2 text-right align-top">
                   {busy === u.addr ? (
