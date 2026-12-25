@@ -53,8 +53,12 @@ type Options struct {
 	// https://<domain>/.well-known/hcp). Tests point it at local servers.
 	DiscoveryURL func(domain string) string
 	UploadMax    int64
-	PollTimeout  time.Duration // long-poll wait per pull (default 25 s)
-	OpenKeyTTL   time.Duration // how long an open peer's key is cached (default 1 h)
+	// FilesMax is how many bytes of files one open-tier server may have
+	// stored here; a paired one, which an admin chose, ten times as many.
+	// 0: no limit.
+	FilesMax    int64
+	PollTimeout time.Duration // long-poll wait per pull (default 25 s)
+	OpenKeyTTL  time.Duration // how long an open peer's key is cached (default 1 h)
 	// OpenAllowPrivate lets open-tier connections reach loopback, private and
 	// link-local addresses. Off in production: an open peer is anyone with a
 	// domain, and its DNS must not steer this server into the household LAN.
@@ -83,6 +87,9 @@ type Service struct {
 	// lookups bounds the discovery fetches that requests from servers not
 	// verified yet can cause, for each address they come from.
 	lookups *limit.Limiter
+
+	fullMu sync.Mutex
+	full   map[string]time.Time // peers whose files went over FilesMax, and when that was last logged
 
 	down  downPeers // peers that couldn't be reached a moment ago (down.go)
 	mu    sync.Mutex
@@ -127,7 +134,7 @@ func New(st *store.Store, disk *media.Disk, id *Identity, opt Options) *Service 
 			// A signature covers one path; never follow a redirect.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		locks: map[string]*sync.Mutex{}, loops: map[string]context.CancelFunc{}, wakeCh: make(chan struct{}),
+		locks: map[string]*sync.Mutex{}, loops: map[string]context.CancelFunc{}, full: map[string]time.Time{}, wakeCh: make(chan struct{}),
 		lookups:  limit.New(20, 10*time.Second),
 		ClientIP: func(r *http.Request) string { return r.RemoteAddr }}
 	return f
@@ -1213,14 +1220,15 @@ func (f *Service) applyOne(ctx context.Context, p store.FedPeer, e store.Event) 
 	}
 	if strings.HasPrefix(e.Type, "msg.") {
 		var m store.Message
-		if json.Unmarshal(e.Data, &m) == nil && !m.Deleted && len(m.Files) > 0 {
-			// Not for a message that won't be kept (spec §6.10).
-			full, err := f.st.RequestFull(ctx, convID)
+		if json.Unmarshal(e.Data, &m) == nil && !m.Deleted && len(m.Files) > 0 && !f.ours(m.From.Addr) {
+			// Only once someone here really takes part (spec §12.7): the files of
+			// a request come when it is accepted (FetchHeld).
+			want, err := f.st.FedWantsFiles(ctx, convID)
 			if err != nil {
 				return err
 			}
 			for _, fr := range m.Files[:min(len(m.Files), maxFetch)] {
-				if full {
+				if !want {
 					break
 				}
 				err := f.fetchFile(ctx, p, fr.ID)
@@ -1242,6 +1250,66 @@ func (f *Service) applyOne(ctx context.Context, p store.FedPeer, e store.Event) 
 		return err
 	}
 	f.notify(res)
+	return nil
+}
+
+// ours: an address on this server. Its people's files are here already.
+func (f *Service) ours(addr string) bool {
+	_, dom, _ := strings.Cut(strings.ToLower(strings.TrimSpace(addr)), "@")
+	return dom == f.opt.Domain
+}
+
+// FetchHeld brings the files of a replica that weren't fetched while it was
+// only a request (spec §12.7), after someone accepted it. It works in the
+// background and tries again for about an hour when the host is away.
+func (f *Service) FetchHeld(host, convID string) {
+	f.mu.Lock()
+	ctx := f.ctx
+	f.mu.Unlock()
+	if ctx == nil {
+		return
+	}
+	go safe.Run("files of an accepted request", func() {
+		var err error
+		for _, wait := range []time.Duration{0, 10 * time.Second, time.Minute, 10 * time.Minute, time.Hour} {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			if err = f.fetchHeld(ctx, host, convID); err == nil {
+				return
+			}
+		}
+		log.Printf("federation: the files of %s from %s: %v", convID, host, err)
+	})
+}
+
+func (f *Service) fetchHeld(ctx context.Context, host, convID string) error {
+	missing, err := f.st.FedFilesMissing(ctx, convID)
+	if err != nil || len(missing) == 0 {
+		return err
+	}
+	p, err := f.usablePeer(ctx, host)
+	if err != nil {
+		return err
+	}
+	for _, m := range missing {
+		if want, err := f.st.FedWantsFiles(ctx, convID); err != nil || !want {
+			return err
+		}
+		for _, id := range m.Files[:min(len(m.Files), maxFetch)] {
+			var gone noFile
+			if err := f.fetchFile(ctx, p, id); err != nil && !errors.As(err, &gone) {
+				return err
+			}
+		}
+		res, err := f.st.AttachFedFiles(ctx, p.Domain, convID, m.Msg)
+		if err != nil {
+			return err
+		}
+		f.notify(res)
+	}
 	return nil
 }
 
@@ -1279,16 +1347,42 @@ func (f *Service) snapshot(ctx context.Context, p store.FedPeer, convID string) 
 	return &c, nil
 }
 
-// fetchFile downloads a file from the host (GET /fed/media/{id}) unless it
-// is already here, and checks its hash. The error is a noFile when asking
-// again wouldn't help.
+// roomFor: a peer's files may take up size more bytes here (Options.FilesMax).
+func (f *Service) roomFor(ctx context.Context, p store.FedPeer, size int64) error {
+	most := f.opt.FilesMax
+	if p.Trust == store.TrustPaired {
+		most *= 10
+	}
+	if most <= 0 {
+		return nil
+	}
+	used, err := f.st.FedFilesUsed(ctx, p.Domain)
+	if err != nil || used+size <= most {
+		return err
+	}
+	f.fullMu.Lock()
+	defer f.fullMu.Unlock()
+	if time.Since(f.full[p.Domain]) > 24*time.Hour {
+		f.full[p.Domain] = time.Now()
+		log.Printf("WARNING: files from %s take up %d MiB here, the most one server may have (HCP_UPLOAD_QUOTA). New ones aren't stored until some are deleted.", p.Domain, used>>20)
+	}
+	return noFile{"files from " + p.Domain + " take up as much room as one server may have here"}
+}
+
+// fetchFile downloads a file from the host (GET /fed/media/{id}) unless the
+// host gave it to us before, and checks its hash. A file that is here for
+// other reasons is asked for too, so the host learns nothing from being
+// asked. The error is a noFile when asking again wouldn't help.
 func (f *Service) fetchFile(ctx context.Context, p store.FedPeer, id string) error {
-	if _, ok, err := f.st.FileInfo(ctx, id); err != nil {
+	if ok, err := f.st.HasFedFile(ctx, p.Domain, id); err != nil {
 		return err
 	} else if ok {
 		if _, err := os.Stat(f.disk.Path(id)); err == nil {
 			return nil
 		}
+	}
+	if err := f.roomFor(ctx, p, 1); err != nil {
+		return err
 	}
 	rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -1308,12 +1402,15 @@ func (f *Service) fetchFile(ctx context.Context, p store.FedPeer, id string) err
 	if media.IDOf(res.Body) != id { // before it touches the disk
 		return noFile{"the wrong bytes for " + id}
 	}
+	if err := f.roomFor(ctx, p, int64(len(res.Body))); err != nil {
+		return err
+	}
 	info, err := f.disk.Save(bytes.NewReader(res.Body), res.Header.Get("Content-Type"), f.opt.UploadMax)
 	if err != nil {
 		return err
 	}
 	defer f.disk.Keep(info.ID)
-	return f.st.RecordFedFile(ctx, info)
+	return f.st.RecordFedFile(ctx, p.Domain, info)
 }
 
 // PushFile uploads a file one of this server's users is sending to a

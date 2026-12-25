@@ -34,6 +34,10 @@ Each has a test that failed before.
   - **Proposed: how older servers pair.** `POST /fed/pair` now takes two requests. A server that knows only the old form can still pair, if its domain publishes its key. One without a public address (LAN or VPN only) has to be updated first. Servers paired already notice nothing.
 - **Your words stay yours in a chat hosted elsewhere** (spec §12.5). Your server keeps what you wrote as you sent or edited it there, whatever the other server's copy says. That server can still delete a message.
   - **As before, for the owner to know:** the hosting server also says who reacted, who has read what and who added whom, also for people here.
+- **A stranger's files stay out until you accept them, and no server can fill your disk** (spec §12.7; migration 0091). The files in a request from another server are fetched when someone accepts it. After that, everything one server sends has a limit; past it, messages still arrive, without their files, and the log says so once a day.
+  - **Proposed: the limits.** `HCP_UPLOAD_QUOTA` (2 GiB) for a server nobody paired, ten times that for a paired one. A family that shares many videos between two homes may need more: raise the setting.
+  - A file is asked for once from every server that sends it, even when it is here already, so nobody can test which files a server holds.
+  - **What remains:** if the other server is away for more than about an hour after you accept, or this one restarts meanwhile, that request's earlier files don't come. Later ones do.
 
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.

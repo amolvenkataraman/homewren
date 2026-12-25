@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -211,5 +212,86 @@ func TestOwnWordsStayOwn(t *testing.T) {
 	}
 	if m := last(bob, sent.ID); m.Body == nil || m.Body.Text != "as I wrote it" {
 		t.Errorf("bob's new message says %+v", m.Body)
+	}
+}
+
+// openRequest makes two servers that reach each other without pairing, with
+// vic on v and sam's group on e, which vic was asked to join.
+func openRequest(t *testing.T) (v, e *fedServer, vic, sam *client, conv string) {
+	t.Helper()
+	v, e = newFedServerMode(t, "v.example", "both"), newFedServerMode(t, "e.example", "both")
+	v.disc["e.example"], e.disc["v.example"] = e.tls.URL+"/.well-known/hcp", v.tls.URL+"/.well-known/hcp"
+	v.user("root")
+	e.user("dean")
+	vic, sam = v.user("vic"), e.user("sam")
+	g := sam.group("Book club")
+	sam.must("PATCH", "/v1/conversations/"+g.ID, map[string]any{"federation": "on", "federation_peers": "any"}, nil)
+	sam.must("POST", "/v1/conversations/"+g.ID+"/members", map[string]any{"addr": "vic@v.example"}, nil)
+	eventually(t, "the request", func() bool {
+		var rs []store.RequestInfo
+		vic.must("GET", "/v1/requests", nil, &rs)
+		return len(rs) == 1
+	})
+	return v, e, vic, sam, g.ID
+}
+
+func onDisk(s *fedServer, id string) bool {
+	_, err := os.Stat(s.disk.Path(id))
+	return err == nil
+}
+
+// caughtUp waits until v has applied everything in e's feed so far.
+func caughtUp(t *testing.T, v, e *fedServer, conv string) {
+	t.Helper()
+	var at int64
+	e.pool.QueryRow(context.Background(), `SELECT max(seq) FROM events WHERE conv_id=$1`, conv).Scan(&at)
+	eventually(t, "the whole feed", func() bool {
+		cur, _ := v.st.FedCursor(context.Background(), e.domain)
+		return cur >= at
+	})
+}
+
+// Files of a stranger's request come when it is accepted, not before
+// (§12.7); after that they come as they are sent.
+func TestRequestFilesComeWhenAccepted(t *testing.T) {
+	v, e, vic, sam, conv := openRequest(t)
+	first := upFile(t, sam, pngBytes(t, 30, 9))
+	sam.sendFile(conv, "one", first)
+	caughtUp(t, v, e, conv)
+	if onDisk(v, first.ID) {
+		t.Error("a request's file was stored before anyone accepted it")
+	}
+	vic.must("POST", "/v1/requests/"+conv+"/accept", nil, nil)
+	eventually(t, "the file", func() bool {
+		for _, x := range vic.history(conv) {
+			if len(x.Files) == 1 && x.Files[0].URL != "" {
+				return onDisk(v, first.ID)
+			}
+		}
+		return false
+	})
+	second := upFile(t, sam, pngBytes(t, 31, 9))
+	sam.sendFile(conv, "two", second)
+	eventually(t, "the next file", func() bool { return onDisk(v, second.ID) })
+}
+
+// One other server can't fill this one's disk: past its share the messages
+// still arrive, without their files (§12.7).
+func TestFedFilesHaveALimit(t *testing.T) {
+	v, e, vic, sam, conv := openRequest(t)
+	v.stop()
+	v.cfg.UploadQuota = 3000
+	v.start("both")
+	vic.must("POST", "/v1/requests/"+conv+"/accept", nil, nil)
+	a := upFile(t, sam, bytes.Repeat([]byte("a"), 2000))
+	b := upFile(t, sam, bytes.Repeat([]byte("b"), 2000))
+	c := upFile(t, sam, bytes.Repeat([]byte("c"), 900))
+	for _, f := range []store.FileRef{a, b, c} {
+		sam.sendFile(conv, f.ID[7:20], f)
+	}
+	caughtUp(t, v, e, conv)
+	eventually(t, "three messages", func() bool { return len(vic.history(conv)) == 3 })
+	if !onDisk(v, a.ID) || onDisk(v, b.ID) || !onDisk(v, c.ID) {
+		t.Errorf("stored: %v %v %v, want the first and the last", onDisk(v, a.ID), onDisk(v, b.ID), onDisk(v, c.ID))
 	}
 }

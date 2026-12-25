@@ -1229,9 +1229,10 @@ Federation lets people on different HCP servers share conversations. It keeps th
 ### 12.7 Files
 - Files flow to the host by upload, and from the host by fetch.
 - Before it forwards a message with files, the sender's server uploads each one with `POST /fed/media`: the raw bytes, their `Content-Type`, and `HCP-Fed-As: <username>` → File.
-- A server that receives a message with files fetches each one it lacks with `GET /fed/media/{id}`. The host allows it when a user on the caller's domain uploaded the file or can see a message that carries it. The server checks the hash, stores the file, and serves it to its own apps, which only ever download from their own server.
+- A server that receives a message with files fetches each one that this host hasn't given it before with `GET /fed/media/{id}`, also when it has the same file from elsewhere, so the host can't tell. The files of its own people's messages it has already. The host allows it when a user on the caller's domain uploaded the file or can see a message that carries it. The server checks the hash, stores the file, and serves it to its own apps, which only ever download from their own server.
   - When the host doesn't have the file, refuses it, or sends other bytes, the message is kept without it: its file reference stays, without a `url`, and apps show that the file isn't available.
-  - Files for a request nobody has accepted, beyond the first 20 messages, or declined, aren't fetched.
+  - A request's files aren't fetched until it is accepted (§6.10). The server then fetches those of the messages it holds, and its apps get `msg.edited` with each message's current state. Declined and refused ones fetch none.
+  - A server limits how much the files of one other server may take up (the reference server: `HCP_UPLOAD_QUOTA` for an open-tier server, ten times that for a paired one). Past the limit, messages are kept without their files.
 
 ### 12.8 People on other servers
 - A server keeps one record for each remote person, made when they first appear (added to a conversation, or in a peer's feed). It holds their qualified address, their display name, the `network` that reaches them (`hcp`, or `xmpp` for XMPP server-to-server contacts) and their server's `trust` (`paired` or `open`).

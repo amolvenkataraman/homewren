@@ -85,7 +85,7 @@ func (s *Server) EnableFederation(ctx context.Context, o FedOptions) error {
 		return err
 	}
 	f := fed.New(s.st, s.disk, id, fed.Options{Domain: s.cfg.Domain, URL: o.URL, Mode: o.Mode, RootCAs: o.RootCAs,
-		VerifyDomain: o.VerifyDomain, DiscoveryURL: o.DiscoveryURL, UploadMax: s.cfg.UploadMax, PollTimeout: o.PollTimeout, OpenAllowPrivate: o.OpenAllowPrivate})
+		VerifyDomain: o.VerifyDomain, DiscoveryURL: o.DiscoveryURL, UploadMax: s.cfg.UploadMax, FilesMax: s.cfg.UploadQuota, PollTimeout: o.PollTimeout, OpenAllowPrivate: o.OpenAllowPrivate})
 	f.ClientIP = s.clientIP
 	f.OnApplied = func(res *store.Applied) { s.fedApplied(ctx, res) }
 	s.fed = f
@@ -898,6 +898,14 @@ func (s *Server) fedRoute(local http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		s.forward(w, r, local, *host, convID)
+	}
+}
+
+// fedAccepted: someone accepted a conversation; if another server hosts it,
+// the files of its messages so far come now (spec §12.7).
+func (s *Server) fedAccepted(c *store.Conversation) {
+	if s.fed != nil && c != nil && c.Host != nil {
+		s.fed.FetchHeld(*c.Host, c.ID)
 	}
 }
 

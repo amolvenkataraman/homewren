@@ -373,6 +373,7 @@ func (s *Server) acceptRequest(w http.ResponseWriter, r *http.Request) {
 	// Everyone in the conversation, its bridge or gateway included, hears the
 	// new member (member.added), and the gateway joins the room now.
 	s.notify(r.Context(), r.PathValue("conv"), me.ID)
+	s.fedAccepted(c)
 	writeJSON(w, 200, c)
 }
 

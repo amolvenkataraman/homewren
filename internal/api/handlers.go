@@ -291,6 +291,8 @@ func (s *Server) createConv(w http.ResponseWriter, r *http.Request) {
 	if created {
 		status = http.StatusCreated
 		s.notify(r.Context(), c.ID)
+	} else {
+		s.fedAccepted(c) // starting a chat that was a request accepts it
 	}
 	writeJSON(w, status, c)
 }

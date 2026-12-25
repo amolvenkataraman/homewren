@@ -1218,11 +1218,81 @@ func (s *Store) FedCanReadFile(ctx context.Context, peer, fileID string) (bool, 
 	return ok, err
 }
 
-// RecordFedFile stores the metadata of a file fetched from a host.
-func (s *Store) RecordFedFile(ctx context.Context, f media.Info) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO files (id, mime, size, width, height) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-		f.ID, f.Mime, f.Size, f.W, f.H)
-	return err
+// RecordFedFile stores the metadata of a file a peer gave us.
+func (s *Store) RecordFedFile(ctx context.Context, peer string, f media.Info) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO files (id, mime, size, width, height) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+			f.ID, f.Mime, f.Size, f.W, f.H); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO fed_files (peer, file_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, peer, f.ID)
+		return err
+	})
+}
+
+// HasFedFile: the peer gave us this file already.
+func (s *Store) HasFedFile(ctx context.Context, peer, fileID string) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM fed_files WHERE peer=$1 AND file_id=$2)`, peer, fileID).Scan(&ok)
+	return ok, err
+}
+
+// FedFilesUsed is how many bytes of files a peer gave us are kept here.
+func (s *Store) FedFilesUsed(ctx context.Context, peer string) (int64, error) {
+	var n int64
+	err := s.Pool.QueryRow(ctx, `SELECT COALESCE(sum(f.size), 0) FROM fed_files ff JOIN files f ON f.id = ff.file_id WHERE ff.peer=$1`, peer).Scan(&n)
+	return n, err
+}
+
+// FedWantsFiles: one of our people is in the replica for real, not only as a
+// request, so the files of its messages are fetched (spec §12.7).
+func (s *Store) FedWantsFiles(ctx context.Context, convID string) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM members mb JOIN users u ON u.id = mb.user_id
+		WHERE mb.conv_id=$1 AND mb.left_seq IS NULL AND mb.hold IS NULL AND u.domain IS NULL)`, convID).Scan(&ok)
+	return ok, err
+}
+
+// MissingFiles is a replica's message with files that aren't here.
+type MissingFiles struct {
+	Msg   string
+	Files []string
+}
+
+// FedFilesMissing lists the messages of a replica whose files weren't
+// fetched, oldest first: they came while it was only a request.
+func (s *Store) FedFilesMissing(ctx context.Context, convID string) ([]MissingFiles, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT m.id, array_agg(DISTINCT f->>'id') FROM messages m
+		JOIN conversations c ON c.id = m.conv_id AND c.host IS NOT NULL
+		CROSS JOIN LATERAL jsonb_array_elements(m.files) f
+		WHERE m.conv_id=$1 AND NOT m.deleted AND NOT EXISTS (SELECT 1 FROM message_files mf WHERE mf.message_id = m.id AND mf.file_id = f->>'id')
+		GROUP BY m.id, m.n ORDER BY m.n`, convID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[MissingFiles])
+}
+
+// AttachFedFiles gives a replica's message the files that came later than it
+// did, and tells apps (msg.edited, with the message's current state).
+func (s *Store) AttachFedFiles(ctx context.Context, peer, convID, msgID string) (*Applied, error) {
+	res := &Applied{Conv: convID}
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := lockReplica(ctx, tx, convID, peer); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO message_files (message_id, file_id)
+			SELECT DISTINCT m.id, ff.file_id FROM messages m CROSS JOIN LATERAL jsonb_array_elements(m.files) f
+			JOIN fed_files ff ON ff.file_id = f->>'id' AND ff.peer = $3
+			WHERE m.id=$1 AND m.conv_id=$2 AND NOT m.deleted ON CONFLICT DO NOTHING`, msgID, convID, peer)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		_, err = appendEvent(ctx, tx, &convID, nil, "msg.edited", msgRef{ID: msgID})
+		res.Changed = err == nil
+		return err
+	})
+	return res, err
 }
 
 // ReplaySend returns the message already sent with (device, txn) in this
@@ -1803,7 +1873,10 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 				return herr.BadRequestf("bad file id")
 			}
 			var have bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM files WHERE id=$1)`, f.ID).Scan(&have); err != nil {
+			// From this host, or our own person's: that a file with this id is
+			// here for other reasons gives nobody in this conversation a right to it.
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM fed_files WHERE peer=$2 AND file_id=$1)
+				OR ($3 AND EXISTS (SELECT 1 FROM files WHERE id=$1))`, f.ID, peer, own != nil).Scan(&have); err != nil {
 				return err
 			}
 			ref := FileRef{ID: f.ID, Mime: f.Mime, Size: f.Size, Name: f.Name, W: f.W, H: f.H, DurationMS: f.DurationMS}
