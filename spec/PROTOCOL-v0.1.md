@@ -51,6 +51,7 @@ Discovery (§4) carries the protocol `version` (`0.1`) and `features`, the featu
 | `calls` | Voice and video calls (§6.9) | Optional |
 | `polls` | Polls (`msg.poll`, §6.5) | Optional |
 | `bots` | Bots (§11) | Optional |
+| `lists` | Shared lists (`msg.list`, §6.5) | Optional |
 
 - Every server implements the base features. Optional features are the ones not every server can afford, such as calls, which relay media.
 - **Per conversation.** A conversation's `features` (§6.2) are what every party in it supports:
@@ -375,6 +376,13 @@ Rules:
   - The sender or an owner closes it for good. A closed poll keeps its result and takes no votes (`forbidden`).
   - Between servers (§12.6): `poll_vote` and `poll_close`.
 - **Changing a card.** Any current member may, unless its kind says otherwise. A change that changes nothing, such as a retry, writes no event.
+- **Shared lists** (`msg.list`, feature `lists`) are cards. Sent with `list: {title, items?: [text]}`: a title of at most 100 characters and up to 200 items of at most 200, one line each.
+  - Served as `list: {title, items: [{id, text, done}]}`, in the order they were added.
+  - Changes name items, never the whole list, so people editing at the same time don't undo each other.
+  - `POST /messages/{id}/items` `{item, text?, done?}` changes what it names. An `item` the list doesn't have is added when `text` is there: the client chooses its id (1 to 64 letters, digits, `-`, `_`), so a retry adds nothing.
+  - `POST /messages/{id}/items/remove` `{items: [id], done?}` removes items. With `done: true` it takes only those still ticked: "clear ticked" leaves what someone has just unticked.
+  - The host remembers removed ids, without their text, so an add that arrives late doesn't bring one back.
+  - Between servers (§12.6): `list_put` and `list_remove`.
 - **Ephemeral messages** (`persist: false`) are delivered to the conversation's devices connected over WebSocket (except the sending device) and are never stored, returned by history or search, or numbered (`n: 0`). In v0.1 they MUST NOT carry `files` (`bad_request`), because an uploaded file is already stored. `txn` still applies, held in memory for a short window (the reference server keeps it 2 minutes): a retry within it returns the original message (`200`) without delivering it again, and the same `txn` with other content gives `conflict.txn`.
 - **Edits** (sender only) replace `body` and set `edited: true`. The server keeps earlier bodies as revisions, which clients can't read.
 - **Deleting** (sender or an owner) purges the content: the server MUST discard `body`, `fallback`, `files`, `reactions` and every revision, and returns a tombstone (`deleted: true`, with those fields absent). Deleted means gone, not hidden.
@@ -623,6 +631,8 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `POST /conversations/{id}/read` | `{n}` | `204` (never decreases) |
 | `GET /messages/{id}` | | Message, if visible to you (§6.4); else `not_found`. Refreshes expired signed URLs and loads reply quotes |
 | `PATCH /messages/{id}` | `{body}` | Message |
+| `POST /messages/{id}/items` | `{item, text?, done?}` | Message: the list with that item changed or added (§6.5) |
+| `POST /messages/{id}/items/remove` | `{items: [id], done?}` | Message: the list without them |
 | `DELETE /messages/{id}` | | Tombstone |
 | `PUT /messages/{id}/reactions/{key}` | | `204` |
 | `DELETE /messages/{id}/reactions/{key}` | | `204` |

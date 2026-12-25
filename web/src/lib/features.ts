@@ -30,6 +30,7 @@ export const FEATURE_INFO = {
   files: { label: 'Photos and files', icon: 'attach' },
   polls: { label: 'Polls', icon: 'poll' },
   calls: { label: 'Voice and video calls', icon: 'phone' },
+  lists: { label: 'Shared lists', icon: 'list' },
   shared_history: { label: 'Sharing earlier history', icon: 'users' },
   bots: { label: 'Bots and commands', icon: 'bot' },
 } as const satisfies Record<string, { label: string; icon: string }>

@@ -10,6 +10,13 @@ Polls and shared lists needed the same thing: a message whose parts several peop
 - **One JSON value on the message, changed under its row lock**, rather than tables per kind. Changes made at the same time follow each other, deleting the message removes everything at once, and a new kind needs no migration.
 - **`msg.edited` carries the changes,** so clients, other servers and the event log needed nothing new.
 
+## 2026-12-25: shared lists (proposed)
+Spec §6.5; `internal/store/lists.go`, `web/src/components/List.tsx`.
+- **Every change names one item,** and the server makes them one after the other. Two people adding, ticking and clearing at once lose nothing (`TestListEditedAtOnce`). If two reword the same item, the later wording stays.
+- **Anyone in the chat can change a list,** like a list on the fridge. Proposed. Nothing records who ticked what.
+- **"Clear ticked" removes for good.** Removed items leave only their ids behind, without text, so a late retry can't bring one back.
+- **They work across paired servers;** where someone is on another network the app doesn't offer them, as with polls.
+
 ## 2026-12-25: household tools, for apps that don't know them (proposed)
 - **The server writes the fallback, again with every change.** An older server or app shows text that stays right. XMPP and Matrix get the text as it was sent and no corrections: one per vote or tick would be noise there.
 - **The message schema takes any `msg.` type,** so a validator from before polls doesn't refuse them.

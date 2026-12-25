@@ -141,6 +141,7 @@ export function makeBody(text: string, mentions: Mention[] = []): Body {
 export function previewText(m: Message | null | undefined): string {
   if (!m) return ''
   if (m.deleted) return 'Message deleted'
+  if (m.list) return `List: ${m.list.title}`
   if (m.type === 'msg.text') return m.body?.text || ''
   if (m.type === 'msg.file') {
     if (m.voicemail) return `Voicemail · ${Math.floor(m.voicemail.seconds / 60)}:${String(m.voicemail.seconds % 60).padStart(2, '0')}`

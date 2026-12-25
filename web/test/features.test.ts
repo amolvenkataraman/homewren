@@ -29,6 +29,7 @@ test('features gate exactly what is listed; unknown names are ignored', () => {
     'ephemeral',
     'polls',
     'calls',
+    'lists',
     'shared_history',
     'bots',
   ])

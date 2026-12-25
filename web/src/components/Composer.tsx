@@ -20,6 +20,7 @@ import { sendGlyph, sendLabel } from '../lib/marks'
 import { Icon, showError, toast } from './ui'
 import { NetBadge, RING } from './Marks'
 import { entryNetworks } from './Tier'
+import { ListDialog } from './List'
 import AddMenu, { type AddItem } from './AddMenu'
 import { CommandForm, InteractionLines, Suggestions, type Suggestion } from './BotTools'
 import { PollDialog } from './Poll'
@@ -290,6 +291,7 @@ export default function Composer({
 
   // ---- the "+" menu ----
   const adds: AddItem[] = []
+  if (has(e.info, 'lists')) adds.push({ icon: 'list', label: 'List', dialog: (close) => <ListDialog conv={conv} onClose={close} onSent={onSent} /> })
   const [adding, setAdding] = useState('') // the label of the one that is open
   if (has(e.info, 'polls')) adds.push({ icon: 'poll', label: 'Poll', dialog: (close) => <PollDialog conv={conv} onClose={close} onSent={onSent} /> })
 

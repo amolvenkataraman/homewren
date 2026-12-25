@@ -381,6 +381,7 @@ func TestA42FederationGroup(t *testing.T) {
 		"delete",
 		"polls",
 		"reactions",
+		"lists",
 		"replies",
 		"read",
 		"files",

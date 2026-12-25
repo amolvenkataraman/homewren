@@ -163,6 +163,8 @@ type Message struct {
 	// Recording: what an hcp.recording message is a recording of. Files is
 	// empty for viewers who weren't in that call.
 	Recording *RecordingRef `json:"recording,omitempty"`
+	// List is a msg.list (lists.go).
+	List *List `json:"list,omitempty"`
 	// Undelivered: why a bridge couldn't deliver it; only for its sender.
 	Undelivered *string `json:"undelivered,omitempty"`
 }
@@ -229,6 +231,8 @@ type SendInput struct {
 	BridgeUser string `json:"-"`
 	// Actions are buttons; only bots send them (spec §11.6), checked by the API.
 	Actions []Action `json:"actions"`
+	// List is a new msg.list.
+	List *ListInput `json:"list"`
 	// Voicemail: the unanswered call the message was left for. A bridge
 	// sends it in its portals; a person for their own call (takesVoicemail).
 	Voicemail *Voicemail `json:"voicemail"`

@@ -148,6 +148,13 @@ export interface FileRef {
   duration_ms?: number
 }
 
+/** One line of a shared list (§6.5). */
+export interface ListItem {
+  id: string
+  text: string
+  done: boolean
+}
+
 export interface Message {
   id: string
   conv: string
@@ -178,6 +185,8 @@ export interface Message {
   actions?: { id: string; label: string; style?: 'default' | 'primary' | 'danger' }[]
   /** A bot's answer to someone's command or button (§11.7). */
   interaction?: { id: string; by: string; command?: string }
+  /** On msg.list messages (§6.5). Absent when an older server passed it on. */
+  list?: { title: string; items: ListItem[] }
   /** An answer only we were sent; never stored. */
   private?: boolean
   /** Only on our own: a bridge couldn't deliver it, and why (may be empty, §10.4). */
