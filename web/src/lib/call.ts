@@ -23,6 +23,7 @@ import { endedText, isStarter, mayRecord, type Recording, type RecordingFrame, m
 import { onCallSignal, sendCallOp } from './sync'
 import { failure, isBridged } from './phone'
 import { callTookOver, mayLeave, offerVoicemail, startVoicemail } from './voicemail'
+import { readQuality, smallEncoding, type Level, type Quality } from './quality'
 import type { Call, Message } from './types'
 
 export type Phase = 'idle' | 'incoming' | 'connecting' | 'outgoing' | 'live'
@@ -40,6 +41,11 @@ export type Peer = {
   isScreenShareEnabled: boolean
   camera?: MediaStreamTrack
   screen?: MediaStreamTrack
+  /** How well they are connected to the server (§6.9). */
+  quality?: Level
+  /** Our connection has no room for their picture now. */
+  cameraPaused?: boolean
+  screenPaused?: boolean
 }
 
 export const C = {
@@ -102,6 +108,13 @@ type Media = {
   tracks: Record<string, TrackInfo>
   roster: RosterEntry[]
   speakers: string[]
+  quality: Quality
+  /** The mid for the small copy of our camera, and how big the server wants it now (kbit/s; 0: not at all). */
+  smallMid: string
+  small: number
+  /** A clone of our camera for it: a track sent twice takes the lower frame rate and size of the two. */
+  smallCam: MediaStreamTrack | null
+  smallOf: MediaStreamTrack | null
   /** Offers are handled one at a time. */
   queue: Promise<void>
   connected: () => void
@@ -130,6 +143,7 @@ onCallSignal((f: any) => {
   switch (f.op) {
     case 'call.offer':
       if (f.tracks) m.tracks = f.tracks
+      if (typeof f.small === 'string') m.smallMid = f.small
       m.queue = m.queue.then(() => answer(m, String(f.sdp || ''))).catch((e) => {
         if (M !== m) return // hung up meanwhile
         console.warn('call setup', e)
@@ -145,6 +159,14 @@ onCallSignal((f: any) => {
     case 'call.speakers':
       m.speakers = Array.isArray(f.speakers) ? f.speakers : []
       emit()
+      break
+    case 'call.quality':
+      m.quality = readQuality(f)
+      emit()
+      break
+    case 'call.small':
+      m.small = Number(f.kbps) || 0
+      m.queue = m.queue.then(() => sendSmall(m)).catch((e) => console.warn('small picture', e))
       break
     case 'call.recording':
       void onRecording(m, f)
@@ -165,8 +187,8 @@ onCallSignal((f: any) => {
 
 // ---- being recorded (§6.9) ----
 
-/** Join, saying that this app tells its person about a recording. */
-const join = (m: Media) => sendCallOp({ op: 'call.join', call: m.call, sid: m.sid, notices: ['recording'] })
+/** Join, saying that this app tells its person about a recording, and can send a small copy of its camera. */
+const join = (m: Media) => sendCallOp({ op: 'call.join', call: m.call, sid: m.sid, notices: ['recording'], small: true })
 
 let noteTimer: ReturnType<typeof setTimeout> | undefined
 let told = '' // the recording whose tone this person heard
@@ -246,6 +268,7 @@ async function answer(m: Media, sdp: string) {
   if (M !== m) return
   await m.pc.setRemoteDescription({ type: 'offer', sdp })
   const sending: Record<string, MediaStreamTrack | null> = { '0': m.mic, '1': m.cam, '2': m.screen }
+  if (m.smallMid) sending[m.smallMid] = m.smallCam
   for (const t of m.pc.getTransceivers()) {
     if (t.mid === null || !(t.mid in sending)) continue
     if (t.direction !== 'sendonly') t.direction = 'sendonly'
@@ -258,6 +281,33 @@ async function answer(m: Media, sdp: string) {
 
 function sender(m: Media, mid: string): RTCRtpSender | undefined {
   return m.pc.getTransceivers().find((t) => t.mid === mid)?.sender
+}
+
+/** The camera, on its two mids. */
+async function sendCamera(m: Media) {
+  await sender(m, '1')?.replaceTrack(m.cam)
+  await sendSmall(m)
+}
+
+/** The small copy of our camera, for those whose connection has no room for the whole (§6.9): sent only while the server asks. */
+async function sendSmall(m: Media) {
+  const s = m.smallMid ? sender(m, m.smallMid) : undefined
+  if (M !== m || !s) return
+  const want = m.small && m.cam ? m.cam : null
+  if (want) {
+    const p = s.getParameters()
+    if (p.encodings?.[0]) {
+      Object.assign(p.encodings[0], smallEncoding(m.small))
+      await s.setParameters(p)
+    }
+  }
+  if (want && m.smallCam && m.smallOf === want) return
+  const old = m.smallCam
+  m.smallOf = want
+  m.smallCam = want ? want.clone() : null
+  await s.replaceTrack(m.smallCam)
+  old?.stop()
+  if (M !== m) m.smallCam?.stop() // hung up meanwhile
 }
 
 function sendMute(m: Media) {
@@ -328,6 +378,11 @@ async function connect(j: Joined, video: boolean) {
     tracks: {},
     roster: [],
     speakers: [],
+    quality: { people: {}, paused: [] },
+    smallMid: '',
+    small: 0,
+    smallCam: null,
+    smallOf: null,
     queue: Promise.resolve(),
     connected: () => {},
     failed: () => {},
@@ -429,7 +484,7 @@ async function teardown() {
   if (!m) return
   m.failed(new Cancelled()) // still being set up: stop waiting
   sendCallOp({ op: 'call.leave', call: m.call, sid: m.sid })
-  for (const t of [m.mic, m.cam, m.screen]) t?.stop()
+  for (const t of [m.mic, m.cam, m.smallCam, m.screen]) t?.stop()
   m.pc.ontrack = null
   m.pc.onconnectionstatechange = null
   m.pc.close()
@@ -753,11 +808,11 @@ export async function toggleCamera() {
   if (m.cam) {
     m.cam.stop()
     m.cam = null
-    await sender(m, '1')?.replaceTrack(null)
+    await sendCamera(m)
   } else {
     try {
       m.cam = await openCamera()
-      await sender(m, '1')?.replaceTrack(m.cam)
+      await sendCamera(m)
     } catch {
       C.error = 'Couldn’t use your camera. Check the browser’s permission.'
     }
@@ -776,7 +831,7 @@ export async function switchCamera() {
   const next = await openCamera(cams[(i + 1) % cams.length].deviceId)
   m.cam.stop()
   m.cam = next
-  await sender(m, '1')?.replaceTrack(next)
+  await sendCamera(m)
   emit()
 }
 
@@ -949,6 +1004,7 @@ export function localPeer(): Peer | null {
     isScreenShareEnabled: !!m.screen,
     camera: m.cam || undefined,
     screen: m.screen || undefined,
+    quality: m.quality.you,
   }
 }
 
@@ -958,6 +1014,7 @@ export function participants(): Peer[] {
   const me = localPeer()
   if (!m || !me) return []
   const out: Peer[] = [me]
+  const paused = (device: string, source: TrackInfo['source']) => m.quality.paused.some((mid) => m.tracks[mid]?.device === device && m.tracks[mid]?.source === source)
   const trackOf = (device: string, source: TrackInfo['source']) => {
     for (const [mid, info] of Object.entries(m.tracks)) {
       if (info.device === device && info.source === source) {
@@ -981,6 +1038,9 @@ export function participants(): Peer[] {
       isScreenShareEnabled: !!scr,
       camera: cam,
       screen: scr,
+      quality: m.quality.people[r.device],
+      cameraPaused: paused(r.device, 'camera'),
+      screenPaused: paused(r.device, 'screen'),
     })
   }
   return out
