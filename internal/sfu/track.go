@@ -114,13 +114,18 @@ func (u *upTrack) packet(pkt *rtp.Packet) {
 	n := len(pkt.Payload)
 	u.packetsIn.Add(1)
 	u.bytesIn.Add(uint64(n + 12))
-	if n == 0 {
-		return // padding only (bandwidth probing)
-	}
 	now := time.Now()
 	if !u.bucket.take(now, n+12) {
 		u.dropped.Add(1)
 		return // over the hard cap: never fanned out
+	}
+	if n == 0 {
+		// Padding only (bandwidth probing). Its bare header goes on: without
+		// it subscribers would see a hole and ask for a packet we don't have.
+		for _, d := range *u.subs.Load() {
+			d.write(u, pkt)
+		}
+		return
 	}
 	u.last.Store(now.UnixNano())
 	if u.levelExt != 0 {
