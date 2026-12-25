@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"strings"
 	"sync"
@@ -116,4 +117,25 @@ func TestReactionLimit(t *testing.T) {
 	alice.must("PUT", path(40), nil, nil)
 	bob.must("DELETE", path(0), nil, nil)
 	bob.must("PUT", path(40), nil, nil)
+}
+
+// reply_to of a message that isn't stored is checked like any other (§6.5).
+func TestEphemeralReplyIsChecked(t *testing.T) {
+	e := newEnv(t)
+	alice, bob, carol := e.user("alice"), e.user("bob"), e.user("carol")
+	c, other := alice.direct(bob), bob.direct(carol)
+	mine, theirs := alice.say(c.ID, "here"), bob.say(other.ID, "elsewhere")
+	send := func(txn, to string) *apiErr {
+		_, err := alice.call("POST", "/v1/conversations/"+c.ID+"/messages",
+			J{"txn": txn, "type": "msg.text", "persist": false, "body": J{"text": "x"}, "reply_to": to}, nil)
+		return err
+	}
+	for i, id := range []string{theirs.ID, "m_00000000000000000000000000000000"} {
+		if err := send(fmt.Sprint("bad", i), id); err == nil || err.Code != "bad_request" {
+			t.Errorf("reply to %s: %+v, want bad_request", id, err)
+		}
+	}
+	if err := send("good", mine.ID); err != nil {
+		t.Errorf("a proper reply: %+v", err)
+	}
 }

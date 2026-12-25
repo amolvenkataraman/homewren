@@ -100,19 +100,8 @@ func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID
 	} else if !ok {
 		return 0, 0, herr.NotFoundf("no such conversation")
 	}
-	if in.ReplyTo != nil {
-		viewer := me.ID
-		if in.BridgeUser != "" {
-			viewer = in.BridgeUser
-		}
-		var ok bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM messages m WHERE m.id=$2 AND m.conv_id=$3 AND `+visibleMsg+`)`,
-			viewer, *in.ReplyTo, convID).Scan(&ok); err != nil {
-			return 0, 0, err
-		}
-		if !ok {
-			return 0, 0, herr.BadRequestf("reply_to is not a message in this conversation")
-		}
+	if err := checkReplyTo(ctx, tx, me, convID, in); err != nil {
+		return 0, 0, err
 	}
 	files, err := s.resolveFiles(ctx, tx, me.ID, in.BridgeUser, in.Files)
 	if err != nil {
@@ -184,6 +173,27 @@ func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID
 	return seq, n, nil
 }
 
+// checkReplyTo: a reply is to a message of the same conversation that the
+// sender can see (spec §6.5).
+func checkReplyTo(ctx context.Context, q querier, me User, convID string, in *SendInput) error {
+	if in.ReplyTo == nil {
+		return nil
+	}
+	viewer := me.ID
+	if in.BridgeUser != "" {
+		viewer = in.BridgeUser
+	}
+	var ok bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM messages m WHERE m.id=$2 AND m.conv_id=$3 AND `+visibleMsg+`)`,
+		viewer, *in.ReplyTo, convID).Scan(&ok); err != nil {
+		return err
+	}
+	if !ok {
+		return herr.BadRequestf("reply_to is not a message in this conversation")
+	}
+	return nil
+}
+
 // replay returns the message already sent with (device, txn), or nil.
 func (s *Store) replay(ctx context.Context, viewerID, deviceID, convID, txn string, hash []byte) (*Message, error) {
 	var id, conv string
@@ -240,6 +250,9 @@ func (s *Store) Ephemeral(ctx context.Context, me User, deviceID, convID string,
 		return nil, nil, err
 	} else if !ok {
 		return nil, nil, herr.NotFoundf("no such conversation")
+	}
+	if err := checkReplyTo(ctx, s.Pool, me, convID, in); err != nil {
+		return nil, nil, err
 	}
 	fed, err := convFed(ctx, s.Pool, convID)
 	if err != nil {
