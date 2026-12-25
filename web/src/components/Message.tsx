@@ -394,7 +394,7 @@ function FileLink({ f, mine }: { f: FileRef; mine: boolean }) {
       </span>
       <span className="min-w-0">
         <span className="block truncate font-medium">{f.name || 'File'}</span>
-        <span className="block text-xs opacity-80">{[f.mime, fmtBytes(f.size)].filter(Boolean).join(' · ')}</span>
+        <span className="block text-xs opacity-80">{f.blocked ? 'Your account can’t open this attachment' : [f.mime, fmtBytes(f.size)].filter(Boolean).join(' · ')}</span>
       </span>
     </>
   )

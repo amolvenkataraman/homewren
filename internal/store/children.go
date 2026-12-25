@@ -57,6 +57,8 @@ const (
 	CodeQuiet = "quiet.hours"
 	// CodeCalls: the guardians don't allow the child this call.
 	CodeCalls = "calls.not_allowed"
+	// CodeFiles: nor this attachment.
+	CodeFiles = "files.not_allowed"
 
 	maxAsks     = 50             // open questions about one child
 	maxTrusted  = 2              // trusted adults per child
@@ -71,9 +73,11 @@ type ChildRules struct {
 	Paired      bool   `json:"paired"`
 	Links       bool   `json:"links"`
 	Calls       string `json:"calls"` // everyone | close | off
+	Files       string `json:"files"` // the same, for attachments both ways
 }
 
-// Who a child may have calls with (ChildRules.Calls). Guardians and the
+// Who a child may have calls with, and exchange attachments with
+// (ChildRules.Calls, Files). Guardians and the
 // trusted adult always.
 const (
 	CallsEveryone = "everyone" // whoever they may write to
@@ -98,13 +102,13 @@ type QuietAt struct {
 func stageDefaults(stage string) (ChildRules, *Quiet, bool) {
 	switch stage {
 	case StageFamily:
-		return ChildRules{NewPeople: NewNobody, Calls: CallsClose}, &Quiet{From: "20:00", To: "07:00"}, true
+		return ChildRules{NewPeople: NewNobody, Calls: CallsClose, Files: CallsClose}, &Quiet{From: "20:00", To: "07:00"}, true
 	case StageApproved:
-		return ChildRules{NewPeople: NewGuardians, Calls: CallsEveryone}, &Quiet{From: "21:00", To: "07:00"}, true
+		return ChildRules{NewPeople: NewGuardians, Calls: CallsEveryone, Files: CallsEveryone}, &Quiet{From: "21:00", To: "07:00"}, true
 	case StageGroups:
-		return ChildRules{NewPeople: NewGuardians, GroupPeople: true, Calls: CallsEveryone}, &Quiet{From: "22:00", To: "07:00"}, true
+		return ChildRules{NewPeople: NewGuardians, GroupPeople: true, Calls: CallsEveryone, Files: CallsEveryone}, &Quiet{From: "22:00", To: "07:00"}, true
 	case StageNearAdult:
-		return ChildRules{NewPeople: NewChild, GroupPeople: true, Paired: true, Links: true, Calls: CallsEveryone}, nil, true
+		return ChildRules{NewPeople: NewChild, GroupPeople: true, Paired: true, Links: true, Calls: CallsEveryone, Files: CallsEveryone}, nil, true
 	}
 	return ChildRules{}, nil, false
 }
@@ -177,8 +181,8 @@ func (s *Store) childPolicyOf(ctx context.Context, q querier, userID string) (*c
 	if _, ok := q.(pgx.Tx); ok {
 		lock = " FOR SHARE"
 	}
-	err := q.QueryRow(ctx, `SELECT stage, new_people, group_people, paired, links, calls, quiet_from, quiet_to, weekend_from, weekend_to, quiet_off_until
-		FROM children WHERE user_id=$1`+lock, userID).Scan(&p.stage, &p.NewPeople, &p.GroupPeople, &p.Paired, &p.Links, &p.Calls,
+	err := q.QueryRow(ctx, `SELECT stage, new_people, group_people, paired, links, calls, files, quiet_from, quiet_to, weekend_from, weekend_to, quiet_off_until
+		FROM children WHERE user_id=$1`+lock, userID).Scan(&p.stage, &p.NewPeople, &p.GroupPeople, &p.Paired, &p.Links, &p.Calls, &p.Files,
 		&p.quiet.from, &p.quiet.to, &p.quiet.wfrom, &p.quiet.wto, &p.quiet.offUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -601,6 +605,9 @@ func (s *Store) holdChildPortal(ctx context.Context, tx pgx.Tx, convID, ownerID 
 // mayLink refuses a bot or a bridge to a child whose guardians haven't
 // allowed them: both are ways to talk to people elsewhere.
 func (s *Store) mayLink(ctx context.Context, userID string) error {
+	if s.LimitsOf(userID).Links != "" {
+		return errLimited("This account can't have bots or bridges.")
+	}
 	c, err := s.childPolicyOf(ctx, s.Pool, userID)
 	if err != nil || c == nil || c.Links {
 		return err

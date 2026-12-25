@@ -32,6 +32,8 @@ export interface ChildRules {
   links: boolean
   /** Who they may have calls with; guardians and trusted adults always. */
   calls: CallRule
+  /** The same for attachments, sent and opened. */
+  files: CallRule
 }
 
 export type CallRule = 'everyone' | 'close' | 'off'
@@ -140,13 +142,22 @@ const bare = (a: string) => displayAddr(a.toLowerCase())
 
 /** A member as the child's settings write them: people at home by their name alone. */
 export const memberKey = (m: CallMember) => (atHome(m) ? bare(m.addr).split('@')[0] : bare(m.addr))
-type CallMember = { addr: string; network?: string; bridged?: unknown; kind?: string }
+export type CallMember = { addr: string; network?: string; bridged?: unknown; kind?: string }
 const atHome = (m: CallMember) => !m.network && !m.bridged
 
 /** May the child start a call with these others? The server decides; this only picks what to show. */
 export function callsStop(c: Child | null, others: CallMember[]): boolean {
-  if (!c || c.rules.calls === 'everyone') return false
-  const close = c.rules.calls === 'close'
+  return ruleStops(c, c?.rules.calls, others)
+}
+
+/** The same for sending attachments. */
+export function filesStop(c: Child | null, others: CallMember[]): boolean {
+  return ruleStops(c, c?.rules.files, others)
+}
+
+function ruleStops(c: Child | null, rule: CallRule | undefined, others: CallMember[]): boolean {
+  if (!c || !rule || rule === 'everyone') return false
+  const close = rule === 'close'
   const free = new Set(c.guardians.map((p) => bare(p.addr)))
   for (const p of c.people) if (p.trusted || (close && p.always)) free.add(bare(p.addr))
   return others.some((m) => m.kind !== 'bot' && !(close && atHome(m)) && !free.has(memberKey(m)))
@@ -178,6 +189,8 @@ export function ruleLines(c: Child): string[] {
   }
   if (c.rules.calls === 'close') out.push('You can have calls with people at home and people you can always reach.')
   if (c.rules.calls === 'off') out.push(`Calls are off, except with ${orList([...c.guardians, ...c.people.filter((p) => p.trusted)].map(nameOf), 'and')}.`)
+  if (c.rules.files === 'close') out.push('You can send and open attachments with people at home and people you can always reach.')
+  if (c.rules.files === 'off') out.push(`Attachments are off, except with ${orList([...c.guardians, ...c.people.filter((p) => p.trusted)].map(nameOf), 'and')}.`)
   out.push(c.rules.links ? 'You can connect bots and other networks.' : 'Bots and other networks are off for your account.')
   return out
 }
@@ -208,6 +221,7 @@ export function logText(l: ChildLog): string {
       if ('paired' in d) out.push(`paired servers ${d.paired ? 'allowed' : 'not allowed'}`)
       if ('links' in d) out.push(`bots and other networks ${d.links ? 'allowed' : 'not allowed'}`)
       if (d.calls) out.push(({ everyone: 'calls with everyone they can write to', close: 'calls only at home and with people always reachable', off: 'calls off' } as Record<string, string>)[s(d.calls)] || '')
+      if (d.files) out.push(({ everyone: 'attachments with everyone they can write to', close: 'attachments only at home and with people always reachable', off: 'attachments off' } as Record<string, string>)[s(d.files)] || '')
       return `changed the rules: ${out.join(', ')}`
     }
     case 'group':

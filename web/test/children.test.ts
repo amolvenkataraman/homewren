@@ -11,7 +11,7 @@ const dave = { addr: 'dave@d.example', display_name: 'Dave', network: 'hcp' }
 const child = (extra: Partial<Child> = {}): Child => ({
   ...leo,
   stage: 'approved',
-  rules: { new_people: 'guardians', group_people: false, paired: false, links: false, calls: 'everyone' },
+  rules: { new_people: 'guardians', group_people: false, paired: false, links: false, calls: 'everyone', files: 'everyone' },
   quiet: { hours: { from: '21:00', to: '07:00' }, time_zone: 'UTC', now: true, until: '2026-12-25T07:00:00Z' },
   guardians: [meera],
   mine: true,
@@ -81,7 +81,7 @@ test('approvals say who asks and never what was written', () => {
 
 test('the child reads who decides', () => {
   assert.ok(ruleLines(child()).some((x) => x.includes('Meera has to say yes')))
-  assert.ok(ruleLines(child({ rules: { new_people: 'child', group_people: true, paired: true, links: true, calls: 'everyone' } })).includes('You decide yourself who from outside can write to you.'))
+  assert.ok(ruleLines(child({ rules: { new_people: 'child', group_people: true, paired: true, links: true, calls: 'everyone', files: 'everyone' } })).includes('You decide yourself who from outside can write to you.'))
 })
 
 test('the log in words', () => {

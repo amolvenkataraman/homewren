@@ -28,7 +28,7 @@ The key words MUST, SHOULD and MAY are as in RFC 2119. "HCP" is a working name.
 | Lines | Phone numbers as first-class objects (relay phone or provider) | MAY |
 | Bridges | A separate program, set up for one person, mirrors their chats on another network (§10) | MAY |
 | Bots | Accounts driven by programs: commands, buttons, webhooks; read only what they need (§11) | MAY |
-| Policy | Account trust levels, requests inbox (§6.10), children's accounts (§6.13) | MAY |
+| Policy | Account trust levels, requests inbox (§6.10), children's accounts (§6.13), account limits (§6.15) | MAY |
 | Presence | Online, idle, do not disturb and invisible, among the people on one server, and to people they chat with elsewhere over a yellow lock or better (§6.12) | MAY |
 | XMPP | XMPP apps sign in as the server's users: chats, groups as rooms, archive, carbons, uploads; with open federation, contacts and rooms on other XMPP servers (§14) | MAY |
 
@@ -398,7 +398,7 @@ Rules:
 - **Download:** `GET /v1/media/{id}` with a bearer token, if the user uploaded the file or can see a message that carries it. Avatars can be read by any user on the server.
 - **Thumbnails:** for images the server can decode (JPEG, PNG, GIF, WebP) a file reference also carries `thumb`, a signed URL for `GET /v1/media/{id}?variant=thumb`: at most 640 px on the longest side, JPEG for opaque images and PNG for transparent ones, the first frame of an animation. Servers make thumbnails on first request and keep them. Images over 50 megapixels get no thumbnail.
 - **Orientation:** `w` and `h` are the displayed size, after the JPEG EXIF orientation is applied; thumbnails are already rotated. The original file is served unchanged.
-- **Signed URLs:** browsers can't send a bearer token from `<img>`, so whenever the server returns a file reference inside a message it adds `url`, a signed download URL (an HMAC over the file id, the variant, the viewing user and an expiry, valid 6 to 12 hours). A request with a valid signature needs no token. Signed URLs are generated when served and never stored.
+- **Signed URLs:** browsers can't send a bearer token from `<img>`, so whenever the server returns a file reference inside a message it adds `url`, a signed download URL (an HMAC over the file id, the variant, the viewing user and an expiry, valid 6 to 12 hours). A request with a valid signature needs no token. Signed URLs are generated when served and never stored. A file the viewer's account may not open (§6.13, §6.15) has `blocked: true` instead of `url` and `thumb`, and its download is `not_found`.
 - **Garbage collection:** files that no message references are deleted 24 hours after their last upload.
 - Downloads are served with `X-Content-Type-Options: nosniff`, a sandboxing `Content-Security-Policy`, and `Content-Disposition: inline` for images, `attachment` otherwise.
 
@@ -414,10 +414,10 @@ Push wakes a device; it never carries message content. It goes only to a push di
 
 ### 6.8 Administration (Admin profile)
 - An account is an **admin** or not. A server SHOULD NOT make the first account that signs up an admin when others can reach it (anyone could be first); the reference server makes admins from the command line (`hcpd -create-admin <username>`), and makes the first sign-up an admin only on a loopback test setup.
-- `GET /admin/users` → `[{id, addr, display_name, kind?, admin, disabled, reach, created_at, last_seen, devices}]`: this server's people and bots (`kind: "bot"`). Bridged people and bridges' own users are not accounts to manage here: an admin sees them with their bridges (§10.1, `GET /admin/bridges`). People on other servers aren't listed either.
-- `POST /admin/users` `{username, password, display_name?, admin?, reach?}` → `201`. Works when registration is closed. `reach` (§6.10) defaults to `open`.
-- `PATCH /admin/users/{addr}` `{display_name?, admin?, disabled?, password?, reach?}`. Disabling revokes the account's tokens and push subscriptions. A server MUST refuse to remove or disable its last admin (`forbidden`). Lowering `reach` makes the account leave every conversation now outside it, with `member.removed`; the answer lists them in `left: [{id, title}]`. Raising it changes nothing retroactively. Only people have a reach (`bad_request` for bots and bridged users). `admin`, `disabled` and `password` don't apply to bots either (`bad_request`): `PATCH /admin/bots/{addr}` manages those (§11).
-- `GET /admin/settings` and `PATCH /admin/settings` `{registration: "open"|"closed", group_limit, call_recording: "anyone"|"starter"|"off", time_zone}`. `time_zone` is the household's (an IANA name), for quiet hours (§6.13). Group limit is 2 to 500; lowering it doesn't remove anyone. `call_recording` says who may record a call (§6.9); on a call through a bridge (§10.11) the `starter` is the person here who is in it, also when the call came from outside. There is no setting that records calls by itself, and none that hides a recording from the people in it.
+- `GET /admin/users` → `[{id, addr, display_name, kind?, admin, disabled, reach, limits?, created_at, last_seen, devices}]`: this server's people and bots (`kind: "bot"`). Bridged people and bridges' own users are not accounts to manage here: an admin sees them with their bridges (§10.1, `GET /admin/bridges`). People on other servers aren't listed either.
+- `POST /admin/users` `{username, password, display_name?, admin?, reach?, limits?}` → `201`. Works when registration is closed. What is left out of `reach` (§6.10) and `limits` (§6.15) comes from the server's `new_accounts`; an admin's account starts with `open` and no limits.
+- `PATCH /admin/users/{addr}` `{display_name?, admin?, disabled?, password?, reach?, limits?}`. `limits` replaces the account's limits as a whole (§6.15). Disabling revokes the account's tokens and push subscriptions. A server MUST refuse to remove or disable its last admin (`forbidden`). Lowering `reach` makes the account leave every conversation now outside it, with `member.removed`; the answer lists them in `left: [{id, title}]`. Raising it changes nothing retroactively. Only people have a reach (`bad_request` for bots and bridged users). `admin`, `disabled` and `password` don't apply to bots either (`bad_request`): `PATCH /admin/bots/{addr}` manages those (§11).
+- `GET /admin/settings` and `PATCH /admin/settings` `{registration: "open"|"closed", group_limit, call_recording: "anyone"|"starter"|"off", time_zone, new_accounts: {reach, limits}}`. `new_accounts` is what accounts made from then on start with, by sign-up or by an admin (`{reach: "open", limits: {}}` at first); it changes no account that exists. `time_zone` is the household's (an IANA name), for quiet hours (§6.13). Group limit is 2 to 500; lowering it doesn't remove anyone. `call_recording` says who may record a call (§6.9); on a call through a bridge (§10.11) the `starter` is the person here who is in it, also when the call came from outside. There is no setting that records calls by itself, and none that hides a recording from the people in it.
 - Every other endpoint answers `forbidden` to non-admins.
 
 ### 6.9 Calls (Calls profile)
@@ -531,7 +531,7 @@ Errors come as the WebSocket's `error` frame (§8) with `call` and `sid` added: 
 - **Clients MUST NOT add public STUN or TURN servers.** Clients MUST NOT add public STUN or TURN servers, MUST drop any ICE server on a listed host (§5.4), and MUST override any library default that would add one (some SDKs fall back to Google's STUN servers when the server offers none).
 
 ### 6.10 Reach, contact rules and requests
-- **Reach**, set by an admin per account (§6.8): `local` (people on this server), `verified` (also people on paired HCP servers, §12.2) or `open` (also open-tier HCP servers, XMPP and bridged networks). The default is `open`. It limits both directions: an account is never in a conversation with a party outside its reach.
+- **Reach**, set by an admin per account (§6.8): `local` (people on this server), `verified` (also people on paired HCP servers, §12.2), `servers` (also open-tier HCP servers and XMPP, but no bridged networks) or `open` (bridged networks too). Each step holds the ones before it. The default is `open`. It limits both directions: an account is never in a conversation with a party outside its reach.
   - Outbound actions that would break it get `reach.denied` (403): starting a chat, adding a member (either way round), letting a bridge act for the account, a bridge portal with it. The message names the account when the caller is a household member.
   - Inbound contact from outside it is treated exactly like contact for an account that doesn't exist (§12.8, §14.10): the same status, code and message, with nothing written.
   - Lowering it makes the account leave the conversations outside it. A server whose member is in a replica where the host admits a party outside that member's reach makes the member leave (§12.4).
@@ -622,12 +622,12 @@ An admin can mark an account as a child's and name its **guardians**, one to six
 - **Who, not what.** This section restricts an account; it never logs or reports what the child does. It gives nobody the text of a message, and tells the guardians no times and no counts: approvals name the person, the network and a group's title, never what was written, how much or when. The log below holds changes to the settings only. A server's admin can read everything on it, as for every account; apps MUST NOT tell a child otherwise.
 - **The stage** sets the defaults, and a guardian can change each one:
 
-| `stage` | Someone new from outside (`new_people`) | `group_people` | `paired` | `links` | `calls` | Quiet hours |
-|---|---|---|---|---|---|---|
-| `family` | nobody: refused, and nobody is asked | no | no | no | `close` | 20:00 to 07:00 |
-| `approved` | the guardians are asked (`guardians`) | no | no | no | `everyone` | 21:00 to 07:00 |
-| `groups` | the guardians are asked | yes | no | no | `everyone` | 22:00 to 07:00 |
-| `near_adult` | the child decides (`child`), by their own contact rules (§6.10) | yes | yes | yes | `everyone` | none |
+| `stage` | Someone new from outside (`new_people`) | `group_people` | `paired` | `links` | `calls` | `files` | Quiet hours |
+|---|---|---|---|---|---|---|---|
+| `family` | nobody: refused, and nobody is asked | no | no | no | `close` | `close` | 20:00 to 07:00 |
+| `approved` | the guardians are asked (`guardians`) | no | no | no | `everyone` | `everyone` | 21:00 to 07:00 |
+| `groups` | the guardians are asked | yes | no | no | `everyone` | `everyone` | 22:00 to 07:00 |
+| `near_adult` | the child decides (`child`), by their own contact rules (§6.10) | yes | yes | yes | `everyone` | `everyone` | none |
 
   `group_people`: people in a group the guardians approved may write to the child, and new people may join those groups. `paired`: people on paired servers (§12.2) need no approval. `links`: the child may make bots (§11) and bridges (§10.1). Choosing a stage sets the rules to its defaults; quiet hours change with it only while they are still the old stage's.
 - **While it is a child's account** this policy takes the place of the account's `reach`, which can't be set, and the account can't be an admin or a guardian. People on this server are the household and always allowed. For that reason a server with a child's account takes no self-registration: `registration` in discovery is `closed`, whatever the setting. When it ends, the account gets the reach it had before.
@@ -642,6 +642,9 @@ An admin can mark an account as a child's and name its **guardians**, one to six
   - Calling the child alone answers `calls.not_allowed`. Someone on another server reads only that they can't take calls right now, for quiet hours too. On the child's own phone line (§10.11) such a call is logged as missed and voicemail can take it; a call can't be passed to the child either.
   - XMPP apps can call each other directly in a room on another server, where this server isn't in the call. Unless `calls` is `everyone`, it doesn't pass the child's part of that on.
   - A call already going on goes on when the setting changes.
+- **Attachments** (`files`) take the same three values, for photos, voice messages and files alike; text is untouched. The child can't send one to a conversation that a call would not be allowed in (`files.not_allowed`, 403).
+  - One from someone outside the setting arrives as part of its message with `blocked: true` and without `url` (§6.6), and its download answers `not_found`. Apps SHOULD show that there is one and that it is blocked. What guardians and the trusted adult send always opens. Changing the setting back opens them again.
+  - Voicemails and recordings of the child's own calls belong to the call, not to this setting.
 - **Quiet hours** are in the household's time zone (`time_zone` in `GET /admin/settings`, an IANA name), with other times for Friday and Saturday nights if wanted. During them the child's account can't send, edit, react, press a bot's buttons or start or join a call (`quiet.hours`, 403), and nothing rings or is pushed to its devices, whatever app or server is used. Messages to the child are stored and there to read; deleting stays possible. Calling the child alone answers `quiet.hours` (`calls.not_allowed` to someone on another server); in a group the others ring and the child isn't told. A call already going on goes on.
   - **Never stopped:** guardians, the trusted adult and people marked `always`, both ways, and conversations in which everyone else is one of these.
   - A guardian can lift them until the end of the night (`stay_up`).
@@ -654,9 +657,9 @@ An admin can mark an account as a child's and name its **guardians**, one to six
   - Their messages are not secret from the server's admin. An admin who unpairs or blocks a whole server, or disables an account, still cuts them off.
 - **No secrets.** `GET /me/child` gives the child the stage, the rules, quiet hours, the guardians, who is approved, the answers to their own questions, and a log of who changed what and when. Blocks of strangers the child never heard of appear in it without a name.
 - **Endpoints**, for people only (never bots or bridges):
-  - `GET /children` → `[Child]`: the viewer's children; an admin gets all, with `mine` saying which are theirs. Child: `{addr, display_name, avatar_url?, stage, rules: {new_people, group_people, paired, links, calls}, quiet: {hours: {from, to, weekend?: {from, to}} | null, time_zone, now, until?, off_until?}, guardians: [{addr, display_name}], mine, people: [{addr, display_name, network, state, always?, trusted?, asked_by?, decided_by?, at?}], groups: [{conv, title, state}], waiting, trust_asks?: [{addr, display_name, network, state}], trust_removed?: {addr, display_name, by, at}, log: [{at, by, what, data}]}`. A person's `state` is `asked`, `approved`, `later` or `blocked`.
+  - `GET /children` → `[Child]`: the viewer's children; an admin gets all, with `mine` saying which are theirs. Child: `{addr, display_name, avatar_url?, stage, rules: {new_people, group_people, paired, links, calls, files}, quiet: {hours: {from, to, weekend?: {from, to}} | null, time_zone, now, until?, off_until?}, guardians: [{addr, display_name}], mine, people: [{addr, display_name, network, state, always?, trusted?, asked_by?, decided_by?, at?}], groups: [{conv, title, state}], waiting, trust_asks?: [{addr, display_name, network, state}], trust_removed?: {addr, display_name, by, at}, log: [{at, by, what, data}]}`. A person's `state` is `asked`, `approved`, `later` or `blocked`.
   - `PUT /children/{addr}` `{stage, guardians: [addr], time_zone?}`, admins only: marks the account, or changes its stage and guardians. `time_zone` is kept when the server has none yet.
-  - `PATCH /children/{addr}` `{stage?, new_people?, group_people?, paired?, links?, calls?, quiet?, stay_up?, time_zone?}` and `DELETE /children/{addr}`, guardians and admins.
+  - `PATCH /children/{addr}` `{stage?, new_people?, group_people?, paired?, links?, calls?, files?, quiet?, stay_up?, time_zone?}` and `DELETE /children/{addr}`, guardians and admins.
   - `PUT /children/{addr}/people` `{addr, state, always?, trusted?}` and `DELETE` with `{addr}` (they are new again).
   - `DELETE /children/{addr}/trusted` `{addr}`, guardians and admins: removes a trusted adult.
   - `GET /me/child`; `POST` and `DELETE /me/child/trusted` `{addr}`; `GET /me` has `child: true`.
@@ -669,6 +672,28 @@ Optional; feature `pins` (§2.1). Any current member pins a message for everyone
 - `GET /conversations/{id}/pins` → `{messages}`, in the same order: only those the caller can read (§6.4), so someone who joined later may see fewer than `pins` lists.
 - Deleting a message unpins it, without another event: clients drop it when they see `msg.deleted`.
 - **Across servers** the host keeps the pins. A replica takes them from `conv.updated`, leaving out messages it doesn't have.
+
+### 6.15 Account limits (Policy profile)
+An admin can take things away from any account, a grown-up's too. It is for people who aren't family: a friend's account sends from this server's address and name, and both suffer when it is used for spam. With reach (§6.10) an admin says who the account can talk to; with `limits` what it may do. The server enforces them for every app and network.
+
+`limits` is an object on the account (§6.8). A key that is missing limits nothing:
+
+| Key | Values | Meaning |
+|---|---|---|
+| `calls` | `home`, `off` | Calls only in conversations where everyone is on this server, or none |
+| `files` | `home`, `off` | Attachments the same way, sent and opened |
+| `links` | `off` | No bots (§11) or bridges (§10.1) of their own; the ones they have stop working until the limit is gone |
+| `new_per_day` | 0 to 100000 | People outside this server they may write to first, or bring into a group, in 24 hours. 0: they can only answer |
+| `per_hour` | 0 to 100000 | New messages in an hour to conversations that leave this server: someone elsewhere is in it, or it is hosted elsewhere or a bridge's. 0: none |
+
+- `everyone` for `calls` and `files`, and `on` for `links`, are accepted and mean no limit.
+- **Refusals** are `account.limited` (403) with a sentence for the person; past `per_hour` it is `rate_limited` (429) with `Retry-After`. An app shows the server's sentence. A message sent later (§7.1) is counted when it goes out, not when it is written.
+- **New** means: no direct conversation with them, and not counted before. Someone who wrote first isn't new once their request is accepted. The server counts before it asks another server or a bridge about the address, so probing addresses costs the same as writing.
+- **Calls** that a limit stops can't be started or joined (`account.limited`). They don't ring the account's devices, and aren't pushed or shown to them; the others in a group ring as usual. Calling the account alone answers `calls.not_allowed`; someone on another server reads only that they can't take calls right now. A call already going on goes on.
+- **Attachments** a limit stops arrive as `blocked` (§6.6, §6.13).
+- A bot's messages count as its owner's. A child's rules (§6.13) come on top of limits: both must allow it. Limits don't bend for guardians.
+- **They are visible to the person:** `GET /me` has `reach`, and `limits` when there are any, and apps SHOULD show them. Like children's rules they restrict and never report: a server MUST NOT offer an admin a count or a list of what a limited account did because of this section.
+- Changes take effect at once and nothing is removed: messages, chats and files stay. Lowering reach is different (§6.10).
 
 ## 7. Endpoints (Core, Media, Search)
 All under the `api` base from discovery. Bodies are JSON unless noted. Push and Admin endpoints are in §6.7 and §6.8.
@@ -808,7 +833,9 @@ HTTP status plus `{"error":{"code":"…","message":"…"}}`.
 | `reach.denied` | 403 | Would put an account in a conversation with someone outside its reach (§6.10) |
 | `approval.needed` | 403 | A child's guardians have to approve this person first; they have been asked (§6.13) |
 | `quiet.hours` | 403 | A child's quiet hours stop this (§6.13) |
-| `calls.not_allowed` | 403 | A child's guardians don't allow this call (§6.13) |
+| `calls.not_allowed` | 403 | A child's guardians, or an admin's limits, don't allow this call (§6.13, §6.15) |
+| `files.not_allowed` | 403 | A child's guardians don't allow this attachment (§6.13) |
+| `account.limited` | 403 | An admin limited the account, and this is outside it (§6.15) |
 | `limit.group_size` | 409 | The group would exceed the server's size limit |
 | `limit.upload_size` | 413 | File too large |
 | `limit.upload_quota` | 413 | The account's files would pass the server's per-account cap (§6.6) |

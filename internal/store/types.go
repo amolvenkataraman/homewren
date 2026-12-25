@@ -125,6 +125,7 @@ type FileRef struct {
 	DurationMS *int64 `json:"duration_ms,omitempty"`
 	URL        string `json:"url,omitempty"`
 	Thumb      string `json:"thumb,omitempty"`
+	Blocked    bool   `json:"blocked,omitempty"` // the viewer's account may not open it (§6.15)
 }
 
 type From struct {

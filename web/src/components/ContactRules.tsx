@@ -7,7 +7,9 @@
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { ApiError, api } from '../lib/api'
+import { limitLines } from '../lib/limits'
 import { REACH_TEXT, STRANGERS_TEXT, type ContactRules, type NetworkRule, type Strangers } from '../lib/reach'
+import { S } from '../lib/store'
 import { Spinner, errorText, showError } from './ui'
 
 export default function WhoCanMessage() {
@@ -45,6 +47,17 @@ export default function WhoCanMessage() {
         {REACH_TEXT[rules.reach]}
         <span className="text-muted"> (set by an admin)</span>
       </p>
+      {limitLines(S.me?.limits).length > 0 && (
+        <div className="rounded-xl border border-line p-3 text-sm">
+          <p className="font-medium">Your account’s limits</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+            {limitLines(S.me?.limits).map((x) => (
+              <li key={x}>{x}</li>
+            ))}
+          </ul>
+          <p className="mt-1.5 text-xs text-muted">Set by an admin of this server.</p>
+        </div>
+      )}
       {!networks.length && <p className="text-sm text-muted">This server isn’t connected to others yet, so only people on it can message you.</p>}
       {networks.map((n) => (
         <fieldset key={n.network} className="rounded-xl border border-line p-3">

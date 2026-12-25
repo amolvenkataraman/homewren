@@ -464,7 +464,7 @@ private fun FileRow(f: FileRef, fg: Color, onOut: Boolean, onClick: () -> Unit) 
     val c = Nilaya.colors
     val kind = f.name?.substringAfterLast('.', "")?.uppercase()?.takeIf { it.isNotEmpty() && it.length <= 5 } ?: f.mime?.substringAfter('/')?.uppercase()
     Row(
-        modifier = Modifier.widthIn(min = 220.dp).clickable(role = Role.Button, onClickLabel = "Open file", onClick = onClick).padding(10.dp),
+        modifier = Modifier.widthIn(min = 220.dp).clickable(enabled = !f.blocked, role = Role.Button, onClickLabel = "Open file", onClick = onClick).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -474,9 +474,10 @@ private fun FileRow(f: FileRef, fg: Color, onOut: Boolean, onClick: () -> Unit) 
         ) { NIcon(NIcons.File, tint = fg) }
         Column(modifier = Modifier.weight(1f, fill = false)) {
             NText(f.name ?: "File", style = Nilaya.type.bodyLargeStrong, color = fg, maxLines = 1)
-            NText(listOfNotNull(Texts.bytes(f.size).ifEmpty { null }, kind).joinToString(" · "), style = Nilaya.type.meta, color = fg.copy(alpha = 0.85f), maxLines = 1)
+            if (f.blocked) NText("Your account can't open this attachment", style = Nilaya.type.meta, color = fg.copy(alpha = 0.85f))
+            else NText(listOfNotNull(Texts.bytes(f.size).ifEmpty { null }, kind).joinToString(" · "), style = Nilaya.type.meta, color = fg.copy(alpha = 0.85f), maxLines = 1)
         }
-        if (!onOut) NIcon(NIcons.Download, tint = fg)
+        if (!onOut && !f.blocked) NIcon(NIcons.Download, tint = fg)
     }
 }
 

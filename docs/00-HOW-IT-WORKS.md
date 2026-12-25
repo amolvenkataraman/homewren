@@ -31,8 +31,9 @@ Everything else works the same way: edits, reactions, read markers, people joini
 - **You see** what was sent while you were in a conversation, or all of it if its history is "shared". Every read goes through that one rule: history, search, events, files. If you leave, what you could see stays readable in its current state, later edits included.
 - **Owners** of a group add and remove people. If the last owner leaves, the person who has been there longest takes over.
 - **Admins** manage accounts, settings, and which bridges and bots may run. The first admin is made on the server with `hcpd -create-admin <name>`.
-- **Reach** is set for each account: only this server, approved servers, or anyone. Messages from strangers wait as requests.
-- **Children's accounts** have guardians, who say yes to anyone new from outside, on every network, and set quiet hours and who the child can have calls with. The child reads the same rules. Guardians see who, never what was written, how much or when.
+- **Reach** is set for each account: only this server, also paired servers, also other servers, or everyone, bridged networks too. Messages from strangers wait as requests.
+- **Limits** can be set on any account, for a friend rather than family: calls and attachments only at home or not at all, no bots or bridges, a number of new people outside a day and of messages outside an hour. The person sees them in Settings. New accounts can start with some.
+- **Children's accounts** have guardians, who say yes to anyone new from outside, on every network, and set quiet hours and who the child can have calls and exchange attachments with. The child reads the same rules. Guardians see who, never what was written, how much or when.
 
 ## The lock
 Each conversation shows the worst thing on its path:

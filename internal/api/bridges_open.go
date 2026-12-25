@@ -85,10 +85,14 @@ func (s *Server) openBridged(w http.ResponseWriter, r *http.Request, target stri
 		herr.Write(w, err)
 		return
 	} else if reach != store.ReachOpen {
-		herr.Write(w, store.ErrReach("Your account can only talk to "+reachText(reach)+", so it can't use bridges."))
+		herr.Write(w, store.ErrReach("Your account can only talk to "+store.ReachName(reach)+", so it can't use bridges."))
 		return
 	}
 	if err := s.st.ChildMayContact(ctx, me.ID, net+"/"+text); err != nil { // spec §6.13
+		herr.Write(w, err)
+		return
+	}
+	if err := s.st.CheckNew(ctx, me.ID, net+"/"+text); err != nil { // spec §6.15
 		herr.Write(w, err)
 		return
 	}

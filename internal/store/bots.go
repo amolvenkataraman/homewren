@@ -77,7 +77,7 @@ type Bot struct {
 
 	OwnerID  string `json:"-"`
 	DeviceID string `json:"-"`
-	ownerOff bool   // the owner's account is disabled
+	ownerOff bool   // the owner's account is disabled, or may have none (limits.go)
 }
 
 // Info is the bot's description (spec §6.1).
@@ -148,7 +148,7 @@ type botReg struct {
 }
 
 const botCols = `b.user_id, u.localpart, u.display_name, u.avatar, o.localpart, b.owner_id, b.device_id, b.about, b.public, b.reads,
-	b.reaches, b.commands, b.allow_refused, b.created_at, b.disabled_at IS NOT NULL, b.deleted_at IS NOT NULL, o.disabled_at IS NOT NULL`
+	b.reaches, b.commands, b.allow_refused, b.created_at, b.disabled_at IS NOT NULL, b.deleted_at IS NOT NULL, o.disabled_at IS NOT NULL OR o.limits->>'links' IS NOT NULL`
 
 const botFrom = `FROM bots b JOIN users u ON u.id = b.user_id JOIN users o ON o.id = b.owner_id`
 
@@ -776,7 +776,7 @@ func (s *Store) checkBotJoin(ctx context.Context, q querier, convID, adderID, us
 	case b.Disabled:
 		return errBot(b.DisplayName + " is disabled by an admin")
 	case b.ownerOff:
-		return errBot(b.DisplayName + " is off: its owner's account is disabled")
+		return errBot(b.DisplayName + " is off: its owner's account is disabled or can't have bots")
 	case b.Blocked():
 		r := b.refusedHost()
 		return errBot(b.DisplayName + " sends what it reads to " + r.Host + ", a refused third party; an admin must approve it before it can join conversations")

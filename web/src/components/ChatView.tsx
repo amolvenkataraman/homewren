@@ -55,6 +55,7 @@ import { FeatureNotice, entryNetworks } from './Tier'
 import { CallsOnlyBar } from './Phone'
 import { QuietBar } from './Children'
 import { callsStop, memberKey, quietStops } from '../lib/children'
+import { limitStops } from '../lib/limits'
 import { MarkedAvatar, RING } from './Marks'
 import PinBar, { pinMessage } from './Pins'
 import { stateText } from '../lib/presence'
@@ -133,7 +134,7 @@ export default function ChatView({
         </div>
         {/* During a call here, the call bar carries the lock. */}
         {C.conv !== convId && <SecurityLock place="header" conv={e.info} />}
-        {has(e.info, 'calls') && !hushed && !callsStop(S.child, rest) && <CallButtons conv={convId} />}
+        {has(e.info, 'calls') && !hushed && !callsStop(S.child, rest) && !limitStops(S.me?.limits?.calls, rest) && <CallButtons conv={convId} />}
         <button
           type="button"
           className={`icon-btn ${panelOpen ? 'bg-raised text-fg' : ''}`}

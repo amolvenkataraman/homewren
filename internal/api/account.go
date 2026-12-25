@@ -200,11 +200,12 @@ func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Username    string `json:"username"`
-		Password    string `json:"password"`
-		DisplayName string `json:"display_name"`
-		Admin       bool   `json:"admin"`
-		Reach       string `json:"reach"`
+		Username    string        `json:"username"`
+		Password    string        `json:"password"`
+		DisplayName string        `json:"display_name"`
+		Admin       bool          `json:"admin"`
+		Reach       string        `json:"reach"`
+		Limits      *store.Limits `json:"limits"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		herr.Write(w, err)
@@ -232,7 +233,7 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
-	u, err := s.st.AdminCreateUser(r.Context(), lp, name, hash, req.Admin, req.Reach)
+	u, err := s.st.AdminCreateUser(r.Context(), lp, name, hash, req.Admin, req.Reach, req.Limits)
 	if err != nil {
 		herr.Write(w, err)
 		return
@@ -242,17 +243,18 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		DisplayName *string `json:"display_name"`
-		Admin       *bool   `json:"admin"`
-		Disabled    *bool   `json:"disabled"`
-		Password    *string `json:"password"`
-		Reach       *string `json:"reach"`
+		DisplayName *string       `json:"display_name"`
+		Admin       *bool         `json:"admin"`
+		Disabled    *bool         `json:"disabled"`
+		Password    *string       `json:"password"`
+		Reach       *string       `json:"reach"`
+		Limits      *store.Limits `json:"limits"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		herr.Write(w, err)
 		return
 	}
-	u := store.AdminUserUpdate{Admin: req.Admin, Disabled: req.Disabled, Reach: req.Reach}
+	u := store.AdminUserUpdate{Admin: req.Admin, Disabled: req.Disabled, Reach: req.Reach, Limits: req.Limits}
 	if req.DisplayName != nil {
 		name, err := validName(*req.DisplayName)
 		if err != nil {
@@ -281,7 +283,7 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	for _, d := range revoked {
 		s.hub.KillDevice(out.ID, d)
 	}
-	if req.Disabled != nil && *req.Disabled {
+	if req.Disabled != nil && *req.Disabled || req.Limits != nil && out.Limits.Links != "" {
 		for _, a := range s.st.AgentsOf(out.ID) {
 			s.hub.KillDevice(a.UserID, a.DeviceID)
 		}

@@ -2057,7 +2057,7 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO messages (id, conv_id, n, seq, sender_id, device_id, txn, txn_hash, type, body, fallback, files,
 		reply_to, edited, deleted, sent_at, recv_at, call_id, voicemail, card)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
 		m.ID, convID, m.N, seq, sender, device, m.ID, h[:], m.Type, body, fallback, filesJSON,
 		replyTo, m.Edited, m.Deleted, m.TS.Sent, recv, callID, voicemail, card); err != nil {
 		return err

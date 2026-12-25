@@ -117,6 +117,11 @@ func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID
 	if err != nil {
 		return 0, 0, err
 	}
+	if in.BridgeUser == "" {
+		if err := s.checkSend(ctx, tx, me.ID, convID, in); err != nil { // spec §6.15
+			return 0, 0, err
+		}
+	}
 	var voicemail []byte
 	if in.Voicemail != nil {
 		var ok, theirs, takes bool
@@ -233,10 +238,15 @@ func (s *Store) resolveFiles(ctx context.Context, q querier, userID, alsoUploade
 	out := make([]FileRef, 0, len(in))
 	for _, f := range in {
 		var ok bool
-		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM uploads WHERE file_id=$2 AND (user_id=$1 OR user_id=$3))
-			OR EXISTS (SELECT 1 FROM message_files mf JOIN messages m ON m.id = mf.message_id WHERE mf.file_id=$2 AND `+visibleMsg+` AND `+inRecordedCall+`)`,
+		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM uploads WHERE file_id=$2 AND (user_id=$1 OR user_id=$3))`,
 			userID, f.ID, alsoUploader).Scan(&ok); err != nil {
 			return nil, err
+		}
+		if !ok {
+			var err error
+			if ok, err = s.canSeeFile(ctx, q, userID, f.ID); err != nil {
+				return nil, err
+			}
 		}
 		if !ok {
 			return nil, herr.BadRequestf("unknown file " + f.ID)
@@ -271,6 +281,9 @@ func (s *Store) Ephemeral(ctx context.Context, me User, deviceID, convID string,
 		return nil, nil, err
 	}
 	if err := checkReplyTo(ctx, s.Pool, me, convID, in); err != nil {
+		return nil, nil, err
+	}
+	if err := s.checkSend(ctx, s.Pool, me.ID, convID, in); err != nil {
 		return nil, nil, err
 	}
 	fed, err := convFed(ctx, s.Pool, convID)
@@ -347,13 +360,15 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 	rows, err := q.Query(ctx, `SELECT m.id, m.conv_id, m.n, u.localpart, c.federation, m.device_id, m.sent_at, m.recv_at, m.type,
 		m.body, m.fallback, m.files, m.reply_to, m.origin, m.edited, m.deleted, m.actions, m.interaction,
 		CASE WHEN (m.sender_id = $1 OR m.device_id IN (SELECT device_id FROM bridges WHERE user_id = $1)) AND m.type NOT LIKE 'hcp.%' THEN m.txn ELSE '' END, m.call_id, m.voicemail, CASE WHEN m.sender_id = $1 THEN m.undelivered END,
-		m.recording, `+inRecordedCall+`, m.transcript, coalesce(m.transcript_lang, ''), m.card
+		m.recording, `+inRecordedCall+`, m.transcript, coalesce(m.transcript_lang, ''), m.card,
+		m.sender_id, u.domain IS NULL AND u.kind <> 'bridged'
 		FROM messages m JOIN users u ON u.id = m.sender_id JOIN conversations c ON c.id = m.conv_id
 		WHERE m.id = ANY($2)`, viewerID, idList)
 	if err != nil {
 		return nil, err
 	}
 	callOf := map[string]string{} // call id -> message id
+	senders := map[string]sender{}
 	for rows.Next() {
 		m := &Message{Persist: true}
 		var lp, fed string
@@ -361,8 +376,9 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 		var heard bool
 		var callID, said *string
 		var lang string
+		var from sender
 		if err := rows.Scan(&m.ID, &m.Conv, &m.N, &lp, &fed, &m.From.Device, &m.TS.Sent, &m.TS.Recv, &m.Type,
-			&body, &m.Fallback, &files, &m.ReplyTo, &origin, &m.Edited, &m.Deleted, &actions, &inter, &m.Txn, &callID, &voicemail, &m.Undelivered, &recording, &heard, &said, &lang, &card); err != nil {
+			&body, &m.Fallback, &files, &m.ReplyTo, &origin, &m.Edited, &m.Deleted, &actions, &inter, &m.Txn, &callID, &voicemail, &m.Undelivered, &recording, &heard, &said, &lang, &card, &from.id, &from.home); err != nil {
 			return nil, err
 		}
 		if callID != nil && !m.Deleted {
@@ -426,6 +442,9 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 					return nil, err
 				}
 			}
+			if from.lp = lp; len(m.Files) > 0 && m.Voicemail == nil && m.Recording == nil {
+				senders[m.ID] = from
+			}
 			for i := range m.Files {
 				m.Files[i].URL = s.Signer.URL(m.Files[i].ID, viewerID, time.Now())
 				if media.HasThumb(m.Files[i].Mime, m.Files[i].W, m.Files[i].H) {
@@ -437,6 +456,9 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 		out[m.ID] = m
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.withoutBlocked(ctx, q, viewerID, out, senders); err != nil {
 		return nil, err
 	}
 	if len(callOf) > 0 {

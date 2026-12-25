@@ -100,6 +100,11 @@ func (s *Store) createConversation(ctx context.Context, me User, typ string, add
 				return err
 			}
 		}
+		if by == "" {
+			if err := s.checkNewIDs(ctx, tx, me.ID, idsOf(byLP, list)); err != nil { // spec §6.15
+				return err
+			}
+		}
 		if len(list)+1 > s.Settings().GroupLimit {
 			return herr.New(herr.GroupSize, "group would exceed the size limit")
 		}
@@ -614,6 +619,11 @@ func (s *Store) AddMember(ctx context.Context, me User, convID, addr string) (*C
 				return answerAs(err, missing)
 			}
 			return err
+		}
+		if !outside {
+			if err := s.checkNewIDs(ctx, tx, me.ID, []string{uid}); err != nil { // spec §6.15
+				return err
+			}
 		}
 		// Someone from another server adding one of ours: their contact
 		// rules decide (spec §6.10), before anything is written. A request

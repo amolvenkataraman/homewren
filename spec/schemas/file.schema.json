@@ -13,7 +13,8 @@
     "w": { "type": "integer", "minimum": 1 },
     "h": { "type": "integer", "minimum": 1 },
     "duration_ms": { "type": "integer", "minimum": 0 },
-    "url": { "type": "string", "description": "Short-lived signed download URL. Added by the server when serving; never sent by clients and never stored." }
+    "url": { "type": "string", "description": "Short-lived signed download URL. Added by the server when serving; never sent by clients and never stored." },
+    "blocked": { "type": "boolean", "description": "The viewer's account may not open it, so there is no url. Added by the server when serving." }
   },
   "additionalProperties": false
 }

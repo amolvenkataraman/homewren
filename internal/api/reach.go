@@ -205,7 +205,7 @@ func (s *Server) lookupBridged(ctx context.Context, me store.User, net, text str
 		e := b.UseErr()
 		o.Code, o.Why = e.Code, e.Message
 	case err != nil || reach != store.ReachOpen:
-		o.Code, o.Why = store.CodeReachDenied, "Your account can only talk to "+reachText(reach)+", so it can't use bridges."
+		o.Code, o.Why = store.CodeReachDenied, "Your account can only talk to "+store.ReachName(reach)+", so it can't use bridges."
 	default:
 		o.Available, o.Preferred = true, true
 		o.Why = "Through your " + b.Name + " bridge: messages leave HCP for " + store.NetLabel(net, b) + "."
@@ -227,7 +227,7 @@ func (s *Server) lookupHCP(ctx context.Context, ref store.RemoteRef, me store.Us
 		o.Why, o.Code = "This server doesn't talk to other HCP servers.", "federation.off"
 		return o
 	case reach == store.ReachLocal, reach == store.ReachVerified && !paired:
-		o.Why, o.Code = "Your account can only talk to "+reachText(reach)+".", store.CodeReachDenied
+		o.Why, o.Code = "Your account can only talk to "+store.ReachName(reach)+".", store.CodeReachDenied
 		return o
 	}
 	res, err := s.fed.Lookup(ctx, ref, s.qualify(me.Addr))
@@ -269,8 +269,8 @@ func (s *Server) lookupXMPP(ctx context.Context, ref store.RemoteRef, reach stri
 		o.Why, o.Code = "This server doesn't federate over XMPP.", "xmpp.off"
 	case paired:
 		o.Why, o.Code = ref.Domain+" is paired with this server: its people are reached over HCP only.", "paired"
-	case reach != store.ReachOpen:
-		o.Why, o.Code = "Your account can only talk to "+reachText(reach)+".", store.CodeReachDenied
+	case !store.ReachesXMPP(reach):
+		o.Why, o.Code = "Your account can only talk to "+store.ReachName(reach)+".", store.CodeReachDenied
 	default:
 		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err := (*probe)(pctx, ref.Domain)
@@ -282,16 +282,6 @@ func (s *Server) lookupXMPP(ctx context.Context, ref store.RemoteRef, reach stri
 		o.Available, o.Why = true, "Another network. XMPP servers don't confirm addresses, so check it with them."
 	}
 	return o
-}
-
-func reachText(r string) string {
-	switch r {
-	case store.ReachLocal:
-		return "people on this server"
-	case store.ReachVerified:
-		return "people on this server and on paired servers"
-	}
-	return "everyone"
 }
 
 // --- contact rules ---

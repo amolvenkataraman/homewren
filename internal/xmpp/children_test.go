@@ -146,11 +146,11 @@ func TestKD11XMPPCalls(t *testing.T) {
 	meera.must(t, "PUT", "/v1/children/leo/people", map[string]any{"addr": "band@conference.kd11b.test", "state": "approved"})
 	l.send(`<presence to="band@conference.kd11b.test/leo"><x xmlns="http://jabber.org/protocol/muc"/></presence>`)
 	raw := `<jingle xmlns='` + jinNS + `' action='session-initiate' sid='raw-1'/>`
-	if e := l.iq("set", "band@conference.kd11b.test/bob", raw); !strings.Contains(e.String(), "Your guardians limit your calls") {
+	if e := l.iq("set", "band@conference.kd11b.test/bob", raw); !strings.Contains(e.String(), "calls or attachments are limited") {
 		t.Fatalf("a call past the server: %s", e)
 	}
 	meera.must(t, "PATCH", "/v1/children/leo", map[string]any{"calls": "everyone"})
-	if e := l.iq("set", "band@conference.kd11b.test/bob", raw); strings.Contains(e.String(), "guardians") {
+	if e := l.iq("set", "band@conference.kd11b.test/bob", raw); strings.Contains(e.String(), "are limited") {
 		t.Fatalf("calls for everyone: %s", e)
 	}
 	meera.must(t, "PATCH", "/v1/children/leo", map[string]any{"calls": "close"})

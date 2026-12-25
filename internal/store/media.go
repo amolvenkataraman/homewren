@@ -50,10 +50,11 @@ func (s *Store) FileInfo(ctx context.Context, id string) (media.Info, bool, erro
 func (s *Store) CanReadFile(ctx context.Context, userID, fileID string) (bool, error) {
 	var ok bool
 	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM uploads WHERE file_id=$2 AND user_id=$1)
-		OR EXISTS (SELECT 1 FROM users WHERE avatar=$2)
-		OR EXISTS (SELECT 1 FROM message_files mf JOIN messages m ON m.id = mf.message_id WHERE mf.file_id=$2 AND `+visibleMsg+` AND `+inRecordedCall+`)`,
-		userID, fileID).Scan(&ok)
-	return ok, err
+		OR EXISTS (SELECT 1 FROM users WHERE avatar=$2)`, userID, fileID).Scan(&ok)
+	if err != nil || ok {
+		return ok, err
+	}
+	return s.canSeeFile(ctx, s.Pool, userID, fileID)
 }
 
 // CollectGarbage deletes file rows no message references whose latest upload

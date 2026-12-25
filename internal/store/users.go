@@ -21,9 +21,22 @@ func (s *Store) CreateUser(ctx context.Context, localpart, displayName, password
 	var u User
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		var err error
-		u, err = newAccount(ctx, tx, localpart, displayName, &passwordHash, false, s.FirstUserAdmin)
-		return err
+		if u, err = newAccount(ctx, tx, localpart, displayName, &passwordHash, false, s.FirstUserAdmin); err != nil {
+			return err
+		}
+		d := s.Settings().NewAccounts // what new accounts start with, but not the server's first admin
+		if d == nil {
+			return nil
+		}
+		var admin bool
+		if err := tx.QueryRow(ctx, `UPDATE users SET reach = CASE WHEN admin OR $2 = '' THEN reach ELSE $2 END WHERE id=$1 RETURNING admin`, u.ID, d.Reach).Scan(&admin); err != nil || admin {
+			return err
+		}
+		return setLimits(ctx, tx, u.ID, d.Limits)
 	})
+	if err == nil {
+		err = s.loadLimits(ctx, s.Pool)
+	}
 	return u, err
 }
 
@@ -148,7 +161,7 @@ func (s *Store) DeviceByToken(ctx context.Context, tokenHash []byte) (string, Us
 	err := s.Pool.QueryRow(ctx, `SELECT d.id, d.last_seen, u.id, u.localpart, u.display_name, u.avatar, u.kind
 		FROM devices d JOIN users u ON u.id = d.user_id
 		WHERE d.token_hash=$1 AND d.revoked_at IS NULL AND u.disabled_at IS NULL
-		  AND NOT EXISTS (SELECT 1 FROM bots b JOIN users o ON o.id = b.owner_id WHERE b.user_id = u.id AND o.disabled_at IS NOT NULL)`, tokenHash).
+		  AND NOT EXISTS (SELECT 1 FROM bots b JOIN users o ON o.id = b.owner_id WHERE b.user_id = u.id AND (o.disabled_at IS NOT NULL OR o.limits->>'links' IS NOT NULL))`, tokenHash).
 		Scan(&dev, &seen, &u.ID, &lp, &u.DisplayName, &u.Avatar, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", u, herr.New(herr.AuthRequired, "missing or bad token")

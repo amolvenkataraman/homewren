@@ -28,7 +28,7 @@ Everything above is built and tested. Phone numbers have been tested only agains
 ## Compliance
 HCP ships no compliance features: no scanning, no intercept hooks, no ID or age checks, no mandated retention. Its bot, bridge and admin APIs are open, so an operator can build what their jurisdiction requires. Compliance is the job of whoever runs the server; the developers take no part in it and no liability for it (see the AGPL's warranty and liability sections).
 
-Parental controls are a different thing: children's accounts restrict what a child's account can do (who can reach them, which networks, calls, quiet hours; spec §6.13). They don't log or report. The web client has the screens for them; the Android app doesn't yet.
+Parental controls are a different thing: children's accounts restrict what a child's account can do (who can reach them, which networks, calls, attachments, quiet hours; spec §6.13), and an admin can limit any account, such as a friend's (spec §6.15). They don't log or report. The web client has the screens for them; the Android app doesn't yet.
 
 ## Run it
 hcpd accepts only encrypted connections. Either put it behind a reverse proxy that has the certificate:

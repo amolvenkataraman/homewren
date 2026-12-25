@@ -2,6 +2,15 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-25: limits for any account, and attachments for children (owner's request)
+The owner wants to give friends accounts without giving them unrestricted use of the server's address. Spec §6.15, §6.10, §6.13; migration 0130; `internal/store/limits.go`, `web/src/components/Limits.tsx`. Tests LI1 to LI7.
+- **Reach has a new step, `servers`:** other servers and XMPP, but no bridges. A bridge is where a friend's messages leave through the household's own accounts.
+- **Two numbers against spam** (proposed): new people outside a day, and messages outside an hour. The first is what spam needs; the second also stops a stolen account from flooding a group. Chats at home are never counted.
+- **Limits are separate from children's rules.** No guardians, approvals or quiet hours: an adult's account isn't a child's. A child can have both, and both must say yes.
+- **Attachments are stopped both ways.** One that may not be opened stays in the chat as "can't be opened", so nobody wonders what is missing. Families on the closest stage start with home and always reachable people only.
+- **New accounts can start limited** (`new_accounts`), also for people who sign up themselves. Off at first. The web app fills in a proposal for a friend: paired servers, no bots or bridges, 5 new people a day, 60 messages an hour.
+- **Restrictions, not logging.** The hourly count is in memory and forgets after an hour. For new people the server keeps whom a limited account wrote to first, to know who is new; no screen or API shows it.
+
 ## 2026-12-25: the Android app, run for real (owner's first priority; the choices below are proposed)
 The app had never run outside unit tests. It now ran on an emulator (Android 11 without Google services) against this server; what was found and fixed is in `android/TESTING_ON_PHONE.md` and the commits.
 - **The connection is kept while the phone sleeps** (proposed): the processor stays awake for up to a minute after the connection is lost, ten seconds per message, and a look every quarter of an hour. Without it a dead connection went unnoticed until the phone was picked up. It costs battery; how much, only a real phone can say.

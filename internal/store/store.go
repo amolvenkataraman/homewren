@@ -46,6 +46,8 @@ type Store struct {
 	bridgeLive    atomic.Pointer[func(userID string) bool]   // SetBridgeLive
 	shareHook     atomic.Pointer[func()]                     // SetShareChanged (mirror.go)
 	kids          atomic.Pointer[kidSet]                     // the children's accounts (children.go)
+	limits        atomic.Pointer[limitSet]                   // accounts an admin limited (limits.go)
+	sent          sentLog                                    // their messages of the last hour (limits.go)
 	toTell        sync.Map                                   // open transactions -> guardians to tell once they commit
 	approvalAsked atomic.Pointer[func(guardians []string)]   // SetApprovalAsked
 	childChanged  atomic.Pointer[func(userIDs []string)]     // SetChildChanged
@@ -173,6 +175,9 @@ func (s *Store) Init(ctx context.Context, publicURL string) error {
 		return err
 	}
 	if err := s.loadKids(ctx, s.Pool); err != nil {
+		return err
+	}
+	if err := s.loadLimits(ctx, s.Pool); err != nil {
 		return err
 	}
 	return s.SettleChildren(ctx)

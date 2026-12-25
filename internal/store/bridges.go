@@ -92,7 +92,7 @@ type Bridge struct {
 	UserID   string `json:"-"` // its own user
 	DeviceID string `json:"-"` // the one device its token signs in as
 	OwnerID  string `json:"-"` // "" without an owner
-	ownerOff bool   // the owner's account is disabled
+	ownerOff bool   // the owner's account is disabled, or may have none (limits.go)
 	// builtinOff: a built-in bridge whose network the admin turned off
 	// for its owner (builtin.go).
 	builtinOff bool
@@ -229,7 +229,7 @@ func (s *Store) ActiveBridges() []*Bridge {
 
 const bridgeCols = `b.id, b.net, b.name, b.about, u.localpart, b.federated, b.reaches, b.features,
 	b.disabled_at IS NOT NULL, b.deleted_at IS NOT NULL, b.created_at, b.user_id, b.device_id,
-	coalesce(b.owner_id, ''), o.localpart, coalesce(o.disabled_at IS NOT NULL, false), b.allow_refused, b.relays_household, b.note, b.allow_calls, b.lines`
+	coalesce(b.owner_id, ''), o.localpart, coalesce(o.disabled_at IS NOT NULL OR o.limits->>'links' IS NOT NULL, false), b.allow_refused, b.relays_household, b.note, b.allow_calls, b.lines`
 
 const bridgeFrom = `FROM bridges b JOIN users u ON u.id = b.user_id LEFT JOIN users o ON o.id = b.owner_id`
 

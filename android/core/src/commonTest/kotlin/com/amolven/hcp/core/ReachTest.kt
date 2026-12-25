@@ -75,6 +75,8 @@ class ReachTest {
     fun `reach and stranger choices`() {
         assertTrue(Reaches.lowers("open", "verified"))
         assertTrue(Reaches.lowers(null, "local"))
+        assertTrue(Reaches.lowers("open", "servers"))
+        assertFalse(Reaches.lowers("verified", "servers"))
         assertFalse(Reaches.lowers("local", "open"))
         assertEquals(listOf("requests", "refuse"), Strangers.choices("xmpp"))
         assertEquals(listOf("allow", "refuse"), Strangers.choices("discord"))

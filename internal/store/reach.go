@@ -29,11 +29,20 @@ import (
 const (
 	ReachLocal    = "local"    // people on this server
 	ReachVerified = "verified" // also people on paired HCP servers
-	ReachOpen     = "open"     // also open-tier HCP servers, XMPP and bridged networks
+	ReachServers  = "servers"  // also open-tier HCP servers and XMPP
+	ReachOpen     = "open"     // also bridged networks
 )
 
 // ValidReach reports whether r is a reach.
-func ValidReach(r string) bool { return r == ReachLocal || r == ReachVerified || r == ReachOpen }
+func ValidReach(r string) bool {
+	return r == ReachLocal || r == ReachVerified || r == ReachServers || r == ReachOpen
+}
+
+const reachValues = "reach is local, verified, servers or open"
+
+// ReachesXMPP reports whether a reach includes other servers outside the
+// household's circle: open-tier HCP servers and XMPP.
+func ReachesXMPP(r string) bool { return r == ReachServers || r == ReachOpen }
 
 // Holds on a local member (members.hold).
 const (
@@ -196,6 +205,8 @@ func covers(reach string, p partyOf) bool {
 	switch reach {
 	case ReachOpen:
 		return true
+	case ReachServers:
+		return p.kind != "bridged"
 	case ReachVerified:
 		return p.kind != "bridged" && p.network == NetworkHCP && p.trust == TrustPaired && p.peerPaired
 	}
@@ -209,9 +220,14 @@ func reachName(r string) string {
 		return "people on this server"
 	case ReachVerified:
 		return "people on this server and on paired servers"
+	case ReachServers:
+		return "people on this server and on other servers, without bridges"
 	}
 	return "everyone"
 }
+
+// ReachName is how a reach reads in messages, for the API.
+func ReachName(r string) string { return reachName(r) }
 
 // partyName is how a party reads in messages: its server or network.
 func partyName(p partyOf) string {
@@ -537,7 +553,7 @@ func (s *Store) GetContactRules(ctx context.Context, userID string, fed, xmpp bo
 			return nil, err
 		}
 		r.Label, r.Bridge = k.Label, k.Bridge
-		r.Reachable = out.Reach == ReachOpen || (out.Reach == ReachVerified && k.Network == NetworkHCP)
+		r.Reachable = out.Reach == ReachOpen || k.Network == NetworkHCP && out.Reach != ReachLocal || k.Network == NetworkXMPP && ReachesXMPP(out.Reach)
 		out.Networks = append(out.Networks, r)
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT network, match, created_at FROM contact_allow WHERE user_id=$1 ORDER BY network, match`, userID)
@@ -1261,7 +1277,7 @@ func (s *Store) removeExternalMembers(ctx context.Context, tx pgx.Tx, convID, by
 // whose members should be woken.
 func (s *Store) SetReach(ctx context.Context, tx pgx.Tx, userID, reach string) ([]LeftConv, []string, error) {
 	if !ValidReach(reach) {
-		return nil, nil, herr.BadRequestf("reach is local, verified or open")
+		return nil, nil, herr.BadRequestf(reachValues)
 	}
 	var kind string
 	var dom *string

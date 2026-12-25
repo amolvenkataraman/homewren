@@ -62,10 +62,18 @@ func (ss *session) noteRemote(to jid) {
 }
 
 // reachOpen reports whether a local user may talk over server-to-server
-// XMPP at all: only with open reach.
+// XMPP at all (spec §6.10).
 func (s *Server) reachOpen(ctx context.Context, userID string) bool {
 	r, err := s.st.UserReach(ctx, userID)
-	return err == nil && r == store.ReachOpen
+	return err == nil && store.ReachesXMPP(r)
+}
+
+// bridgesOpen reports whether a local user may use a gateway, which is open
+// to its whole network: with open reach, and nobody deciding or counting whom
+// they write to first.
+func (s *Server) bridgesOpen(ctx context.Context, userID string) bool {
+	r, err := s.st.UserReach(ctx, userID)
+	return err == nil && r == store.ReachOpen && !s.st.Guarded(ctx, userID) && !s.st.NewLimited(userID)
 }
 
 // farOK is reachOpen for one address elsewhere. A child whose guardians
@@ -76,6 +84,11 @@ func (s *Server) farOK(ctx context.Context, userID string, to jid) bool {
 	if !s.reachOpen(ctx, userID) || s.st.QuietNow(ctx, userID) {
 		return false
 	}
+	if s.st.NewLimited(userID) { // past this server's conversations nothing is counted (spec §6.15)
+		if ok, err := s.st.Knows(ctx, userID, "xmpp:"+to.bare()); err != nil || !ok || to.local == "" {
+			return false
+		}
+	}
 	if !s.st.Guarded(ctx, userID) {
 		return true
 	}
@@ -83,6 +96,6 @@ func (s *Server) farOK(ctx context.Context, userID string, to jid) bool {
 	return err == nil && ok && to.local != ""
 }
 
-const callsClosedText = "Your guardians limit your calls, so they only work inside your own server's conversations."
+const callsClosedText = "Your account's calls or attachments are limited, so calls only work inside your own server's conversations."
 
-const reachClosedText = "Your account can only talk to people on this server or on paired servers."
+const reachClosedText = "Your account is limited in who it can talk to outside this server. Its admin decides that."

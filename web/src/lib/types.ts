@@ -40,6 +40,8 @@ export interface User {
   admin?: boolean
   /** Only on GET /me: how far this account's conversations may reach (§6.10). */
   reach?: Reach
+  /** Only on GET /me, when an admin set any (§6.15). */
+  limits?: Limits
   /** Only on GET /me: a child's account; GET /me/child has its rules (§6.13). */
   child?: boolean
   /** Only on GET /me: people may leave me a message when I don't answer (§6.9). */
@@ -59,7 +61,17 @@ export interface BridgedInfo {
 }
 
 /** An account's reach, set by an admin (§6.10). */
-export type Reach = 'local' | 'verified' | 'open'
+export type Reach = 'local' | 'verified' | 'servers' | 'open'
+
+/** What an admin took away from an account (§6.15). What is missing isn't limited. */
+export interface Limits {
+  calls?: 'home' | 'off'
+  /** Attachments, sent and opened. */
+  files?: 'home' | 'off'
+  links?: 'off'
+  new_per_day?: number
+  per_hour?: number
+}
 
 export interface Member {
   addr: string
@@ -164,6 +176,8 @@ export interface FileRef {
   thumb?: string
   /** Of sound, when the server knows it. */
   duration_ms?: number
+  /** This account may not open it, so there is no url (§6.13, §6.15). */
+  blocked?: boolean
 }
 
 /** One line of a shared list (§6.5). */
@@ -293,6 +307,7 @@ export interface AdminUser extends User {
   admin: boolean
   disabled: boolean
   reach?: Reach
+  limits?: Limits
   /** PATCH answers: conversations the account left because its reach was lowered. */
   left?: { id: string; title: string | null }[]
   created_at: string

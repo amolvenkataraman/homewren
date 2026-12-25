@@ -17,6 +17,8 @@ import { fmtBytes, previewText } from '../lib/text'
 import type { Message } from '../lib/types'
 import { has } from '../lib/features'
 import { sendGlyph, sendLabel } from '../lib/marks'
+import { filesStop } from '../lib/children'
+import { limitStops } from '../lib/limits'
 import { Icon, showError, toast } from './ui'
 import { NetBadge, RING } from './Marks'
 import { entryNetworks } from './Tier'
@@ -51,7 +53,8 @@ export default function Composer({
   const [ephemeralOn, setEphemeral] = useState(e.ephemeralMode)
   // Features every party supports (lib/features.ts): no toggle or attach button otherwise.
   const canEphemeral = has(e.info, 'ephemeral')
-  const canFiles = has(e.info, 'files')
+  const rest = others(e)
+  const canFiles = has(e.info, 'files') && !filesStop(S.child, rest) && !limitStops(S.me?.limits?.files, rest)
   const ephemeral = ephemeralOn && canEphemeral
   const ta = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)

@@ -14,10 +14,12 @@ import { MarkedAvatar, RING } from './Marks'
 import { fmtListTime } from '../lib/text'
 import { actionOf, levelOf, categoryInfo, categoryTitle, normalizeHost, setServerList, type Action, type BlockedEntry, type Category } from '../lib/thirdparty'
 import type { RecordingPolicy } from '../lib/recording'
-import type { AdminUser, BridgeObj, Reach, User } from '../lib/types'
+import type { AdminUser, BridgeObj, Limits, Reach, User } from '../lib/types'
+import { REACHES } from '../lib/limits'
 import { REACH_TEXT } from '../lib/reach'
 import { AdminAgents } from './Agents'
 import { MarkChild } from './Children'
+import { LimitFields, LimitNote, LimitsForm, ReachSelect } from './Limits'
 import { CloseButton, confirmAction, Icon, Modal, showError, Spinner, toast } from './ui'
 
 const enc = encodeURIComponent
@@ -60,6 +62,7 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
   const [busy, setBusy] = useState('')
   const [resetFor, setResetFor] = useState<string | null>(null)
   const [childFor, setChildFor] = useState<string | null>(null)
+  const [limitsFor, setLimitsFor] = useState<string | null>(null)
   const isChild = (u: AdminUser) => S.children.some((c) => c.addr === u.addr)
 
   const load = async () => {
@@ -115,13 +118,12 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
   }
   // Reach (spec §6.10): lowering it makes the account leave conversations
   // with people now outside it, so ask first and say what happened.
-  async function setReach(u: AdminUser, reach: Reach) {
-    const order: Reach[] = ['local', 'verified', 'open']
-    const lower = order.indexOf(reach) < order.indexOf(u.reach || 'open')
+  async function setReach(u: AdminUser, reach: Reach | undefined, limits?: Limits) {
+    const lower = !!reach && REACHES.indexOf(reach) < REACHES.indexOf(u.reach || 'open')
     if (lower) {
       const ok = await confirmAction({
-        title: `Limit ${u.display_name || u.addr} to: ${REACH_TEXT[reach].toLowerCase()}?`,
-        body: 'They will leave any conversation with someone outside that, here and on other servers.',
+        title: `Change who ${u.display_name || u.addr} can talk to?`,
+        body: `${REACH_TEXT[reach]}. They will leave any conversation with someone outside that, here and on other servers.`,
         action: 'Change reach',
         danger: true,
       })
@@ -129,9 +131,9 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
     }
     setBusy(u.addr)
     try {
-      const out = await api<AdminUser>('PATCH', `/admin/users/${enc(u.addr)}`, { body: { reach } })
+      const out = await api<AdminUser>('PATCH', `/admin/users/${enc(u.addr)}`, { body: { ...(reach && reach !== u.reach && { reach }), ...(limits && { limits }) } })
       const n = out.left?.length || 0
-      toast(n ? `${u.display_name || u.addr} left ${n} ${n === 1 ? 'conversation' : 'conversations'}.` : `Reach changed for ${u.display_name || u.addr}.`, 'info')
+      toast(n ? `${u.display_name || u.addr} left ${n} ${n === 1 ? 'conversation' : 'conversations'}.` : `Changed for ${u.display_name || u.addr}.`, 'info')
       await load()
     } catch (err) {
       showError(err)
@@ -239,22 +241,25 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
                       }}
                     />
                   )}
-                  {u.reach && !isChild(u) && (                    <label className="mt-1.5 flex items-center gap-2 text-xs text-muted">
-                      Reaches
-                      <select
-                        className="w-full min-w-0 max-w-60 rounded-lg border border-line bg-bg px-2 py-1 text-xs text-fg"
-                        value={u.reach}
-                        disabled={busy === u.addr}
-                        onChange={(e) => setReach(u, e.target.value as Reach)}
-                        aria-label={`Who ${u.display_name || u.addr} can talk to`}
-                      >
-                        {(['local', 'verified', 'open'] as const).map((r) => (
-                          <option key={r} value={r}>
-                            {REACH_TEXT[r]}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                  {limitsFor === u.addr ? (
+                    <div className="mt-2 max-w-xl">
+                      <LimitsForm
+                        reach={isChild(u) ? undefined : u.reach}
+                        limits={u.limits || {}}
+                        onCancel={() => setLimitsFor(null)}
+                        onSave={async (reach, limits) => {
+                          await setReach(u, reach, limits)
+                          setLimitsFor(null)
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    u.kind !== 'bot' && (
+                      <>
+                        {u.reach && !isChild(u) && u.reach !== 'open' && <p className="mt-1.5 text-xs text-muted">Can talk to: {REACH_TEXT[u.reach]}</p>}
+                        <LimitNote limits={u.limits} />
+                      </>
+                    )
                   )}
                   {resetFor === u.addr && (
                     <ResetPassword
@@ -285,6 +290,7 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
                       items={[
                         ...(isChild(u) ? [] : [{ label: u.admin ? 'Remove admin' : 'Make admin', run: () => toggleAdmin(u), danger: u.admin }]),
                         ...(u.admin ? [] : [{ label: isChild(u) ? 'Stage and guardians' : 'Child’s account', run: () => setChildFor(u.addr) }]),
+                        { label: 'Who and what they can', run: () => setLimitsFor(u.addr) },
                         { label: u.disabled ? 'Enable account' : 'Disable account', run: () => toggleDisabled(u), danger: !u.disabled },
                         { label: 'Reset password', run: () => setResetFor(u.addr) },
                       ]}
@@ -404,14 +410,26 @@ function CreateUser({ onDone }: { onDone: () => Promise<void> }) {
   const [name, setName] = useState('')
   const [pw, setPw] = useState('')
   const [admin, setAdmin] = useState(false)
+  const [start, setStart] = useState<NewAccounts>({ reach: 'open', limits: {} }) // what the server gives new accounts
   const [reach, setReachV] = useState<Reach>('open')
+  const [limits, setLimits] = useState<Limits | null>({})
   const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    api<ServerSettings>('GET', '/admin/settings')
+      .then((s) => {
+        if (!s.new_accounts) return
+        setStart(s.new_accounts)
+        setReachV(s.new_accounts.reach)
+        setLimits(s.new_accounts.limits)
+      })
+      .catch(() => {})
+  }, [])
   async function submit(e: FormEvent) {
     e.preventDefault()
     setBusy(true)
     try {
       await api('POST', '/admin/users', {
-        body: { username: username.trim().toLowerCase(), password: pw, admin, reach, ...(name.trim() ? { display_name: name.trim() } : {}) },
+        body: { username: username.trim().toLowerCase(), password: pw, admin, reach: admin ? 'open' : reach, limits: admin ? {} : limits || {}, ...(name.trim() ? { display_name: name.trim() } : {}) },
       })
       toast(`@${username.trim().toLowerCase()} can sign in now.`, 'info')
       await onDone()
@@ -446,26 +464,31 @@ function CreateUser({ onDone }: { onDone: () => Promise<void> }) {
           <input type="checkbox" checked={admin} onChange={(e) => setAdmin(e.target.checked)} className="size-5 accent-[var(--c-accent)]" />
           Admin
         </label>
-        <label className="inline-flex min-h-11 items-center gap-2 text-sm">
-          Can talk to
-          <select className="rounded-lg border border-line bg-bg px-2 py-1.5 text-sm" value={reach} onChange={(e) => setReachV(e.target.value as Reach)}>
-            {(['local', 'verified', 'open'] as const).map((r) => (
-              <option key={r} value={r}>
-                {REACH_TEXT[r]}
-              </option>
-            ))}
-          </select>
-        </label>
+        {!admin && (
+          <label className="inline-flex min-h-11 items-center gap-2 text-sm">
+            Can talk to
+            <ReachSelect value={reach} onChange={setReachV} className="min-w-0 rounded-lg border border-line bg-bg px-2 py-1.5 text-sm" />
+          </label>
+        )}
         <span className="flex-1" />
-        <button type="submit" className="btn-primary" disabled={busy || !username.trim() || pw.length < 8}>
+        <button type="submit" className="btn-primary" disabled={busy || !username.trim() || pw.length < 8 || !limits}>
           {busy && <Spinner className="size-4" />} Create
         </button>
       </div>
+      {!admin && (
+        <details className="sm:col-span-3">
+          <summary className="min-h-11 cursor-pointer content-center text-sm font-medium">Limits for this account</summary>
+          <div className="pt-2">
+            <LimitFields key={JSON.stringify(start)} value={start.limits} onChange={setLimits} />
+          </div>
+        </details>
+      )}
     </form>
   )
 }
 
-type ServerSettings = { registration: 'open' | 'closed'; group_limit: number; call_recording?: RecordingPolicy }
+type NewAccounts = { reach: Reach; limits: Limits }
+type ServerSettings = { registration: 'open' | 'closed'; group_limit: number; call_recording?: RecordingPolicy; new_accounts?: NewAccounts }
 
 function Settings() {
   const [reg, setReg] = useState<'open' | 'closed' | null>(null)
@@ -504,7 +527,8 @@ function Settings() {
       </div>
     )
   return (
-    <form onSubmit={save} className="max-w-lg space-y-6">
+    <div className="max-w-lg space-y-8">
+    <form onSubmit={save} className="space-y-6">
       <fieldset>
         <legend className="label">Who can create an account</legend>
         <div className="space-y-1.5">
@@ -557,6 +581,24 @@ function Settings() {
         {busy && <Spinner className="size-4" />} Save settings
       </button>
     </form>
+    <section>
+      <h3 className="label">New accounts start with</h3>
+      <p className="mb-2 text-xs text-muted">For people you add and people who sign up. Accounts that exist stay as they are; change those under People. New admins start without limits.</p>
+      <LimitsForm
+        key={JSON.stringify(saved.new_accounts)}
+        reach={saved.new_accounts?.reach || 'open'}
+        limits={saved.new_accounts?.limits || {}}
+        onSave={async (reach, limits) => {
+          try {
+            setSaved(await api<ServerSettings>('PATCH', '/admin/settings', { body: { new_accounts: { reach, limits } } }))
+            toast('Saved for new accounts.', 'info')
+          } catch (err) {
+            showError(err)
+          }
+        }}
+      />
+    </section>
+    </div>
   )
 }
 

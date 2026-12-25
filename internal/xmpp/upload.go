@@ -104,6 +104,9 @@ func (s *Server) slotURL(slot, name string) string {
 
 // fileLink returns a download link for an HCP file, recording it once.
 func (s *Server) fileLink(ctx context.Context, f store.FileRef) string {
+	if f.Blocked { // not for this viewer (spec §6.15)
+		return ""
+	}
 	name := f.Name
 	if name == "" {
 		name = "file"

@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -21,7 +22,9 @@ type Me struct {
 	// Voicemail: people may leave a message when this person doesn't answer
 	// a call (§6.9). Theirs to change with PATCH /me.
 	Voicemail bool `json:"voicemail"`
-	Child     bool `json:"child,omitempty"` // a child's account: see GET /me/child (§6.13)
+	// Limits an admin set (§6.15); left out when there are none.
+	Limits *Limits `json:"limits,omitempty"`
+	Child  bool    `json:"child,omitempty"` // a child's account: see GET /me/child (§6.13)
 }
 
 // AdminUser is one row of GET /admin/users.
@@ -32,7 +35,8 @@ type AdminUser struct {
 	CreatedAt time.Time  `json:"created_at"`
 	LastSeen  *time.Time `json:"last_seen"` // never a child's (spec §6.13)
 	Devices   int        `json:"devices"`
-	Reach     string     `json:"reach"` // spec §6.10
+	Reach     string     `json:"reach"`  // spec §6.10
+	Limits    Limits     `json:"limits"` // spec §6.15
 	// Conversations the account left because its reach was lowered.
 	Left []LeftConv `json:"left,omitempty"`
 	Wake []string   `json:"-"` // conversations hosted here whose members to wake
@@ -98,6 +102,9 @@ func (s *Store) GetMe(ctx context.Context, userID string) (Me, error) {
 	s.userKind(&m.User, kind, bridgeID, remote)
 	m.AvatarURL = s.AvatarURL(m.Avatar, userID)
 	m.Child = s.isChild(userID)
+	if l := s.LimitsOf(userID); !l.none() {
+		m.Limits = &l
+	}
 	return m, err
 }
 
@@ -216,14 +223,18 @@ func revokeAll(ctx context.Context, q querier, userID string) ([]string, error) 
 
 const adminUserCols = `u.id, u.localpart, u.display_name, u.avatar, u.admin, u.disabled_at IS NOT NULL, u.created_at,
 	(SELECT max(last_seen) FROM devices WHERE user_id = u.id AND NOT EXISTS (SELECT 1 FROM children WHERE children.user_id = u.id)),
-	(SELECT count(*) FROM devices WHERE user_id = u.id AND revoked_at IS NULL), u.reach, u.kind`
+	(SELECT count(*) FROM devices WHERE user_id = u.id AND revoked_at IS NULL), u.reach, u.kind, u.limits`
 
 func scanAdminUser(r pgx.Row) (AdminUser, error) {
 	var a AdminUser
 	var kind string
-	err := r.Scan(&a.ID, &a.Addr, &a.DisplayName, &a.Avatar, &a.Admin, &a.Disabled, &a.CreatedAt, &a.LastSeen, &a.Devices, &a.Reach, &kind)
+	var limits []byte
+	err := r.Scan(&a.ID, &a.Addr, &a.DisplayName, &a.Avatar, &a.Admin, &a.Disabled, &a.CreatedAt, &a.LastSeen, &a.Devices, &a.Reach, &kind, &limits)
 	if kind != "person" {
 		a.Kind = kind
+	}
+	if err == nil {
+		err = json.Unmarshal(limits, &a.Limits)
 	}
 	return a, err
 }
@@ -252,6 +263,7 @@ type AdminUserUpdate struct {
 	Disabled     *bool
 	PasswordHash *string
 	Reach        *string // spec §6.10
+	Limits       *Limits // spec §6.15: replaces what was set
 }
 
 // AdminUpdateUser applies an admin's change and returns the account and any
@@ -278,7 +290,7 @@ func (s *Store) AdminUpdateUser(ctx context.Context, addr string, u AdminUserUpd
 		if u.Admin != nil && *u.Admin && s.isChild(id) {
 			return herr.BadRequestf("a child's account can't be an admin")
 		}
-		if kind != "person" && (u.Admin != nil || u.Disabled != nil || u.PasswordHash != nil) {
+		if kind != "person" && (u.Admin != nil || u.Disabled != nil || u.PasswordHash != nil || u.Limits != nil) {
 			return herr.BadRequestf("that is for people's accounts: bots and bridges have their own pages under Admin")
 		}
 		if (u.Admin != nil && !*u.Admin) || (u.Disabled != nil && *u.Disabled) {
@@ -312,12 +324,23 @@ func (s *Store) AdminUpdateUser(ctx context.Context, addr string, u AdminUserUpd
 				return err
 			}
 		}
+		if u.Limits != nil {
+			if err := setLimits(ctx, tx, id, *u.Limits); err != nil {
+				return err
+			}
+		}
 		var err error
 		out, err = s.adminUser(ctx, tx, id)
 		out.Left, out.Wake = left, wake
 		return err
 	})
-	if err == nil && u.Disabled != nil { // their bots and bridges stop or start with them
+	if err == nil && u.Limits != nil {
+		err = s.loadLimits(ctx, s.Pool)
+		if fn := s.reachChanged.Load(); err == nil && fn != nil && u.Limits.Links == LimitOff {
+			(*fn)(out.ID, ReachLocal) // their gateways forget them
+		}
+	}
+	if err == nil && (u.Disabled != nil || u.Limits != nil) { // their bots and bridges stop or start with them
 		if err = s.ReloadBots(ctx); err == nil {
 			err = s.ReloadBridges(ctx)
 		}
@@ -349,10 +372,18 @@ func (s *Store) AgentsOf(ownerID string) []AgentDevice {
 }
 
 // AdminCreateUser makes an account, whatever the registration setting.
-func (s *Store) AdminCreateUser(ctx context.Context, lp, name, hash string, admin bool, reach string) (AdminUser, error) {
+func (s *Store) AdminCreateUser(ctx context.Context, lp, name, hash string, admin bool, reach string, limits *Limits) (AdminUser, error) {
 	var out AdminUser
 	if reach != "" && !ValidReach(reach) {
-		return out, herr.BadRequestf("reach is local, verified or open")
+		return out, herr.BadRequestf(reachValues)
+	}
+	if d := s.Settings().NewAccounts; d != nil && !admin { // what new accounts start with
+		if reach == "" {
+			reach = d.Reach
+		}
+		if limits == nil {
+			limits = &d.Limits
+		}
 	}
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		u, err := newAccount(ctx, tx, lp, name, &hash, admin, false)
@@ -364,9 +395,17 @@ func (s *Store) AdminCreateUser(ctx context.Context, lp, name, hash string, admi
 				return err
 			}
 		}
+		if limits != nil {
+			if err := setLimits(ctx, tx, u.ID, *limits); err != nil {
+				return err
+			}
+		}
 		out, err = s.adminUser(ctx, tx, u.ID)
 		return err
 	})
+	if err == nil {
+		err = s.loadLimits(ctx, s.Pool)
+	}
 	return out, err
 }
 

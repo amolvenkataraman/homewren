@@ -56,13 +56,15 @@ object Strangers {
 object Reaches {
     const val LOCAL = "local"
     const val VERIFIED = "verified"
+    const val SERVERS = "servers"
     const val OPEN = "open"
-    val all = listOf(LOCAL, VERIFIED, OPEN)
+    val all = listOf(LOCAL, VERIFIED, SERVERS, OPEN)
 
     fun label(value: String?): String = when (value) {
         LOCAL -> "People on this server only"
         VERIFIED -> "Also people on paired servers"
-        else -> "Everyone, including other servers and networks"
+        SERVERS -> "Also people on other servers, no bridges"
+        else -> "Everyone, bridged networks too"
     }
 
     /** Whether going from [from] to [to] narrows it (the account then leaves chats outside it). */

@@ -247,5 +247,14 @@ Children's accounts (spec §6.13; `internal/api/children_test.go`, `internal/xmp
 - **KD10. A shared phone line:** a child calls, and is passed, only approved numbers.
 - **KD11. Calls** with everyone, only home and always reachable people, or off: starting, ringing and joining, here, across servers, over XMPP and on a phone line. Guardians and the trusted adult always get through, and messages aren't affected.
 
+Account limits (spec §6.15; `internal/api/limits_test.go`, `internal/xmpp/limits_test.go`):
+- **LI1. Reach `servers`:** other servers and XMPP, but no bridge, either way round.
+- **LI2. New people a day:** counted before another server is asked; people already known, and answers, are free; 0 means only answering.
+- **LI3. Messages an hour** outside, here and in chats hosted elsewhere, a bot's as its owner's; chats at home aren't counted.
+- **LI4. Attachments** at home only or not at all, for any account and for a child: sending, opening, the signed link, the blocked mark, and back again.
+- **LI5. Calls** at home only or not at all: starting, ringing and joining.
+- **LI6. Bots and bridges off,** wrong values, and what new accounts start with.
+- **LI7. XMPP:** the same limits for someone using an XMPP app.
+
 ## Definition of done
 All acceptance tests pass, `go vet` and `go test ./...` are clean, `docker compose up` (or `podman-compose up` on the dev laptop) starts a working server from scratch, and the README says how to run it.

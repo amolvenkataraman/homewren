@@ -142,6 +142,9 @@ func (b *batch) messageStanza(m *store.Message, c *store.ConvBrief) *Element {
 			text = text + "\n" + strings.Join(urls, "\n")
 		}
 	}
+	if text == "" && len(m.Files) > 0 && m.Files[0].Blocked {
+		text = "(an attachment your account may not open)"
+	}
 	if text == "" {
 		text = "(message)"
 	}

@@ -139,7 +139,8 @@ export function requestLine(r: RequestInfo): string {
 export const REACH_TEXT: Record<Reach, string> = {
   local: 'People on this server only',
   verified: 'Also people on paired servers',
-  open: 'Everyone, including other servers and networks',
+  servers: 'Also people on other servers, no bridges',
+  open: 'Everyone, bridged networks too',
 }
 
 export const STRANGERS_TEXT: Record<Strangers, string> = {

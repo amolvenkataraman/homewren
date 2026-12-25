@@ -159,6 +159,11 @@ func (s *Store) AddLater(ctx context.Context, me User, deviceID, convID string, 
 		if _, err := s.resolveFiles(ctx, tx, me.ID, "", in.Files); err != nil {
 			return err
 		}
+		if len(in.Files) > 0 {
+			if err := s.checkFiles(ctx, tx, s.personOf(me.ID), convID); err != nil { // spec §6.15
+				return err
+			}
+		}
 		var n int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM later WHERE user_id=$1 AND state IN ('waiting', 'sending', 'failed')`, me.ID).Scan(&n); err != nil {
 			return err

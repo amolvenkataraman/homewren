@@ -249,9 +249,9 @@ func (s *Store) MarkChild(ctx context.Context, admin User, childAddr string, in 
 		return err
 	}
 	return s.policyTx(ctx, child.ID, child.Addr, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `INSERT INTO children (user_id, stage, new_people, group_people, paired, links, calls, quiet_from, quiet_to, prior_reach)
-			SELECT id, $2, $3, $4, $5, $6, $7, $8, $9, reach FROM users WHERE id=$1 ON CONFLICT DO NOTHING`,
-			child.ID, in.Stage, rules.NewPeople, rules.GroupPeople, rules.Paired, rules.Links, rules.Calls, q.from, q.to)
+		tag, err := tx.Exec(ctx, `INSERT INTO children (user_id, stage, new_people, group_people, paired, links, calls, files, quiet_from, quiet_to, prior_reach)
+			SELECT id, $2, $3, $4, $5, $6, $7, $8, $9, $10, reach FROM users WHERE id=$1 ON CONFLICT DO NOTHING`,
+			child.ID, in.Stage, rules.NewPeople, rules.GroupPeople, rules.Paired, rules.Links, rules.Calls, rules.Files, q.from, q.to)
 		if err != nil {
 			return err
 		}
@@ -319,8 +319,8 @@ func (s *Store) setStage(ctx context.Context, tx pgx.Tx, childID, by, stage stri
 	if !ok {
 		return herr.BadRequestf("stage is family, approved, groups or near_adult")
 	}
-	if _, err := tx.Exec(ctx, `UPDATE children SET stage=$2, new_people=$3, group_people=$4, paired=$5, links=$6, calls=$7 WHERE user_id=$1`,
-		childID, stage, rules.NewPeople, rules.GroupPeople, rules.Paired, rules.Links, rules.Calls); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE children SET stage=$2, new_people=$3, group_people=$4, paired=$5, links=$6, calls=$7, files=$8 WHERE user_id=$1`,
+		childID, stage, rules.NewPeople, rules.GroupPeople, rules.Paired, rules.Links, rules.Calls, rules.Files); err != nil {
 		return err
 	}
 	if _, was, _ := stageDefaults(old); sameQuiet(was, q.show()) {
@@ -359,6 +359,7 @@ type ChildUpdate struct {
 	Paired      *bool           `json:"paired"`
 	Links       *bool           `json:"links"`
 	Calls       *string         `json:"calls"`
+	Files       *string         `json:"files"`
 	Quiet       json.RawMessage `json:"quiet"`   // hours, or null for none
 	StayUp      *bool           `json:"stay_up"` // lift quiet hours until tonight's end
 	TimeZone    string          `json:"time_zone"`
@@ -376,6 +377,9 @@ func (s *Store) UpdateChild(ctx context.Context, by User, childAddr string, u Ch
 	if u.Calls != nil && !slices.Contains([]string{CallsEveryone, CallsClose, CallsOff}, *u.Calls) {
 		return herr.BadRequestf("calls is everyone, close or off")
 	}
+	if u.Files != nil && !slices.Contains([]string{CallsEveryone, CallsClose, CallsOff}, *u.Files) {
+		return herr.BadRequestf("files is everyone, close or off")
+	}
 	if err := s.keepTimeZone(ctx, u.TimeZone); err != nil {
 		return err
 	}
@@ -385,12 +389,12 @@ func (s *Store) UpdateChild(ctx context.Context, by User, childAddr string, u Ch
 				return err
 			}
 		}
-		if u.NewPeople != nil || u.GroupPeople != nil || u.Paired != nil || u.Links != nil || u.Calls != nil {
+		if u.NewPeople != nil || u.GroupPeople != nil || u.Paired != nil || u.Links != nil || u.Calls != nil || u.Files != nil {
 			tag, err := tx.Exec(ctx, `UPDATE children SET new_people=coalesce($2, new_people), group_people=coalesce($3, group_people),
-				paired=coalesce($4, paired), links=coalesce($5, links), calls=coalesce($6, calls)
-				WHERE user_id=$1 AND (new_people, group_people, paired, links, calls) IS DISTINCT FROM
-				(coalesce($2, new_people), coalesce($3, group_people), coalesce($4, paired), coalesce($5, links), coalesce($6, calls))`,
-				id, u.NewPeople, u.GroupPeople, u.Paired, u.Links, u.Calls)
+				paired=coalesce($4, paired), links=coalesce($5, links), calls=coalesce($6, calls), files=coalesce($7, files)
+				WHERE user_id=$1 AND (new_people, group_people, paired, links, calls, files) IS DISTINCT FROM
+				(coalesce($2, new_people), coalesce($3, group_people), coalesce($4, paired), coalesce($5, links), coalesce($6, calls), coalesce($7, files))`,
+				id, u.NewPeople, u.GroupPeople, u.Paired, u.Links, u.Calls, u.Files)
 			if err != nil {
 				return err
 			}
@@ -406,6 +410,9 @@ func (s *Store) UpdateChild(ctx context.Context, by User, childAddr string, u Ch
 				}
 				if u.Calls != nil {
 					data["calls"] = *u.Calls
+				}
+				if u.Files != nil {
+					data["files"] = *u.Files
 				}
 				if err := writeLog(ctx, tx, id, by.ID, "rules", data); err != nil {
 					return err

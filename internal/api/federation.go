@@ -23,8 +23,8 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strconv"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1117,6 +1117,10 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 			herr.Write(w, err)
 			return
 		}
+		if err := s.st.CheckNew(ctx, p.User.ID, ar.Addr); err != nil { // spec §6.15
+			herr.Write(w, err)
+			return
+		}
 		req.Op, req.Addr, req.Message = "add_member", s.qualify(ar.Addr), ""
 	case "DELETE /v1/conversations/{id}/members/{addr}":
 		req.Op, req.Addr, req.Message = "remove_member", s.qualify(r.PathValue("addr")), ""
@@ -1260,6 +1264,9 @@ func (s *Server) forwardSend(w http.ResponseWriter, r *http.Request, local http.
 func (s *Server) sendToHost(ctx context.Context, me store.User, deviceID, host, convID string, in *store.SendInput) (*store.Message, bool, error) {
 	if m, err := s.st.ReplaySend(ctx, me, deviceID, convID, in); err != nil || m != nil {
 		return m, false, err
+	}
+	if err := s.st.CheckSend(ctx, me.ID, convID, in); err != nil { // spec §6.15
+		return nil, false, err
 	}
 	for _, f := range in.Files {
 		ok, err := s.st.CanReadFile(ctx, me.ID, f.ID)

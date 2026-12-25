@@ -229,6 +229,19 @@ function ChildSettings({ c }: { c: Child }) {
               ))}
             </select>
           </label>
+          <label className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+            <span className="min-w-0 flex-1 basis-48">
+              <span className="block text-sm font-medium">Attachments</span>
+              <span className="block text-xs text-muted">Photos, voice messages and files, sent and opened. Guardians and the trusted adult always can.</span>
+            </span>
+            <select className="ml-auto min-h-10 max-w-full rounded-lg border border-line bg-bg px-2 !text-sm text-fg" value={c.rules.files} disabled={busy} onChange={(e) => patch({ files: e.target.value })}>
+              {CALLS.map((x) => (
+                <option key={x.calls} value={x.calls}>
+                  {x.name}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       </Section>
       <Section title="Quiet hours">

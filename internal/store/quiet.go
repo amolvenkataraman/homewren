@@ -182,13 +182,18 @@ type callStop struct {
 	quiet bool
 	until time.Time
 	calls string // CallsClose or CallsOff
+	limit string // Limits.Calls: an admin's (limits.go)
 }
 
-func (x callStop) yes() bool { return x.quiet || x.calls != "" }
+func (x callStop) yes() bool { return x.quiet || x.calls != "" || x.limit != "" }
 
 // own is what the child reads.
 func (x callStop) own() error {
 	switch {
+	case x.limit == LimitOff:
+		return errLimited("Calls are off for your account.")
+	case x.limit != "":
+		return errLimited("Your account can have calls only with people on this server.")
 	case x.calls == CallsOff:
 		return &herr.Error{Code: CodeCalls, HTTP: 403, Message: "Calls are off for your account. You can always call your guardians."}
 	case x.calls != "":
@@ -206,39 +211,43 @@ func (x callStop) told(name string, here bool) error {
 	switch {
 	case !here:
 		e.Message = "They can't take calls right now."
-	case x.calls == "":
+	case x.quiet:
 		e = errQuiet(name+" has", x.until)
 	}
 	e.Message += " You can send a message."
 	return e
 }
 
-// callStopFor says what stops a call in conversation convID for a child. by
-// is the caller, "" when the child is.
+// callStopFor says what stops a call in conversation convID for someone: an
+// admin's limit, or for a child what the guardians set. by is the caller, ""
+// when they are.
 func (s *Store) callStopFor(ctx context.Context, q querier, childID, convID, by string) (x callStop, err error) {
+	if x.limit, err = s.limitedCall(ctx, q, childID, convID); err != nil || x.limit != "" {
+		return x, err
+	}
 	c, err := s.childPolicyOf(ctx, q, childID)
 	if err != nil || c == nil {
 		return x, err
 	}
-	if x.calls, err = s.callRule(ctx, q, c, childID, convID, by); err != nil || x.calls != "" {
+	if x.calls, err = s.closeRule(ctx, q, c, c.Calls, childID, convID, by); err != nil || x.calls != "" {
 		return x, err
 	}
 	x.until, x.quiet, err = s.quietFor(ctx, q, childID, convID, by)
 	return x, err
 }
 
-// callRule is the guardians' setting for calls: "" when it allows a call in
-// this conversation. A guardian or trusted adult calling is always fine;
+// closeRule is the guardians' setting for calls (or attachments, checkFiles):
+// "" when it allows one in this conversation. A guardian or trusted adult calling is always fine;
 // otherwise everyone in it must be someone the child may have calls with,
 // as anyone of them may join. Bots are never in calls (§6.9).
-func (s *Store) callRule(ctx context.Context, q querier, c *childPolicy, childID, convID, by string) (string, error) {
-	if c.Calls == CallsEveryone || c.guardians[by] != "" {
+func (s *Store) closeRule(ctx context.Context, q querier, c *childPolicy, set, childID, convID, by string) (string, error) {
+	if set == CallsEveryone || c.guardians[by] != "" {
 		return "", nil
 	}
 	rows, err := q.Query(ctx, `SELECT u.id, u.localpart, u.kind = 'person' AND u.domain IS NULL FROM members m JOIN users u ON u.id = m.user_id
 		WHERE m.conv_id=$1 AND m.left_seq IS NULL AND m.hold IS NULL AND m.user_id <> $2 AND u.kind <> 'bot'`, convID, childID)
 	if err != nil {
-		return c.Calls, err
+		return set, err
 	}
 	rule := ""
 	invited := false
@@ -249,9 +258,9 @@ func (s *Store) callRule(ctx context.Context, q querier, c *childPolicy, childID
 		switch {
 		case p.trusted:
 			invited = invited || id == by
-		case c.guardians[id] != "", c.Calls == CallsClose && (home || p.always):
+		case c.guardians[id] != "", set == CallsClose && (home || p.always):
 		default:
-			rule = c.Calls
+			rule = set
 		}
 		return nil
 	})
@@ -261,9 +270,9 @@ func (s *Store) callRule(ctx context.Context, q querier, c *childPolicy, childID
 	return rule, err
 }
 
-// checkCall refuses a call a child starts.
+// checkCall refuses a call that a child's rules or an admin's limit stop.
 func (s *Store) checkCall(ctx context.Context, q querier, userID, convID string) error {
-	if !s.isChild(userID) {
+	if !s.callsBound(userID) {
 		return nil
 	}
 	x, err := s.callStopFor(ctx, q, userID, convID, "")
@@ -279,12 +288,13 @@ func (s *Store) CheckCall(ctx context.Context, userID, convID string) error {
 	return s.checkCall(ctx, s.Pool, userID, convID)
 }
 
-// CallsOpen reports whether nothing the guardians set limits this person's
-// calls. Apps on XMPP can also call each other in a room on another server,
+// CallsOpen reports whether nothing the guardians or an admin set limits this
+// person's calls and attachments. Apps on XMPP can also call each other in a room on another server,
 // where this server isn't in the call and can't tell who is.
 func (s *Store) CallsOpen(ctx context.Context, userID string) bool {
 	c, err := s.childPolicyOf(ctx, s.Pool, userID)
-	return err == nil && (c == nil || c.Calls == CallsEveryone)
+	l := s.LimitsOf(userID)
+	return err == nil && l.Calls == "" && l.Files == "" && (c == nil || c.Calls == CallsEveryone && c.Files == CallsEveryone)
 }
 
 func errOwnQuiet(until time.Time) error {
@@ -330,7 +340,7 @@ func (s *Store) QuietNow(ctx context.Context, userID string) bool {
 func (s *Store) Hushed(ctx context.Context, convID, by string, call bool, users []string) []string {
 	var out []string
 	for _, u := range users {
-		if !s.isChild(u) || u == by {
+		if u == by || !s.isChild(u) && !(call && s.callsBound(u)) {
 			continue
 		}
 		var x callStop
@@ -351,7 +361,7 @@ func (s *Store) Hushed(ctx context.Context, convID, by string, call bool, users 
 // one the call isn't for, isn't rung. In a direct conversation hosted here there is nobody else to
 // ring, so the caller is told at once.
 func (s *Store) hushCall(ctx context.Context, tx pgx.Tx, convID, callID, caller string, direct bool) error {
-	if !s.HasChildren() {
+	if !s.HasChildren() && !s.limitedCalls() {
 		return nil
 	}
 	rows, err := tx.Query(ctx, `SELECT m.user_id FROM members m WHERE m.conv_id=$1 AND m.left_seq IS NULL AND m.hold IS NULL AND m.user_id <> $2`, convID, caller)
@@ -384,10 +394,10 @@ func (s *Store) hushCall(ctx context.Context, tx pgx.Tx, convID, callID, caller 
 	return nil
 }
 
-// childJoins lets a child into a call, unless quiet hours or the guardians'
-// setting for calls stop it.
+// childJoins lets someone into a call, unless a child's quiet hours, the
+// guardians' setting for calls or an admin's limit stop it.
 func (s *Store) childJoins(ctx context.Context, tx pgx.Tx, userID, convID, callID, caller string) error {
-	if !s.isChild(userID) {
+	if !s.callsBound(userID) {
 		return nil
 	}
 	x, err := s.callStopFor(ctx, tx, userID, convID, caller)
@@ -404,7 +414,7 @@ func (s *Store) childJoins(ctx context.Context, tx pgx.Tx, userID, convID, callI
 // ChildJoins is childJoins for a call hosted on another server, before it
 // is asked.
 func (s *Store) ChildJoins(ctx context.Context, userID, callID string) error {
-	if !s.isChild(userID) {
+	if !s.callsBound(userID) {
 		return nil
 	}
 	return s.inTx(ctx, func(tx pgx.Tx) error {
@@ -420,9 +430,9 @@ func (s *Store) ChildJoins(ctx context.Context, userID, callID string) error {
 	})
 }
 
-// withoutHushed drops the call events of calls that didn't ring a child.
+// withoutHushed drops the call events of calls that didn't ring the viewer.
 func (s *Store) withoutHushed(ctx context.Context, viewerID string, evs []Event) ([]Event, error) {
-	if !s.isChild(viewerID) {
+	if !s.callsBound(viewerID) {
 		return evs, nil
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT id FROM calls WHERE $1 = ANY(hushed) AND id = ANY($2)`, viewerID, callIDsOf(evs))

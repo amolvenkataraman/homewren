@@ -260,6 +260,8 @@ data class FileRef(
     @SerialName("duration_ms") val durationMs: Long? = null,
     val url: String? = null,
     val thumb: String? = null,
+    /** This account may not open it (§6.13, §6.15): there is no [url]. */
+    val blocked: Boolean = false,
 ) {
     val isImage: Boolean get() = mime?.startsWith("image/") == true
     val isAudio: Boolean get() = mime?.startsWith("audio/") == true
