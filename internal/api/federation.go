@@ -792,6 +792,7 @@ func (s *Server) fedUpload(w http.ResponseWriter, r *http.Request) {
 			herr.Write(w, err)
 			return
 		}
+		defer s.disk.Keep(info.ID)
 		if err := s.st.RecordUpload(r.Context(), u.ID, info); err != nil {
 			herr.Write(w, err)
 			return

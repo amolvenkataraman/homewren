@@ -41,12 +41,13 @@ type Info struct {
 // thumbnails under dir/thumbs/ab/cd/<sha256>.jpg or .png.
 type Disk struct {
 	dir    string
-	mu     sync.Mutex // between an upload finding its file stored and RemoveOld
+	mu     sync.Mutex     // between an upload finding its file stored and removing it
+	held   map[string]int // files saved whose callers haven't said Keep or Discard yet
 	thumbs thumbState
 }
 
 func NewDisk(dataDir string) (*Disk, error) {
-	d := &Disk{dir: dataDir}
+	d := &Disk{dir: dataDir, held: map[string]int{}}
 	d.thumbs.inflight = map[string]*thumbCall{}
 	d.thumbs.slots = make(chan struct{}, 2)
 	for _, sub := range []string{"media", "thumbs", "tmp", "recordings"} {
@@ -75,12 +76,42 @@ var (
 	ErrEmpty    = errors.New("empty upload")
 )
 
-// renew marks a stored file as just uploaded, so that RemoveOld leaves it.
-func (d *Disk) renew(path string) bool {
+// hold notes that a caller is saving these bytes, and marks them as just
+// uploaded if they are stored already, so that RemoveOld leaves them.
+func (d *Disk) hold(id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.held[id]++
+	path := d.Path(id)
 	now := time.Now()
 	return os.Chtimes(path, now, now) == nil
+}
+
+func (d *Disk) release(id string) (last bool) {
+	if d.held[id]--; d.held[id] > 0 {
+		return false
+	}
+	delete(d.held, id)
+	return true
+}
+
+// Keep ends a Save whose file stays.
+func (d *Disk) Keep(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.release(id)
+}
+
+// Discard ends a Save whose file was refused, and removes the file unless
+// someone else is saving the same bytes right now (they decide then) or
+// recorded says that someone already has them.
+func (d *Disk) Discard(id string, recorded func() bool) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.release(id) || recorded() {
+		return nil
+	}
+	return d.Remove(id)
 }
 
 // RemoveOld removes a file that nothing refers to any more, unless the same
@@ -101,8 +132,9 @@ func IDOf(b []byte) string {
 }
 
 // Save streams r to a temp file while hashing, then renames it into place.
-// The same bytes always give the same id.
-func (d *Disk) Save(r io.Reader, declared string, max int64) (Info, error) {
+// The same bytes always give the same id. After a Save without an error the
+// caller says what becomes of the file, once that is settled: Keep or Discard.
+func (d *Disk) Save(r io.Reader, declared string, max int64) (saved Info, err error) {
 	tmp, err := os.CreateTemp(filepath.Join(d.dir, "tmp"), "up-*")
 	if err != nil {
 		return Info{}, err
@@ -141,10 +173,15 @@ func (d *Disk) Save(r io.Reader, declared string, max int64) (Info, error) {
 			}
 		}
 	}
-	dst := d.Path(info.ID)
-	if d.renew(dst) {
+	if d.hold(info.ID) {
 		return info, nil // already stored
 	}
+	defer func() {
+		if err != nil {
+			d.Keep(info.ID) // the caller gets no file to decide about
+		}
+	}()
+	dst := d.Path(info.ID)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 		return Info{}, err
 	}

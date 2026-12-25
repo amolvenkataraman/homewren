@@ -264,6 +264,7 @@ func (s *Server) keepRecording(ctx context.Context, id string, length time.Durat
 			s.dropUnrecorded(ctx, info.ID)
 			return nil
 		}
+		s.disk.Keep(info.ID)
 		if err != nil {
 			return err
 		}

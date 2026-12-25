@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -46,6 +47,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
+	defer s.disk.Keep(info.ID)
 	if err := s.st.RecordUpload(r.Context(), uid, info); err != nil {
 		herr.Write(w, err)
 		return
@@ -53,11 +55,15 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, info)
 }
 
-// dropUnrecorded removes a file just saved but refused, unless someone
-// already holds the same content.
+// dropUnrecorded ends the Save of a file that was refused, and removes it
+// unless someone already holds the same content, or is uploading it now.
 func (s *Server) dropUnrecorded(ctx context.Context, id string) {
-	if _, have, err := s.st.FileInfo(ctx, id); err == nil && !have {
-		s.disk.Remove(id)
+	err := s.disk.Discard(id, func() bool {
+		_, have, err := s.st.FileInfo(ctx, id)
+		return have || err != nil // when in doubt it stays
+	})
+	if err != nil {
+		log.Printf("media: removing %s: %v", id, err)
 	}
 }
 

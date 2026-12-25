@@ -190,6 +190,7 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request, up *store.XMPPUploa
 		herr.Write(w, herr.BadRequestf("upload failed"))
 		return
 	}
+	defer s.disk.Keep(info.ID)
 	if err := s.st.RecordUpload(r.Context(), *up.UserID, info); err != nil {
 		herr.Write(w, err)
 		return

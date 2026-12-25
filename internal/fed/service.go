@@ -1228,6 +1228,7 @@ func (f *Service) fetchFile(ctx context.Context, p store.FedPeer, id string) err
 	if err != nil {
 		return err
 	}
+	defer f.disk.Keep(info.ID)
 	return f.st.RecordFedFile(ctx, info)
 }
 
