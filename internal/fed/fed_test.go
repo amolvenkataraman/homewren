@@ -110,16 +110,62 @@ func TestOpenPeersStayOffPrivateAddresses(t *testing.T) {
 			c.Close()
 		}
 	}()
-	f := &Service{privHosts: map[string]bool{}}
+	f := &Service{private: map[string]string{}, http: http.DefaultClient}
 	dial := f.guardedDial(&net.Dialer{Timeout: time.Second})
 	if c, err := dial(context.Background(), "tcp", ln.Addr().String()); err == nil {
 		c.Close()
 		t.Fatal("an open-tier dial reached a loopback address")
 	}
-	f.allowPrivate("https://" + ln.Addr().String() + "/v1")
+	f.allowPrivate("b.example", "https://"+ln.Addr().String()+"/v1")
 	c, err := dial(context.Background(), "tcp", ln.Addr().String())
 	if err != nil {
 		t.Fatalf("a paired peer's private address was refused: %v", err)
 	}
 	c.Close()
+	// Only that address, and only while it is paired.
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if c, err := dial(context.Background(), "tcp", other.Addr().String()); err == nil {
+		c.Close()
+		t.Error("another port of the paired peer's host was reached")
+	}
+	undo := f.allowPrivate("b.example", "https://nas.lan/v1") // pairing again fails
+	undo()
+	if c, err := dial(context.Background(), "tcp", ln.Addr().String()); err != nil {
+		t.Errorf("a failed pairing took the peer's address away: %v", err)
+	} else {
+		c.Close()
+	}
+	f.Forget("b.example")
+	if c, err := dial(context.Background(), "tcp", ln.Addr().String()); err == nil {
+		c.Close()
+		t.Error("a removed peer's private address was still reached")
+	}
+}
+
+// The newer comparison code depends on both keys and on a nonce from each
+// side, and the commit on the nonce it stands for (spec §12.2).
+func TestSAS2AndCommit(t *testing.T) {
+	a, b := ident(t), ident(t)
+	secret := []byte(strings.Repeat("s", 32))
+	na, nb := a.pairNonce(secret, b.Pub), []byte("fedcba9876543210")
+	if len(na) != nonceSize || string(na) != string(a.pairNonce(secret, b.Pub)) || string(na) == string(b.pairNonce(secret, b.Pub)) {
+		t.Fatal("the inviter's nonce isn't its own and the same in both requests")
+	}
+	x := SAS2(a.Pub, b.Pub, secret, na, nb)
+	if len(x) != 7 || x[3] != ' ' {
+		t.Fatalf("code %q", x)
+	}
+	for _, y := range []string{SAS2(ident(t).Pub, b.Pub, secret, na, nb), SAS2(a.Pub, ident(t).Pub, secret, na, nb), SAS2(a.Pub, b.Pub, secret, na, na), SAS2(a.Pub, b.Pub, secret, nb, nb)} {
+		if x == y {
+			t.Fatal("a different key or nonce gave the same code (1 in 10^6: rerun)")
+		}
+	}
+	c := Commit(a.Pub, b.Pub, na)
+	if c != Commit(a.Pub, b.Pub, na) || c == Commit(a.Pub, b.Pub, nb) || c == Commit(a.Pub, a.Pub, na) {
+		t.Fatal("the commit doesn't stand for its nonce and keys")
+	}
 }

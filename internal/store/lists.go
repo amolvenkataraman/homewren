@@ -58,7 +58,7 @@ type ListInput struct {
 }
 
 func init() {
-	addCard(TypeList, FeatLists, cardKind{start: startList, text: listText, serve: serveList, adopt: adoptList})
+	addCard(TypeList, FeatLists, cardKind{start: startList, text: listText, serve: serveList, adopt: adoptList, keeps: sameList})
 }
 
 // listLine is a title or an item: one line of 1 to max code points.
@@ -139,6 +139,11 @@ func adoptList(_ *Store, m *Message) (any, error) {
 		l.Items[i].ID, l.Items[i].Done = it.ID, it.Done
 	}
 	return l, nil
+}
+
+func sameList(old, now []byte) bool {
+	var a, b listState
+	return json.Unmarshal(old, &a) == nil && json.Unmarshal(now, &b) == nil && a.Title == b.Title
 }
 
 // changeList changes a list; change returns false to leave it as it is.

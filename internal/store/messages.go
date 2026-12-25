@@ -582,23 +582,11 @@ func (s *Store) Edit(ctx context.Context, me User, msgID string, body *Body) (*M
 			return err
 		}
 		convID = conv
-		if sender != me.ID {
-			return herr.Forbiddenf("only the sender can edit")
+		if err := editable(sender == me.ID, typ, deleted, body); err != nil {
+			return err
 		}
 		if err := s.checkQuiet(ctx, tx, me.ID, conv); err != nil {
 			return err
-		}
-		if deleted {
-			return herr.BadRequestf("message is deleted")
-		}
-		if strings.HasPrefix(typ, "hcp.") {
-			return herr.BadRequestf("messages written by the server can't be edited")
-		}
-		if _, ok := cardKinds[typ]; ok {
-			return herr.BadRequestf("a " + typ + " is changed through its own endpoints")
-		}
-		if typ == "msg.text" && strings.TrimSpace(body.Text) == "" {
-			return herr.BadRequestf("msg.text needs body.text")
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO revisions (message_id, rev, body)
 			SELECT id, (SELECT coalesce(max(rev), 0) + 1 FROM revisions WHERE message_id=$1), coalesce(body, '{"text":""}')
@@ -616,6 +604,23 @@ func (s *Store) Edit(ctx context.Context, me User, msgID string, body *Body) (*M
 	}
 	m, err := s.Message(ctx, me.ID, msgID)
 	return m, seq, err
+}
+
+// editable: whether a message takes this new body, from its sender.
+func editable(own bool, typ string, deleted bool, body *Body) error {
+	switch {
+	case !own:
+		return herr.Forbiddenf("only the sender can edit")
+	case deleted:
+		return herr.BadRequestf("message is deleted")
+	case strings.HasPrefix(typ, "hcp."):
+		return herr.BadRequestf("messages written by the server can't be edited")
+	case cardKinds[typ].start != nil:
+		return herr.BadRequestf("a " + typ + " is changed through its own endpoints")
+	case typ == "msg.text" && strings.TrimSpace(body.Text) == "":
+		return herr.BadRequestf("msg.text needs body.text")
+	}
+	return nil
 }
 
 // purgeMessage tombstones a locked message: its body, files, reactions and

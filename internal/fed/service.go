@@ -19,13 +19,17 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
 
 	"hcpd/internal/herr"
+	"hcpd/internal/ids"
 	"hcpd/internal/limit"
 	"hcpd/internal/media"
 	"hcpd/internal/safe"
@@ -52,8 +56,15 @@ type Options struct {
 	// https://<domain>/.well-known/hcp). Tests point it at local servers.
 	DiscoveryURL func(domain string) string
 	UploadMax    int64
-	PollTimeout  time.Duration // long-poll wait per pull (default 25 s)
-	OpenKeyTTL   time.Duration // how long an open peer's key is cached (default 1 h)
+	// FilesMax is how many bytes of files one open-tier server may have
+	// stored here; a paired one, which an admin chose, ten times as many.
+	// 0: no limit.
+	FilesMax    int64
+	PollTimeout time.Duration // long-poll wait per pull (default 25 s)
+	OpenKeyTTL  time.Duration // how long an open peer's key is cached (default 1 h)
+	// Acquaintance is how long an open-tier server that shares no conversation
+	// with us is still pulled from after the last contact (default 10 min).
+	Acquaintance time.Duration
 	// OpenAllowPrivate lets open-tier connections reach loopback, private and
 	// link-local addresses. Off in production: an open peer is anyone with a
 	// domain, and its DNS must not steer this server into the household LAN.
@@ -83,14 +94,18 @@ type Service struct {
 	// verified yet can cause, for each address they come from.
 	lookups *limit.Limiter
 
+	fullMu sync.Mutex
+	full   map[string]time.Time // peers whose files went over FilesMax, and when that was last logged
+
 	down  downPeers // peers that couldn't be reached a moment ago (down.go)
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
-	// privHosts are the URL hosts of paired peers: the only hosts this server
-	// will dial at a private address (see Options.OpenAllowPrivate).
-	privHosts map[string]bool
-	loops     map[string]context.CancelFunc
-	ctx       context.Context
+	// private is the address (host:port) in each paired peer's URL, by domain:
+	// the only ones this server will dial on a private network (see
+	// Options.OpenAllowPrivate).
+	private map[string]string
+	loops   map[string]*pull
+	ctx     context.Context
 
 	wakeMu sync.Mutex
 	wakeCh chan struct{}
@@ -100,6 +115,9 @@ type Service struct {
 func New(st *store.Store, disk *media.Disk, id *Identity, opt Options) *Service {
 	if opt.PollTimeout == 0 {
 		opt.PollTimeout = 25 * time.Second
+	}
+	if opt.Acquaintance == 0 {
+		opt.Acquaintance = 10 * time.Minute
 	}
 	if opt.OpenKeyTTL == 0 {
 		opt.OpenKeyTTL = time.Hour
@@ -111,7 +129,7 @@ func New(st *store.Store, disk *media.Disk, id *Identity, opt Options) *Service 
 		opt.UploadMax = 26214400
 	}
 	dialer := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
-	f := &Service{privHosts: map[string]bool{}}
+	f := &Service{}
 	tr := &http.Transport{
 		DialContext:         thirdparty.DialContext(f.guardedDial(dialer)),
 		TLSClientConfig:     &tls.Config{RootCAs: opt.RootCAs, MinVersion: tls.VersionTLS12},
@@ -119,14 +137,17 @@ func New(st *store.Store, disk *media.Disk, id *Identity, opt Options) *Service 
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     90 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second,
+		// The size limits below count what a peer sends, so nothing may grow
+		// after it.
+		DisableCompression: true,
 	}
-	*f = Service{st: st, disk: disk, id: id, opt: opt, privHosts: f.privHosts,
+	*f = Service{st: st, disk: disk, id: id, opt: opt, private: map[string]string{},
 		http: &http.Client{
 			Transport: thirdparty.Transport(tr),
 			// A signature covers one path; never follow a redirect.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		locks: map[string]*sync.Mutex{}, loops: map[string]context.CancelFunc{}, wakeCh: make(chan struct{}),
+		locks: map[string]*sync.Mutex{}, loops: map[string]*pull{}, full: map[string]time.Time{}, wakeCh: make(chan struct{}),
 		lookups:  limit.New(20, 10*time.Second),
 		ClientIP: func(r *http.Request) string { return r.RemoteAddr }}
 	return f
@@ -141,10 +162,7 @@ func (f *Service) guardedDial(d *net.Dialer) func(ctx context.Context, network, 
 		if err != nil {
 			return nil, err
 		}
-		f.mu.Lock()
-		ok := f.opt.OpenAllowPrivate || f.privHosts[strings.ToLower(host)]
-		f.mu.Unlock()
-		if ok {
+		if f.opt.OpenAllowPrivate || f.isPaired(addr) {
 			return d.DialContext(ctx, network, addr)
 		}
 		g := *d
@@ -159,13 +177,49 @@ func (f *Service) guardedDial(d *net.Dialer) func(ctx context.Context, network, 
 	}
 }
 
-// allowPrivate records a paired peer's URL host.
-func (f *Service) allowPrivate(rawURL string) {
-	if u, err := url.Parse(rawURL); err == nil && u.Hostname() != "" {
-		f.mu.Lock()
-		f.privHosts[strings.ToLower(u.Hostname())] = true
-		f.mu.Unlock()
+// allowPrivate records a paired peer's address, and returns what undoes that.
+func (f *Service) allowPrivate(domain, rawURL string) (undo func()) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" {
+		return func() {}
 	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	old, had := f.private[domain]
+	f.private[domain] = strings.ToLower(net.JoinHostPort(u.Hostname(), port))
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if delete(f.private, domain); had {
+			f.private[domain] = old
+		}
+	}
+}
+
+func (f *Service) isPaired(addr string) bool {
+	addr = strings.ToLower(addr)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, a := range f.private {
+		if a == addr {
+			return true
+		}
+	}
+	return false
+}
+
+// Forget stops pulling from a peer an admin removed, and takes back its
+// permission to be on a private network.
+func (f *Service) Forget(domain string) {
+	f.StopLoop(domain)
+	f.mu.Lock()
+	delete(f.private, domain)
+	f.mu.Unlock()
+	f.http.CloseIdleConnections()
 }
 
 var nonPublicPrefixes = []netip.Prefix{
@@ -205,7 +259,8 @@ func (f *Service) Mode() string { return f.opt.Mode }
 func (f *Service) closedOK() bool { return f.opt.Mode == ModeClosed || f.opt.Mode == ModeBoth }
 func (f *Service) openOK() bool   { return f.opt.Mode == ModeOpen || f.opt.Mode == ModeBoth }
 
-// Start begins pulling from every enabled peer, until ctx ends.
+// Start begins pulling from every enabled peer, until ctx ends. An open-tier
+// server that shares no conversation with us is left until it is heard from.
 func (f *Service) Start(ctx context.Context) error {
 	f.mu.Lock()
 	f.ctx = ctx
@@ -216,7 +271,7 @@ func (f *Service) Start(ctx context.Context) error {
 	}
 	for _, p := range peers {
 		if p.Trust == store.TrustPaired {
-			f.allowPrivate(p.URL)
+			f.allowPrivate(p.Domain, p.URL)
 		}
 		if p.Status == "paired" {
 			f.EnsureLoop(p.Domain)
@@ -225,30 +280,105 @@ func (f *Service) Start(ctx context.Context) error {
 	return nil
 }
 
+// pull is one peer's running loop.
+type pull struct {
+	cancel context.CancelFunc
+	// For open-tier servers: when the server was last heard from or asked
+	// about, and whether it shares no conversation with us, as of the last
+	// round.
+	heard  time.Time
+	unsure bool
+}
+
+// Open-tier servers may be anyone, so pulling from them is limited: from
+// those that share a conversation with us, and for Options.Acquaintance after
+// the last contact from at most maxUnsure others, the latest first.
+const maxUnsure = 100
+
 // EnsureLoop starts the pull loop for a peer if it isn't running.
-func (f *Service) EnsureLoop(domain string) {
+func (f *Service) EnsureLoop(domain string) { f.ensure(domain, time.Time{}) }
+
+// Heard is EnsureLoop for a server that just wrote to us or that one of our
+// people is about to write to: it may have news, even if we share no
+// conversation yet.
+func (f *Service) Heard(domain string) { f.ensure(domain, time.Now()) }
+
+func (f *Service) ensure(domain string, heard time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.ctx == nil || f.loops[domain] != nil {
+	if f.ctx == nil {
 		return
 	}
+	if l := f.loops[domain]; l != nil {
+		if heard.After(l.heard) {
+			l.heard = heard
+		}
+		return
+	}
+	if !heard.IsZero() {
+		f.makeRoom()
+	}
 	ctx, cancel := context.WithCancel(f.ctx)
-	f.loops[domain] = cancel
+	l := &pull{cancel: cancel, heard: heard, unsure: !heard.IsZero()}
+	f.loops[domain] = l
 	go func() {
-		safe.Loop(ctx, "federation loop "+domain, func(ctx context.Context) { f.loop(ctx, domain) })
+		safe.Loop(ctx, "federation loop "+domain, func(ctx context.Context) { f.loop(ctx, domain, l) })
 		f.mu.Lock()
-		delete(f.loops, domain)
+		if f.loops[domain] == l {
+			delete(f.loops, domain)
+		}
 		f.mu.Unlock()
 		cancel()
 	}()
+}
+
+// makeRoom stops the loop of the server heard from longest ago among those
+// that share no conversation, when there are too many. The caller holds mu.
+func (f *Service) makeRoom() {
+	n, oldest := 0, ""
+	for d, l := range f.loops {
+		if l.unsure {
+			n++
+			if oldest == "" || l.heard.Before(f.loops[oldest].heard) {
+				oldest = d
+			}
+		}
+	}
+	if n >= maxUnsure {
+		f.loops[oldest].cancel()
+		delete(f.loops, oldest)
+	}
+}
+
+// goOn reports whether to go on pulling from a server: always from a paired
+// one, from an open-tier one while there is a reason to. When there is none,
+// its loop is gone the same moment, so the next Heard starts another.
+func (f *Service) goOn(ctx context.Context, p store.FedPeer, l *pull) bool {
+	domain, shares := p.Domain, p.Trust == store.TrustPaired
+	var err error
+	if !shares {
+		shares, err = f.st.SharesConversation(ctx, domain)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err == nil {
+		l.unsure = !shares
+	}
+	if err != nil || shares || time.Since(l.heard) < f.opt.Acquaintance {
+		return true
+	}
+	if f.loops[domain] == l {
+		delete(f.loops, domain)
+	}
+	return false
 }
 
 // StopLoop stops pulling from a peer (removed or disabled).
 func (f *Service) StopLoop(domain string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if c := f.loops[domain]; c != nil {
-		c()
+	if l := f.loops[domain]; l != nil {
+		l.cancel()
 		delete(f.loops, domain)
 	}
 }
@@ -293,25 +423,72 @@ func Unavailable(msg string) *herr.Error {
 	return &herr.Error{Code: store.CodeFedUnavailable, Message: msg, HTTP: http.StatusServiceUnavailable}
 }
 
-// Err turns an error response into a protocol error with the peer's code.
+// peerCodes are the error codes of another server that mean the same to our
+// people, with their status (spec §12.6).
+var peerCodes = map[string]int{
+	herr.BadRequest: 400, herr.NotFound: 404, herr.Forbidden: 403, herr.PolicyRestricted: 403, herr.RateLimited: 429,
+	herr.GroupSize: 409, herr.UploadSize: 413, herr.UploadQuota: 413, herr.ConflictTxn: 409, herr.ConflictCall: 409,
+	herr.BotNotAllowed:    403,
+	store.CodeReachDenied: 403, store.CodeFedUnpaired: 403, store.CodePeerNotAllowed: 403,
+}
+
+// Err turns an error response into a protocol error. Only codes about the
+// request itself keep their meaning. Anything about signing in (another
+// server can't end a session here), about the connection to that server, or without a known
+// code becomes federation.unavailable, or bad_request when that server
+// wouldn't take the same request later either.
 func (r *Resp) Err() error {
 	if r.Status < 400 {
 		return nil
 	}
 	var eb struct {
-		Error struct{ Code, Message string } `json:"error"`
+		Error struct {
+			Code, Message string
+			RetryAfter    int `json:"retry_after"`
+		} `json:"error"`
 	}
-	if json.Unmarshal(r.Body, &eb) != nil || eb.Error.Code == "" {
-		return Unavailable(fmt.Sprintf("the other server answered %d", r.Status))
+	json.Unmarshal(r.Body, &eb)
+	msg := cleanText(eb.Error.Message, maxPeerText)
+	if status, ok := peerCodes[eb.Error.Code]; ok {
+		return &herr.Error{Code: eb.Error.Code, Message: msg, HTTP: status, RetryAfter: min(max(eb.Error.RetryAfter, 0), 3600)}
 	}
-	if eb.Error.Code == "internal" {
-		return Unavailable("the other server failed: " + eb.Error.Message)
+	if msg == "" {
+		msg = "no reason given"
 	}
-	return &herr.Error{Code: eb.Error.Code, Message: eb.Error.Message, HTTP: r.Status}
+	msg = fmt.Sprintf("the other server answered %d: %s", r.Status, msg)
+	if r.Status < 500 && r.Status != http.StatusUnauthorized && eb.Error.Code != herr.EventsResync && !strings.HasPrefix(eb.Error.Code, "auth.") {
+		return herr.BadRequestf(msg)
+	}
+	return Unavailable(msg)
 }
 
-// do sends one signed request to baseURL+path and verifies the signed answer with key.
-func (f *Service) do(ctx context.Context, baseURL string, key ed25519.PublicKey, to, method, path string, body []byte, hdr http.Header) (*Resp, error) {
+// result records how a pull went, for the admin's list of servers.
+func (f *Service) result(ctx context.Context, domain string, err error) {
+	if err != nil {
+		err = errors.New(cleanText(err.Error(), 500))
+	}
+	f.st.FedPeerResult(context.WithoutCancel(ctx), domain, err)
+}
+
+// How much of an answer is read (spec §12.3). Files may be as large as
+// uploads here.
+const (
+	maxAnswer = 4 << 20  // anything but the two below
+	maxFeed   = 32 << 20 // GET /fed/events: older servers end a batch by count only
+	maxEvents = 500      // and at most this many events
+	// minGap is how long the pull loop waits before it asks again after an
+	// answer that came at once and brought nothing.
+	minGap = time.Second
+)
+
+// tooLarge: a peer's answer is over its limit.
+type tooLarge struct{ why string }
+
+func (e tooLarge) Error() string { return e.why }
+
+// do sends one signed request to baseURL+path and verifies the signed answer
+// with key. An answer of more than max bytes is an error.
+func (f *Service) do(ctx context.Context, baseURL string, key ed25519.PublicKey, to, method, path string, body []byte, hdr http.Header, max int64) (*Resp, error) {
 	if !strings.HasPrefix(baseURL, "https://") {
 		return nil, errors.New("federation runs only over https://")
 	}
@@ -336,9 +513,15 @@ func (f *Service) do(ctx context.Context, baseURL string, key ed25519.PublicKey,
 		return nil, err
 	}
 	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, f.opt.UploadMax+1<<20))
+	if res.ContentLength > max {
+		return nil, tooLarge{fmt.Sprintf("%s answered with %d bytes, more than the %d allowed here", to, res.ContentLength, max)}
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, max+1))
 	if err != nil {
 		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, tooLarge{fmt.Sprintf("%s answered with more than the %d bytes allowed here", to, max)}
 	}
 	if err := VerifyResponse(key, sig, res.StatusCode, b, res.Header.Get(HdrSig)); err != nil {
 		return nil, fmt.Errorf("%s answered without a valid signature (%d)", to, res.StatusCode)
@@ -348,7 +531,7 @@ func (f *Service) do(ctx context.Context, baseURL string, key ed25519.PublicKey,
 
 // Do sends a signed request to a peer.
 func (f *Service) Do(ctx context.Context, p store.FedPeer, method, path string, body []byte, hdr http.Header) (*Resp, error) {
-	return f.do(ctx, p.URL, p.Key, p.Domain, method, path, body, hdr)
+	return f.do(ctx, p.URL, p.Key, p.Domain, method, path, body, hdr, maxAnswer)
 }
 
 // usablePeer returns the peer for a domain, fetching an open peer's key when
@@ -512,6 +695,10 @@ func (f *Service) verifyDomain(ctx context.Context, domain string, key ed25519.P
 	return nil
 }
 
+// maxStrangers is how many open-tier servers without a shared conversation are
+// remembered; the ones verified longest ago are forgotten first.
+const maxStrangers = 1000
+
 // openPeer learns an open-tier peer from its discovery document (spec
 // §12.1): the key and federation URL published at
 // https://<domain>/.well-known/hcp, served with a certificate valid for the
@@ -558,22 +745,38 @@ func (f *Service) openPeer(ctx context.Context, domain string) (store.FedPeer, e
 	if err := f.st.SaveFedPeer(ctx, p); err != nil {
 		return p, err
 	}
-	p, _, err = f.st.FedPeer(ctx, domain) // a paired record wins over what we just learned
-	if err == nil && p.Status == "paired" {
-		f.EnsureLoop(domain)
+	if err := f.st.PruneOpenPeers(ctx, domain, maxStrangers); err != nil {
+		log.Printf("federation: forgetting open servers: %v", err)
 	}
+	p, _, err = f.st.FedPeer(ctx, domain) // a paired record wins over what we just learned
 	return p, err
+}
+
+// errStranger is the one refusal for a request that names a server this one
+// doesn't know and for one that a known server didn't sign, so that nobody
+// can ask which servers those are.
+func errStranger() error {
+	return store.ErrUnpaired("this server doesn't federate with the server you name, or that server didn't sign this request")
 }
 
 // Authenticate checks an incoming server-to-server request: from a paired
 // peer with its pinned key, or (open tier) from any HCP server whose
-// published key signed it.
-func (f *Service) Authenticate(ctx context.Context, r *http.Request, body []byte) (store.FedPeer, error) {
-	p, err := f.PeerFor(ctx, r)
-	if err != nil {
-		return p, err
+// published key signed it. It needs no body: the request says what the body
+// hashes to (HCP-Fed-Hash) or has none, and the caller checks sum once the
+// body is read. An older server's request says neither: sum is "", nothing is
+// proven yet, and the caller has VerifyHash check the signature after reading.
+func (f *Service) Authenticate(ctx context.Context, r *http.Request) (p store.FedPeer, sum string, err error) {
+	if p, err = f.PeerFor(ctx, r); err != nil {
+		return p, "", err
 	}
-	return f.VerifyHash(ctx, r, p, bodyHash(body))
+	if sum = strings.ToLower(r.Header.Get(HdrHash)); sum == "" && r.ContentLength == 0 {
+		sum = bodyHash(nil)
+	}
+	if sum == "" {
+		return p, "", nil
+	}
+	p, err = f.VerifyHash(ctx, r, p, sum)
+	return p, sum, err
 }
 
 // PeerFor is the half of Authenticate that needs no body: the request is
@@ -595,7 +798,14 @@ func (f *Service) PeerFor(ctx context.Context, r *http.Request) (store.FedPeer, 
 	if !known && f.openOK() && !f.lookups.Allow(limit.IPKey(f.ClientIP(r))) {
 		return store.FedPeer{}, &herr.Error{Code: herr.RateLimited, Message: "too many servers to verify, try again shortly", RetryAfter: 10}
 	}
-	return f.usablePeer(ctx, from)
+	p, err = f.usablePeer(ctx, from)
+	if e := herr.As(err); e != nil && e.Code != store.CodeFedUnavailable {
+		if !known && f.openOK() {
+			log.Printf("federation: refused a request in the name of %s: %s", from, cleanText(e.Message, maxPeerText))
+		}
+		return p, errStranger()
+	}
+	return p, err
 }
 
 // VerifyHash is the other half: the signature over the body, given its
@@ -605,7 +815,7 @@ func (f *Service) VerifyHash(ctx context.Context, r *http.Request, p store.FedPe
 	if errors.Is(err, ErrBadSignature) && p.Trust == store.TrustOpen && f.openOK() {
 		// The open peer may have a new key: refetch once.
 		if !f.lookups.Allow(limit.IPKey(f.ClientIP(r))) {
-			return p, store.ErrUnpaired(err.Error())
+			return p, errStranger()
 		}
 		var err2 error
 		if p, err2 = f.openPeer(ctx, p.Domain); err2 == nil {
@@ -615,8 +825,9 @@ func (f *Service) VerifyHash(ctx context.Context, r *http.Request, p store.FedPe
 		}
 	}
 	if err != nil {
-		return p, store.ErrUnpaired(err.Error())
+		return p, errStranger()
 	}
+	f.Heard(p.Domain)
 	return p, nil
 }
 
@@ -635,13 +846,32 @@ func (f *Service) CreateInvite(ctx context.Context, adminID string) (Invite, tim
 	return Invite{URL: f.opt.URL, Domain: f.opt.Domain, Key: KeyString(f.id.Pub), Secret: b64.EncodeToString(secret)}, exp, nil
 }
 
-// pairReq is the body of POST /fed/pair.
+// pairReq is the body of POST /fed/pair and of its answer. Pairing takes two
+// of them (spec §12.2): the joiner asks, the inviter answers with a commit to
+// its nonce; the joiner sends its own nonce, the inviter reveals the one it
+// committed to. Neither side can then steer the comparison code.
 type pairReq struct {
-	Nonce  string `json:"nonce,omitempty"` // the inviting server's answer only: 16 random bytes, base64url (SAS)
+	V      int    `json:"v,omitempty"`      // pairV; absent from servers that know only the older, single exchange
+	Commit string `json:"commit,omitempty"` // the inviter's first answer: Commit of its nonce, base64url
+	Nonce  string `json:"nonce,omitempty"`  // 16 random bytes, base64url: the joiner's in its second request, the inviter's in its last answer
 	Secret string `json:"secret"`
 	Domain string `json:"domain"`
 	URL    string `json:"url"`
 	Key    string `json:"key"`
+}
+
+// pairV is the pairing exchange this server speaks.
+const pairV = 2
+
+// errOldPairing: the other server speaks only the older exchange, whose
+// code one side alone decides, and its domain doesn't vouch for its key.
+func errOldPairing(domain string, err error) error {
+	why := err.Error()
+	if e := herr.As(err); e != nil {
+		why = e.Message
+	}
+	return herr.Forbiddenf(domain + " runs an older version, whose comparison code doesn't prove enough by itself, so its domain has to confirm its key, and that failed (" +
+		cleanText(why, maxPeerText) + "). Update that server, then pair again")
 }
 
 // Pair uses another server's invite (the joining side): it contacts the
@@ -683,37 +913,93 @@ func (f *Service) Pair(ctx context.Context, invite string) (store.FedPeer, error
 		}
 	}
 	// An admin pasted this invite, so its URL may be on the LAN or a VPN.
-	f.allowPrivate(inv.URL)
-	body, _ := json.Marshal(pairReq{Secret: inv.Secret, Domain: f.opt.Domain, URL: f.opt.URL, Key: KeyString(f.id.Pub)})
-	rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	res, err := f.do(rctx, inv.URL, key, inv.Domain, "POST", "/fed/pair", body, nil)
-	if err != nil {
-		var tp *thirdparty.Error
-		if errors.As(err, &tp) {
-			return store.FedPeer{}, &herr.Error{Code: herr.TransportThirdParty, Message: tp.Error(), HTTP: 403}
+	undo := f.allowPrivate(inv.Domain, inv.URL)
+	paired := false
+	defer func() {
+		if !paired {
+			undo()
 		}
-		return store.FedPeer{}, Unavailable("couldn't reach " + inv.Domain + ": " + err.Error())
+	}()
+	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	ask := func(nonce []byte) (pairReq, error) {
+		body, _ := json.Marshal(pairReq{V: pairV, Nonce: b64.EncodeToString(nonce), Secret: inv.Secret, Domain: f.opt.Domain, URL: f.opt.URL, Key: KeyString(f.id.Pub)})
+		var out pairReq
+		res, err := f.do(rctx, inv.URL, key, inv.Domain, "POST", "/fed/pair", body, nil, maxAnswer)
+		if err != nil {
+			var tp *thirdparty.Error
+			if errors.As(err, &tp) {
+				return out, &herr.Error{Code: herr.TransportThirdParty, Message: tp.Error(), HTTP: 403}
+			}
+			return out, Unavailable("couldn't reach " + inv.Domain + ": " + err.Error())
+		}
+		if err := res.Err(); err != nil {
+			return out, err
+		}
+		if err := json.Unmarshal(res.Body, &out); err != nil || out.Key != inv.Key || !strings.EqualFold(out.Domain, inv.Domain) {
+			return out, herr.BadRequestf("the inviting server answered with a different identity")
+		}
+		return out, nil
 	}
-	if err := res.Err(); err != nil {
+	out, err := ask(nil)
+	if err != nil {
 		return store.FedPeer{}, err
 	}
-	var out pairReq
-	if err := json.Unmarshal(res.Body, &out); err != nil || out.Key != inv.Key || !strings.EqualFold(out.Domain, inv.Domain) {
-		return store.FedPeer{}, herr.BadRequestf("the inviting server answered with a different identity")
+	var code string
+	if out.Commit == "" {
+		// An older server: it alone chose what the code is made of, so the
+		// code proves nothing to this side. Its domain has to.
+		nonce, err := b64.DecodeString(out.Nonce)
+		if err != nil || len(nonce) != nonceSize {
+			return store.FedPeer{}, herr.BadRequestf("the inviting server's answer has no pairing nonce")
+		}
+		if err := f.verifyDomain(ctx, inv.Domain, key); err != nil {
+			return store.FedPeer{}, errOldPairing(inv.Domain, err)
+		}
+		code = SAS(f.id.Pub, key, secret, nonce)
+	} else {
+		commit := out.Commit
+		mine := make([]byte, nonceSize) // chosen after the commit arrived
+		if _, err := rand.Read(mine); err != nil {
+			return store.FedPeer{}, err
+		}
+		if out, err = ask(mine); err != nil {
+			return store.FedPeer{}, err
+		}
+		theirs, err := b64.DecodeString(out.Nonce)
+		if err != nil || len(theirs) != nonceSize || commit != Commit(key, f.id.Pub, theirs) {
+			return store.FedPeer{}, herr.Forbiddenf("the inviting server changed its answer during pairing; someone may be in between. Make a new invite and try again")
+		}
+		code = SAS2(key, f.id.Pub, secret, theirs, mine)
 	}
-	nonce, err := b64.DecodeString(out.Nonce)
-	if err != nil || len(nonce) != 16 {
-		return store.FedPeer{}, herr.BadRequestf("the inviting server's answer has no pairing nonce")
-	}
-	p := store.FedPeer{Domain: inv.Domain, URL: inv.URL, Key: key, SAS: SAS(f.id.Pub, key, secret, nonce), Trust: store.TrustPaired, Status: "paired"}
+	p := store.FedPeer{Domain: inv.Domain, URL: inv.URL, Key: key, SAS: code, Trust: store.TrustPaired, Status: "paired"}
 	if err := f.st.SaveFedPeer(ctx, p); err != nil {
 		return p, err
 	}
+	paired = true
 	f.EnsureLoop(p.Domain)
 	p, _, err = f.st.FedPeer(ctx, p.Domain)
 	return p, err
 }
+
+// cleanText makes text from another server fit to show, store and log: valid,
+// on one line, without control characters, at most max characters.
+func cleanText(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > max {
+		s = string(r[:max]) + "…"
+	}
+	return s
+}
+
+// maxPeerText is how much of an error message from another server is kept.
+const maxPeerText = 300
 
 func errInvite() error { return herr.Forbiddenf("that invite is unknown, used or expired") }
 
@@ -757,9 +1043,24 @@ func (f *Service) AcceptPair(ctx context.Context, r *http.Request, body []byte) 
 	if err := f.st.FedPeerKeyOK(ctx, req.Domain, key); err != nil {
 		return nil, err
 	}
-	if f.opt.VerifyDomain {
+	old := req.V < pairV
+	if f.opt.VerifyDomain || old {
 		if err := f.verifyDomain(ctx, req.Domain, key); err != nil {
+			if old {
+				err = errOldPairing(req.Domain, err)
+			}
 			return nil, err
+		}
+	}
+	mine := f.id.pairNonce(secret, key)
+	if !old && req.Nonce == "" {
+		// The first request: nothing is stored or spent, only promised.
+		return json.Marshal(pairReq{V: pairV, Commit: Commit(f.id.Pub, key, mine), Domain: f.opt.Domain, URL: f.opt.URL, Key: KeyString(f.id.Pub)})
+	}
+	var theirs []byte
+	if !old {
+		if theirs, err = b64.DecodeString(req.Nonce); err != nil || len(theirs) != nonceSize {
+			return nil, herr.BadRequestf("bad pairing nonce")
 		}
 	}
 	ok, err := f.st.UseFedInvite(ctx, SecretHash(secret), req.Domain)
@@ -769,18 +1070,18 @@ func (f *Service) AcceptPair(ctx context.Context, r *http.Request, body []byte) 
 	if !ok {
 		return nil, errInvite()
 	}
-	// Chosen only now, after the joiner's key arrived (see SAS).
-	nonce := make([]byte, 16)
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, err
+	// The invite is spent, so this nonce is revealed to nobody else.
+	code := SAS2(f.id.Pub, key, secret, mine, theirs)
+	if old {
+		code = SAS(f.id.Pub, key, secret, mine)
 	}
-	p := store.FedPeer{Domain: req.Domain, URL: req.URL, Key: key, SAS: SAS(f.id.Pub, key, secret, nonce), Trust: store.TrustPaired, Status: "paired"}
+	p := store.FedPeer{Domain: req.Domain, URL: req.URL, Key: key, SAS: code, Trust: store.TrustPaired, Status: "paired"}
 	if err := f.st.SaveFedPeer(ctx, p); err != nil {
 		return nil, err
 	}
-	f.allowPrivate(p.URL)
+	f.allowPrivate(p.Domain, p.URL)
 	f.EnsureLoop(p.Domain)
-	return json.Marshal(pairReq{Nonce: b64.EncodeToString(nonce), Domain: f.opt.Domain, URL: f.opt.URL, Key: KeyString(f.id.Pub)})
+	return json.Marshal(pairReq{Nonce: b64.EncodeToString(mine), Domain: f.opt.Domain, URL: f.opt.URL, Key: KeyString(f.id.Pub)})
 }
 
 // --- remote users ---
@@ -799,6 +1100,9 @@ func (f *Service) EnsureRemoteUser(ctx context.Context, addr, as string) (store.
 	}
 	full, lp, dom := ref.Key, ref.LP, ref.Domain
 	if u, ok, err := f.st.RemoteUser(ctx, full); err != nil || ok {
+		if ok && ref.Network == store.NetworkHCP {
+			f.Heard(dom) // our next pull tells them we have something for them
+		}
 		return u, ok, err
 	}
 	if ref.Network == store.NetworkXMPP {
@@ -810,7 +1114,9 @@ func (f *Service) EnsureRemoteUser(ctx context.Context, addr, as string) (store.
 		return u, true, err
 	}
 	p, err := f.usablePeer(ctx, dom)
-	if err != nil {
+	if err == nil {
+		f.Heard(dom)
+	} else {
 		// No HCP server there: someone on another network (XMPP), if this
 		// server reaches one. A server that is only down is not a reason.
 		if fb := f.fallback.Load(); fb != nil && IsNotHCP(err) && !ref.Explicit {
@@ -843,6 +1149,21 @@ func (f *Service) EnsureRemoteUser(ctx context.Context, addr, as string) (store.
 	return u, true, err
 }
 
+// EnsureRemoteUserFor is EnsureRemoteUser on behalf of a person on another
+// server (add_member, §12.6). Anyone new on a third server is a request to a
+// domain that server chose, so it can cause only so many.
+func (f *Service) EnsureRemoteUserFor(ctx context.Context, peer, addr, as string) error {
+	if ref, ok := f.st.ParseRemote(addr); ok && ref.Domain != peer {
+		if _, known, err := f.st.RemoteUser(ctx, ref.Key); err != nil {
+			return err
+		} else if !known && !f.lookups.Allow("peer "+peer) {
+			return &herr.Error{Code: herr.RateLimited, Message: "your server asked for too many new people at once, try again shortly", RetryAfter: 10}
+		}
+	}
+	_, _, err := f.EnsureRemoteUser(ctx, addr, as)
+	return err
+}
+
 // --- pulling (spec §12.5) ---
 
 // ProtocolVersion is the HCP protocol version this server speaks.
@@ -872,6 +1193,9 @@ func (f *Service) SendPresence(ctx context.Context, domain string, body []byte) 
 	return res.Err()
 }
 
+// featureRE is a feature's name (spec §2.1).
+var featureRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
 // refreshInfo learns a peer's version and federated features.
 func (f *Service) refreshInfo(ctx context.Context, p store.FedPeer) error {
 	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -887,22 +1211,31 @@ func (f *Service) refreshInfo(ctx context.Context, p store.FedPeer) error {
 	if err := json.Unmarshal(res.Body, &in); err != nil {
 		return err
 	}
-	if in.Features == nil {
-		in.Features = []string{}
+	features := []string{}
+	for _, x := range in.Features {
+		if featureRE.MatchString(x) && !slices.Contains(features, x) && len(features) < 64 {
+			features = append(features, x)
+		}
 	}
-	return f.st.SetFedPeerInfo(ctx, p.Domain, in.Version, in.Features)
+	return f.st.SetFedPeerInfo(ctx, p.Domain, cleanText(in.Version, 32), features)
 }
 
 // InfoRefresh is how often a peer's features are refreshed.
 const InfoRefresh = 6 * time.Hour
 
-func (f *Service) loop(ctx context.Context, domain string) {
+func (f *Service) loop(ctx context.Context, domain string, l *pull) {
 	backoff := time.Second
 	var lastInfo time.Time
 	for ctx.Err() == nil {
 		p, ok, err := f.st.FedPeer(ctx, domain)
-		if err == nil && (!ok || p.Status != "paired") {
+		if err == nil && (!ok || p.Status != "paired" || p.Trust == store.TrustOpen && !f.openOK()) {
 			return
+		}
+		if err == nil {
+			if !f.goOn(ctx, p, l) {
+				return
+			}
+			p, err = f.usablePeer(ctx, domain) // looks an open peer's key up again when it is an hour old
 		}
 		if err == nil && time.Since(lastInfo) > InfoRefresh {
 			if ierr := f.refreshInfo(ctx, p); ierr != nil {
@@ -911,27 +1244,37 @@ func (f *Service) loop(ctx context.Context, domain string) {
 				lastInfo = time.Now()
 				// A signed round trip worked: the link is up even while the
 				// first long poll below is still waiting for events.
-				f.st.FedPeerResult(context.WithoutCancel(ctx), domain, nil)
+				f.result(ctx, domain, nil)
 			}
 		}
+		asked, brought := time.Now(), false
 		if err == nil {
 			var cur int64
 			if cur, err = f.st.FedCursor(ctx, domain); err == nil {
 				var fd feed
 				if fd, err = f.fetch(ctx, p, cur, f.opt.PollTimeout); err == nil {
-					l := f.peerLock(domain)
-					l.Lock()
+					pl := f.peerLock(domain)
+					pl.Lock()
 					err = f.applyLocked(ctx, p, fd)
-					l.Unlock()
+					pl.Unlock()
+					for _, e := range fd.Events {
+						brought = brought || e.Seq > cur
+					}
 				}
 			}
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		f.st.FedPeerResult(context.WithoutCancel(ctx), domain, err)
+		f.result(ctx, domain, err)
 		if err == nil {
 			backoff = time.Second
+			if gap := min(minGap, f.opt.PollTimeout) - time.Since(asked); !brought && gap > 0 {
+				select {
+				case <-ctx.Done():
+				case <-time.After(gap):
+				}
+			}
 			continue
 		}
 		log.Printf("federation: pulling from %s: %v (retrying in %v)", domain, err, backoff)
@@ -959,7 +1302,7 @@ func (f *Service) fetch(ctx context.Context, p store.FedPeer, after int64, wait 
 	var fd feed
 	rctx, cancel := context.WithTimeout(ctx, wait+20*time.Second)
 	defer cancel()
-	res, err := f.Do(rctx, p, "GET", fmt.Sprintf("/fed/events?after=%d&timeout=%d", after, int(wait/time.Second)), nil, nil)
+	res, err := f.do(rctx, p.URL, p.Key, p.Domain, "GET", fmt.Sprintf("/fed/events?after=%d&timeout=%d", after, int(wait/time.Second)), nil, nil, maxFeed)
 	if err != nil {
 		return fd, err
 	}
@@ -970,6 +1313,9 @@ func (f *Service) fetch(ctx context.Context, p store.FedPeer, after int64, wait 
 	f.st.SetFedPeerVia(ctx, p.Domain, thirdparty.ProxyIn(res.Header))
 	if err := json.Unmarshal(res.Body, &fd); err != nil {
 		return fd, err
+	}
+	if len(fd.Events) > maxEvents {
+		return feed{}, fmt.Errorf("%s sent %d events at once, more than the %d allowed", p.Domain, len(fd.Events), maxEvents)
 	}
 	return fd, nil
 }
@@ -1105,6 +1451,9 @@ func (f *Service) applyOne(ctx context.Context, p store.FedPeer, e store.Event) 
 		return f.st.SetFedCursor(ctx, p.Domain, e.Seq)
 	}
 	convID := *e.Conv
+	if !ids.ValidConv(convID) {
+		return f.st.SetFedCursor(ctx, p.Domain, e.Seq)
+	}
 	host, exists, err := f.st.ConvHost(ctx, convID)
 	if err != nil {
 		return err
@@ -1129,20 +1478,21 @@ func (f *Service) applyOne(ctx context.Context, p store.FedPeer, e store.Event) 
 	}
 	if strings.HasPrefix(e.Type, "msg.") {
 		var m store.Message
-		if json.Unmarshal(e.Data, &m) == nil && !m.Deleted && len(m.Files) > 0 {
-			// Not for a message that won't be kept (spec §6.10).
-			full, err := f.st.RequestFull(ctx, convID)
+		if json.Unmarshal(e.Data, &m) == nil && !m.Deleted && len(m.Files) > 0 && !f.ours(m.From.Addr) {
+			// Only once someone here really takes part (spec §12.7): the files of
+			// a request come when it is accepted (FetchHeld).
+			want, err := f.st.FedWantsFiles(ctx, convID)
 			if err != nil {
 				return err
 			}
 			for _, fr := range m.Files[:min(len(m.Files), maxFetch)] {
-				if full {
+				if !want {
 					break
 				}
 				err := f.fetchFile(ctx, p, fr.ID)
 				var gone noFile
 				if errors.As(err, &gone) {
-					log.Printf("federation: %s has no file for message %s: %v", p.Domain, m.ID, err)
+					log.Printf("federation: %s has no file for message %q: %v", p.Domain, m.ID, err)
 				} else if err != nil {
 					return err
 				}
@@ -1152,12 +1502,72 @@ func (f *Service) applyOne(ctx context.Context, p store.FedPeer, e store.Event) 
 	res, err := f.st.ApplyFedEvent(ctx, p.Domain, e)
 	if err != nil {
 		if skippable(err) {
-			log.Printf("federation: skipped %s %d from %s: %v", e.Type, e.Seq, p.Domain, err)
+			log.Printf("federation: skipped %q %d from %s: %v", e.Type, e.Seq, p.Domain, err)
 			return f.st.SetFedCursor(ctx, p.Domain, e.Seq)
 		}
 		return err
 	}
 	f.notify(res)
+	return nil
+}
+
+// ours: an address on this server. Its people's files are here already.
+func (f *Service) ours(addr string) bool {
+	_, dom, _ := strings.Cut(strings.ToLower(strings.TrimSpace(addr)), "@")
+	return dom == f.opt.Domain
+}
+
+// FetchHeld brings the files of a replica that weren't fetched while it was
+// only a request (spec §12.7), after someone accepted it. It works in the
+// background and tries again for about an hour when the host is away.
+func (f *Service) FetchHeld(host, convID string) {
+	f.mu.Lock()
+	ctx := f.ctx
+	f.mu.Unlock()
+	if ctx == nil {
+		return
+	}
+	go safe.Run("files of an accepted request", func() {
+		var err error
+		for _, wait := range []time.Duration{0, 10 * time.Second, time.Minute, 10 * time.Minute, time.Hour} {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			if err = f.fetchHeld(ctx, host, convID); err == nil {
+				return
+			}
+		}
+		log.Printf("federation: the files of %s from %s: %v", convID, host, err)
+	})
+}
+
+func (f *Service) fetchHeld(ctx context.Context, host, convID string) error {
+	missing, err := f.st.FedFilesMissing(ctx, convID)
+	if err != nil || len(missing) == 0 {
+		return err
+	}
+	p, err := f.usablePeer(ctx, host)
+	if err != nil {
+		return err
+	}
+	for _, m := range missing {
+		if want, err := f.st.FedWantsFiles(ctx, convID); err != nil || !want {
+			return err
+		}
+		for _, id := range m.Files[:min(len(m.Files), maxFetch)] {
+			var gone noFile
+			if err := f.fetchFile(ctx, p, id); err != nil && !errors.As(err, &gone) {
+				return err
+			}
+		}
+		res, err := f.st.AttachFedFiles(ctx, p.Domain, convID, m.Msg)
+		if err != nil {
+			return err
+		}
+		f.notify(res)
+	}
 	return nil
 }
 
@@ -1195,20 +1605,50 @@ func (f *Service) snapshot(ctx context.Context, p store.FedPeer, convID string) 
 	return &c, nil
 }
 
-// fetchFile downloads a file from the host (GET /fed/media/{id}) unless it
-// is already here, and checks its hash. The error is a noFile when asking
-// again wouldn't help.
+// roomFor: a peer's files may take up size more bytes here (Options.FilesMax).
+func (f *Service) roomFor(ctx context.Context, p store.FedPeer, size int64) error {
+	most := f.opt.FilesMax
+	if p.Trust == store.TrustPaired {
+		most *= 10
+	}
+	if most <= 0 {
+		return nil
+	}
+	used, err := f.st.FedFilesUsed(ctx, p.Domain)
+	if err != nil || used+size <= most {
+		return err
+	}
+	f.fullMu.Lock()
+	defer f.fullMu.Unlock()
+	if time.Since(f.full[p.Domain]) > 24*time.Hour {
+		f.full[p.Domain] = time.Now()
+		log.Printf("WARNING: files from %s take up %d MiB here, the most one server may have (HCP_UPLOAD_QUOTA). New ones aren't stored until some are deleted.", p.Domain, used>>20)
+	}
+	return noFile{"files from " + p.Domain + " take up as much room as one server may have here"}
+}
+
+// fetchFile downloads a file from the host (GET /fed/media/{id}) unless the
+// host gave it to us before, and checks its hash. A file that is here for
+// other reasons is asked for too, so the host learns nothing from being
+// asked. The error is a noFile when asking again wouldn't help.
 func (f *Service) fetchFile(ctx context.Context, p store.FedPeer, id string) error {
-	if _, ok, err := f.st.FileInfo(ctx, id); err != nil {
+	if ok, err := f.st.HasFedFile(ctx, p.Domain, id); err != nil {
 		return err
 	} else if ok {
 		if _, err := os.Stat(f.disk.Path(id)); err == nil {
 			return nil
 		}
 	}
+	if err := f.roomFor(ctx, p, 1); err != nil {
+		return err
+	}
 	rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	res, err := f.Do(rctx, p, "GET", "/fed/media/"+id, nil, nil)
+	res, err := f.do(rctx, p.URL, p.Key, p.Domain, "GET", "/fed/media/"+id, nil, nil, max(f.opt.UploadMax, maxAnswer))
+	var large tooLarge
+	if errors.As(err, &large) {
+		return noFile{large.why + " (HCP_UPLOAD_MAX)"}
+	}
 	if err != nil {
 		return err
 	}
@@ -1224,12 +1664,15 @@ func (f *Service) fetchFile(ctx context.Context, p store.FedPeer, id string) err
 	if media.IDOf(res.Body) != id { // before it touches the disk
 		return noFile{"the wrong bytes for " + id}
 	}
+	if err := f.roomFor(ctx, p, int64(len(res.Body))); err != nil {
+		return err
+	}
 	info, err := f.disk.Save(bytes.NewReader(res.Body), res.Header.Get("Content-Type"), f.opt.UploadMax)
 	if err != nil {
 		return err
 	}
 	defer f.disk.Keep(info.ID)
-	return f.st.RecordFedFile(ctx, info)
+	return f.st.RecordFedFile(ctx, p.Domain, info)
 }
 
 // PushFile uploads a file one of this server's users is sending to a

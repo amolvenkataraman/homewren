@@ -264,6 +264,30 @@ func (s *Store) UserByLocalpart(ctx context.Context, lp string) (User, error) {
 	return u, err
 }
 
+// VisibleUser is UserByLocalpart for someone asking about an address: people
+// here, public bots and their own, their own bridges, and whomever they are
+// or were in a conversation with. Anyone else, such as a contact of someone
+// else in the household, is not_found, like a missing one (spec §6.10).
+func (s *Store) VisibleUser(ctx context.Context, viewerID, lp string) (User, error) {
+	u, err := s.UserByLocalpart(ctx, lp)
+	if err != nil {
+		return u, err
+	}
+	var ok bool
+	err = s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id=$2 AND kind='person' AND domain IS NULL)
+		OR EXISTS (SELECT 1 FROM bots WHERE user_id=$2 AND (public OR owner_id=$1))
+		OR EXISTS (SELECT 1 FROM bridges WHERE user_id=$2 AND owner_id=$1)
+		OR EXISTS (SELECT 1 FROM members a JOIN members b ON b.conv_id = a.conv_id WHERE a.user_id=$1 AND a.hold IS NULL AND b.user_id=$2 AND b.hold IS NULL
+			AND NOT EXISTS (SELECT 1 FROM bridges WHERE user_id=$2))`, viewerID, u.ID).Scan(&ok)
+	if err != nil {
+		return User{}, err
+	}
+	if !ok {
+		return User{}, herr.NotFoundf("no such user")
+	}
+	return u, nil
+}
+
 // ArchiveQuery is a MAM query (XEP-0313) mapped onto history paging.
 type ArchiveQuery struct {
 	Conv     string // a group's archive; empty: the viewer's direct conversations

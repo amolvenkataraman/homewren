@@ -3,6 +3,9 @@
 package api
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -71,7 +74,31 @@ type loginReq struct {
 	Password   string `json:"password"`
 	DeviceName string `json:"device_name"`
 	Platform   string `json:"platform"` // mobile, desktop or web (spec §6.12)
+	// KnownDevice is the hex SHA-256 of a token this account got on this
+	// device before, also one that has ended: proof that the person signed in
+	// here, so others' wrong guesses don't make them wait (spec §5).
+	KnownDevice string `json:"known_device"`
 }
+
+// signInPlace is what a password check counts against: the device, if it
+// proves the account signed in on it before, else the address. known: the
+// account signed in from there, so guesses made elsewhere don't matter.
+func (s *Server) signInPlace(ctx context.Context, lp, ip, proof string) (place string, known bool, err error) {
+	if h, err := hex.DecodeString(proof); err == nil && len(h) == sha256.Size {
+		dev, err := s.st.DeviceOnce(ctx, lp, h)
+		if err != nil {
+			return "", false, err
+		}
+		if dev != "" {
+			return devicePlace(dev), true, nil
+		}
+	}
+	place = limit.IPKey(ip)
+	known, err = s.st.KnownPlace(ctx, lp, place)
+	return place, known, err
+}
+
+func devicePlace(dev string) string { return "device " + dev }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var req loginReq
@@ -85,16 +112,23 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		limit.LogFailure("http", ip, lp, reason)
 		herr.Write(w, &herr.Error{Code: herr.RateLimited, Message: "too many attempts, try again shortly", RetryAfter: wait})
 	}
-	// Per address (IPv6 by /64), then per account whoever asks: the same
+	// Per address (IPv6 by /64) or known device, then per account: the same
 	// answer for accounts that don't exist, so it reveals nothing.
-	if !s.limit.Allow("login:" + limit.IPKey(ip)) {
+	place, known, err := s.signInPlace(r.Context(), lp, ip, req.KnownDevice)
+	if err != nil {
+		herr.Write(w, err)
+		return
+	}
+	if !s.limit.Allow("login:" + place) {
 		tooMany("rate_limited", 6)
 		return
 	}
-	if d := s.fails.Wait(lp); d > 0 {
-		tooMany("backoff", limit.RetryAfter(d))
+	try, wait := s.fails.Begin(lp, place, known)
+	if wait > 0 {
+		tooMany("backoff", limit.RetryAfter(wait))
 		return
 	}
+	defer try.Cancel()
 	busy := func() {
 		limit.LogFailure("http", ip, lp, "busy")
 		herr.Write(w, auth.ErrBusy)
@@ -106,7 +140,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 				busy()
 				return
 			}
-			s.fails.Fail(lp)
+			try.Fail()
 			limit.LogFailure("http", ip, lp, "unknown_user")
 		}
 		herr.Write(w, err)
@@ -118,12 +152,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		s.fails.Fail(lp)
+		try.Fail()
 		limit.LogFailure("http", ip, lp, "wrong_password")
 		herr.Write(w, herr.New(herr.AuthInvalid, "wrong username or password"))
 		return
 	}
-	s.fails.Success(lp)
+	try.OK()
 	if disabled { // only after the password check, so it reveals nothing to guessers
 		limit.LogFailure("http", ip, lp, "disabled")
 		herr.Write(w, herr.New(herr.AuthDisabled, "this account is disabled"))
@@ -150,6 +184,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
+	s.st.NotePlace(r.Context(), u.ID, limit.IPKey(ip))
 	writeJSON(w, 200, map[string]any{"token": tok, "device": map[string]string{"id": dev, "name": name}, "user": u})
 }
 
@@ -256,6 +291,8 @@ func (s *Server) createConv(w http.ResponseWriter, r *http.Request) {
 	if created {
 		status = http.StatusCreated
 		s.notify(r.Context(), c.ID)
+	} else {
+		s.fedAccepted(c) // starting a chat that was a request accepts it
 	}
 	writeJSON(w, status, c)
 }

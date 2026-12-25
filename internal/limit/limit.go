@@ -2,7 +2,7 @@
 
 // Package limit holds the small in-memory rate limiters shared by the HTTP
 // API and the XMPP front door: per-address token buckets (IPv6 keyed by /64)
-// and a per-account backoff after failed passwords.
+// and a backoff after failed passwords, per account and place.
 package limit
 
 import (
@@ -132,10 +132,17 @@ func (l *Limiter) evict(now time.Time) {
 // maxUser is the longest name Backoff remembers (usernames are at most 64).
 const maxUser = 64
 
-// Backoff slows down password guessing against one account, whichever
-// addresses the guesses come from. After Free failures in a row, each further
-// failure makes the account wait Base, then twice that, and so on up to Max.
-// A success clears it. Failures older than Forget are forgotten.
+// Backoff slows down password guessing against one account. After Free
+// failures in a row, each further failure imposes a wait of Base, then twice
+// that, and so on up to Max. A success clears it. Failures older than Forget
+// are forgotten.
+//
+// It counts twice, so that a stranger's guesses never keep the person out
+// (Begin): each place guesses come from (an address, or a device that proved
+// it signed in before) has its own count, and the account has one for all the
+// places it doesn't know. The account's count goes by places, not guesses, so
+// one address alone never makes anyone else wait; and a place the account
+// signed in from before doesn't wait for it at all.
 //
 // Callers key it by the username as typed (lower-cased), whether or not the
 // account exists, and answer a waiting account exactly as they would an
@@ -148,14 +155,17 @@ type Backoff struct {
 
 	mu  sync.Mutex
 	max int
-	m   map[string]*strike
+	m   map[string]*strike // by account, and by account + "\x00" + place
+	n   int                // numbers attempts that count by themselves
 	now func() time.Time
 }
 
 type strike struct {
-	fails int
-	last  time.Time // last failure
-	until time.Time // no attempt before this
+	fails   int
+	last    time.Time       // last failure
+	until   time.Time       // no attempt before this
+	pending map[string]int  // attempts being checked now, by what they count as
+	seen    map[string]bool // what counted already, while there are free failures left
 }
 
 // Defaults for NewBackoff: 5 free failures, then 1 s doubling up to 10 min;
@@ -173,71 +183,195 @@ func NewBackoff() *Backoff {
 		max: DefaultMax, m: map[string]*strike{}, now: time.Now}
 }
 
-// Wait is how long the account must wait before the next attempt (0: now).
-func (b *Backoff) Wait(user string) time.Duration {
+// Attempt is a password being checked. It counts from Begin on, so guesses
+// sent at the same moment can't all pass before the first one fails. End it
+// with Fail or OK; Cancel (safe to defer) ends one that wasn't checked.
+type Attempt struct {
+	b    *Backoff
+	keys []attemptKey
+}
+
+type attemptKey struct{ key, as string }
+
+// Begin starts checking a password for user from a place, or says how long to
+// wait first (nil Attempt). known: the account signed in from there before,
+// so only the place's own failures count.
+func (b *Backoff) Begin(user, place string, known bool) (*Attempt, time.Duration) {
+	if len(user) > maxUser { // no account has such a name, and it would take our memory
+		return &Attempt{}, 0
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	s := b.m[user]
+	b.n++
+	at := &Attempt{b: b, keys: []attemptKey{{user + "\x00" + place, strconv.Itoa(b.n)}}}
+	if !known {
+		at.keys = append(at.keys, attemptKey{user, place})
+	}
+	now := b.now()
+	var wait time.Duration
+	for _, k := range at.keys {
+		wait = max(wait, b.waitLocked(k.key, k.as, now))
+	}
+	if wait > 0 {
+		return nil, wait
+	}
+	for _, k := range at.keys {
+		s := b.strikeLocked(k.key, now)
+		if s.pending == nil {
+			s.pending = map[string]int{}
+		}
+		s.pending[k.as]++
+	}
+	return at, 0
+}
+
+func (a *Attempt) end(done func(s *strike, k attemptKey, now time.Time)) {
+	if a.b == nil {
+		return
+	}
+	b := a.b
+	a.b = nil
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	for _, k := range a.keys {
+		s := b.m[k.key]
+		if s == nil {
+			s = b.strikeLocked(k.key, now) // cleared meanwhile
+		}
+		if s.pending[k.as]--; s.pending[k.as] <= 0 {
+			delete(s.pending, k.as)
+		}
+		if done != nil {
+			done(s, k, now)
+		}
+		if s.fails == 0 && len(s.pending) == 0 {
+			delete(b.m, k.key)
+		}
+	}
+}
+
+// Fail ends an attempt with a wrong password.
+func (a *Attempt) Fail() {
+	b := a.b
+	a.end(func(s *strike, k attemptKey, now time.Time) {
+		if s.fails <= b.Free && s.seen[k.as] {
+			s.last = now
+			return
+		}
+		b.failLocked(s, k.as, now)
+	})
+}
+
+// OK ends an attempt with the right password: the failures it waited behind
+// are cleared.
+func (a *Attempt) OK() {
+	a.end(func(s *strike, _ attemptKey, _ time.Time) { s.clear() })
+}
+
+// Cancel ends an attempt whose password wasn't checked; after Fail or OK it
+// does nothing.
+func (a *Attempt) Cancel() { a.end(nil) }
+
+func (s *strike) clear() { s.fails, s.seen, s.last, s.until = 0, nil, time.Time{}, time.Time{} }
+
+// waitLocked is how long an attempt that counts as `as` must wait.
+func (b *Backoff) waitLocked(key, as string, now time.Time) time.Duration {
+	s := b.m[key]
 	if s == nil {
 		return 0
 	}
-	now := b.now()
-	if now.Sub(s.last) >= b.Forget {
-		delete(b.m, user)
-		return 0
+	if s.fails > 0 && now.Sub(s.last) >= b.Forget {
+		s.clear()
 	}
 	if d := s.until.Sub(now); d > 0 {
 		return d
 	}
+	switch busy := len(s.pending); {
+	case s.fails > b.Free && busy > 0: // one at a time now
+		return b.Base
+	case s.fails <= b.Free && s.fails+busy > b.Free && s.pending[as] == 0 && !s.seen[as]:
+		return b.Base // those being checked may all be wrong
+	}
 	return 0
 }
 
-// Fail records a failed password and returns the wait it now imposes.
-func (b *Backoff) Fail(user string) time.Duration {
-	if len(user) > maxUser { // no account has such a name, and it would take our memory
-		return 0
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	now := b.now()
-	s := b.m[user]
-	if s != nil && now.Sub(s.last) >= b.Forget {
-		s = nil
-	}
+func (b *Backoff) strikeLocked(key string, now time.Time) *strike {
+	s := b.m[key]
 	if s == nil {
 		if len(b.m) >= b.max {
 			b.evict(now)
 		}
 		s = &strike{}
-		b.m[user] = s
+		b.m[key] = s
+	}
+	return s
+}
+
+func (b *Backoff) failLocked(s *strike, as string, now time.Time) time.Duration {
+	if s.fails > 0 && now.Sub(s.last) >= b.Forget {
+		s.clear()
 	}
 	s.fails++
 	s.last = now
 	if s.fails <= b.Free {
+		if s.seen == nil {
+			s.seen = map[string]bool{}
+		}
+		s.seen[as] = true
 		return 0
 	}
+	s.seen = nil // from here on every failure counts
 	d := b.Base
 	for i := s.fails - b.Free - 1; i > 0 && d < b.Max; i-- {
 		d *= 2
 	}
-	if d > b.Max {
-		d = b.Max
-	}
+	d = min(d, b.Max)
 	s.until = now.Add(d)
 	return d
 }
 
-// Success clears the account's failures.
+// Wait is how long the account makes a place it doesn't know wait (0: now).
+func (b *Backoff) Wait(user string) time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.waitLocked(user, "", b.now())
+}
+
+// Fail records a failed password from one more place the account doesn't
+// know, and returns the wait it now imposes on such places.
+func (b *Backoff) Fail(user string) time.Duration {
+	if len(user) > maxUser {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	b.n++
+	return b.failLocked(b.strikeLocked(user, now), strconv.Itoa(b.n), now)
+}
+
+// Success clears the account's failures, from every place.
 func (b *Backoff) Success(user string) {
 	b.mu.Lock()
-	delete(b.m, user)
-	b.mu.Unlock()
+	defer b.mu.Unlock()
+	for k, s := range b.m {
+		if k == user || strings.HasPrefix(k, user+"\x00") {
+			s.clear()
+			if len(s.pending) == 0 {
+				delete(b.m, k)
+			}
+		}
+	}
 }
 
 func (b *Backoff) evict(now time.Time) {
 	var oldest string
 	var oldestT time.Time
 	for k, s := range b.m {
+		if len(s.pending) > 0 {
+			continue
+		}
 		if now.Sub(s.last) >= b.Forget || (s.fails <= b.Free && now.Sub(s.last) >= time.Minute) {
 			delete(b.m, k)
 			continue

@@ -769,6 +769,9 @@ func (s *Store) checkBotJoin(ctx context.Context, q querier, convID, adderID, us
 	if s.BotOf(adderID) != nil {
 		return errBot("bots can't add bots")
 	}
+	if !b.User.Bot.Public && b.OwnerID != adderID {
+		return errBot("only its owner can add that bot") // no name: it is the owner's business
+	}
 	switch {
 	case b.Disabled:
 		return errBot(b.DisplayName + " is disabled by an admin")
@@ -777,8 +780,6 @@ func (s *Store) checkBotJoin(ctx context.Context, q querier, convID, adderID, us
 	case b.Blocked():
 		r := b.refusedHost()
 		return errBot(b.DisplayName + " sends what it reads to " + r.Host + ", a refused third party; an admin must approve it before it can join conversations")
-	case !b.User.Bot.Public && b.OwnerID != adderID:
-		return errBot("only its owner can add " + b.DisplayName)
 	}
 	if convID != "" {
 		role, ok, err := memberRole(ctx, q, convID, adderID)

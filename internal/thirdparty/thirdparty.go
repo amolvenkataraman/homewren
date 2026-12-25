@@ -476,6 +476,13 @@ func (g guarded) RoundTrip(r *http.Request) (*http.Response, error) {
 	return g.base.RoundTrip(r)
 }
 
+// CloseIdleConnections lets http.Client.CloseIdleConnections through.
+func (g guarded) CloseIdleConnections() {
+	if c, ok := g.base.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
+}
+
 // DialContext wraps a dial function the same way, for clients that dial
 // themselves (it sees the host before DNS resolution).
 func DialContext(dial func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {

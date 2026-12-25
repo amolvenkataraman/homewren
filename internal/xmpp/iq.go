@@ -183,7 +183,7 @@ func (ss *session) handleIQ(iq *Element) {
 // contactIQ answers iqs addressed to another user's JID on this server. With
 // no XMPP presence-based forwarding of iqs, only disco and ping are answered.
 func (ss *session) contactIQ(iq, q *Element, to jid) {
-	u, err := ss.srv.st.UserByLocalpart(ss.ctx, to.user())
+	u, err := ss.srv.st.VisibleUser(ss.ctx, ss.user.ID, to.user())
 	if err != nil {
 		ss.iqErr(iq, "cancel", "item-not-found", "")
 		return

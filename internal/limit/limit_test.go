@@ -160,3 +160,81 @@ func TestTakeSaysWhenToComeBack(t *testing.T) {
 		t.Fatalf("second: %v, wait %d s", ok, wait)
 	}
 }
+
+// One place's wrong guesses make that place wait and nobody else.
+func TestBackoffOnePlaceDoesNotLockOthersOut(t *testing.T) {
+	now := time.Unix(1000, 0)
+	b := NewBackoff()
+	b.now = func() time.Time { return now }
+	checked := 0
+	for i := 0; i < 200; i++ { // 200 tries over 100 minutes
+		if at, wait := b.Begin("alice", "stranger", false); wait == 0 {
+			checked++
+			at.Fail()
+		}
+		now = now.Add(30 * time.Second)
+	}
+	if checked < 6 || checked > 25 {
+		t.Fatalf("%d guesses from one place were checked, want the free ones and then few", checked)
+	}
+	if at, wait := b.Begin("alice", "elsewhere", false); wait != 0 {
+		t.Fatalf("a place that guessed nothing waits %v", wait)
+	} else {
+		at.OK()
+	}
+	if _, wait := b.Begin("alice", "stranger", false); wait == 0 {
+		t.Fatal("the guessing place still waits after someone else signed in")
+	}
+}
+
+// Guesses from many places make unknown places wait, not known ones.
+func TestBackoffKnownPlaceDoesNotWait(t *testing.T) {
+	b := NewBackoff()
+	for i := 0; i < 50; i++ {
+		if at, _ := b.Begin("alice", fmt.Sprint("p", i), false); at != nil {
+			at.Fail()
+		}
+	}
+	if _, wait := b.Begin("alice", "new", false); wait == 0 {
+		t.Fatal("an unknown place must wait")
+	}
+	for i := 0; i <= BackoffFree; i++ {
+		at, wait := b.Begin("alice", "home", true)
+		if wait != 0 {
+			t.Fatalf("known place, try %d: wait %v", i, wait)
+		}
+		at.Fail()
+	}
+	if _, wait := b.Begin("alice", "home", true); wait == 0 {
+		t.Fatal("a known place waits for its own failures")
+	}
+}
+
+// Guesses sent together count before they are checked.
+func TestBackoffCountsAttemptsUnderWay(t *testing.T) {
+	b := NewBackoff()
+	var all []*Attempt
+	for i := 0; i < 60; i++ {
+		if at, _ := b.Begin("alice", fmt.Sprint("p", i), false); at != nil {
+			all = append(all, at)
+		}
+	}
+	if len(all) != BackoffFree+1 {
+		t.Fatalf("%d at once, want %d", len(all), BackoffFree+1)
+	}
+	for _, at := range all[1:] {
+		at.Cancel()
+		at.Cancel()
+	}
+	all[0].OK()
+	if len(b.m) != 0 {
+		t.Fatalf("%d entries left after all ended well", len(b.m))
+	}
+	for i := 0; i <= BackoffFree; i++ {
+		at, _ := b.Begin("bob", "p", false)
+		at.Fail()
+	}
+	if _, wait := b.Begin("bob", "p", false); wait <= 0 {
+		t.Fatalf("wait %v after the free failures", wait)
+	}
+}

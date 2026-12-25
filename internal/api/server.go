@@ -35,14 +35,17 @@ import (
 var Version = "0.1.0"
 
 type Server struct {
-	cfg   config.Config
-	st    *store.Store
-	hub   *hub.Hub
-	disk  *media.Disk
-	recs  recordings
-	limit *limiter
-	fails *limit.Backoff // per-account backoff after wrong passwords, shared with XMPP (LoginBackoff)
-	mux   *http.ServeMux
+	cfg      config.Config
+	st       *store.Store
+	hub      *hub.Hub
+	disk     *media.Disk
+	recs     recordings
+	limit    *limiter
+	fails    *limit.Backoff // backoff after wrong passwords, shared with XMPP (LoginBackoff)
+	places   placesNoted    // where people's sessions were used today (notePlace)
+	unproven unproven       // fed/media uploads from older servers (fedUpload)
+	fedEdits [64]sync.Mutex // edits forwarded to hosts, by message (forward)
+	mux      *http.ServeMux
 
 	// OnCallLeft hears that someone hung up, not just dropped off (xmpp.Server.CallLeft).
 	OnCallLeft func(call, user string)
@@ -110,7 +113,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	// bridgeAct resolves bridges' HCP-Act-As (bridges.go); botGate keeps
 	// bots' tokens to what bots may do (bots.go).
 	a := func(fn http.HandlerFunc) http.HandlerFunc {
-		return auth.Middleware(st, s.noteProxy(s.bridgeAct(s.botGate(s.fedRoute(fn)))))
+		return auth.Middleware(st, s.notePlace(s.noteProxy(s.bridgeAct(s.botGate(s.fedRoute(fn))))))
 	}
 	m := s.mux
 	m.HandleFunc("GET /healthz", s.healthz)
@@ -443,6 +446,43 @@ func (s *Server) clientIP(r *http.Request) string {
 		}
 	}
 	return a.String()
+}
+
+// placesNoted remembers which places were written down today, so that isn't
+// done on every request.
+type placesNoted struct {
+	mu  sync.Mutex
+	day int64
+	m   map[string]bool
+}
+
+// notePlace writes down, once a day, that a person's session is in use at
+// this address: from there they can sign in whatever strangers guess elsewhere
+// (signInPlace). Bots and bridges have no password.
+func (s *Server) notePlace(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p := principal(r)
+		if p.User.Kind == "" && s.st.BridgeOfUser(p.User.ID) == nil && !bridgehost.IsPrivate(r) {
+			place := limit.IPKey(s.clientIP(r))
+			if s.places.first(p.User.ID+" "+place, time.Now().Unix()/86400) {
+				s.st.NotePlace(r.Context(), p.User.ID, place)
+			}
+		}
+		next(w, r)
+	}
+}
+
+func (n *placesNoted) first(k string, day int64) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.day != day || len(n.m) >= limit.DefaultMax {
+		n.day, n.m = day, map[string]bool{}
+	}
+	if n.m[k] {
+		return false
+	}
+	n.m[k] = true
+	return true
 }
 
 // limiter is a token bucket per key (internal/limit: stale buckets are

@@ -117,9 +117,10 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			lp = plain
 		}
-		u, err := s.st.UserByLocalpart(ctx, lp)
-		if b := s.st.BridgeOfUser(u.ID); err == nil && b != nil && b.OwnerID != me.ID {
-			err = herr.NotFoundf("") // a bridge's own user exists only for its owner (§10.1)
+		u, err := s.st.VisibleUser(ctx, me.ID, lp)
+		if e := herr.As(err); err != nil && (e == nil || e.Code != herr.NotFound) {
+			herr.Write(w, err)
+			return
 		}
 		if err != nil {
 			herr.Write(w, herr.NotFoundf("no such user: "+lp))
@@ -380,6 +381,7 @@ func (s *Server) acceptRequest(w http.ResponseWriter, r *http.Request) {
 	// Everyone in the conversation, its bridge or gateway included, hears the
 	// new member (member.added), and the gateway joins the room now.
 	s.notify(r.Context(), r.PathValue("conv"), me.ID)
+	s.fedAccepted(c)
 	writeJSON(w, 200, c)
 }
 

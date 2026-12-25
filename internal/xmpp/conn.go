@@ -320,15 +320,24 @@ func (c *xconn) sasl(ctx context.Context, el *Element) (bool, error) {
 	if authz != "" && parseJID(authz).bare() != lp+"@"+s.cfg.Domain {
 		return fail("invalid-authzid", "")
 	}
-	// Per-account backoff (finding 2): keyed by the name as typed, whether
-	// or not the account exists, and answered the same either way.
-	if w := s.backoff.Wait(lp); w > 0 {
+	// Backoff (finding 2): keyed by the name as typed, whether or not the
+	// account exists, and answered the same either way. An address the person
+	// was signed in at before isn't held up by guesses made elsewhere: apps
+	// sign in again at every reconnect.
+	place := limit.IPKey(host)
+	known, err := s.st.KnownPlace(ctx, lp, place)
+	if err != nil {
+		return false, err
+	}
+	try, wait := s.backoff.Begin(lp, place, known)
+	if wait > 0 {
 		limit.LogFailure("xmpp", host, lp, "backoff")
 		return fail("temporary-auth-failure", "too many attempts, try again shortly")
 	}
+	defer try.Cancel()
 	// wrong fails a guess: the same for a missing account and a wrong password.
 	wrong := func(reason string) (bool, error) {
-		s.backoff.Fail(lp)
+		try.Fail()
 		limit.LogFailure("xmpp", host, lp, reason)
 		return fail("not-authorized", "")
 	}
@@ -363,7 +372,8 @@ func (c *xconn) sasl(ctx context.Context, el *Element) (bool, error) {
 		limit.LogFailure("xmpp", host, lp, "disabled")
 		return fail("account-disabled", "this account is disabled")
 	}
-	s.backoff.Success(lp)
+	try.OK()
+	s.st.NotePlace(ctx, u.ID, place)
 	c.user, c.hash = &u, hash
 	c.preAuth() // the same time again to bind or resume: nothing can revoke it until then
 	return true, c.writeString(`<success xmlns="` + nsSASL + `"/>`)

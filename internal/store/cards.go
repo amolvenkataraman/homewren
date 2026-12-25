@@ -30,6 +30,9 @@ type cardKind struct {
 	// adopt is the state a conversation's host describes in m; nil when it
 	// describes none (an older server).
 	adopt func(s *Store, m *Message) (any, error)
+	// keeps: a new state still says what the sender asked. Only votes, ticks
+	// and items are everyone's to change.
+	keeps func(old, now []byte) bool
 }
 
 // cardKinds is filled in by each kind's file.
@@ -81,6 +84,17 @@ func (s *Store) adoptCard(m *Message) ([]byte, error) {
 	return json.Marshal(state)
 }
 
+// ownCard is a card one of our people sent to a host, and its fallback: as
+// they wrote it, with what others did with it at the host since.
+func ownCard(in *SendInput, hosts []byte) ([]byte, *string, error) {
+	raw, text, err := newCard(in)
+	if err != nil || raw == nil || hosts == nil || !cardKinds[in.Type].keeps(raw, hosts) {
+		return raw, text, err
+	}
+	t, err := cardKinds[in.Type].text(hosts)
+	return hosts, &t, err
+}
+
 // storedAddr is an address in a host's card as cards keep it: bare for this
 // server's people, qualified for others. serve turns it back with s.addr.
 func (s *Store) storedAddr(addr string) string {
@@ -120,6 +134,9 @@ func (s *Store) changeCard(ctx context.Context, me User, msgID, typ string, chan
 		}
 		if is != typ || old == nil {
 			return herr.BadRequestf("that message is not a " + typ)
+		}
+		if err := s.checkQuiet(ctx, tx, me.ID, conv); err != nil { // spec §6.13
+			return err
 		}
 		state, err := change(old, sender, role)
 		if err != nil || state == nil {

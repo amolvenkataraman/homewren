@@ -4,7 +4,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"log"
 	"strings"
 	"time"
 
@@ -84,6 +86,58 @@ func (s *Store) CreateDevice(ctx context.Context, userID, hash, name string, tok
 		return err
 	})
 	return id, err
+}
+
+// --- where people sign in from ---
+
+// Places kept per person: the newest ones used in the last 60 days.
+const maxPlaces = 50
+
+// placeHash is what is stored of an address. It is salted with the person's
+// id so that nobody reads where people were by looking at the table; someone
+// who tries out every IPv4 address still finds it.
+func placeHash(userID, place string) []byte {
+	h := sha256.Sum256([]byte("place\x00" + userID + "\x00" + place))
+	return h[:]
+}
+
+// NotePlace writes down that a person is signed in at an address. A failure
+// costs only that they are treated as a stranger there, so it is logged.
+func (s *Store) NotePlace(ctx context.Context, userID, place string) {
+	_, err := s.Pool.Exec(ctx, `INSERT INTO sign_in_places (user_id, place) VALUES ($1, $2)
+		ON CONFLICT (user_id, place) DO UPDATE SET last_used = now()`, userID, placeHash(userID, place))
+	if err == nil {
+		_, err = s.Pool.Exec(ctx, `DELETE FROM sign_in_places WHERE user_id=$1 AND (last_used < now() - interval '60 days'
+			OR place NOT IN (SELECT place FROM sign_in_places WHERE user_id=$1 ORDER BY last_used DESC LIMIT $2))`, userID, maxPlaces)
+	}
+	if err != nil {
+		log.Printf("noting a sign-in place: %v", err)
+	}
+}
+
+// KnownPlace reports whether a person was signed in at an address before.
+func (s *Store) KnownPlace(ctx context.Context, lp, place string) (bool, error) {
+	var uid string
+	err := s.Pool.QueryRow(ctx, `SELECT id FROM users WHERE localpart=$1 AND kind='person' AND domain IS NULL`, lp).Scan(&uid)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	var ok bool // asked for a missing account too: the same work
+	err = s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sign_in_places WHERE user_id=$1 AND place=$2 AND last_used > now() - interval '60 days')`,
+		uid, placeHash(uid, place)).Scan(&ok)
+	return ok, err
+}
+
+// DeviceOnce finds the session of a person that a token's hash belongs to,
+// ended or not ("" if none).
+func (s *Store) DeviceOnce(ctx context.Context, lp string, tokenHash []byte) (string, error) {
+	var dev string
+	err := s.Pool.QueryRow(ctx, `SELECT d.id FROM devices d JOIN users u ON u.id = d.user_id
+		WHERE d.token_hash=$1 AND u.localpart=$2 AND u.kind='person' AND u.domain IS NULL`, tokenHash, lp).Scan(&dev)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return dev, err
 }
 
 // DeviceByToken resolves a bearer token hash to its device and user.

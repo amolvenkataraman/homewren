@@ -7,10 +7,12 @@
 // `api` value as the base URL for every call. All calls are cross-origin
 // fetches with a bearer token (no cookies). The server, API base and token
 // are kept in localStorage (prototype); logging out forgets the token but
-// keeps the server as the default for next time.
+// keeps the server as the default for next time, and a hash that says this
+// browser signed in before (rememberDevice).
 
 import type { Discovery, User } from './types'
 import type { LocalAccess, LocalAddress } from './addresses'
+import { rememberDevice } from './knowndevice'
 import { RefusedError, reportServerRefused, trustPending, trustServer } from './guard'
 import { ThirdPartyError, assertNotRefused, normalizeHost, refused, setServerList, type BlockedEntry } from './thirdparty'
 
@@ -89,6 +91,7 @@ export function saveSession(s: Session) {
   trust(s)
   localStorage.setItem(SESSION_KEY, JSON.stringify(s))
   localStorage.setItem(SERVER_KEY, s.origin)
+  void rememberDevice(s.origin, s.user.addr, s.token)
 }
 
 export function updateSessionUser(user: User) {

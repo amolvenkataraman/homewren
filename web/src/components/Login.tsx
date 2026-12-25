@@ -9,6 +9,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { ApiError, NetworkError, api, deviceName, discover, lastServer, saveSession, serverOrigin } from '../lib/api'
+import { knownDevice } from '../lib/knowndevice'
 import { reportServerRefused } from '../lib/guard'
 import { ThirdPartyError, assertNotRefused, hostWarning, type TpWarning } from '../lib/thirdparty'
 import { accept, serverWarnings, unaccepted } from '../lib/tpwarn'
@@ -103,10 +104,11 @@ export default function Login({ note, onDone }: { note: string; onDone: () => vo
           body: { username: user, password, ...(displayName.trim() ? { display_name: displayName.trim() } : {}) },
         })
       }
+      const known = knownDevice(origin, user)
       const r = await api<{ token: string; device: { id: string; name: string }; user: User }>('POST', '/auth/login', {
         base: d.api,
         auth: false,
-        body: { username: user, password, device_name: deviceName(), platform: 'web' },
+        body: { username: user, password, device_name: deviceName(), platform: 'web', ...(known ? { known_device: known } : {}) },
       })
       saveSession({
         origin, api: d.api, token: r.token, deviceId: r.device.id, user: r.user, disc: d,

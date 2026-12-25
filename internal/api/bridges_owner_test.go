@@ -425,7 +425,7 @@ func TestB22SharedIdentity(t *testing.T) {
 			t.Fatalf("%s sees %+v", tc.br.bridge.User, list)
 		}
 	}
-	// remote_id is the network's: another address can't take it.
+	// A bridge has one address for a remote_id.
 	_, err = b.call("PUT", "/v1/bridge/users/"+url.PathEscape("matrix/dave2:remote.example"), "", map[string]any{"display_name": "X", "remote_id": "@dave:remote.example"}, nil)
 	errCode(t, err, "conflict.username")
 	// A Discord bridge can't name Matrix people.
@@ -433,6 +433,68 @@ func TestB22SharedIdentity(t *testing.T) {
 	_, err = d.call("PUT", "/v1/bridge/users/"+url.PathEscape("matrix/eve:x.example"), "", map[string]any{"display_name": "Eve"}, nil)
 	errCode(t, err, "bad_request")
 	_ = bob
+}
+
+// Two owners' bridges share the people of a network, and neither can point
+// the other's contact at someone else, or learn whom the other knows (§10.3).
+func TestBridgesKeepTheirOwnContacts(t *testing.T) {
+	e := newEnv(t)
+	alice := e.user("alice")
+	e.user("bob")
+	mk := func(owner string) *fakeBridge {
+		return e.registerBridge(alice, map[string]any{"owner": owner, "net": "matrix", "name": "Matrix", "federated": true, "reaches": []string{"home.example"}})
+	}
+	a, b := mk("alice"), mk("bob")
+	byRemote := func(br *fakeBridge, rid string) string {
+		var u store.User
+		if st, err := br.call("GET", "/v1/bridge/users?remote_id="+url.QueryEscape(rid), "", nil, &u); err != nil && st != 404 {
+			t.Fatalf("lookup: %d %+v", st, err)
+		}
+		return u.Addr
+	}
+	const doctor, id = "matrix/doctor:remote.example", "@doctor:remote.example"
+	a.putUser(doctor, "Doctor", id)
+	pa := a.portal("direct", "", "", "!a:remote.example", doctor)
+
+	// Bob's bridge doesn't know the doctor yet, however it asks.
+	missing := "matrix/nobody:remote.example"
+	for _, addr := range []string{doctor, missing} {
+		esc := url.PathEscape(addr)
+		_, err := b.call("GET", "/v1/bridge/users/"+esc, "", nil, nil)
+		errCode(t, err, "not_found")
+		_, err = b.call("PUT", "/v1/bridge/users/"+esc+"/presence", "", map[string]any{"state": "online"}, nil)
+		errCode(t, err, "not_found")
+		_, err = b.call("POST", "/v1/bridge/conversations", "", map[string]any{"type": "direct", "remote_id": "!x", "members": []string{addr}}, nil)
+		errCode(t, err, "bridge.act_as")
+	}
+	if got := byRemote(b, id); got != "" {
+		t.Fatalf("bob's bridge finds %s", got)
+	}
+
+	// Bob's bridge uses the doctor's ID for another address, and the
+	// doctor's address with another ID: alice's bridge keeps its contact.
+	b.putUser("matrix/other:remote.example", "Other", id)
+	b.putUser(doctor, "Doctor", "@someone-else:remote.example")
+	if got := byRemote(a, id); got != doctor {
+		t.Fatalf("alice's bridge finds %s for the doctor", got)
+	}
+	a.putUser(doctor, "Doctor", id)
+	a.sendAs(doctor, pa.ID, "$1", "see you Monday")
+
+	// An honest second bridge: the same person, new to it, then known.
+	const dave, daveID = "matrix/dave:remote.example", "@dave:remote.example"
+	in := map[string]any{"display_name": "Dave", "remote_id": daveID}
+	for _, br := range []*fakeBridge{a, b} {
+		for _, want := range []int{201, 200} {
+			if st := br.must("PUT", "/v1/bridge/users/"+url.PathEscape(dave), "", in, nil); st != want {
+				t.Fatalf("PUT: %d, want %d", st, want)
+			}
+		}
+		if got := byRemote(br, daveID); got != dave {
+			t.Fatalf("finds %q", got)
+		}
+	}
+	b.portal("direct", "", "", "!b:remote.example", dave)
 }
 
 // B24. "/" in an address travels as %2F in a path segment (§3.2).
@@ -565,7 +627,7 @@ func TestB25MigrationToOwners(t *testing.T) {
 	addr := func(id string) (string, *string) {
 		var lp string
 		var rid *string
-		pool.QueryRow(ctx, `SELECT localpart, remote_id FROM users WHERE id=$1`, id).Scan(&lp, &rid)
+		pool.QueryRow(ctx, `SELECT localpart, (SELECT remote_id FROM bridge_people WHERE user_id=users.id AND bridge_id=users.bridge_id) FROM users WHERE id=$1`, id).Scan(&lp, &rid)
 		return lp, rid
 	}
 	if lp, rid := addr("u_dave"); lp != "matrix/dave:remote.example" || rid == nil || *rid != "@dave:remote.example" {

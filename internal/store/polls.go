@@ -50,7 +50,7 @@ type PollInput struct {
 }
 
 func init() {
-	addCard(TypePoll, FeatPolls, cardKind{start: startPoll, text: pollText, serve: servePoll, adopt: adoptPoll})
+	addCard(TypePoll, FeatPolls, cardKind{start: startPoll, text: pollText, serve: servePoll, adopt: adoptPoll, keeps: samePoll})
 }
 
 // line is one line of text, trimmed, of at most max code points; ok is false
@@ -141,6 +141,15 @@ func adoptPoll(s *Store, m *Message) (any, error) {
 		}
 	}
 	return p, nil
+}
+
+func samePoll(old, now []byte) bool {
+	var a, b Poll
+	if json.Unmarshal(old, &a) != nil || json.Unmarshal(now, &b) != nil {
+		return false
+	}
+	return a.Question == b.Question && a.Multiple == b.Multiple &&
+		slices.EqualFunc(a.Options, b.Options, func(x, y PollOption) bool { return x.Text == y.Text })
 }
 
 // Vote sets the options (by place, from 0) the member chooses in a poll; none
