@@ -372,6 +372,10 @@ func (b *Body) Validate() error {
 	return nil
 }
 
+// MaxReactions is how many different reactions one person puts on a message
+// (spec §7): each is an event, and the message carries them all.
+const MaxReactions = 20
+
 // ValidReactionKey: one grapheme, 1-64 bytes, no whitespace or control characters.
 func ValidReactionKey(k string) bool {
 	if len(k) == 0 || len(k) > 64 || !utf8.ValidString(k) {

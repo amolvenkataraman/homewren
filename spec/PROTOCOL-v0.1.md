@@ -627,7 +627,7 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `POST /requests/{conv}/decline` | | `204` |
 
 - **Idempotent sends:** `txn` (1–128 bytes) is chosen by the client. The pair (device, `txn`) is unique: a retry with the same request returns the original message (`200`); reusing a `txn` for a different request gives `conflict.txn`.
-- **Reactions:** `{key}` is one grapheme (normally one emoji), URL-encoded, at most 64 bytes. ZWJ sequences such as 👨‍👩‍👧‍👦 are 25 bytes.
+- **Reactions:** `{key}` is one grapheme (normally one emoji), URL-encoded, at most 64 bytes. ZWJ sequences such as 👨‍👩‍👧‍👦 are 25 bytes. One person puts at most 20 different ones on a message (`bad_request` beyond).
 - **Search** matches whole words (full-text, `simple` configuration, so names and mixed languages work, Devanagari included) or any substring (for partial words and transliterated spellings) in a message's `body.text` and its `fallback`, only in messages the viewer can see. Deleted and ephemeral messages are never found.
 
 ## 8. Events and sync

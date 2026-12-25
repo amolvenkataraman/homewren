@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"hcpd/internal/store"
 )
 
 // A held or declined person is no member for anything but their request
@@ -93,4 +95,25 @@ func TestNoWritesAfterRemoval(t *testing.T) {
 			t.Errorf("%s: %d events after bob's removal (%v)", what, after, err)
 		}
 	}
+}
+
+// One person puts at most 20 different reactions on a message (spec §7).
+func TestReactionLimit(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.user("alice"), e.user("bob")
+	c := alice.direct(bob)
+	m := alice.say(c.ID, "hi")
+	path := func(i int) string {
+		return "/v1/messages/" + m.ID + "/reactions/" + url.PathEscape(string(rune(0x1F600+i)))
+	}
+	for i := 0; i < store.MaxReactions; i++ {
+		bob.must("PUT", path(i), nil, nil)
+	}
+	if st, err := bob.call("PUT", path(store.MaxReactions), nil, nil); err == nil || err.Code != "bad_request" {
+		t.Fatalf("one more: %d %+v", st, err)
+	}
+	bob.must("PUT", path(0), nil, nil) // one they already have
+	alice.must("PUT", path(40), nil, nil)
+	bob.must("DELETE", path(0), nil, nil)
+	bob.must("PUT", path(40), nil, nil)
 }

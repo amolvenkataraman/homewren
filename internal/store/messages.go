@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -604,6 +605,13 @@ func (s *Store) React(ctx context.Context, me User, msgID, key string, add bool)
 		}
 		var q, typ string
 		if add {
+			var others int // the message row is locked: nobody adds one meanwhile
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM reactions WHERE message_id=$1 AND user_id=$2 AND key<>$3`, msgID, me.ID, key).Scan(&others); err != nil {
+				return err
+			}
+			if others >= MaxReactions {
+				return herr.BadRequestf(fmt.Sprintf("at most %d reactions per person on a message", MaxReactions))
+			}
 			q, typ = `INSERT INTO reactions (message_id, key, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, "reaction.added"
 		} else {
 			q, typ = `DELETE FROM reactions WHERE message_id=$1 AND key=$2 AND user_id=$3`, "reaction.removed"

@@ -12,6 +12,7 @@ Each has a test that failed before.
 - **Editing an old message no longer shows it to people who joined later** (spec §6.4, §12.5). The event carries the whole message, files included, and only the event's own age was checked. The same for bots and other servers.
 - **A held or declined person's read marker isn't stored or shown to anyone** (spec §6.10).
 - **Nothing is written in the name of someone after their removal.** A send, edit, reaction or deletion at the same moment could slip in behind it.
+- **One person puts at most 20 different reactions on a message** (spec §7; proposed number). There was no limit, and one member could make a message grow for everyone.
 
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.
