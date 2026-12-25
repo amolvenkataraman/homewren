@@ -459,9 +459,9 @@ func (p *participant) subscribe(u *upTrack) {
 			log.Printf("sfu: codec %s for %s: %v", p.codec, p.who.Device, err)
 		}
 	}
+	d.setSource(u) // before anyone else sees the slot: without a source it counts as free
 	p.slots = append(p.slots, d)
 	p.mu.Unlock()
-	d.setSource(u)
 	u.addSub(d)
 	go func(s *webrtc.RTPSender) {
 		defer safe.Recover("call RTCP reader")
