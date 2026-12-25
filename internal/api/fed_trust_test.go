@@ -557,3 +557,65 @@ func TestOpenServersAreForgotten(t *testing.T) {
 		t.Errorf("left %v, want %s", got, want)
 	}
 }
+
+// Another server's errors reach people here only as errors about what they
+// asked for: never as "sign in again", and never as more text than fits (§12.6).
+func TestPeerErrorsAreOurs(t *testing.T) {
+	v := newFedServer(t, "v.example")
+	root := v.user("root")
+	vic := v.user("vic")
+	fail := func(status int, code, msg string) (int, any) {
+		return status, map[string]any{"error": map[string]any{"code": code, "message": msg, "retry_after": 7}}
+	}
+	pairedStub(t, v, "p.example", func(r *http.Request) (int, any) {
+		switch strings.TrimPrefix(r.URL.Path, "/v1/fed/") {
+		case "info":
+			return 200, map[string]any{"version": strings.Repeat("9", 5000), "features": []string{"edit", "edit", "calls", "Not a feature\n", strings.Repeat("x", 500)}}
+		case "events":
+			return fail(500, "internal", "line one\nline two \x1b[31m"+strings.Repeat("long ", 5000))
+		case "users/gone":
+			return fail(404, "not_found", "no such user")
+		case "users/full":
+			return fail(409, "limit.group_size", "the group is full")
+		case "users/busy":
+			return fail(429, "rate_limited", "slow down")
+		case "users/signin":
+			return fail(401, "auth.invalid", "sign in again")
+		case "users/hidden":
+			return fail(403, "auth.required", "sign in again")
+		case "users/newer":
+			return fail(422, "future.code", "not like this")
+		}
+		return 0, nil
+	})
+	for _, c := range []struct {
+		who, code string
+		status    int
+	}{
+		{"gone", "not_found", 404},
+		{"full", "limit.group_size", 409},
+		{"busy", "rate_limited", 429},
+		{"signin", "federation.unavailable", 503},
+		{"hidden", "federation.unavailable", 503},
+		{"newer", "bad_request", 400},
+	} {
+		_, err := vic.call("POST", "/v1/conversations", map[string]any{"type": "direct", "members": []string{c.who + "@p.example"}}, nil)
+		if err == nil || err.Code != c.code || err.Status != c.status {
+			t.Errorf("%s: %+v, want %d %s", c.who, err, c.status, c.code)
+		}
+	}
+	eventually(t, "the server's record", func() bool {
+		var ps []store.FedPeer
+		root.must("GET", "/v1/admin/federation/peers", nil, &ps)
+		if len(ps) != 1 || ps[0].LastError == nil || ps[0].Version == nil {
+			return false
+		}
+		if e := *ps[0].LastError; len(e) > 600 || strings.ContainsAny(e, "\n\x1b") || !strings.Contains(e, "line one line two") {
+			t.Errorf("last_error: %q", e)
+		}
+		if len(*ps[0].Version) > 40 || strings.Join(ps[0].Features, " ") != "edit calls" {
+			t.Errorf("version %q, features %q", *ps[0].Version, ps[0].Features)
+		}
+		return true
+	})
+}

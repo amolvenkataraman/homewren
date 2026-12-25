@@ -19,6 +19,8 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +29,7 @@ import (
 	"unicode"
 
 	"hcpd/internal/herr"
+	"hcpd/internal/ids"
 	"hcpd/internal/limit"
 	"hcpd/internal/media"
 	"hcpd/internal/safe"
@@ -420,21 +423,51 @@ func Unavailable(msg string) *herr.Error {
 	return &herr.Error{Code: store.CodeFedUnavailable, Message: msg, HTTP: http.StatusServiceUnavailable}
 }
 
-// Err turns an error response into a protocol error with the peer's code.
+// peerCodes are the error codes of another server that mean the same to our
+// people, with their status (spec §12.6).
+var peerCodes = map[string]int{
+	herr.BadRequest: 400, herr.NotFound: 404, herr.Forbidden: 403, herr.PolicyRestricted: 403, herr.RateLimited: 429,
+	herr.GroupSize: 409, herr.UploadSize: 413, herr.UploadQuota: 413, herr.ConflictTxn: 409, herr.ConflictCall: 409,
+	herr.BotNotAllowed: 403,
+	store.CodeReachDenied: 403, store.CodeFedUnpaired: 403, store.CodePeerNotAllowed: 403,
+}
+
+// Err turns an error response into a protocol error. Only codes about the
+// request itself keep their meaning. Anything about signing in (another
+// server can't end a session here), about the connection to that server, or without a known
+// code becomes federation.unavailable, or bad_request when that server
+// wouldn't take the same request later either.
 func (r *Resp) Err() error {
 	if r.Status < 400 {
 		return nil
 	}
 	var eb struct {
-		Error struct{ Code, Message string } `json:"error"`
+		Error struct {
+			Code, Message string
+			RetryAfter    int `json:"retry_after"`
+		} `json:"error"`
 	}
-	if json.Unmarshal(r.Body, &eb) != nil || eb.Error.Code == "" {
-		return Unavailable(fmt.Sprintf("the other server answered %d", r.Status))
+	json.Unmarshal(r.Body, &eb)
+	msg := cleanText(eb.Error.Message, maxPeerText)
+	if status, ok := peerCodes[eb.Error.Code]; ok {
+		return &herr.Error{Code: eb.Error.Code, Message: msg, HTTP: status, RetryAfter: min(max(eb.Error.RetryAfter, 0), 3600)}
 	}
-	if eb.Error.Code == "internal" {
-		return Unavailable("the other server failed: " + eb.Error.Message)
+	if msg == "" {
+		msg = "no reason given"
 	}
-	return &herr.Error{Code: eb.Error.Code, Message: eb.Error.Message, HTTP: r.Status}
+	msg = fmt.Sprintf("the other server answered %d: %s", r.Status, msg)
+	if r.Status < 500 && r.Status != http.StatusUnauthorized && eb.Error.Code != herr.EventsResync && !strings.HasPrefix(eb.Error.Code, "auth.") {
+		return herr.BadRequestf(msg)
+	}
+	return Unavailable(msg)
+}
+
+// result records how a pull went, for the admin's list of servers.
+func (f *Service) result(ctx context.Context, domain string, err error) {
+	if err != nil {
+		err = errors.New(cleanText(err.Error(), 500))
+	}
+	f.st.FedPeerResult(context.WithoutCancel(ctx), domain, err)
 }
 
 // How much of an answer is read (spec §12.3). Files may be as large as
@@ -1160,6 +1193,9 @@ func (f *Service) SendPresence(ctx context.Context, domain string, body []byte) 
 	return res.Err()
 }
 
+// featureRE is a feature's name (spec §2.1).
+var featureRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
 // refreshInfo learns a peer's version and federated features.
 func (f *Service) refreshInfo(ctx context.Context, p store.FedPeer) error {
 	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -1175,10 +1211,13 @@ func (f *Service) refreshInfo(ctx context.Context, p store.FedPeer) error {
 	if err := json.Unmarshal(res.Body, &in); err != nil {
 		return err
 	}
-	if in.Features == nil {
-		in.Features = []string{}
+	features := []string{}
+	for _, x := range in.Features {
+		if featureRE.MatchString(x) && !slices.Contains(features, x) && len(features) < 64 {
+			features = append(features, x)
+		}
 	}
-	return f.st.SetFedPeerInfo(ctx, p.Domain, in.Version, in.Features)
+	return f.st.SetFedPeerInfo(ctx, p.Domain, cleanText(in.Version, 32), features)
 }
 
 // InfoRefresh is how often a peer's features are refreshed.
@@ -1205,7 +1244,7 @@ func (f *Service) loop(ctx context.Context, domain string, l *pull) {
 				lastInfo = time.Now()
 				// A signed round trip worked: the link is up even while the
 				// first long poll below is still waiting for events.
-				f.st.FedPeerResult(context.WithoutCancel(ctx), domain, nil)
+				f.result(ctx, domain, nil)
 			}
 		}
 		asked, brought := time.Now(), false
@@ -1227,7 +1266,7 @@ func (f *Service) loop(ctx context.Context, domain string, l *pull) {
 		if ctx.Err() != nil {
 			return
 		}
-		f.st.FedPeerResult(context.WithoutCancel(ctx), domain, err)
+		f.result(ctx, domain, err)
 		if err == nil {
 			backoff = time.Second
 			if gap := min(minGap, f.opt.PollTimeout) - time.Since(asked); !brought && gap > 0 {
@@ -1412,6 +1451,9 @@ func (f *Service) applyOne(ctx context.Context, p store.FedPeer, e store.Event) 
 		return f.st.SetFedCursor(ctx, p.Domain, e.Seq)
 	}
 	convID := *e.Conv
+	if !ids.ValidConv(convID) {
+		return f.st.SetFedCursor(ctx, p.Domain, e.Seq)
+	}
 	host, exists, err := f.st.ConvHost(ctx, convID)
 	if err != nil {
 		return err
@@ -1450,7 +1492,7 @@ func (f *Service) applyOne(ctx context.Context, p store.FedPeer, e store.Event) 
 				err := f.fetchFile(ctx, p, fr.ID)
 				var gone noFile
 				if errors.As(err, &gone) {
-					log.Printf("federation: %s has no file for message %s: %v", p.Domain, m.ID, err)
+					log.Printf("federation: %s has no file for message %q: %v", p.Domain, m.ID, err)
 				} else if err != nil {
 					return err
 				}
@@ -1460,7 +1502,7 @@ func (f *Service) applyOne(ctx context.Context, p store.FedPeer, e store.Event) 
 	res, err := f.st.ApplyFedEvent(ctx, p.Domain, e)
 	if err != nil {
 		if skippable(err) {
-			log.Printf("federation: skipped %s %d from %s: %v", e.Type, e.Seq, p.Domain, err)
+			log.Printf("federation: skipped %q %d from %s: %v", e.Type, e.Seq, p.Domain, err)
 			return f.st.SetFedCursor(ctx, p.Domain, e.Seq)
 		}
 		return err

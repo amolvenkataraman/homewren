@@ -1228,6 +1228,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
   - the `call_` operations of §12.11.
   - `id` (1 to 128 bytes) makes retries safe. The host answers a repeated `id` with its first answer, for 7 days.
 - The host checks each write as it would for its own users, and answers with the usual errors (§9). It refuses `origin` and `actions` on a message (`bad_request`), as those belong to bridges and bots, which don't cross servers.
+- **The host's errors, passed on.** The calling server gives its app only codes about the request itself, with their own HTTP status: `bad_request`, `not_found`, `forbidden`, `policy.restricted`, `reach.denied`, `rate_limited`, `limit.*`, `conflict.txn`, `conflict.call`, `bot.not_allowed`, `federation.unpaired` and `federation.peer_not_allowed`. A 401, an `auth.*` code, `events.resync` or a 5xx becomes `federation.unavailable`, so no other server can end a session. Any other code becomes `bad_request`. Texts from another server (errors, version, features) are cut to a sensible length and to one line.
 - `seq` is the host's event `seq` for the write, or 0 when nothing changed. The calling server pulls until its cursor reaches it before it answers its app.
 
 ### 12.7 Files
