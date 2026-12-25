@@ -104,6 +104,10 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	// <net>/<who>: through the person's own bridge for that network (§10.5).
 	if net, text, ok := splitTarget(q); ok && !strings.HasPrefix(raw, "xmpp:") && !strings.HasPrefix(raw, "hcp:") {
+		if out, no := s.childLookup(ctx, me, net, ids.CanonBridged(net+"/"+text)); no {
+			writeJSON(w, 200, out)
+			return
+		}
 		writeJSON(w, 200, s.lookupBridged(ctx, me, net, text))
 		return
 	}
@@ -128,6 +132,10 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 	ref, ok := s.st.ParseRemote(raw)
 	if !ok {
 		herr.Write(w, herr.BadRequestf("not an address: "+raw))
+		return
+	}
+	if out, no := s.childLookup(ctx, me, store.NetworkHCP, ref.Addr); no {
+		writeJSON(w, 200, out)
 		return
 	}
 	reach, err := s.st.UserReach(ctx, me.ID)

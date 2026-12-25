@@ -40,6 +40,8 @@ export interface User {
   admin?: boolean
   /** Only on GET /me: how far this account's conversations may reach (§6.10). */
   reach?: Reach
+  /** Only on GET /me: a child's account; GET /me/child has its rules (§6.13). */
+  child?: boolean
   /** Only on GET /me: people may leave me a message when I don't answer (§6.9). */
   voicemail?: boolean
   /** person (absent), bot (§11) or bridged (§10). */
@@ -116,7 +118,7 @@ export interface Conversation {
   security?: import('./security').ConvSecurity
   /** A chat that carries calls and their log, no messages (§10.11). */
   calls_only?: boolean
-  /** Ids of the pinned messages, newest pin first; absent when there are none (§6.13). */
+  /** Ids of the pinned messages, newest pin first; absent when there are none (§6.14). */
   pins?: string[]
   // Only in GET /conversations and GET /sync:
   last_message?: Message | null

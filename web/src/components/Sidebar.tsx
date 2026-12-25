@@ -19,6 +19,7 @@ import { convAvatarMark, previewPrefix } from '../lib/marks'
 import { entryNetworks } from './Tier'
 import { MarkedAvatar, PresenceShape, RING } from './Marks'
 import { RequestsButton } from './Requests'
+import { ApprovalsButton, ChildrenDialog, MyRulesButton } from './Children'
 import { DialPad, phoneLines } from './Phone'
 import Search from './Search'
 
@@ -45,6 +46,8 @@ export default function Sidebar({ current, onOpen, onLogout }: { current: string
         <SecurityLock place="list" />
       </div>
       <Search onOpen={onOpen}>
+        <MyRulesButton />
+        <ApprovalsButton />
         <RequestsButton onOpenConv={(id) => onOpen(id)} />
         {entries.length ? (
           <ul className="space-y-0.5">
@@ -157,7 +160,7 @@ const CONN_LABEL = {
 function AccountMenu({ onLogout, onOpen }: { onLogout: () => void; onOpen: (id: string) => void }) {
   useStore()
   const [open, setOpen] = useState(false)
-  const [dialog, setDialog] = useState<'' | 'account' | 'admin'>('')
+  const [dialog, setDialog] = useState<'' | 'account' | 'admin' | 'children'>('')
   const [section, setSection] = useState('')
   const ref = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -248,6 +251,19 @@ function AccountMenu({ onLogout, onOpen }: { onLogout: () => void; onOpen: (id: 
             <Icon name="user" className="size-4" />
             Account settings
           </button>
+          {S.children.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false)
+                setDialog('children')
+              }}
+              className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-sm hover:bg-raised"
+            >
+              <Icon name="users" className="size-4" />
+              Children
+            </button>
+          )}
           {me.admin && (
             <button
               type="button"
@@ -284,6 +300,7 @@ function AccountMenu({ onLogout, onOpen }: { onLogout: () => void; onOpen: (id: 
           onLogout={onLogout}
         />
       )}
+      {dialog === 'children' && <ChildrenDialog open onClose={() => (setDialog(''), void setTimeout(() => trigger.current?.focus()))} />}
       {dialog === 'admin' && <AdminDialog open onClose={() => (setDialog(''), void setTimeout(() => trigger.current?.focus()))} />}
     </div>
   )

@@ -8,7 +8,7 @@ import (
 	"hcpd/internal/herr"
 )
 
-// Pinned messages (spec §6.13).
+// Pinned messages (spec §6.14).
 
 func (s *Server) pin(on bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

@@ -11,7 +11,7 @@ import (
 	"hcpd/internal/herr"
 )
 
-// Pinned messages (spec §6.13). A conversation lists the ids, newest pin
+// Pinned messages (spec §6.14). A conversation lists the ids, newest pin
 // first; what a pinned message says is only ever read from the message.
 
 // FeatPins is a conversation where messages can be pinned (spec §2.1).

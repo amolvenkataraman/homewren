@@ -91,6 +91,9 @@ func (s *Store) EventsAfter(ctx context.Context, viewerID string, after int64, l
 		if evs, err = s.relayFilter(ctx, viewerID, batch); err != nil {
 			return nil, false, err
 		}
+		if evs, err = s.withoutHushed(ctx, viewerID, evs); err != nil {
+			return nil, false, err
+		}
 		// A whole batch an external link may not see: look further, so its
 		// cursor never sticks behind them.
 		if len(evs) > 0 || !more {

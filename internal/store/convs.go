@@ -186,6 +186,11 @@ func (s *Store) createConversation(ctx context.Context, me User, typ string, add
 		if err := s.checkRelay(ctx, tx, convID, false, ""); err != nil {
 			return err
 		}
+		if typ == "group" { // a guardian put a child in it: approved (spec §6.13)
+			if err := s.approveGroupOf(ctx, tx, convID, me.ID, idsOf(byLP, list)); err != nil {
+				return err
+			}
+		}
 		return s.setHold(ctx, tx, convID, me.ID, hold, by)
 	})
 	if err != nil {
@@ -580,7 +585,7 @@ func (s *Store) AddMember(ctx context.Context, me User, convID, addr string) (*C
 				}
 				return nil // pending or declined: the same as a request
 			}
-			if err := s.checkReachJoin(ctx, tx, convID, uid, false); err != nil {
+			if err := s.checkReachJoin(ctx, tx, convID, uid, false, me.ID); err != nil {
 				return err
 			}
 			_, err := s.unholdByHousehold(ctx, tx, convID, uid)
@@ -604,9 +609,9 @@ func (s *Store) AddMember(ctx context.Context, me User, convID, addr string) (*C
 		if err := s.checkRemoteMember(ctx, tx, convID, uid, fed); err != nil {
 			return err
 		}
-		if err := s.checkReachJoin(ctx, tx, convID, uid, outside); err != nil {
+		if err := s.checkReachJoin(ctx, tx, convID, uid, outside, me.ID); err != nil {
 			if outside {
-				return missing
+				return answerAs(err, missing)
 			}
 			return err
 		}
@@ -646,6 +651,9 @@ func (s *Store) AddMember(ctx context.Context, me User, convID, addr string) (*C
 		}
 		// External links serve the household (spec §6.11).
 		if err := s.checkRelay(ctx, tx, convID, outside, missing.Message); err != nil {
+			return err
+		}
+		if err := s.approveGroupOf(ctx, tx, convID, me.ID, []string{uid}); err != nil {
 			return err
 		}
 		return s.tierEvent(ctx, tx, convID, tierBefore)
@@ -729,6 +737,7 @@ func (s *Store) RemoveMember(ctx context.Context, me User, convID, addr string) 
 	if err != nil {
 		return nil, "", 0, err
 	}
+	s.unpause(ctx, convID) // a child's guardians may have been waiting on them
 	if uid == me.ID {
 		return nil, uid, seq, nil
 	}

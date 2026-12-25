@@ -35,6 +35,7 @@ import { Avatar, Floating, Icon, showError, type IconName } from './ui'
 import { SecurityLock } from './ThirdParty'
 import { usePhone } from './usePhone'
 import { has, isExternal } from '../lib/features'
+import { callsStop } from '../lib/children'
 import { isBridged, remoteText, transferredText } from '../lib/phone'
 import { RecordButton, RecordedAlready, RecordingBit, RecordingMark } from './Recording'
 import { InCallPad, PhoneCallButton, TransferBar, TransferDialog, canTransfer } from './Phone'
@@ -502,7 +503,7 @@ export function CallLogRow({ m }: { m: Message }) {
         <Icon name={icon} className={`size-4 shrink-0 ${missed ? 'text-red-600 dark:text-red-400' : 'text-muted'}`} />
         <span className={`${missed ? 'font-medium text-red-700 dark:text-red-300' : ''}`}>{m.deleted ? 'Call' : text}</span>
         <span className="shrink-0 text-xs text-muted">{fmtTime(m.ts.recv)}</span>
-        {callsAvailable() && has(e?.info, 'calls') && !m.deleted ? (
+        {callsAvailable() && has(e?.info, 'calls') && !m.deleted && !callsStop(S.child, (e?.info.members || []).filter((x) => !isMe(x.addr))) ? (
           <>
             {offer && (
               <button type="button" onClick={() => void startVoicemail(call!)} className="inline-flex min-h-8 items-center whitespace-nowrap rounded-full px-2.5 text-xs font-semibold text-accent hover:bg-accent-soft dark:text-[#8db4ff]">

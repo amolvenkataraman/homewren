@@ -166,7 +166,7 @@ func (s *Server) afterCall(ctx context.Context, res *store.CallResult, p *auth.P
 		s.notify(ctx, c.Conv, carrier...)
 	}
 	if res.Started {
-		s.queueCallPush(c, "call", store.PushFilter{Skip: []string{res.CallerID}})
+		s.queueCallPush(c, "call", res.CallerID, store.PushFilter{Skip: []string{res.CallerID}})
 		s.wakeCalls()
 	}
 	actingDevice := ""
@@ -174,11 +174,11 @@ func (s *Server) afterCall(ctx context.Context, res *store.CallResult, p *auth.P
 		actingDevice = p.DeviceID
 		if (res.Answered || res.Declined) && !res.Ended {
 			// Answered or declined here: the user's other devices stop ringing.
-			s.queueCallPush(c, "call.ended", store.PushFilter{Only: []string{p.User.ID}, SkipDevice: p.DeviceID})
+			s.queueCallPush(c, "call.ended", res.CallerID, store.PushFilter{Only: []string{p.User.ID}, SkipDevice: p.DeviceID})
 		}
 	}
 	if res.Ended {
-		s.queueCallPush(c, "call.ended", store.PushFilter{Skip: []string{res.CallerID}, SkipDevice: actingDevice})
+		s.queueCallPush(c, "call.ended", res.CallerID, store.PushFilter{Skip: []string{res.CallerID}, SkipDevice: actingDevice})
 		if res.MsgID != "" { // hosted here: the log message is the host's
 			s.queueMsgPush(c.Conv, res.MsgID, res.CallerID, res.MsgN, res.SawIt...)
 		}

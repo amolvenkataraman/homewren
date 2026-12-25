@@ -936,6 +936,12 @@ func (s *Server) ensureRemoteBody(w http.ResponseWriter, r *http.Request, addrs 
 	r.Body = io.NopCloser(bytes.NewReader(b))
 	as := s.qualify(principal(r).User.Addr)
 	for _, a := range addrs(b) {
+		// A child's server asks nobody about someone the guardians haven't
+		// approved (spec §6.13).
+		if err := s.st.ChildMayContact(r.Context(), principal(r).User.ID, a); err != nil {
+			herr.Write(w, err)
+			return false
+		}
 		if _, _, err := s.fed.EnsureRemoteUser(r.Context(), a, as); err != nil {
 			herr.Write(w, err)
 			return false
@@ -977,6 +983,13 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 		herr.Write(w, err)
 		return
 	}
+	switch r.Pattern { // a child's quiet hours are this server's to keep (spec §6.13)
+	case "POST /v1/conversations/{id}/messages", "PATCH /v1/messages/{id}", "PUT /v1/messages/{id}/reactions/{key}":
+		if err := s.st.CheckQuiet(ctx, p.User.ID, convID); err != nil {
+			herr.Write(w, err)
+			return
+		}
+	}
 	if r.Pattern == "POST /v1/conversations/{id}/messages" {
 		s.forwardSend(w, r, local, host, convID)
 		return
@@ -1015,6 +1028,10 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 	case "POST /v1/conversations/{id}/members":
 		var ar addrReq
 		if err := readJSON(w, r, &ar); err != nil {
+			herr.Write(w, err)
+			return
+		}
+		if err := s.st.ChildMayContact(ctx, p.User.ID, ar.Addr); err != nil {
 			herr.Write(w, err)
 			return
 		}

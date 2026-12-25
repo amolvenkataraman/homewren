@@ -277,7 +277,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
     () =>
       onSignal((s) => {
         if (s.kind !== 'dropped') return
-        toast(s.byMe ? `You left “${s.title}”.` : `You were removed from “${s.title}”.`, 'info')
+        // For a child it may be their guardians' doing, which reads the same here (§6.13).
+        toast(s.byMe ? (S.child ? `“${s.title}” is no longer in your list.` : `You left “${s.title}”.`) : `You were removed from “${s.title}”.`, 'info')
         if (readHash() === s.conv) history.replaceState(null, '', location.pathname + location.search)
         setConv(readHash())
       }),

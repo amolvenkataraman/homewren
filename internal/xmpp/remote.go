@@ -331,7 +331,7 @@ func (s *Server) fromRemote(ctx context.Context, el *Element) {
 		}
 		// What the person's own XMPP app started (a room elsewhere, a
 		// query) is answered like any reply.
-		talked := d != store.Allow && s.talked.has(lu.ID, from.bare()) && s.reachOpen(ctx, lu.ID)
+		talked := d != store.Allow && s.talked.has(lu.ID, from.bare()) && s.farOK(ctx, lu.ID, from)
 		if d == store.Refuse && !talked {
 			gone()
 			return
@@ -503,19 +503,34 @@ func (ss *session) toRemoteMessage(el *Element, to jid) {
 		ss.msgErr(el, "cancel", "not-allowed", reachClosedText)
 		return
 	}
+	key := "xmpp:" + to.bare()
+	if direct { // a child: only people approved, before their server hears anything
+		if err := s.st.ChildMayContact(ss.ctx, ss.user.ID, key); err != nil {
+			ss.storeErr(el, err)
+			return
+		}
+	} else if !s.farOK(ss.ctx, ss.user.ID, to) {
+		ss.msgErr(el, "cancel", "not-allowed", reachClosedText)
+		return
+	}
+	if el.ChildNS(nsJMI) != nil && !s.st.CallsOpen(ss.ctx, ss.user.ID) { // a call past this server (spec §6.13)
+		ss.msgErr(el, "cancel", "not-allowed", callsClosedText)
+		return
+	}
 	ss.noteRemote(to)
 	if !direct {
 		s.sendRemote(el)
 		return
 	}
-	key := "xmpp:" + to.bare()
 	n, err := s.st.RemoteNetwork(ss.ctx, key)
 	if err != nil {
 		ss.storeErr(el, err)
 		return
 	}
 	if !hasContent(el) && el.ChildNS(nsChatSt) == nil {
-		s.sendRemote(el)
+		if s.farOK(ss.ctx, ss.user.ID, to) {
+			s.sendRemote(el)
+		}
 		return
 	}
 	if n == "" {

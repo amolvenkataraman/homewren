@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -21,6 +22,7 @@ type Settings struct {
 	GroupLimit    int    `json:"group_limit"`
 	Bots          string `json:"bots"`           // who may make bots: everyone | admins | off (spec §11.1)
 	CallRecording string `json:"call_recording"` // who may record a call: anyone (in it) | starter | off (spec §6.9)
+	TimeZone      string `json:"time_zone"`      // the household's, for quiet hours (spec §6.13): an IANA name, "" the machine's
 }
 
 // Settings returns the current settings.
@@ -43,12 +45,26 @@ func (s *Store) loadSettings(ctx context.Context) error {
 	return nil
 }
 
+// RegistrationOpen reports whether people can make their own accounts.
+// Never while the server has a child's account: anyone here is household to
+// a child, and a child could make themselves another account (spec §6.13).
+func (s *Store) RegistrationOpen() bool {
+	return s.Settings().Registration == "open" && !s.HasChildren()
+}
+
+// ValidTimeZone reports whether z is an IANA time zone name, or "".
+func ValidTimeZone(z string) bool {
+	_, err := time.LoadLocation(z)
+	return err == nil && z != "Local"
+}
+
 // SettingsUpdate holds the fields PATCH /admin/settings may change.
 type SettingsUpdate struct {
 	Registration  *string `json:"registration"`
 	GroupLimit    *int    `json:"group_limit"`
 	Bots          *string `json:"bots"`
 	CallRecording *string `json:"call_recording"`
+	TimeZone      *string `json:"time_zone"`
 }
 
 // UpdateSettings validates, stores and applies new settings.
@@ -77,6 +93,12 @@ func (s *Store) UpdateSettings(ctx context.Context, u SettingsUpdate) (Settings,
 			return cur, herr.BadRequestf(`call_recording is "anyone", "starter" or "off"`)
 		}
 		cur.CallRecording = *u.CallRecording
+	}
+	if u.TimeZone != nil {
+		if !ValidTimeZone(*u.TimeZone) {
+			return cur, herr.BadRequestf("time_zone is a name such as Europe/Paris")
+		}
+		cur.TimeZone = *u.TimeZone
 	}
 	raw, _ := json.Marshal(cur)
 	if _, err := s.Pool.Exec(ctx, `INSERT INTO server_meta (key, value) VALUES ('settings', $1)

@@ -18,6 +18,7 @@ import { api } from './api'
 import { numberOf, prettyPhone } from './phone'
 import type { BridgeObj, Call, Conversation, Discovery, HcpEvent, EphemeralEvent, Later, Line, Member, Message, User } from './types'
 import { displayAddr, type RequestInfo } from './reach'
+import type { Approval, Child } from './children'
 import { bridgeUserName, bridgeUserOf, isBridgedAddr, stripDomain } from './bridges'
 import { networkLabel } from './features'
 import { dropOutbox } from './outbox'
@@ -92,6 +93,10 @@ export const S = {
   requests: [] as RequestInfo[],
   /** What I wrote to be sent later, soonest first (§7.1). */
   later: [] as Later[],
+  /** Children I look after, what waits for me about them, and, on a child's own account, its rules (§6.13). */
+  children: [] as Child[],
+  approvals: [] as Approval[],
+  child: null as Child | null,
   /** My own bridges (GET /me/bridges, §10.1); null until loaded. */
   bridges: null as BridgeObj[] | null,
   /** Presence of the people on this server, and mine (§6.12). */
@@ -626,6 +631,11 @@ function applyEvent(ev: HcpEvent) {
       // User-scoped (§6.10). An accepted request is followed by conv.created.
       void refreshRequests()
       break
+    case 'approval.new':
+    case 'child.updated':
+      // User-scoped (§6.13): a question for me as a guardian, or changed rules.
+      void refreshChildren(ev.type === 'approval.new')
+      break
     case 'session.revoked':
       // User-scoped: only wipe if it is this device (or unspecified).
       if (!d.device || d.device === S.deviceId) signal({ kind: 'revoked' })
@@ -707,7 +717,7 @@ export function presenceFor(w: Who | null | undefined): Presence | null {
 
 /** Do not disturb: no sounds, no notifications, calls don't ring (§6.12). */
 export function quiet(): boolean {
-  return dndOn(S.presence.me)
+  return dndOn(S.presence.me) || !!S.child?.quiet.now
 }
 
 /** GET /presence: the snapshot, for long-polling and before the socket watches. */
@@ -926,6 +936,7 @@ export async function bootstrap(disc: Discovery, deviceId: string) {
   for (const c of S.calls.values()) for (const fn of callListeners) fn('call.sync', c)
   void refreshRequests()
   void loadLater()
+  void refreshChildren()
   void loadLines()
 }
 
@@ -965,7 +976,40 @@ export async function refreshRequests() {
   }
 }
 
+let quietTimer: ReturnType<typeof setTimeout> | undefined
+const approvalListeners = new Set<(a: Approval[]) => void>()
+/** A new question about a child of mine arrived. */
+export function onApproval(fn: (a: Approval[]) => void) {
+  approvalListeners.add(fn)
+}
+
+/** Reload what I see of children's accounts (§6.13). */
+export async function refreshChildren(isNew = false) {
+  try {
+    const [children, approvals] = await Promise.all([api<Child[]>('GET', '/children'), api<Approval[]>('GET', '/approvals')])
+    S.children = children || []
+    S.approvals = approvals || []
+    // My own rules: null when this isn't a child's account.
+    S.child = children && !children.length ? await api<Child>('GET', '/me/child').catch(() => null) : null
+    clearTimeout(quietTimer)
+    const next = [S.child, ...S.children].flatMap((c) => (c ? [c.quiet.until, c.quiet.off_until] : [])).filter(Boolean) as string[]
+    // The server says whether it is quiet: ask again when that ends, and now and then for when it starts.
+    if (S.child || S.children.length) {
+      const wait = Math.min(60_000, ...next.map((t) => Math.max(1000, new Date(t).getTime() - Date.now() + 500)))
+      quietTimer = setTimeout(() => void refreshChildren(), wait)
+    }
+    changed()
+    if (isNew && S.approvals.length) for (const fn of approvalListeners) fn(S.approvals)
+  } catch {
+    // An older server without children's accounts: nothing to show.
+  }
+}
+
 export function resetStore() {
+  clearTimeout(quietTimer)
+  S.children = []
+  S.approvals = []
+  S.child = null
   S.me = null
   S.deviceId = ''
   S.disc = null

@@ -149,6 +149,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	m.HandleFunc("GET /v1/requests", a(s.requests))
 	m.HandleFunc("POST /v1/requests/{conv}/accept", a(s.acceptRequest))
 	m.HandleFunc("POST /v1/requests/{conv}/decline", a(s.declineRequest))
+	s.childRoutes(a) // children's accounts (spec §6.13, children.go)
 	m.HandleFunc("GET /v1/sync", a(s.sync))
 	m.HandleFunc("POST /v1/conversations", a(s.createConv))
 	m.HandleFunc("GET /v1/conversations", a(s.listConvs))
@@ -477,7 +478,10 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"domain": domain,
 		"limits": map[string]any{"group_size": s.st.Settings().GroupLimit, "upload_bytes": s.cfg.UploadMax, "upload_quota_bytes": s.cfg.UploadQuota},
 	}
-	d["registration"] = s.st.Settings().Registration
+	d["registration"] = "closed"
+	if s.st.RegistrationOpen() {
+		d["registration"] = "open"
+	}
 	profiles := []string{"core", "media", "search", "admin"}
 	if s.pusher != nil {
 		profiles = append(profiles, "push")

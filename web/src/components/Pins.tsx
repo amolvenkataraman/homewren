@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Pins.tsx: the small bar with a chat's pinned messages (spec §6.13): one
+// Pins.tsx: the small bar with a chat's pinned messages (spec §6.14): one
 // line under the header. It opens to show each of them in full, for reading a
 // Wi-Fi password without leaving where you are; a tap on one goes to it.
 

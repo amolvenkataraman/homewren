@@ -105,6 +105,11 @@ func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID
 	} else if !ok {
 		return 0, 0, herr.NotFoundf("no such conversation")
 	}
+	if in.BridgeUser == "" { // what a bridge relays was sent on its network already
+		if err := s.checkQuiet(ctx, tx, me.ID, convID); err != nil { // spec §6.13
+			return 0, 0, err
+		}
+	}
 	if err := checkReplyTo(ctx, tx, me, convID, in); err != nil {
 		return 0, 0, err
 	}
@@ -261,6 +266,9 @@ func (s *Store) Ephemeral(ctx context.Context, me User, deviceID, convID string,
 		return nil, nil, err
 	} else if !ok {
 		return nil, nil, herr.NotFoundf("no such conversation")
+	}
+	if err := s.checkQuiet(ctx, s.Pool, me.ID, convID); err != nil {
+		return nil, nil, err
 	}
 	if err := checkReplyTo(ctx, s.Pool, me, convID, in); err != nil {
 		return nil, nil, err
@@ -577,6 +585,9 @@ func (s *Store) Edit(ctx context.Context, me User, msgID string, body *Body) (*M
 		if sender != me.ID {
 			return herr.Forbiddenf("only the sender can edit")
 		}
+		if err := s.checkQuiet(ctx, tx, me.ID, conv); err != nil {
+			return err
+		}
 		if deleted {
 			return herr.BadRequestf("message is deleted")
 		}
@@ -674,6 +685,9 @@ func (s *Store) React(ctx context.Context, me User, msgID, key string, add bool)
 		}
 		var q, typ string
 		if add {
+			if err := s.checkQuiet(ctx, tx, me.ID, convID); err != nil {
+				return err
+			}
 			var others int // the message row is locked: nobody adds one meanwhile
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM reactions WHERE message_id=$1 AND user_id=$2 AND key<>$3`, msgID, me.ID, key).Scan(&others); err != nil {
 				return err
@@ -768,6 +782,9 @@ func (s *Store) Typing(ctx context.Context, me User, convID string) (string, []s
 	}
 	if !member {
 		return "", nil, herr.NotFoundf("no such conversation")
+	}
+	if s.checkQuiet(ctx, s.Pool, me.ID, convID) != nil {
+		others = nil // a child in quiet hours can't send it either
 	}
 	return s.addr(me.Addr, fed), others, nil
 }

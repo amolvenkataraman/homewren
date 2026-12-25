@@ -93,7 +93,7 @@ type Conversation struct {
 	// CallsOnly: a chat of someone allowed on another person's line with a
 	// bridged person: calls and their log, no messages (spec §10.11).
 	CallsOnly bool `json:"calls_only,omitempty"`
-	// Pins are the pinned messages, newest pin first (spec §6.13).
+	// Pins are the pinned messages, newest pin first (spec §6.14).
 	Pins []string `json:"pins,omitempty"`
 
 	portal    string   // the bridge whose portal this is (§10.4), or ""

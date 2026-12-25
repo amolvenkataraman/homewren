@@ -12,7 +12,7 @@ import (
 	"hcpd/internal/store"
 )
 
-// Pinned messages (spec §6.13).
+// Pinned messages (spec §6.14).
 
 func (c *client) pin(method, id string) *apiErr {
 	_, err := c.call(method, "/v1/messages/"+id+"/pin", nil, nil)

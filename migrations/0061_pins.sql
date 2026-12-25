@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- Pinned messages (spec §6.13): a chat's address, Wi-Fi password or
+-- Pinned messages (spec §6.14): a chat's address, Wi-Fi password or
 -- timetable, kept at hand. Only the message's id: what it says stays with the
 -- message, and deleting that unpins it.
 

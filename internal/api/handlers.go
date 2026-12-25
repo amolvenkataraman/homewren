@@ -23,7 +23,7 @@ type registerReq struct {
 }
 
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
-	if s.st.Settings().Registration != "open" {
+	if !s.st.RegistrationOpen() {
 		herr.Write(w, herr.Forbiddenf("registration is closed"))
 		return
 	}
