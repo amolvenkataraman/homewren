@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
 
 	"hcpd/internal/herr"
 	"hcpd/internal/limit"
@@ -635,13 +636,32 @@ func (f *Service) CreateInvite(ctx context.Context, adminID string) (Invite, tim
 	return Invite{URL: f.opt.URL, Domain: f.opt.Domain, Key: KeyString(f.id.Pub), Secret: b64.EncodeToString(secret)}, exp, nil
 }
 
-// pairReq is the body of POST /fed/pair.
+// pairReq is the body of POST /fed/pair and of its answer. Pairing takes two
+// of them (spec §12.2): the joiner asks, the inviter answers with a commit to
+// its nonce; the joiner sends its own nonce, the inviter reveals the one it
+// committed to. Neither side can then steer the comparison code.
 type pairReq struct {
-	Nonce  string `json:"nonce,omitempty"` // the inviting server's answer only: 16 random bytes, base64url (SAS)
+	V      int    `json:"v,omitempty"`      // pairV; absent from servers that know only the older, single exchange
+	Commit string `json:"commit,omitempty"` // the inviter's first answer: Commit of its nonce, base64url
+	Nonce  string `json:"nonce,omitempty"`  // 16 random bytes, base64url: the joiner's in its second request, the inviter's in its last answer
 	Secret string `json:"secret"`
 	Domain string `json:"domain"`
 	URL    string `json:"url"`
 	Key    string `json:"key"`
+}
+
+// pairV is the pairing exchange this server speaks.
+const pairV = 2
+
+// errOldPairing: the other server speaks only the older exchange, whose
+// code one side alone decides, and its domain doesn't vouch for its key.
+func errOldPairing(domain string, err error) error {
+	why := err.Error()
+	if e := herr.As(err); e != nil {
+		why = e.Message
+	}
+	return herr.Forbiddenf(domain + " runs an older version, whose comparison code doesn't prove enough by itself, so its domain has to confirm its key, and that failed (" +
+		cleanText(why, maxPeerText) + "). Update that server, then pair again")
 }
 
 // Pair uses another server's invite (the joining side): it contacts the
@@ -684,29 +704,59 @@ func (f *Service) Pair(ctx context.Context, invite string) (store.FedPeer, error
 	}
 	// An admin pasted this invite, so its URL may be on the LAN or a VPN.
 	f.allowPrivate(inv.URL)
-	body, _ := json.Marshal(pairReq{Secret: inv.Secret, Domain: f.opt.Domain, URL: f.opt.URL, Key: KeyString(f.id.Pub)})
-	rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := f.do(rctx, inv.URL, key, inv.Domain, "POST", "/fed/pair", body, nil)
-	if err != nil {
-		var tp *thirdparty.Error
-		if errors.As(err, &tp) {
-			return store.FedPeer{}, &herr.Error{Code: herr.TransportThirdParty, Message: tp.Error(), HTTP: 403}
+	ask := func(nonce []byte) (pairReq, error) {
+		body, _ := json.Marshal(pairReq{V: pairV, Nonce: b64.EncodeToString(nonce), Secret: inv.Secret, Domain: f.opt.Domain, URL: f.opt.URL, Key: KeyString(f.id.Pub)})
+		var out pairReq
+		res, err := f.do(rctx, inv.URL, key, inv.Domain, "POST", "/fed/pair", body, nil)
+		if err != nil {
+			var tp *thirdparty.Error
+			if errors.As(err, &tp) {
+				return out, &herr.Error{Code: herr.TransportThirdParty, Message: tp.Error(), HTTP: 403}
+			}
+			return out, Unavailable("couldn't reach " + inv.Domain + ": " + err.Error())
 		}
-		return store.FedPeer{}, Unavailable("couldn't reach " + inv.Domain + ": " + err.Error())
+		if err := res.Err(); err != nil {
+			return out, err
+		}
+		if err := json.Unmarshal(res.Body, &out); err != nil || out.Key != inv.Key || !strings.EqualFold(out.Domain, inv.Domain) {
+			return out, herr.BadRequestf("the inviting server answered with a different identity")
+		}
+		return out, nil
 	}
-	if err := res.Err(); err != nil {
+	out, err := ask(nil)
+	if err != nil {
 		return store.FedPeer{}, err
 	}
-	var out pairReq
-	if err := json.Unmarshal(res.Body, &out); err != nil || out.Key != inv.Key || !strings.EqualFold(out.Domain, inv.Domain) {
-		return store.FedPeer{}, herr.BadRequestf("the inviting server answered with a different identity")
+	var code string
+	if out.Commit == "" {
+		// An older server: it alone chose what the code is made of, so the
+		// code proves nothing to this side. Its domain has to.
+		nonce, err := b64.DecodeString(out.Nonce)
+		if err != nil || len(nonce) != nonceSize {
+			return store.FedPeer{}, herr.BadRequestf("the inviting server's answer has no pairing nonce")
+		}
+		if err := f.verifyDomain(ctx, inv.Domain, key); err != nil {
+			return store.FedPeer{}, errOldPairing(inv.Domain, err)
+		}
+		code = SAS(f.id.Pub, key, secret, nonce)
+	} else {
+		commit := out.Commit
+		mine := make([]byte, nonceSize) // chosen after the commit arrived
+		if _, err := rand.Read(mine); err != nil {
+			return store.FedPeer{}, err
+		}
+		if out, err = ask(mine); err != nil {
+			return store.FedPeer{}, err
+		}
+		theirs, err := b64.DecodeString(out.Nonce)
+		if err != nil || len(theirs) != nonceSize || commit != Commit(key, f.id.Pub, theirs) {
+			return store.FedPeer{}, herr.Forbiddenf("the inviting server changed its answer during pairing; someone may be in between. Make a new invite and try again")
+		}
+		code = SAS2(key, f.id.Pub, secret, theirs, mine)
 	}
-	nonce, err := b64.DecodeString(out.Nonce)
-	if err != nil || len(nonce) != 16 {
-		return store.FedPeer{}, herr.BadRequestf("the inviting server's answer has no pairing nonce")
-	}
-	p := store.FedPeer{Domain: inv.Domain, URL: inv.URL, Key: key, SAS: SAS(f.id.Pub, key, secret, nonce), Trust: store.TrustPaired, Status: "paired"}
+	p := store.FedPeer{Domain: inv.Domain, URL: inv.URL, Key: key, SAS: code, Trust: store.TrustPaired, Status: "paired"}
 	if err := f.st.SaveFedPeer(ctx, p); err != nil {
 		return p, err
 	}
@@ -714,6 +764,25 @@ func (f *Service) Pair(ctx context.Context, invite string) (store.FedPeer, error
 	p, _, err = f.st.FedPeer(ctx, p.Domain)
 	return p, err
 }
+
+// cleanText makes text from another server fit to show, store and log: valid,
+// on one line, without control characters, at most max characters.
+func cleanText(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > max {
+		s = string(r[:max]) + "…"
+	}
+	return s
+}
+
+// maxPeerText is how much of an error message from another server is kept.
+const maxPeerText = 300
 
 func errInvite() error { return herr.Forbiddenf("that invite is unknown, used or expired") }
 
@@ -757,9 +826,24 @@ func (f *Service) AcceptPair(ctx context.Context, r *http.Request, body []byte) 
 	if err := f.st.FedPeerKeyOK(ctx, req.Domain, key); err != nil {
 		return nil, err
 	}
-	if f.opt.VerifyDomain {
+	old := req.V < pairV
+	if f.opt.VerifyDomain || old {
 		if err := f.verifyDomain(ctx, req.Domain, key); err != nil {
+			if old {
+				err = errOldPairing(req.Domain, err)
+			}
 			return nil, err
+		}
+	}
+	mine := f.id.pairNonce(secret, key)
+	if !old && req.Nonce == "" {
+		// The first request: nothing is stored or spent, only promised.
+		return json.Marshal(pairReq{V: pairV, Commit: Commit(f.id.Pub, key, mine), Domain: f.opt.Domain, URL: f.opt.URL, Key: KeyString(f.id.Pub)})
+	}
+	var theirs []byte
+	if !old {
+		if theirs, err = b64.DecodeString(req.Nonce); err != nil || len(theirs) != nonceSize {
+			return nil, herr.BadRequestf("bad pairing nonce")
 		}
 	}
 	ok, err := f.st.UseFedInvite(ctx, SecretHash(secret), req.Domain)
@@ -769,18 +853,18 @@ func (f *Service) AcceptPair(ctx context.Context, r *http.Request, body []byte) 
 	if !ok {
 		return nil, errInvite()
 	}
-	// Chosen only now, after the joiner's key arrived (see SAS).
-	nonce := make([]byte, 16)
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, err
+	// The invite is spent, so this nonce is revealed to nobody else.
+	code := SAS2(f.id.Pub, key, secret, mine, theirs)
+	if old {
+		code = SAS(f.id.Pub, key, secret, mine)
 	}
-	p := store.FedPeer{Domain: req.Domain, URL: req.URL, Key: key, SAS: SAS(f.id.Pub, key, secret, nonce), Trust: store.TrustPaired, Status: "paired"}
+	p := store.FedPeer{Domain: req.Domain, URL: req.URL, Key: key, SAS: code, Trust: store.TrustPaired, Status: "paired"}
 	if err := f.st.SaveFedPeer(ctx, p); err != nil {
 		return nil, err
 	}
 	f.allowPrivate(p.URL)
 	f.EnsureLoop(p.Domain)
-	return json.Marshal(pairReq{Nonce: b64.EncodeToString(nonce), Domain: f.opt.Domain, URL: f.opt.URL, Key: KeyString(f.id.Pub)})
+	return json.Marshal(pairReq{Nonce: b64.EncodeToString(mine), Domain: f.opt.Domain, URL: f.opt.URL, Key: KeyString(f.id.Pub)})
 }
 
 // --- remote users ---

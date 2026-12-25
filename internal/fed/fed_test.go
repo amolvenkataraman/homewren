@@ -123,3 +123,27 @@ func TestOpenPeersStayOffPrivateAddresses(t *testing.T) {
 	}
 	c.Close()
 }
+
+// The newer comparison code depends on both keys and on a nonce from each
+// side, and the commit on the nonce it stands for (spec §12.2).
+func TestSAS2AndCommit(t *testing.T) {
+	a, b := ident(t), ident(t)
+	secret := []byte(strings.Repeat("s", 32))
+	na, nb := a.pairNonce(secret, b.Pub), []byte("fedcba9876543210")
+	if len(na) != nonceSize || string(na) != string(a.pairNonce(secret, b.Pub)) || string(na) == string(b.pairNonce(secret, b.Pub)) {
+		t.Fatal("the inviter's nonce isn't its own and the same in both requests")
+	}
+	x := SAS2(a.Pub, b.Pub, secret, na, nb)
+	if len(x) != 7 || x[3] != ' ' {
+		t.Fatalf("code %q", x)
+	}
+	for _, y := range []string{SAS2(ident(t).Pub, b.Pub, secret, na, nb), SAS2(a.Pub, ident(t).Pub, secret, na, nb), SAS2(a.Pub, b.Pub, secret, na, na), SAS2(a.Pub, b.Pub, secret, nb, nb)} {
+		if x == y {
+			t.Fatal("a different key or nonce gave the same code (1 in 10^6: rerun)")
+		}
+	}
+	c := Commit(a.Pub, b.Pub, na)
+	if c != Commit(a.Pub, b.Pub, na) || c == Commit(a.Pub, b.Pub, nb) || c == Commit(a.Pub, a.Pub, na) {
+		t.Fatal("the commit doesn't stand for its nonce and keys")
+	}
+}

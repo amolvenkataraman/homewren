@@ -30,6 +30,8 @@ Each has a test that failed before.
 - **Looking someone up says nothing about whom others talk to** (spec §6.10). A contact another member has on Discord or by phone number, a private bot, or somebody's bridge now gets the same answer as an address nobody has: in lookup, when adding or removing people, and over XMPP.
 - **One member's bridge can't take over another's contact** (spec §10.3; migration 0090). Two bridges in one house still share a person, `matrix/bob:matrix.org`, with one name and picture. Which ID on the network means whom is now each bridge's own, and a bridge finds only the people it wrote down itself (or its owner's earlier bridge did). Existing bridges keep everyone they knew.
   - **Still shared, for the owner to decide:** the name, picture and handle. The last bridge to set them wins, so one member's bridge can rename a contact both have. The alternative is a profile per owner, with more to store and two names for one person in the house.
+- **The pairing code protects both servers** (spec §12.2). Both servers now add a random number to it, and the inviting one promises its number before it sees the other's, so matching codes mean both admins paired with each other and nobody in between.
+  - **Proposed: how older servers pair.** `POST /fed/pair` now takes two requests. A server that knows only the old form can still pair, if its domain publishes its key. One without a public address (LAN or VPN only) has to be updated first. Servers paired already notice nothing.
 
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.

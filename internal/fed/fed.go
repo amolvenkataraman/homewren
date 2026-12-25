@@ -16,6 +16,7 @@ package fed
 
 import (
 	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -94,24 +95,57 @@ func Fingerprint(pub []byte) string {
 	return strings.Join(parts, ":")
 }
 
-// SAS is the comparison code both admins see after pairing: six digits from
-// a hash of both keys, the invite secret and a nonce. A server in the middle
-// would have to present its own key to at least one side, which changes the
-// code. The nonce is chosen by the inviting server only after it has received
-// the joining server's key, and travels back in its signed response, so
-// someone who intercepted the invite can't grind a key of their own to match
-// six digits (about 2^20 tries) in advance.
-func SAS(keyA, keyB, secret, nonce []byte) string {
-	k1, k2 := keyA, keyB
-	if string(k1) > string(k2) {
-		k1, k2 = k2, k1
-	}
+// SAS2 is the comparison code both admins see after pairing: six digits from
+// a hash of both keys, the invite secret and a nonce from each side. A server
+// in the middle has to present a key of its own to at least one side, which
+// changes the code. It can't search for a key or nonce that gives matching
+// digits (about 2^20 tries) either: the inviting server commits to its nonce
+// (Commit) before it sees the joining server's, and the joining server
+// chooses its nonce only after it holds that commit, so whoever is in between
+// has to settle on everything before it can know a code.
+func SAS2(inviter, joiner, secret, inviterNonce, joinerNonce []byte) string {
+	return digits([]byte("hcp-fed-sas-v2"), inviter, joiner, secret, inviterNonce, joinerNonce)
+}
+
+// Commit is what the inviting server sends before it reveals nonce.
+func Commit(inviter, joiner, nonce []byte) string {
 	h := sha256.New()
-	h.Write([]byte("hcp-fed-sas-v1"))
-	h.Write(k1)
-	h.Write(k2)
-	h.Write(secret)
-	h.Write(nonce)
+	for _, b := range [][]byte{[]byte("hcp-fed-commit-v1"), inviter, joiner, nonce} {
+		h.Write(b)
+	}
+	return b64.EncodeToString(h.Sum(nil))
+}
+
+// nonceSize is the length of a pairing nonce.
+const nonceSize = 16
+
+// pairNonce is this server's nonce for an invite and the key that uses it. It
+// is derived, not stored: the same between the two requests of a pairing,
+// and unknown to anyone without the server's private key. It is revealed only
+// once the invite is spent, so once per invite.
+func (i *Identity) pairNonce(secret, joiner []byte) []byte {
+	m := hmac.New(sha256.New, i.Priv.Seed())
+	m.Write([]byte("hcp-fed-pair-nonce-v1"))
+	m.Write(secret)
+	m.Write(joiner)
+	return m.Sum(nil)[:nonceSize]
+}
+
+// SAS is the comparison code with a server that knows only the older
+// exchange, where the inviting server alone chooses a nonce. It protects the
+// inviting side only, so the domain must vouch for the key too.
+func SAS(keyA, keyB, secret, nonce []byte) string {
+	if string(keyA) > string(keyB) {
+		keyA, keyB = keyB, keyA
+	}
+	return digits([]byte("hcp-fed-sas-v1"), keyA, keyB, secret, nonce)
+}
+
+func digits(parts ...[]byte) string {
+	h := sha256.New()
+	for _, p := range parts {
+		h.Write(p)
+	}
 	n := binary.BigEndian.Uint32(h.Sum(nil)[:4]) % 1000000
 	return fmt.Sprintf("%03d %03d", n/1000, n%1000)
 }
