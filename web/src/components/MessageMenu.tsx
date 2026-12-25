@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // MessageMenu.tsx: the popover for one message: a reaction picker and the
-// actions the user may take (reply, edit, copy, delete).
+// actions the user may take (reply, edit, copy, pin, delete).
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Message } from '../lib/types'
@@ -9,7 +9,7 @@ import { Icon, type IconName } from './ui'
 
 export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 
-export type MenuAction = 'reply' | 'edit' | 'copy' | 'delete'
+export type MenuAction = 'reply' | 'edit' | 'copy' | 'pin' | 'unpin' | 'delete'
 
 export default function MessageMenu({
   m,
@@ -29,7 +29,7 @@ export default function MessageMenu({
   /** The toolbar's React button: only the reactions. */
   reactOnly?: boolean
   mine: string[] // reaction keys we already used on this message
-  allowed: { react: boolean; reply: boolean; edit: boolean; copy: boolean; delete: boolean }
+  allowed: { react: boolean; reply: boolean; edit: boolean; copy: boolean; pin?: 'pin' | 'unpin'; delete: boolean }
   onReact: (key: string) => void
   /** `quick`: Shift was held (Delete then skips its confirmation). */
   onAction: (a: MenuAction, quick?: boolean) => void
@@ -109,6 +109,7 @@ export default function MessageMenu({
   if (!reactOnly) {
     if (allowed.edit) items.push({ a: 'edit', label: 'Edit', icon: 'edit' })
     if (allowed.copy) items.push({ a: 'copy', label: 'Copy text', icon: 'copy' })
+    if (allowed.pin) items.push({ a: allowed.pin, label: allowed.pin === 'pin' ? 'Pin' : 'Unpin', icon: 'pin' })
     if (allowed.delete) items.push({ a: 'delete', label: 'Delete', icon: 'trash', danger: true })
   }
 

@@ -52,11 +52,13 @@ type Server struct {
 	pushQ     chan pushJob
 	pushHosts push.Hosts // the operator's own push services; see push.Hosts
 
-	media     Media         // the in-process SFU; nil: Calls profile off (calls_v2.go)
-	fedCalls  fedCalls      // calls hosted on other servers (fed_calls.go)
-	linkLimit *limiter      // media links other servers ask for
-	callWake  chan struct{} // a call started: sweep now
-	callSinks sync.Map      // *wsConn → *callSink: each WebSocket's media frames
+	media      Media         // the in-process SFU; nil: Calls profile off (calls_v2.go)
+	fedCalls   fedCalls      // calls hosted on other servers (fed_calls.go)
+	linkLimit  *limiter      // media links other servers ask for
+	callWake   chan struct{} // a call started: sweep now
+	laterWake  chan struct{} // a message to send later was written or changed (later.go)
+	laterSlots chan struct{}
+	callSinks  sync.Map // *wsConn → *callSink: each WebSocket's media frames
 
 	proxySeen atomic.Pointer[proxySighting] // a third-party proxy or tunnel seen in request headers (spec §5.4, warn)
 	proxies   proxyTracker                  // authenticated proxy sightings, before they become proxySeen
@@ -91,6 +93,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 		burst = 10
 	}
 	s := &Server{cfg: cfg, st: st, hub: h, disk: disk, limit: newLimiter(burst, 6*time.Second), fails: limit.NewBackoff(), mux: http.NewServeMux(), closing: make(chan struct{}),
+		laterWake: make(chan struct{}, 1), laterSlots: make(chan struct{}, laterAtOnce),
 		bridgeLimit: newBridgeLimit(cfg), botLimit: limit.New(botBurst, botRefill),
 		recordLimit: newLimiter(recordBurst, recordRefill), linkLimit: newLimiter(linkBurst, linkRefill), bridgeCallLimit: newLimiter(bridgeCallBurst, bridgeCallRefill), bridgeMissedLimit: newLimiter(bridgeMissedBurst, bridgeCallRefill)}
 	s.setFeatures()              // spec §2.1 (federation.go)
@@ -161,11 +164,19 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	m.HandleFunc("DELETE /v1/messages/{id}", a(s.del))
 	m.HandleFunc("PUT /v1/messages/{id}/reactions/{key}", a(s.react(true)))
 	m.HandleFunc("DELETE /v1/messages/{id}/reactions/{key}", a(s.react(false)))
+	m.HandleFunc("PUT /v1/messages/{id}/pin", a(s.pin(true)))
+	m.HandleFunc("DELETE /v1/messages/{id}/pin", a(s.pin(false)))
+	m.HandleFunc("GET /v1/conversations/{id}/pins", a(s.pinned))
+	s.cardRoutes(a) // cards.go
 	m.HandleFunc("GET /v1/events", a(s.events))
 	m.HandleFunc("GET /v1/ws", s.ws)
 	m.HandleFunc("POST /v1/media", a(s.upload))
 	m.HandleFunc("GET /v1/media/{id}", s.download)
 	m.HandleFunc("GET /v1/search", a(s.search))
+	m.HandleFunc("POST /v1/conversations/{id}/later", a(s.addLater))
+	m.HandleFunc("GET /v1/me/later", a(s.listLater))
+	m.HandleFunc("PATCH /v1/later/{id}", a(s.changeLater))
+	m.HandleFunc("DELETE /v1/later/{id}", a(s.cancelLater))
 	// Federation profile (spec §12): admin pairing and the server-to-server API (federation.go).
 	m.HandleFunc("POST /v1/admin/federation/invites", a(s.requireAdmin(s.fedCreateInvite)))
 	m.HandleFunc("GET /v1/admin/federation/peers", a(s.requireAdmin(s.fedListPeers)))

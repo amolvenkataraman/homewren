@@ -93,6 +93,8 @@ type Conversation struct {
 	// CallsOnly: a chat of someone allowed on another person's line with a
 	// bridged person: calls and their log, no messages (spec §10.11).
 	CallsOnly bool `json:"calls_only,omitempty"`
+	// Pins are the pinned messages, newest pin first (spec §6.13).
+	Pins []string `json:"pins,omitempty"`
 
 	portal    string   // the bridge whose portal this is (§10.4), or ""
 	servers   []string // remote servers the portal's bridge reported
@@ -158,12 +160,15 @@ type Message struct {
 	Actions     []Action        `json:"actions,omitempty"`
 	Interaction *InteractionRef `json:"interaction,omitempty"`
 	Private     bool            `json:"private,omitempty"`
+	Poll        *Poll           `json:"poll,omitempty"` // msg.poll (polls.go)
 	Voicemail   *Voicemail      `json:"voicemail,omitempty"`
 	// Transcript: what was said in it, once this server has written it down.
 	Transcript *Transcript `json:"transcript,omitempty"`
 	// Recording: what an hcp.recording message is a recording of. Files is
 	// empty for viewers who weren't in that call.
 	Recording *RecordingRef `json:"recording,omitempty"`
+	// List is a msg.list (lists.go).
+	List *List `json:"list,omitempty"`
 	// Undelivered: why a bridge couldn't deliver it; only for its sender.
 	Undelivered *string `json:"undelivered,omitempty"`
 
@@ -221,16 +226,22 @@ type SendInput struct {
 	Fallback *string    `json:"fallback"`
 	ReplyTo  *string    `json:"reply_to"`
 	Files    []FileRef  `json:"files"`
+	Poll     *PollInput `json:"poll"` // msg.poll
 	Persist  *bool      `json:"persist"`
 	Sent     *time.Time `json:"sent"`
 	// Origin is set by bridges only (spec §10.4); the API layer checks it.
 	Origin *Origin `json:"origin"`
+	// Later: written before, sent now by the server (spec §7.1), so it says
+	// nothing about what its author has read. Not from JSON.
+	Later bool `json:"-"`
 	// BridgeUser is the bridge's own user when a bridge sends (§10.2): files
 	// it uploaded count, and reply_to may be any message the bridge sees,
 	// since the remote sender saw it relayed. Not from JSON.
 	BridgeUser string `json:"-"`
 	// Actions are buttons; only bots send them (spec §11.6), checked by the API.
 	Actions []Action `json:"actions"`
+	// List is a new msg.list.
+	List *ListInput `json:"list"`
 	// Voicemail: the unanswered call the message was left for. A bridge
 	// sends it in its portals; a person for their own call (takesVoicemail).
 	Voicemail *Voicemail `json:"voicemail"`
@@ -279,6 +290,13 @@ func (in *SendInput) Validate() error {
 	case in.Type == "msg.file":
 		if len(in.Files) == 0 {
 			return herr.BadRequestf("msg.file needs at least one file")
+		}
+	case cardKinds[in.Type].start != nil:
+		if in.Body != nil || len(in.Files) > 0 || !in.Persistent() {
+			return herr.BadRequestf("a " + in.Type + " has no body or files, and is stored")
+		}
+		if _, err := cardKinds[in.Type].start(in); err != nil {
+			return err
 		}
 	case extType.MatchString(in.Type):
 		if in.Fallback == nil || strings.TrimSpace(*in.Fallback) == "" {

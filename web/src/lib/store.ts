@@ -16,7 +16,7 @@
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
 import { numberOf, prettyPhone } from './phone'
-import type { BridgeObj, Call, Conversation, Discovery, HcpEvent, EphemeralEvent, Line, Member, Message, User } from './types'
+import type { BridgeObj, Call, Conversation, Discovery, HcpEvent, EphemeralEvent, Later, Line, Member, Message, User } from './types'
 import { displayAddr, type RequestInfo } from './reach'
 import { bridgeUserName, bridgeUserOf, isBridgedAddr, stripDomain } from './bridges'
 import { networkLabel } from './features'
@@ -66,6 +66,8 @@ export interface Entry {
   draft: string
   ephemeralMode: boolean
   readInflight: boolean
+  /** Pinned messages, fetched on their own: they may be older than what is loaded. */
+  pinned: Map<string, Message>
 }
 
 export type ConnState = 'connecting' | 'live' | 'polling' | 'offline'
@@ -88,6 +90,8 @@ export const S = {
   ready: false,
   /** Pending message requests (§6.10), newest first. */
   requests: [] as RequestInfo[],
+  /** What I wrote to be sent later, soonest first (§7.1). */
+  later: [] as Later[],
   /** My own bridges (GET /me/bridges, §10.1); null until loaded. */
   bridges: null as BridgeObj[] | null,
   /** Presence of the people on this server, and mine (§6.12). */
@@ -306,6 +310,7 @@ function newEntry(info: Conversation): Entry {
     draft: '',
     ephemeralMode: false,
     readInflight: false,
+    pinned: new Map(),
   }
 }
 
@@ -319,7 +324,8 @@ export function mergeConv(data: Conversation): Entry | null {
     S.convs.set(data.id, e)
   } else {
     const old = e.info
-    e.info = { ...old, ...info, last_n: Math.max(old.last_n || 0, info.last_n || 0) }
+    // Pins are left out when there are none.
+    e.info = { ...old, ...info, pins: info.pins, last_n: Math.max(old.last_n || 0, info.last_n || 0) }
     if (info.members) {
       // read_n never decreases; keep the higher of what we know.
       e.info.members = info.members.map((m) => {
@@ -380,6 +386,15 @@ export function upsertMessage(m: Message) {
     void loadConv(m.conv)
     return
   }
+  if (e.pinned.has(m.id)) {
+    e.pinned.set(m.id, m)
+    changed()
+  }
+  // Deleting a message unpins it.
+  if (m.deleted && e.info.pins?.includes(m.id)) {
+    e.info = { ...e.info, pins: e.info.pins.filter((id) => id !== m.id) }
+    changed()
+  }
   const prev = e.msgs.get(m.id)
   // A reply quote fetched on its own stays current too.
   if (quotes.has(m.id)) {
@@ -410,8 +425,9 @@ export function upsertMessage(m: Message) {
   if (m.n > (e.info.last_n || 0)) e.info = { ...e.info, last_n: m.n }
   if (e.lastMessage?.id === m.id) e.lastMessage = m
   const mine = isMe(m.from?.addr)
-  // Sending a message advances the sender's own read marker (spec §6.5).
-  if (mine && !prev) setMyRead(e, m.n)
+  // Sending a message advances the sender's own read marker (spec §6.5),
+  // unless the server sent it at a chosen time (§7.1).
+  if (mine && !prev && !m.txn?.startsWith('later:')) setMyRead(e, m.n)
   if (!wasCovered && !mine) {
     const was = !!prev && countsAsUnread(prev, readN)
     const now = countsAsUnread(m, readN)
@@ -419,6 +435,14 @@ export function upsertMessage(m: Message) {
     else if (!now && was) e.unread = Math.max(0, e.unread - 1)
   }
   recount(e)
+  changed()
+}
+
+/** The pinned messages of a chat, as fetched (Pins.tsx). */
+export function setPinned(conv: string, list: Message[]) {
+  const e = S.convs.get(conv)
+  if (!e) return
+  e.pinned = new Map(list.map((m) => [m.id, m]))
   changed()
 }
 
@@ -591,6 +615,9 @@ function applyEvent(ev: HcpEvent) {
       changed()
       break
     }
+    case 'later.updated':
+      void loadLater()
+      break
     case 'lines.updated':
       void loadLines()
       break
@@ -898,6 +925,7 @@ export async function bootstrap(disc: Discovery, deviceId: string) {
   await presence
   for (const c of S.calls.values()) for (const fn of callListeners) fn('call.sync', c)
   void refreshRequests()
+  void loadLater()
   void loadLines()
 }
 
@@ -917,6 +945,17 @@ export async function loadLines() {
 }
 
 /** Reload pending message requests (GET /requests, §6.10). */
+/** My messages to send later (GET /me/later, §7.1). */
+export async function loadLater() {
+  if (!S.disc?.features?.includes('later')) return
+  try {
+    S.later = (await api<{ later: Later[] }>('GET', '/me/later')).later || []
+    changed()
+  } catch (err) {
+    console.warn('later', err) // the next event or connection asks again
+  }
+}
+
 export async function refreshRequests() {
   try {
     S.requests = (await api<RequestInfo[]>('GET', '/requests')) || []
@@ -935,6 +974,7 @@ export function resetStore() {
   S.avatars.clear()
   S.calls.clear()
   S.requests = []
+  S.later = []
   S.bridges = null
   S.lines = []
   S.presence = emptyPresence()

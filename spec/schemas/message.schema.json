@@ -66,7 +66,7 @@
     },
     "type": {
       "type": "string",
-      "pattern": "^(msg\\.text|msg\\.file|hcp\\.[a-z0-9-]+(\\.[a-z0-9-]+)*|[a-z0-9-]+(\\.[a-z0-9-]+){2,})$",
+      "pattern": "^(msg\\.[a-z0-9-]+|hcp\\.[a-z0-9-]+(\\.[a-z0-9-]+)*|[a-z0-9-]+(\\.[a-z0-9-]+){2,})$",
       "description": "hcp.* types (hcp.call, hcp.recording) are written by the server only; clients can't send them."
     },
     "body": {
@@ -203,6 +203,49 @@
       "type": "boolean",
       "description": "A private bot answer, delivered only to the invoker and never stored (§11.7)"
     },
+    "list": {
+      "type": "object",
+      "description": "On msg.list messages (§6.5). Absent on tombstones, and when an older server passed it on: show the fallback.",
+      "required": [
+        "title",
+        "items"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "text",
+              "done"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "done": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "undelivered": {
       "type": "string",
       "maxLength": 500,
@@ -241,6 +284,57 @@
         "lang": {
           "type": "string",
           "description": "ISO 639-1"
+        }
+      },
+      "additionalProperties": false
+    },
+    "poll": {
+      "type": "object",
+      "description": "On msg.poll messages (§6.5). Absent on tombstones, and when an older server passed it on: show the fallback.",
+      "required": [
+        "question",
+        "options",
+        "multiple",
+        "closed"
+      ],
+      "properties": {
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "required": [
+              "text",
+              "votes"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "votes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Addresses, in the order they voted"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "multiple": {
+          "type": "boolean"
+        },
+        "closed": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

@@ -54,6 +54,7 @@ import { badgeNet, bubbleTone, convAvatarMark, headerSubtitle } from '../lib/mar
 import { FeatureNotice, entryNetworks } from './Tier'
 import { CallsOnlyBar } from './Phone'
 import { MarkedAvatar, RING } from './Marks'
+import PinBar, { pinMessage } from './Pins'
 import { stateText } from '../lib/presence'
 import { interactionsIn } from '../lib/interactions'
 
@@ -142,6 +143,8 @@ export default function ChatView({
       {!e.info.calls_only && <FeatureNotice e={e} />}
 
       {C.conv === convId ? <CallStage /> : ongoing?.recording && <RecordedAlready call={ongoing} className="justify-center bg-red-950 px-4 py-2 text-sm font-medium text-white" />}
+
+      <PinBar key={convId} e={e} />
 
       <MessageList
         e={e}
@@ -452,6 +455,8 @@ function MessageList({
     else if (a === 'edit') onEdit(m)
     else if (a === 'copy') {
       await copyText(m.body?.text || m.fallback || '')
+    } else if (a === 'pin' || a === 'unpin') {
+      void pinMessage(m.id, a === 'pin')
     } else if (a === 'delete') {
       // Shift+click skips the question.
       const ok = quick || await confirmAction({
@@ -554,6 +559,7 @@ function MessageList({
             reply: can.replies && !!persistedMenu,
             edit: can.edit && !!persistedMenu && isMe(menuMsg.from.addr) && (menuMsg.type === 'msg.text' || menuMsg.type === 'msg.file'),
             copy: !!(menuMsg.body?.text || menuMsg.fallback),
+            pin: has(e.info, 'pins') && !!persistedMenu ? (e.info.pins?.includes(menuMsg.id) ? 'unpin' : 'pin') : undefined,
             delete: can.delete && !!persistedMenu && (isMe(menuMsg.from.addr) || owner),
           }}
           onReact={(k) => {

@@ -305,6 +305,14 @@
     "calls_only": {
       "type": "boolean",
       "description": "Calls and their log, no messages (§10.11)"
+    },
+    "pins": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string"
+      },
+      "description": "Ids of the pinned messages, newest pin first (§6.13). Left out when there are none"
     }
   },
   "additionalProperties": false

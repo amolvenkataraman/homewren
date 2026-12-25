@@ -2,6 +2,48 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-25: pinned messages (proposed)
+Spec §6.13; `internal/store/pins.go`, `web/src/components/Pins.tsx`.
+- **Anyone in the chat pins and unpins, for everyone.** Proposed: in a household, asking an owner to pin the Wi-Fi password is silly. At most 20.
+- **A pin is only the message's id.** The event says which, never what, so a deleted message leaves nothing in the event log, and deleting unpins.
+- **One line under the header,** which opens to show them in full; a tap goes to the message. A pinned list or poll stays easy to find.
+- **They work across paired servers,** kept by the chat's host. Not offered where someone is on another network.
+
+## 2026-12-25: household tools, one way in (proposed)
+- **Web: one "+" beside the attach button** holds everything else a message can be. The Android app has no screens for them yet: it shows a poll or a list as text.
+
+## 2026-12-25: send later (proposed)
+Spec §7.1; `internal/store/later.go`, `internal/api/later.go`, `web/src/components/Later.tsx`.
+- **The server keeps and sends it,** so a phone that is off or lost doesn't matter. It waits in Postgres like everything else; the loop looks at what is due next and at least every 30 seconds.
+- **Never twice:** it goes through the ordinary way in with a `txn` made of its id, here and at another server's. A crash at any moment leaves either no message or one (`TestLaterRestart`, `TestLaterAcrossServers`).
+- **More than a day late, it isn't sent by itself.** Proposed: after a power cut, "dinner is ready" from Tuesday shouldn't arrive on Friday. The author sees it and chooses. Less than a day late, it goes as soon as the server is back.
+- **It moves no read marker:** nobody should look as if they read the chat at 8:00 because a message went out then. For that, a person's own marker in a chat hosted elsewhere now moves when their server gets the host's answer (`ClaimFedSend`), not from the host's feed.
+- **Works in every chat,** other networks included, as it asks nothing of anyone else. Not for disappearing messages, polls or lists.
+- **Only its author knows.** Others can't tell afterwards that a message was written earlier. Proposed.
+
+## 2026-12-25: household tools, cards (proposed)
+Polls and shared lists needed the same thing: a message whose parts several people change. That is a **card** (spec §6.5; `internal/store/cards.go`, `internal/api/cards.go`, `web/src/components/Cards.tsx`).
+- **One JSON value on the message, changed under its row lock**, rather than tables per kind. Changes made at the same time follow each other, deleting the message removes everything at once, and a new kind needs no migration.
+- **`msg.edited` carries the changes,** so clients, other servers and the event log needed nothing new.
+
+## 2026-12-25: shared lists (proposed)
+Spec §6.5; `internal/store/lists.go`, `web/src/components/List.tsx`.
+- **Every change names one item,** and the server makes them one after the other. Two people adding, ticking and clearing at once lose nothing (`TestListEditedAtOnce`). If two reword the same item, the later wording stays.
+- **Anyone in the chat can change a list,** like a list on the fridge. Proposed. Nothing records who ticked what.
+- **"Clear ticked" removes for good.** Removed items leave only their ids behind, without text, so a late retry can't bring one back.
+- **They work across paired servers;** where someone is on another network the app doesn't offer them, as with polls.
+
+## 2026-12-25: household tools, for apps that don't know them (proposed)
+- **The server writes the fallback, again with every change.** An older server or app shows text that stays right. XMPP and Matrix get the text as it was sent and no corrections: one per vote or tick would be noise there.
+- **The message schema takes any `msg.` type,** so a validator from before polls doesn't refuse them.
+
+## 2026-12-25: polls (proposed)
+Spec §6.5; `internal/store/polls.go`, `web/src/components/Poll.tsx`.
+- **Votes are open**, like reactions: in a family, who can come on Saturday matters more than how many. Proposed; there are no secret polls.
+- **One or several choices, changed or taken back until it is closed.** The question and options can't be changed afterwards: people voted on what they saw.
+- **They work in groups across paired servers** when both run this version. Where someone is on XMPP, a bridge or an older server the app doesn't offer them, as with every feature not everyone has; a poll sent before they joined reads as text there.
+- **Bots may ask but not vote.**
+
 ## 2026-12-25: search that finds what people mean, and voicemail as text
 Spec §7 and §6.9; `internal/textfold`, `internal/store/search.go`, `internal/speech`; migrations 0073 and 0074. How it works: `03-ARCHITECTURE.md`, Search.
 - **Fast for every word.** On 1.2 million messages (real public chats: NUS SMS, Topical-Chat, IRC logs; 60 chats, busy test machine), median, someone in 50 of the chats: "ok" 7.0 s before, 3 ms now; "the" 4.6 s, 3 ms; "外婆" 5.9 s, about 20 ms; a word used only years ago 1.4 s, 160 ms. Two searches stay above 300 ms: a word that is very common, but only in chats you aren't in (1.3 s before, about 450 ms now), and one for punctuation that hardly occurs, for someone in few chats (about 380 ms).

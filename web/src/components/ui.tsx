@@ -26,6 +26,7 @@ const PATHS = {
   search: circle(11, 11, 7) + 'M20 20l-4-4',
   logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
   globe: circle(12, 12, 9) + 'M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18',
+  clock: circle(12, 12, 9) + 'M12 7v5l3 2',
   lock: 'M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V7a4 4 0 0 1 8 0v4',
   // The security lock's other states: a warning mark inside, and an open shackle.
   // (a smaller lock with a warning triangle at its corner, readable at 14px)
@@ -47,6 +48,7 @@ const PATHS = {
   file: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5',
   plus: 'M12 5v14M5 12h14',
   check: 'M5 12.5l4.5 4.5L19 7.5',
+  list: 'M4 6.5 5.5 8 8 5M4 16.5 5.5 18 8 15M12 7h8M12 17h8',
   alert: 'M12 3 2 20h20L12 3zM12 10v4M12 17h.01',
   users: circle(9, 8, 3.5) + 'M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6',
   copy: 'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
@@ -71,6 +73,7 @@ const PATHS = {
   shield: 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z',
   speaker: 'M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13',
   bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',
+  pin: 'M12 17v5M9 3h6l-.8 7 3.3 3.2V17h-11v-3.8L9.8 10z',
   download: 'M12 4v11M7 10.5l5 5 5-5M5 20h14',
   chevronDown: 'M6 9l6 6 6-6',
   chevronRight: 'M9 6l6 6-6 6',
@@ -78,6 +81,7 @@ const PATHS = {
   // Another network: two nodes joined (the chat leaves HCP for XMPP, Matrix, a bridge).
   net: circle(5.5, 12, 2.5) + circle(18.5, 12, 2.5) + 'M8 12h8',
   bot: 'M5 9h14v10H5zM12 5v4M9 13.5h.01M15 13.5h.01M9.5 16.5h5',
+  poll: 'M4 6h9M4 12h16M4 18h6',
   // The conversation lock's other shapes: with a house (local only) and with a link (another network).
   lockHome: 'M12 10H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h5M5.5 10V6.5a4 4 0 0 1 8 0V9M13 17.5l4.5-4 4.5 4M14.5 16.3V21h6v-4.7',
   lockLink: 'M12 10H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h5M5.5 10V6.5a4 4 0 0 1 8 0V9M16.5 14.5h-1a3 3 0 0 0 0 6h1M19.5 14.5h1a3 3 0 0 1 0 6h-1M16.5 17.5h3',

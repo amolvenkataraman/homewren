@@ -110,6 +110,9 @@ func (s *Server) fedOff() error {
 // set, search, and calls when the Calls profile is on.
 func (s *Server) setFeatures() {
 	f := append(append([]string{}, store.BaseFeatures...), store.FeatSearch, store.FeatBots)
+	f = append(f, store.FeatPins)
+	f = append(f, store.CardFeatures...)
+	f = append(f, store.FeatLater)
 	if s.media != nil {
 		f = append(f, store.FeatCalls)
 	}
@@ -571,7 +574,8 @@ func (s *Server) fedConv(w http.ResponseWriter, r *http.Request, peer store.FedP
 // user of the peer. txn is the idempotency id the peer derives from the
 // sending device and its txn, so retries return the original.
 type fedSendReq struct {
-	As string `json:"as"`
+	As    string `json:"as"`
+	Later bool   `json:"later,omitempty"` // sent by their server at a chosen time (spec §7.1)
 	store.SendInput
 }
 
@@ -598,6 +602,7 @@ func (s *Server) fedSend(w http.ResponseWriter, r *http.Request, peer store.FedP
 		herr.Write(w, err)
 		return
 	}
+	req.SendInput.Later = req.Later
 	req.Persist = nil // ephemeral messages don't cross servers in v0.1
 	// Only a server's own bridges and bots set these (spec §10.4, §11.6),
 	// and neither works in conversations hosted elsewhere.
@@ -645,6 +650,8 @@ type fedActionReq struct {
 	Federation      *string     `json:"federation,omitempty"`
 	History         *string     `json:"history,omitempty"`
 	FederationPeers *string     `json:"federation_peers,omitempty"`
+	// Args of the card ops (cards.go).
+	Args json.RawMessage `json:"args,omitempty"`
 }
 
 func (s *Server) fedAction(w http.ResponseWriter, r *http.Request, peer store.FedPeer, body []byte) {
@@ -698,6 +705,10 @@ func (s *Server) fedAction(w http.ResponseWriter, r *http.Request, peer store.Fe
 		if err = inConv(); err == nil {
 			_, seq, err = s.st.React(ctx, me, req.Message, req.Key, req.Op == "react")
 		}
+	case "pin", "unpin":
+		if err = inConv(); err == nil {
+			_, seq, err = s.st.Pin(ctx, me, req.Message, req.Op == "pin")
+		}
 	case "read":
 		if req.N == nil {
 			err = herr.BadRequestf("n is required")
@@ -716,7 +727,11 @@ func (s *Server) fedAction(w http.ResponseWriter, r *http.Request, peer store.Fe
 		_, seq, err = s.st.UpdateConversation(ctx, me, convID, store.ConvUpdate{Title: req.Title, Federation: req.Federation,
 			History: req.History, FederationPeers: req.FederationPeers})
 	default:
-		err = herr.BadRequestf("unknown op")
+		if o, ok := cardOpNamed(req.Op); !ok {
+			err = herr.BadRequestf("unknown op")
+		} else if err = inConv(); err == nil {
+			_, seq, err = o.run(ctx, s.st, me, req.Message, req.Args)
+		}
 	}
 	if err != nil {
 		herr.Write(w, err)
@@ -876,7 +891,8 @@ func (s *Server) fedRoute(local http.HandlerFunc) http.HandlerFunc {
 					return
 				}
 			}
-		case "PATCH /v1/messages/{id}", "DELETE /v1/messages/{id}", "PUT /v1/messages/{id}/reactions/{key}", "DELETE /v1/messages/{id}/reactions/{key}":
+		case "PATCH /v1/messages/{id}", "DELETE /v1/messages/{id}", "PUT /v1/messages/{id}/reactions/{key}", "DELETE /v1/messages/{id}/reactions/{key}",
+			"PUT /v1/messages/{id}/pin", "DELETE /v1/messages/{id}/pin":
 			c, h, _, err := s.st.MessageConv(ctx, r.PathValue("id"))
 			if err != nil {
 				herr.Write(w, err)
@@ -890,6 +906,15 @@ func (s *Server) fedRoute(local http.HandlerFunc) http.HandlerFunc {
 			} else if herr.As(err) == nil {
 				herr.Write(w, err)
 				return
+			}
+		default:
+			if _, ok := cardOpOf(r.Pattern); ok {
+				c, h, _, err := s.st.MessageConv(ctx, r.PathValue("id"))
+				if err != nil {
+					herr.Write(w, err)
+					return
+				}
+				convID, host = c, h
 			}
 		}
 		if host == nil {
@@ -957,6 +982,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 		return
 	}
 	req := fedActionReq{ID: writeID(), As: p.User.Addr, Message: r.PathValue("id")}
+	answer := "" // the op whose answer this write gets, when not its own
 	switch r.Pattern {
 	case "PATCH /v1/messages/{id}":
 		var e editReq
@@ -971,6 +997,10 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 		req.Op, req.Key = "react", r.PathValue("key")
 	case "DELETE /v1/messages/{id}/reactions/{key}":
 		req.Op, req.Key = "unreact", r.PathValue("key")
+	case "PUT /v1/messages/{id}/pin":
+		req.Op = "pin"
+	case "DELETE /v1/messages/{id}/pin":
+		req.Op = "unpin"
 	case "POST /v1/conversations/{id}/read":
 		var rr readReq
 		if err := readJSON(w, r, &rr); err != nil {
@@ -999,6 +1029,17 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 		}
 		req.Op, req.Message = "update", ""
 		req.Title, req.Federation, req.History, req.FederationPeers = up.Title, up.Federation, up.History, up.FederationPeers
+	default:
+		if o, ok := cardOpOf(r.Pattern); ok {
+			req.Op, answer = o.op, "edit"
+			if err := readJSON(w, r, &req.Args); err != nil {
+				herr.Write(w, err)
+				return
+			}
+		}
+	}
+	if answer == "" {
+		answer = req.Op
 	}
 	body, _ := json.Marshal(req)
 	res, err := s.fed.Forward(ctx, host, "POST", "/fed/conversations/"+convID+"/actions", body, nil)
@@ -1014,7 +1055,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 	if err := s.fed.CatchUp(ctx, host, out.Seq); err != nil {
 		log.Printf("federation: catching up with %s: %v", host, err)
 	}
-	switch req.Op {
+	switch answer {
 	case "edit", "delete":
 		m, err := s.st.Message(ctx, p.User.ID, req.Message)
 		if err != nil {
@@ -1079,61 +1120,61 @@ func (s *Server) forwardSend(w http.ResponseWriter, r *http.Request, local http.
 		herr.Write(w, err)
 		return
 	}
-	if m, err := s.st.ReplaySend(ctx, p.User, p.DeviceID, convID, &in); err != nil || m != nil {
-		if err != nil {
-			herr.Write(w, err)
-		} else {
-			writeJSON(w, 200, m)
-		}
+	m, created, err := s.sendToHost(ctx, p.User, p.DeviceID, host, convID, &in)
+	if err != nil {
+		herr.Write(w, err)
 		return
 	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, m)
+}
+
+// sendToHost sends a message in a conversation hosted elsewhere, and returns
+// it once the host has numbered it. created is false for a retry.
+func (s *Server) sendToHost(ctx context.Context, me store.User, deviceID, host, convID string, in *store.SendInput) (*store.Message, bool, error) {
+	if m, err := s.st.ReplaySend(ctx, me, deviceID, convID, in); err != nil || m != nil {
+		return m, false, err
+	}
 	for _, f := range in.Files {
-		ok, err := s.st.CanReadFile(ctx, p.User.ID, f.ID)
+		ok, err := s.st.CanReadFile(ctx, me.ID, f.ID)
 		if err != nil {
-			herr.Write(w, err)
-			return
+			return nil, false, err
 		}
 		if !ok {
-			herr.Write(w, herr.BadRequestf("unknown file "+f.ID))
-			return
+			return nil, false, herr.BadRequestf("unknown file " + f.ID)
 		}
-		if err := s.fed.PushFile(ctx, host, p.User.Addr, f.ID); err != nil {
-			herr.Write(w, err)
-			return
+		if err := s.fed.PushFile(ctx, host, me.Addr, f.ID); err != nil {
+			return nil, false, err
 		}
 	}
-	fwd := fedSendReq{As: p.User.Addr, SendInput: in}
-	fwd.Txn = fedTxn(p.DeviceID, in.Txn)
+	fwd := fedSendReq{As: me.Addr, Later: in.Later, SendInput: *in}
+	fwd.Txn = fedTxn(deviceID, in.Txn)
 	body, _ := json.Marshal(fwd)
 	res, err := s.fed.Forward(ctx, host, "POST", "/fed/conversations/"+convID+"/messages", body, nil)
 	if err == nil {
 		err = res.Err()
 	}
 	if err != nil {
-		herr.Write(w, err)
-		return
+		return nil, false, err
 	}
 	var out fedWriteResp
 	if err := json.Unmarshal(res.Body, &out); err != nil || out.Message == nil || out.Message.Conv != convID {
-		herr.Write(w, fed.Unavailable(host+" gave a bad answer"))
-		return
+		return nil, false, fed.Unavailable(host + " gave a bad answer")
 	}
-	s.st.ExpectFedEcho(out.Message.ID) // the feed brings it back as p.User's (spec §12.6)
+	s.st.ExpectFedEcho(out.Message.ID) // the feed brings it back as me's (spec §12.6)
 	if err := s.fed.CatchUp(ctx, host, out.Seq); err != nil {
 		log.Printf("federation: catching up with %s: %v", host, err)
 	}
-	applied, err := s.st.ClaimFedSend(ctx, host, out.Message, p.User, p.DeviceID, &in)
+	applied, err := s.st.ClaimFedSend(ctx, host, out.Message, me, deviceID, in)
 	if err != nil {
-		herr.Write(w, err)
-		return
+		return nil, false, err
 	}
 	if applied.Changed && s.fed.OnApplied != nil {
 		s.fed.OnApplied(applied)
 	}
-	m, err := s.st.Message(ctx, p.User.ID, out.Message.ID)
-	if err != nil {
-		herr.Write(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, m)
+	m, err := s.st.Message(ctx, me.ID, out.Message.ID)
+	return m, true, err
 }

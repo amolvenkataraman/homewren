@@ -212,6 +212,8 @@ func run() error {
 	}
 	go safe.Loop(ctx, "status mirror", apiSrv.Mirror().Run) // people's status on other servers (spec §6.12)
 
+	go safe.Loop(ctx, "send later", apiSrv.RunLater) // spec §7.1
+
 	// Request contexts end with the drain deadline at the latest (BaseContext);
 	// long-polls and WebSockets end at once when shutdown starts (BeginShutdown).
 	reqCtx, endRequests := context.WithCancel(context.Background())

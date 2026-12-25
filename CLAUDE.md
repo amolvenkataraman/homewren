@@ -36,6 +36,7 @@ internal/xmpp/jingle.go    calls with XMPP apps (spec §14.14); internal/sfu/app
 internal/callrec          call recordings (spec §6.9): decode, mix, one Ogg Opus file; internal/sfu/recording.go decides when sound may reach it
 internal/textfold         search's other spellings and scripts: words as hashes of how they sound (docs/03, Search)
 internal/speech           voicemails as text, off by default: Whisper in plain Go, in a process of its own (`hcpd speech-worker`)
+internal/store/cards.go   messages people change together (spec §6.5): one file per kind, here and in internal/api
 internal/thirdparty       the third-party refusal list (spec §5.4), built from spec/third-party-hosts.json
 internal/bridgehost       built-in bridges (spec §10.10): worker supervision, private socket, sealed secrets, scoped outbound dialer
 internal/bridges/<net>    built-in bridge modules (matrix); they talk to hcpd only through the §10 API (internal/bridges/hcp)

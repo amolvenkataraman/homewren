@@ -54,6 +54,7 @@ const (
 	BridgeUnreachable   = "bridge.unreachable" // the bridge can't reach its network now (§10.5)
 	BridgeLogin         = "bridge.login"       // a built-in bridge's network refused the login (§10.10)
 	ConflictImport      = "conflict.import"    // backfill after a portal's first live message (§10.4)
+	ConflictLater       = "conflict.later"     // a message to send later is being sent, or was tried (§7.1)
 	BotNotAllowed       = "bot.not_allowed"    // can't add this bot here, or it may not join yet (§11.1, §11.3)
 	Internal            = "internal"
 )
@@ -71,7 +72,7 @@ func Status(code string) int {
 		return http.StatusBadGateway
 	case Forbidden, PolicyRestricted, TransportInsecure, TransportThirdParty, AuthDisabled, BridgeActAs, BotNotAllowed, BridgePending, BridgeNotAllowed:
 		return http.StatusForbidden
-	case GroupSize, ConflictTxn, ConflictUsername, ConflictCall, FederationNoDomain, ConflictImport, EventsResync:
+	case GroupSize, ConflictTxn, ConflictUsername, ConflictCall, FederationNoDomain, ConflictImport, ConflictLater, EventsResync:
 		return http.StatusConflict
 	case UploadSize, UploadQuota:
 		return http.StatusRequestEntityTooLarge

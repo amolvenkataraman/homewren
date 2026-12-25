@@ -47,9 +47,13 @@ Discovery (§4) carries the protocol `version` (`0.1`) and `features`, the featu
 | `files` | Attachments | Base |
 | `shared_history` | The `shared` history setting (§6.4) | Base |
 | `ephemeral` | Messages that are never stored (`persist: false`) | Base |
+| `later` | Messages sent at a chosen time (§7.1; this server only) | Optional |
 | `search` | Server-side search | Optional |
+| `pins` | Pinned messages (§6.13) | Optional |
 | `calls` | Voice and video calls (§6.9) | Optional |
+| `polls` | Polls (`msg.poll`, §6.5) | Optional |
 | `bots` | Bots (§11) | Optional |
+| `lists` | Shared lists (`msg.list`, §6.5) | Optional |
 
 - Every server implements the base features. Optional features are the ones not every server can afford, such as calls, which relay media.
 - **Per conversation.** A conversation's `features` (§6.2) are what every party in it supports:
@@ -364,6 +368,23 @@ Rules:
 - `origin` is set on bridged messages: `{ "net": "tel" | "xmpp" | "matrix" | "whatsapp" | …, "remote_id": "…", "remote_from": "…", "line": "+91…", "imported": true }` (`imported` only on backfilled messages, §10.4).
 - A bot's messages may carry `actions` (buttons, §11.6), and its answers to commands carry `interaction` `{id, by, command?}` (§11.7). A private answer is an ephemeral message with `private: true`, delivered only to the person who asked.
 - `voicemail` `{call, seconds}` marks a `msg.file` with one audio file as left when that call, in the same conversation, went unanswered. Bridges set it (§10.11), and so do apps for calls here (§6.9, Voicemail). Apps show it with the missed call.
+- **Cards** are messages with parts that people change together. Each kind has its own `type`, a field of the same name with its parts, a feature (§2.1) and its own endpoints (§7).
+  - The server writes a card's `fallback`, and writes it again with every change, so an app or server that doesn't know the kind shows text that is right. A `fallback` the sender gives is ignored.
+  - Each change is made under a lock on the message, one after the other, and emits `msg.edited` with the message as it is now. `edited` stays `false`: nobody rewrote it. `PATCH /messages/{id}` is `bad_request`.
+  - Cards have no `body` or `files`, and are always stored (`bad_request` otherwise). They are deleted like any message, with everything in them.
+- **Polls** (`msg.poll`, feature `polls`) are cards. Sent with `poll: {question, options: [text], multiple?}`: a question of at most 300 characters and 2 to 12 different options of at most 100, one line each.
+  - Served as `poll: {question, options: [{text, votes: [addr]}], multiple, closed}`. Votes are open, like reactions: everyone sees who chose what.
+  - `POST /messages/{id}/vote` `{options: [0]}` sets the caller's whole choice, by the options' places from 0: more than one only with `multiple`, `[]` to take it back. Bots don't vote.
+  - The sender or an owner closes it for good. A closed poll keeps its result and takes no votes (`forbidden`).
+  - Between servers (§12.6): `poll_vote` and `poll_close`.
+- **Changing a card.** Any current member may, unless its kind says otherwise. A change that changes nothing, such as a retry, writes no event.
+- **Shared lists** (`msg.list`, feature `lists`) are cards. Sent with `list: {title, items?: [text]}`: a title of at most 100 characters and up to 200 items of at most 200, one line each.
+  - Served as `list: {title, items: [{id, text, done}]}`, in the order they were added.
+  - Changes name items, never the whole list, so people editing at the same time don't undo each other.
+  - `POST /messages/{id}/items` `{item, text?, done?}` changes what it names. An `item` the list doesn't have is added when `text` is there: the client chooses its id (1 to 64 letters, digits, `-`, `_`), so a retry adds nothing.
+  - `POST /messages/{id}/items/remove` `{items: [id], done?}` removes items. With `done: true` it takes only those still ticked: "clear ticked" leaves what someone has just unticked.
+  - The host remembers removed ids, without their text, so an add that arrives late doesn't bring one back.
+  - Between servers (§12.6): `list_put` and `list_remove`.
 - **Ephemeral messages** (`persist: false`) are delivered to the conversation's devices connected over WebSocket (except the sending device) and are never stored, returned by history or search, or numbered (`n: 0`). In v0.1 they MUST NOT carry `files` (`bad_request`), because an uploaded file is already stored. `txn` still applies, held in memory for a short window (the reference server keeps it 2 minutes): a retry within it returns the original message (`200`) without delivering it again, and the same `txn` with other content gives `conflict.txn`.
 - **Edits** (sender only) replace `body` and set `edited: true`. The server keeps earlier bodies as revisions, which clients can't read.
 - **Deleting** (sender or an owner) purges the content: the server MUST discard `body`, `fallback`, `files`, `reactions` and every revision, and returns a tombstone (`deleted: true`, with those fields absent). Deleted means gone, not hidden.
@@ -582,6 +603,14 @@ Bots and bridges get `forbidden` from all of them.
 
 **XMPP** apps take part as devices and see the combined presence (§14.3).
 
+### 6.13 Pinned messages
+Optional; feature `pins` (§2.1). Any current member pins a message for everyone in the conversation, or unpins it: an address, a Wi-Fi password, a timetable.
+- `PUT /messages/{id}/pin` and `DELETE /messages/{id}/pin` → `204`. Bots can't. At most 20 per conversation (`bad_request`). The same again changes nothing.
+- The Conversation has `pins`: the messages' ids, newest pin first, left out when there are none. Each change emits `conv.updated`.
+- `GET /conversations/{id}/pins` → `{messages}`, in the same order: only those the caller can read (§6.4), so someone who joined later may see fewer than `pins` lists.
+- Deleting a message unpins it, without another event: clients drop it when they see `msg.deleted`.
+- **Across servers** the host keeps the pins. A replica takes them from `conv.updated`, leaving out messages it doesn't have.
+
 ## 7. Endpoints (Core, Media, Search)
 All under the `api` base from discovery. Bodies are JSON unless noted. Push and Admin endpoints are in §6.7 and §6.8.
 
@@ -608,14 +637,23 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `PATCH /conversations/{id}` | `{title?, federation?, history?, federation_peers?}` | Conversation |
 | `POST /conversations/{id}/members` | `{addr}` | Conversation |
 | `DELETE /conversations/{id}/members/{addr}` | | Conversation, or `204` when you removed yourself |
-| `POST /conversations/{id}/messages` | `{txn, type, body?, fallback?, reply_to?, files?, persist?, sent?}` | `201` Message; `200` with the original on a retry of the same `txn` |
+| `POST /conversations/{id}/messages` | `{txn, type, body?, fallback?, reply_to?, files?, persist?, sent?}`, or a card's own field (§6.5) | `201` Message; `200` with the original on a retry of the same `txn` |
 | `GET /conversations/{id}/messages` | `before=n&limit=50` (max 200) | `{messages: […], more: bool}`, ascending by `n`; fewer than `limit` when they are large (`more` is then `true`) |
+| `POST /conversations/{id}/later` | `{txn, at, type, body?, reply_to?, files?}` | `201` Later, or `200` on a retry (§7.1) |
+| `GET /me/later` | | `{later: [Later]}` (§7.1) |
+| `PATCH /later/{id}`, `DELETE /later/{id}` | `{at?, body?}` | Later; `204` (§7.1) |
 | `POST /conversations/{id}/read` | `{n}` | `204` (never decreases) |
 | `GET /messages/{id}` | | Message, if visible to you (§6.4); else `not_found`. Refreshes expired signed URLs and loads reply quotes |
 | `PATCH /messages/{id}` | `{body}` | Message |
+| `POST /messages/{id}/items` | `{item, text?, done?}` | Message: the list with that item changed or added (§6.5) |
+| `POST /messages/{id}/items/remove` | `{items: [id], done?}` | Message: the list without them |
 | `DELETE /messages/{id}` | | Tombstone |
+| `PUT /messages/{id}/pin`, `DELETE /messages/{id}/pin` | | `204` (§6.13) |
+| `GET /conversations/{id}/pins` | | `{messages: […]}`, newest pin first |
 | `PUT /messages/{id}/reactions/{key}` | | `204` |
 | `DELETE /messages/{id}/reactions/{key}` | | `204` |
+| `POST /messages/{id}/vote` | `{options: [n]}` | Message: your choice in a poll (§6.5) |
+| `POST /messages/{id}/close` | `{}` | Message: the poll, closed |
 | `GET /events` | `after=seq&timeout=0..60` | `{next, now, events: [Event]}` |
 | `GET /ws` | WebSocket upgrade | see §8 |
 | `GET /addresses` | | `{key, fingerprint, public, addresses}`: the server's local addresses (§4.1); people only |
@@ -636,13 +674,27 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
   - `matches` has one object for each message, in the same order: `similar: true` on those written another way, and `marks`, what matched, as `[start, end)` pairs in code points of the text shown: `body.text`, or else `transcript.text`, or else `fallback`.
   - `next`, when there is more, goes into `cursor` with the same search for the next page. A page can be short, or empty, and still have a `next`.
 
+### 7.1 Send later
+Optional; feature `later` (§2.1). A person writes a message now and their own server sends it at a chosen time, whether their devices are on or not. Until then only its author sees it. It needs nothing of other servers, networks or apps: at its time it is an ordinary message.
+- `POST /conversations/{id}/later` `{txn, at, type, body?, reply_to?, files?}` → `201` Later, or `200` with the first on a retry of the same `txn`. Only `msg.text` and `msg.file`, always stored; `at` is at most a year ahead; at most 100 waiting per person. Bots and bridges can't.
+- **Later:** `{id, conv, at, state, error?, created_at, type, body?, reply_to?, files?}`. `state` is `waiting`, `sending`, or `failed` with the reason in `error`. A retry of the request may also find it `sent` or `cancelled`, without its content.
+- `GET /me/later` → `{later: [Later]}`: what the caller has waiting, soonest first.
+- `PATCH /later/{id}` `{at?, body?}` → Later. A time that has passed sends it now, also a `failed` one. Once sending was tried, `body` can't change (`conflict.later`): the host may have the message already.
+- `DELETE /later/{id}` → `204`.
+- While it is `sending`, or after it was sent, both are `conflict.later`.
+- Each change writes the user-scoped event `later.updated` `{}`: fetch the list again. It never says what the message is.
+- **Sent once.** The server sends it as the author's device, with the `txn` `later:` + its id (§6.5), so trying again after a crash or a lost answer finds the message that is there. Clients don't start their own `txn` with `later:`.
+- **It moves no read marker.** Sending a message normally says that its author has read the chat (§6.5); this one doesn't. Between servers, the send to the host carries `later: true` (§12.6).
+- **When it can't be sent.** Trouble that may pass (the host is away) is tried again, less and less often. A refusal (the author has left the chat) makes it `failed`, and so does being a day late, for instance because the server was off: the author then decides.
+- **Deleted means gone:** the server drops the content once the message was sent or cancelled.
+
 ## 8. Events and sync
 An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "data": { … } }`. `conv` is `null` for user-scoped events.
 
 | Type | `data` |
 |---|---|
 | `conv.created` | Conversation (as created) |
-| `conv.updated` | Conversation (as updated: title, federation or history) |
+| `conv.updated` | Conversation (as updated: title, federation, history or pins) |
 | `member.added` | `{addr, by, display_name, role}` |
 | `member.removed` | `{addr, by}` |
 | `msg.new` | Message (current state) |
@@ -655,6 +707,7 @@ An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "dat
 | `msg.status` | `{message, bridge, status, reason?}`: a bridge's delivery report (§10.4) |
 | `commands.updated` | `{bot}`: a bot in the conversation changed its commands (§11.5) |
 | `interaction.new` | Interaction (§11.5–11.6), to the bot only |
+| `later.updated` | `{}`, user-scoped: the person's messages to send later changed (§7.1) |
 | `lines.updated` | `{}`, user-scoped: the lines the person may call from changed (§10.11) |
 | `bridge.open` | `{id, target, addr, by, expires_at, shared?}`, user-scoped, to the bridge only: its owner asks it to open a chat (§10.5) |
 | `bridge.request` | `{conv, addr, accepted}`, user-scoped, to the bridge only: a person answered a portal's invitation (§10.4) |
@@ -716,6 +769,7 @@ HTTP status plus `{"error":{"code":"…","message":"…"}}`.
 | `bridge.not_allowed` | 403 | Your bridge's network, or the person there, doesn't allow that chat (§10.5) |
 | `bridge.unreachable` | 502 | Your bridge can't reach its network right now (§10.5) |
 | `bot.not_allowed` | 403 | You can't add this bot here, or it may not join yet (§11.1, §11.3) |
+| `conflict.later` | 409 | A message to send later is being sent, was sent, or was tried already (§7.1) |
 | `conflict.import` | 409 | Backfill is only possible before the portal's first live message (§10.4) |
 | `internal` | 500 | Server error |
 
@@ -1214,14 +1268,15 @@ Federation lets people on different HCP servers share conversations. It keeps th
 - `GET /fed/info` → `{version, features}`: the server's protocol version and the features it carries across servers (§2.1). Pulling servers fetch it when they start pulling and refresh it regularly (the reference server: every 6 hours).
 
 ### 12.6 Writes to the host
-- `POST /fed/conversations/{id}/messages` `{as, txn, type, body?, fallback?, reply_to?, files?, sent?}` → `201` `{message, seq}`, or `200` with the original on a retry.
-  - `as` is the sender's username on the calling server, and they must be a current member.
+- `POST /fed/conversations/{id}/messages` `{as, txn, type, body?, fallback?, reply_to?, files?, sent?, later?}` → `201` `{message, seq}`, or `200` with the original on a retry.
+  - `as` is the sender's username on the calling server, and they must be a current member. `later: true` is a message sent at a chosen time (§7.1): it leaves their read marker alone.
   - `txn` is the idempotency id. The calling server derives it from the sending device and its `txn` (the reference server: `f` plus hex of the first 20 bytes of SHA-256(device id, newline, txn)), so a retry after any failure, even a restart, returns the original.
 - `POST /fed/conversations/{id}/actions` `{id, as, op, …}` → `{seq}` carries every other write:
-  - `edit` `{message, body}`; `delete` `{message}`; `react` and `unreact` `{message, key}`; `read` `{n}`;
+  - `edit` `{message, body}`; `delete` `{message}`; `react` and `unreact` `{message, key}`; `pin` and `unpin` `{message}`; `read` `{n}`;
   - `add_member` `{addr}` and `remove_member` `{addr}`, with qualified addresses;
   - `update` `{title?, federation?, history?, federation_peers?}`;
-  - the `call_` operations of §12.11.
+  - the `call_` operations of §12.11;
+  - a card's operations (§6.5), `{op, message, args}`: `args` is the JSON body of the endpoint that does the same (§7). Each kind names its operations.
   - `id` (1 to 128 bytes) makes retries safe. The host answers a repeated `id` with its first answer, for 7 days.
 - The host checks each write as it would for its own users, and answers with the usual errors (§9). It refuses `origin` and `actions` on a message (`bad_request`), as those belong to bridges and bots, which don't cross servers.
 - `seq` is the host's event `seq` for the write, or 0 when nothing changed. The calling server pulls until its cursor reaches it before it answers its app.

@@ -669,10 +669,10 @@ var BaseFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, Fe
 
 // FedFeatures is what this implementation carries across HCP servers (v0.1):
 // no ephemeral messages or shared-history backfill yet (spec §12.9).
-var FedFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles, FeatCalls}
+var FedFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles, FeatCalls, FeatPins}
 
 // fedUnknown is what a server is taken to carry until it says.
-var fedUnknown = FedFeatures[:len(FedFeatures)-1]
+var fedUnknown = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles}
 
 // serverScoped features need no cooperation from other servers: search
 // runs on this server's copy, so peers don't narrow it.
@@ -1139,6 +1139,11 @@ func (s *Store) convSnapshotFor(ctx context.Context, q querier, convID, viewerID
 		return nil, err
 	}
 	c.CreatedAt = c.CreatedAt.UTC()
+	pins, err := pinsOf(ctx, q, []string{convID})
+	if err != nil {
+		return nil, err
+	}
+	c.Pins = pins[convID]
 	ms, err := s.membersOf(ctx, q, viewerID, []string{convID})
 	c.Members = ms[convID]
 	if c.Members == nil {
@@ -1366,6 +1371,7 @@ func (s *Store) CreateReplica(ctx context.Context, peer string, c *Conversation,
 		}
 		snap := *c
 		snap.Title, snap.Host = title, &peer
+		snap.Pins = nil // none of its messages are here yet
 		snap.Members = make([]Member, 0, len(mems))
 		uids := make([]string, 0, len(mems))
 		for _, m := range mems {
@@ -1497,7 +1503,11 @@ func (s *Store) ApplyFedEvent(ctx context.Context, peer string, e Event) (*Appli
 			}
 			tag, err := tx.Exec(ctx, `UPDATE conversations SET title=$2, federation=$3, history=$4, federation_peers=$5 WHERE id=$1
 				AND (title IS DISTINCT FROM $2 OR federation <> $3 OR history <> $4 OR federation_peers <> $5)`, convID, title, c.Federation, c.History, c.FederationPeers)
-			if err != nil || tag.RowsAffected() == 0 {
+			if err != nil {
+				return err
+			}
+			pinned, err := applyFedPins(ctx, tx, convID, c.Pins)
+			if err != nil || (tag.RowsAffected() == 0 && !pinned) {
 				return err
 			}
 			snap, err := s.convSnapshot(ctx, tx, convID)
@@ -1650,21 +1660,26 @@ func bodyJSON(b *Body) []byte {
 // is already deleted); a known one is edited or purged if it changed.
 // Deleted means gone on replicas too: body, files, reactions all go.
 func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer string, m *Message, res *Applied, echo string) error {
-	var oldBody []byte
+	card, err := s.adoptCard(m)
+	if err != nil {
+		return err
+	}
+	var oldBody, oldCard []byte
 	var oldFallback *string
 	var oldDeleted, isCall bool
-	err := tx.QueryRow(ctx, `SELECT body, fallback, deleted, call_id IS NOT NULL FROM messages WHERE id=$1 AND conv_id=$2`, m.ID, convID).
-		Scan(&oldBody, &oldFallback, &oldDeleted, &isCall)
+	err = tx.QueryRow(ctx, `SELECT body, fallback, deleted, call_id IS NOT NULL, card FROM messages WHERE id=$1 AND conv_id=$2`, m.ID, convID).
+		Scan(&oldBody, &oldFallback, &oldDeleted, &isCall, &oldCard)
 	if err == nil {
 		switch {
 		case oldDeleted:
 			return nil
 		case m.Deleted:
 			for _, q := range []string{
-				`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, voicemail=NULL, transcript=NULL, transcript_lang=NULL, deleted=true WHERE id=$1`,
+				`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, voicemail=NULL, transcript=NULL, transcript_lang=NULL, card=NULL, deleted=true WHERE id=$1`,
 				`DELETE FROM revisions WHERE message_id=$1`,
 				`DELETE FROM reactions WHERE message_id=$1`,
 				`DELETE FROM message_files WHERE message_id=$1`,
+				`DELETE FROM pins WHERE message_id=$1`,
 			} {
 				if _, err := tx.Exec(ctx, q, m.ID); err != nil {
 					return err
@@ -1684,7 +1699,7 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 			}
 		}
 		sameFallback := (oldFallback == nil && m.Fallback == nil) || (oldFallback != nil && m.Fallback != nil && *oldFallback == *m.Fallback)
-		if bytes.Equal(bodyJSON(ob), bodyJSON(m.Body)) && sameFallback {
+		if bytes.Equal(bodyJSON(ob), bodyJSON(m.Body)) && sameFallback && sameCard(oldCard, card) {
 			return nil
 		}
 		if m.Body != nil {
@@ -1692,7 +1707,7 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE messages SET body=$2, fallback=$3, edited=$4 WHERE id=$1`, m.ID, m.Body, m.Fallback, m.Edited); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE messages SET body=$2, fallback=$3, edited=$4, card=$5 WHERE id=$1`, m.ID, m.Body, m.Fallback, m.Edited, card); err != nil {
 			return err
 		}
 		_, err = appendEvent(ctx, tx, &convID, nil, "msg.edited", msgRef{ID: m.ID})
@@ -1812,7 +1827,9 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 	if _, err := tx.Exec(ctx, `UPDATE conversations SET last_n = GREATEST(last_n, $2) WHERE id=$1`, convID, m.N); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE members SET read_n=$3 WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL AND read_n < $3`, convID, sender, m.N); err != nil {
+	// Our own people's markers move in ClaimFedSend, which knows how it was sent.
+	if _, err := tx.Exec(ctx, `UPDATE members SET read_n=$3 WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL AND read_n < $3
+		AND ($4 OR NOT EXISTS (SELECT 1 FROM users WHERE id=$2 AND domain IS NULL))`, convID, sender, m.N, callID != nil); err != nil {
 		return err
 	}
 	seq, err := appendEvent(ctx, tx, &convID, nil, "msg.new", msgRef{ID: m.ID})
@@ -1825,10 +1842,10 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 		recv = time.Now()
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO messages (id, conv_id, n, seq, sender_id, device_id, txn, txn_hash, type, body, fallback, files,
-		reply_to, origin, edited, deleted, sent_at, recv_at, call_id, voicemail)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+		reply_to, origin, edited, deleted, sent_at, recv_at, call_id, voicemail, card)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
 		m.ID, convID, m.N, seq, sender, device, m.ID, h[:], m.Type, body, fallback, filesJSON,
-		replyTo, origin, m.Edited, m.Deleted, m.TS.Sent, recv, callID, voicemail); err != nil {
+		replyTo, origin, m.Edited, m.Deleted, m.TS.Sent, recv, callID, voicemail, card); err != nil {
 		return err
 	}
 	for _, f := range stored {
@@ -1948,6 +1965,9 @@ func (s *Store) ClaimFedSend(ctx context.Context, peer string, m *Message, me Us
 		}
 		_, err := tx.Exec(ctx, `UPDATE messages SET device_id=$2, txn=$3, txn_hash=$4 WHERE id=$1 AND sender_id=$5`,
 			m.ID, deviceID, in.Txn, txnHash(m.Conv, in), me.ID)
+		if err == nil && !in.Later {
+			_, err = tx.Exec(ctx, `UPDATE members SET read_n=$3 WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL AND read_n < $3`, m.Conv, me.ID, m.N)
+		}
 		return err
 	})
 	return res, err

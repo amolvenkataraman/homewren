@@ -20,9 +20,13 @@ import { sendGlyph, sendLabel } from '../lib/marks'
 import { Icon, showError, toast } from './ui'
 import { NetBadge, RING } from './Marks'
 import { entryNetworks } from './Tier'
+import { ListDialog } from './List'
+import AddMenu, { type AddItem } from './AddMenu'
 import { CommandForm, InteractionLines, Suggestions, type Suggestion } from './BotTools'
+import { PollDialog } from './Poll'
 import { matchCommands, matchPeople, mentionsOf, typingAt, type BotCommand, type Mention } from '../lib/botcmd'
 import { commandsIn, runCommand } from '../lib/interactions'
+import { LaterDialog, LaterLine } from './Later'
 
 export type ComposerMode = { kind: 'reply' | 'edit'; m: Message } | null
 
@@ -197,13 +201,16 @@ export default function Composer({
       file: file?.file,
       previewUrl: file?.previewUrl, // the pending row owns it now
     })
+    clearFile(false)
+    emptied()
+    onSent()
+  }
+  function emptied() {
     setText('')
     mentions.current = []
     e.draft = ''
-    clearFile(false)
     setMode(null)
     stopTyping()
-    onSent()
   }
 
   function onKeyDown(ev: KeyboardEvent<HTMLTextAreaElement>) {
@@ -286,6 +293,29 @@ export default function Composer({
     ta.current?.focus()
   }
 
+  // ---- the "+" menu ----
+  const adds: AddItem[] = []
+  if (has(e.info, 'lists')) adds.push({ icon: 'list', label: 'List', dialog: (close) => <ListDialog conv={conv} onClose={close} onSent={onSent} /> })
+  const [adding, setAdding] = useState('') // the label of the one that is open
+  if (has(e.info, 'polls')) adds.push({ icon: 'poll', label: 'Poll', dialog: (close) => <PollDialog conv={conv} onClose={close} onSent={onSent} /> })
+
+  if (has(e.info, 'later'))
+    adds.push({
+      icon: 'clock',
+      label: 'Send later',
+      dialog: (close) => (
+        <LaterDialog
+          conv={conv}
+          draft={{ text: text.trim(), mentions: mentions.current, replyTo: mode?.kind === 'reply' ? mode.m.id : undefined, file: file?.file }}
+          onClose={close}
+          onDone={() => {
+            clearFile(true)
+            emptied()
+          }}
+        />
+      ),
+    })
+
   const canSend = mode?.kind === 'edit' ? !!text.trim() : !!(text.trim() || file)
   // External chats: "Send over XMPP", with the network's badge on the button (lib/marks.ts).
   const nets = entryNetworks(e)
@@ -310,6 +340,8 @@ export default function Composer({
           }}
         />
       )}
+      <LaterLine e={e} />
+      {adds.find((a) => a.label === adding)?.dialog(() => setAdding(''))}
       {mode && (
         <div className="mx-1 mb-1.5 flex items-center gap-2 rounded-xl bg-raised py-1 pl-3 pr-1 text-sm motion-safe:animate-[rise_140ms_ease-out]">
           <Icon name={mode.kind === 'reply' ? 'reply' : 'edit'} className="size-4 shrink-0 text-muted" />
@@ -362,6 +394,7 @@ export default function Composer({
             <input ref={fileInput} type="file" className="hidden" onChange={(ev) => attach(ev.target.files?.[0])} tabIndex={-1} aria-hidden="true" />
           </>
         ) : null}
+        <AddMenu items={adds} disabled={ephemeral || mode?.kind === 'edit'} onPick={setAdding} />
         <div
           className={`flex min-h-11 min-w-0 flex-1 items-end rounded-[22px] border bg-panel transition-colors focus-within:border-accent ${
             ephemeral ? 'border-2 border-dashed border-accent' : 'border-line'

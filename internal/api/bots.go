@@ -51,17 +51,18 @@ func (s *Server) botSlow(botID, convID string) error {
 
 // botDenied are endpoints a bot's token never uses (spec §11.3): sign-in
 // and account settings, push, admin, calls, people and requests, making or
-// managing bots, adding members, changing a conversation, invoking commands
-// and pressing buttons.
+// managing bots, adding members, changing a conversation, invoking commands,
+// pressing buttons and voting in polls.
 func botDenied(pattern string) bool {
 	method, path, _ := strings.Cut(pattern, " ")
 	switch {
-	case strings.HasPrefix(path, "/v1/auth/"), path == "/v1/me" && method != "GET", strings.HasPrefix(path, "/v1/me/"),
+	case strings.HasPrefix(path, "/v1/auth/"), strings.Contains(path, "/later"), path == "/v1/me" && method != "GET", strings.HasPrefix(path, "/v1/me/"),
 		strings.HasPrefix(path, "/v1/push/"), strings.HasPrefix(path, "/v1/admin/"),
-		strings.HasPrefix(path, "/v1/calls/"), strings.HasSuffix(path, "/call"),
+		strings.HasPrefix(path, "/v1/calls/"), strings.HasSuffix(path, "/call"), strings.HasSuffix(path, "/pin"),
 		path == "/v1/users", path == "/v1/lookup", path == "/v1/addresses", strings.HasPrefix(path, "/v1/requests"),
 		path == "/v1/bots", path == "/v1/bots/{addr}", path == "/v1/bots/{addr}/token",
 		pattern == "PATCH /v1/conversations/{id}", pattern == "POST /v1/conversations/{id}/members",
+		pattern == "POST /v1/messages/{id}/vote",
 		pattern == "POST /v1/conversations/{id}/commands", pattern == "POST /v1/messages/{id}/actions/{action}":
 		return true
 	}

@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -374,14 +375,28 @@ func TestA42FederationGroup(t *testing.T) {
 		t.Fatalf("B's members: %v %+v", addrs, rb.Security)
 	}
 	// Features: what both servers carry (peers advertise theirs at /fed/info).
-	if strings.Join(rb.Features, ",") != "edit,delete,reactions,replies,read,files,search" {
+	// In any order, and a line each: features come and go on their own.
+	carried := []string{
+		"edit",
+		"pins",
+		"delete",
+		"polls",
+		"reactions",
+		"lists",
+		"replies",
+		"read",
+		"files",
+		"later",
+		"search",
+	}
+	if got := slices.Sorted(slices.Values(rb.Features)); !slices.Equal(got, slices.Sorted(slices.Values(carried))) {
 		t.Fatalf("B's features: %v", rb.Features)
 	}
 	// An older peer that carries less narrows the conversation to what both do.
 	if err := b.st.SetFedPeerInfo(context.Background(), "a.example", "0.0", []string{"edit", "read", "teleport"}); err != nil {
 		t.Fatal(err)
 	}
-	if rb, _ = convOn(bob, g.ID); strings.Join(rb.Features, ",") != "edit,read,search" || rb.Tier != "hcp" {
+	if rb, _ = convOn(bob, g.ID); strings.Join(rb.Features, ",") != "edit,read,search,later" || rb.Tier != "hcp" {
 		t.Fatalf("features with an older peer: %v", rb.Features)
 	}
 	b.st.SetFedPeerInfo(context.Background(), "a.example", "0.1", []string{"edit", "delete", "reactions", "replies", "read", "files"})
