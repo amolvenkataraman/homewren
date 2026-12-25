@@ -270,8 +270,8 @@ class ReachTest {
     fun `the address signed in at is found with nothing but mobile data`() = runBlocking {
         Home().use { home ->
             allow(home)
-            val user = com.amolven.hcp.core.api.User(addr = "meera")
-            val at = SavedSession(home.origin, "${home.origin}/v1", "token", "d", "meera", user, com.amolven.hcp.core.api.Discovery("0.1"), home.pin, listOf(home.route))
+            val user = com.amolven.hcp.core.api.User(addr = "heidi")
+            val at = SavedSession(home.origin, "${home.origin}/v1", "token", "d", "heidi", user, com.amolven.hcp.core.api.Discovery("0.1"), home.pin, listOf(home.route))
             assertEquals(home.origin, assertNotNull(Reach.pick(at, emptyList())).origin)
         }
     }

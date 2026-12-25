@@ -69,8 +69,8 @@ class ChatBaseTest {
 
     private val session = SavedSession(
         // Nothing listens on port 1: the session stays offline.
-        origin = "https://127.0.0.1:1", api = "https://127.0.0.1:1/v1", token = "t", deviceId = "d_1", username = "meera",
-        user = User(addr = "meera"), discovery = Discovery(hcp = "0.1", api = "https://127.0.0.1:1/v1"),
+        origin = "https://127.0.0.1:1", api = "https://127.0.0.1:1/v1", token = "t", deviceId = "d_1", username = "heidi",
+        user = User(addr = "heidi"), discovery = Discovery(hcp = "0.1", api = "https://127.0.0.1:1/v1"),
     )
 
     @Test

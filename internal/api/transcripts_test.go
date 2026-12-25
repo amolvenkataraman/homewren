@@ -56,7 +56,7 @@ func TestTranscripts(t *testing.T) {
 	after := bob.poll(0, 0).Next
 
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "said"), []byte("Leo left his blue scarf behind the sofa"), 0o600)
+	os.WriteFile(filepath.Join(dir, "said"), []byte("Bob left his blue scarf behind the sofa"), 0o600)
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { e.api.RunTranscripts(ctx, os.Args[0], dir); close(done) }()
@@ -70,15 +70,15 @@ func TestTranscripts(t *testing.T) {
 	}
 	var got store.Message
 	json.Unmarshal(r.Events[i].Data, &got)
-	if got.ID != m.ID || got.Transcript == nil || got.Transcript.Text != "Leo left his blue scarf behind the sofa" || got.Transcript.Lang != "en" || got.Edited || got.Voicemail == nil {
+	if got.ID != m.ID || got.Transcript == nil || got.Transcript.Text != "Bob left his blue scarf behind the sofa" || got.Transcript.Lang != "en" || got.Edited || got.Voicemail == nil {
 		t.Fatalf("msg.transcript: %+v", got)
 	}
 
 	for _, c := range []*client{alice, bob} {
-		c.wantFind("q=scarf", "Leo left his blue [scarf] behind the sofa")
-		c.wantFind("q=lue+sc", "Leo left his b[lue sc]arf behind the sofa")
-		c.wantFind("q=sofaa", "~Leo left his blue scarf behind the [sofa]")
-		c.wantFind("q=le&has=voicemail", "[Le]o [le]ft his blue scarf behind the sofa")
+		c.wantFind("q=scarf", "Bob left his blue [scarf] behind the sofa")
+		c.wantFind("q=lue+sc", "Bob left his b[lue sc]arf behind the sofa")
+		c.wantFind("q=sofaa", "~Bob left his blue scarf behind the [sofa]")
+		c.wantFind("q=le&has=voicemail", "Bob [le]ft his blue scarf behind the sofa")
 	}
 	for _, q := range []string{"scarf", "sofaa"} {
 		eve.wantFind("q="+q, "")

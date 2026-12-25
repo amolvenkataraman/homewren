@@ -224,7 +224,7 @@ func (s *Store) childPolicyOf(ctx context.Context, q querier, userID string) (*c
 	return p, nil
 }
 
-// names is the guardians in a sentence: "Arjun or Meera".
+// names is the guardians in a sentence: "Alice or Bob".
 func (p *childPolicy) names() string {
 	var l []string
 	for _, n := range p.guardians {

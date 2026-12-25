@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // search.ts: what is typed in the search box, and what comes back (spec §7,
-// GET /search). `from:Paati has:picture mango` is the text "mango" and two
+// GET /search). `from:Alice has:picture mango` is the text "mango" and two
 // filters, which the box then shows as chips. No imports from the store, so
 // it can be tested on its own.
 

@@ -116,7 +116,7 @@ func TestRestoreClientOvertaken(t *testing.T) {
 func TestRestoreFederation(t *testing.T) {
 	a, _, alice, bob := fedPair(t)
 	started(t, a.env, false)
-	a.user("nila")
+	a.user("ivan")
 	g := sharedGroup(t, alice, bob)
 	var d store.Conversation
 	alice.must("POST", "/v1/conversations", map[string]any{"type": "direct", "members": []string{"bob@b.example"}}, &d)
@@ -125,7 +125,7 @@ func TestRestoreFederation(t *testing.T) {
 	for _, x := range []string{"lost-1", "lost-2", "lost-3"} {
 		alice.say(g.ID, x)
 	}
-	alice.must("POST", "/v1/conversations/"+g.ID+"/members", map[string]any{"addr": "nila"}, nil)
+	alice.must("POST", "/v1/conversations/"+g.ID+"/members", map[string]any{"addr": "ivan"}, nil)
 	alice.must("PATCH", "/v1/conversations/"+g.ID, map[string]any{"title": "Renamed"}, nil)
 	late := alice.group("Late")
 	alice.must("PATCH", "/v1/conversations/"+late.ID, map[string]any{"federation": "on"}, nil)

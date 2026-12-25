@@ -18,7 +18,7 @@ test('what it doesn’t say, or says oddly, is unknown rather than good', () => 
 
 test('words and sizes', () => {
   assert.equal(qualityText(3), 'Good connection')
-  assert.equal(qualityText(1, 'Leo'), 'Leo: weak connection')
+  assert.equal(qualityText(1, 'Grace'), 'Grace: weak connection')
   assert.equal(smallEncoding(75).maxBitrate, 75000)
   assert.equal(smallEncoding(1e9).maxBitrate, 300000)
 })

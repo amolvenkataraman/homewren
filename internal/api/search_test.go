@@ -261,7 +261,7 @@ func TestSearchFilters(t *testing.T) {
 	alice.say(d.ID, "alice to bob")
 	bob.say(d.ID, "bob to alice, see HTTPS://example.org")
 	bob.say(g.ID, "bob to all")
-	send(alice, g.ID, "kolam.png", "kolam", pngBytes(t, 8, 8), "image/png")
+	send(alice, g.ID, "lantern.png", "lantern", pngBytes(t, 8, 8), "image/png")
 	send(bob, g.ID, "fees.pdf", "fees", []byte("%PDF-1.4 x"), "application/pdf")
 	k := alice.startCall(d.ID, "audio").Call
 	bob.must("POST", "/v1/calls/"+k.ID+"/decline", nil, nil)
@@ -271,7 +271,7 @@ func TestSearchFilters(t *testing.T) {
 	alice.wantFind("from=bob", "fees / bob to all / bob to alice, see HTTPS://example.org")
 	alice.wantFind("from=bob&conv="+d.ID, "bob to alice, see HTTPS://example.org")
 	bob.wantFind("from=me&q=alice", "bob to [alice], see HTTPS://example.org")
-	alice.wantFind("has=image", "kolam")
+	alice.wantFind("has=image", "lantern")
 	alice.wantFind("has=file", "fees")
 	alice.wantFind("has=link", "bob to alice, see HTTPS://example.org")
 	alice.wantFind("has=voicemail", "(msg.file)")

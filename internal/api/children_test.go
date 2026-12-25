@@ -102,19 +102,19 @@ func (e *env) sound() {
 	}
 }
 
-// home is a.example with a household: root (admin), meera (guardian),
-// arjun (not a guardian) and leo (the child).
+// home is a.example with a household: root (admin), heidi (guardian),
+// frank (not a guardian) and grace (the child).
 type home struct {
-	a, b, d                 *fedServer
-	root, meera, arjun, leo *client
+	a, b, d                   *fedServer
+	root, heidi, frank, grace *client
 }
 
 func newHome(t *testing.T, stage string) *home {
 	t.Helper()
 	h := &home{}
 	h.a, h.b, h.d, h.root = reachTrio(t)
-	h.meera, h.arjun, h.leo = h.a.user("meera"), h.a.user("arjun"), h.a.user("leo")
-	h.root.kid(h.leo, stage, h.meera)
+	h.heidi, h.frank, h.grace = h.a.user("heidi"), h.a.user("frank"), h.a.user("grace")
+	h.root.kid(h.grace, stage, h.heidi)
 	return h
 }
 
@@ -122,72 +122,72 @@ func newHome(t *testing.T, stage string) *home {
 // the same rules.
 func TestKD1Marking(t *testing.T) {
 	e := newEnv(t)
-	root, meera, arjun, leo, nila := e.user("root"), e.user("meera"), e.user("arjun"), e.user("leo"), e.user("nila")
-	if _, err := meera.call("PUT", "/v1/children/leo", map[string]any{"stage": "family", "guardians": []string{"meera"}}, nil); err == nil || err.Code != "forbidden" {
+	root, heidi, frank, grace, ivan := e.user("root"), e.user("heidi"), e.user("frank"), e.user("grace"), e.user("ivan")
+	if _, err := heidi.call("PUT", "/v1/children/grace", map[string]any{"stage": "family", "guardians": []string{"heidi"}}, nil); err == nil || err.Code != "forbidden" {
 		t.Fatalf("someone who isn't an admin marked a child: %+v", err)
 	}
 	for _, bad := range []map[string]any{
 		{"stage": "family", "guardians": []string{}},
-		{"stage": "family", "guardians": []string{"leo"}},
-		{"stage": "toddler", "guardians": []string{"meera"}},
+		{"stage": "family", "guardians": []string{"grace"}},
+		{"stage": "toddler", "guardians": []string{"heidi"}},
 		{"stage": "family", "guardians": []string{"nobody"}},
 	} {
-		if _, err := root.call("PUT", "/v1/children/leo", bad, nil); err == nil {
+		if _, err := root.call("PUT", "/v1/children/grace", bad, nil); err == nil {
 			t.Fatalf("accepted %v", bad)
 		}
 	}
-	if _, err := root.call("PUT", "/v1/children/root", map[string]any{"stage": "family", "guardians": []string{"meera"}}, nil); err == nil {
+	if _, err := root.call("PUT", "/v1/children/root", map[string]any{"stage": "family", "guardians": []string{"heidi"}}, nil); err == nil {
 		t.Fatal("an admin became a child")
 	}
-	mark := meera.poll(0, 0).Next
-	c := root.kid(leo, "approved", meera)
+	mark := heidi.poll(0, 0).Next
+	c := root.kid(grace, "approved", heidi)
 	if c.Stage != "approved" || c.Rules.NewPeople != "guardians" || c.Rules.Links || c.Quiet.Hours == nil || c.Quiet.Hours.From != "21:00" || c.Quiet.TimeZone != kidZone.String() || c.Mine {
 		t.Fatalf("defaults: %+v", c)
 	}
-	if !slices.Contains(eventTypes(meera, mark), "child.updated") {
+	if !slices.Contains(eventTypes(heidi, mark), "child.updated") {
 		t.Fatal("the guardian's devices didn't hear")
 	}
 	// A guardian isn't a child, and a child isn't an admin; neither has a reach to set.
-	if _, err := root.call("PUT", "/v1/children/meera", map[string]any{"stage": "family", "guardians": []string{"arjun"}}, nil); err == nil {
+	if _, err := root.call("PUT", "/v1/children/heidi", map[string]any{"stage": "family", "guardians": []string{"frank"}}, nil); err == nil {
 		t.Fatal("a guardian became a child")
 	}
 	for _, body := range []map[string]any{{"admin": true}, {"reach": "open"}} {
-		if _, err := root.call("PATCH", "/v1/admin/users/leo", body, nil); err == nil {
+		if _, err := root.call("PATCH", "/v1/admin/users/grace", body, nil); err == nil {
 			t.Fatalf("a child's account took %v", body)
 		}
 	}
 	// To anyone else there is no such child; the child changes nothing.
-	for _, x := range []*client{arjun, leo} {
-		if _, err := x.call("PATCH", "/v1/children/leo", map[string]any{"stage": "near_adult"}, nil); err == nil || err.Status != 404 {
+	for _, x := range []*client{frank, grace} {
+		if _, err := x.call("PATCH", "/v1/children/grace", map[string]any{"stage": "near_adult"}, nil); err == nil || err.Status != 404 {
 			t.Fatalf("%s changed the rules: %+v", x.user.Addr, err)
 		}
-		if err := x.person(leo, map[string]any{"addr": "dave@d.example", "state": "approved"}); err == nil {
+		if err := x.person(grace, map[string]any{"addr": "dave@d.example", "state": "approved"}); err == nil {
 			t.Fatalf("%s approved someone", x.user.Addr)
 		}
 	}
 	// The guardian does. A guardian's own quiet hours outlive a new stage.
-	c = meera.patchKid(leo, map[string]any{"quiet": map[string]any{"from": "20:30", "to": "06:45", "weekend": map[string]string{"from": "22:00", "to": "08:00"}}})
-	c = meera.patchKid(leo, map[string]any{"stage": "groups"})
+	c = heidi.patchKid(grace, map[string]any{"quiet": map[string]any{"from": "20:30", "to": "06:45", "weekend": map[string]string{"from": "22:00", "to": "08:00"}}})
+	c = heidi.patchKid(grace, map[string]any{"stage": "groups"})
 	if !c.Mine || !c.Rules.GroupPeople || c.Quiet.Hours.From != "20:30" || c.Quiet.Hours.Weekend == nil {
 		t.Fatalf("after a new stage: %+v", c)
 	}
 	for _, bad := range []map[string]any{{"quiet": map[string]string{"from": "21:00", "to": "21:00"}}, {"quiet": map[string]string{"from": "25:00", "to": "07:00"}}, {"new_people": "everyone"}, {"stage": "x"}} {
-		if _, err := meera.call("PATCH", "/v1/children/leo", bad, nil); err == nil {
+		if _, err := heidi.call("PATCH", "/v1/children/grace", bad, nil); err == nil {
 			t.Fatalf("accepted %v", bad)
 		}
 	}
 	// The child reads the rules, who set them and when.
 	var mine store.Child
-	leo.must("GET", "/v1/me/child", nil, &mine)
-	if mine.Stage != "groups" || len(mine.Guardians) != 1 || mine.Guardians[0].Addr != "meera" || len(mine.Log) < 3 || mine.Log[0].What != "stage" || mine.Log[0].By.Addr != "meera" {
+	grace.must("GET", "/v1/me/child", nil, &mine)
+	if mine.Stage != "groups" || len(mine.Guardians) != 1 || mine.Guardians[0].Addr != "heidi" || len(mine.Log) < 3 || mine.Log[0].What != "stage" || mine.Log[0].By.Addr != "heidi" {
 		t.Fatalf("the child's page: %+v", mine)
 	}
 	var me store.Me
-	leo.must("GET", "/v1/me", nil, &me)
+	grace.must("GET", "/v1/me", nil, &me)
 	if !me.Child {
 		t.Fatal("GET /me doesn't say it is a child's account")
 	}
-	if _, err := nila.call("GET", "/v1/me/child", nil, nil); err == nil || err.Status != 404 {
+	if _, err := ivan.call("GET", "/v1/me/child", nil, nil); err == nil || err.Status != 404 {
 		t.Fatalf("someone else has rules: %+v", err)
 	}
 	// While there is a child here, nobody signs themselves up.
@@ -195,15 +195,15 @@ func TestKD1Marking(t *testing.T) {
 		t.Fatal("someone made their own account next to a child's")
 	}
 	// Bots learn nothing of it.
-	bot, _ := e.makeBot(meera, map[string]any{"display_name": "Butler", "username": "butler"})
+	bot, _ := e.makeBot(heidi, map[string]any{"display_name": "Butler", "username": "butler"})
 	for _, p := range []string{"/v1/children", "/v1/approvals", "/v1/me/child"} {
 		if _, err := bot.call("GET", p, nil, nil); err == nil || err.Status != 403 {
 			t.Fatalf("a bot read %s: %+v", p, err)
 		}
 	}
 	// Ending it gives an ordinary account back.
-	meera.must("DELETE", "/v1/children/leo", nil, nil)
-	if _, err := leo.call("GET", "/v1/me/child", nil, nil); err == nil {
+	heidi.must("DELETE", "/v1/children/grace", nil, nil)
+	if _, err := grace.call("GET", "/v1/me/child", nil, nil); err == nil {
 		t.Fatal("still a child's account")
 	}
 	e.register("newbie")
@@ -214,53 +214,53 @@ func TestKD1Marking(t *testing.T) {
 func TestKD2StrangerIn(t *testing.T) {
 	h := newHome(t, "approved")
 	dave, erin, frank := h.d.user("dave"), h.d.user("erin"), h.d.user("frank")
-	start, gstart := h.leo.poll(0, 0).Next, h.meera.poll(0, 0).Next
+	start, gstart := h.grace.poll(0, 0).Next, h.heidi.poll(0, 0).Next
 
-	c, err := directTo(dave, "leo@a.example")
+	c, err := directTo(dave, "grace@a.example")
 	if err != nil {
 		t.Fatal(err)
 	}
 	dave.say(c.ID, "want some sweets?")
-	eventually(t, "Meera is asked", func() bool { l := h.meera.approvals(); return len(l) == 1 })
-	ap := h.meera.approvals()[0]
-	if ap.Kind != "person" || ap.Conv != c.ID || ap.Child.Addr != "leo" || len(ap.People) != 1 || ap.People[0].Addr != "dave@d.example" || ap.AskedBy != nil {
+	eventually(t, "Heidi is asked", func() bool { l := h.heidi.approvals(); return len(l) == 1 })
+	ap := h.heidi.approvals()[0]
+	if ap.Kind != "person" || ap.Conv != c.ID || ap.Child.Addr != "grace" || len(ap.People) != 1 || ap.People[0].Addr != "dave@d.example" || ap.AskedBy != nil {
 		t.Fatalf("approval: %+v", ap)
 	}
 	if raw := dump(ap); strings.Contains(raw, "sweets") {
 		t.Fatalf("a guardian was shown the message: %s", raw)
 	}
-	if !slices.Contains(eventTypes(h.meera, gstart), "approval.new") {
+	if !slices.Contains(eventTypes(h.heidi, gstart), "approval.new") {
 		t.Fatal("no approval.new")
 	}
-	if len(h.arjun.approvals()) != 0 || len(h.leo.approvals()) != 0 {
+	if len(h.frank.approvals()) != 0 || len(h.grace.approvals()) != 0 {
 		t.Fatal("someone else sees the approval")
 	}
 	// The child: no request, no conversation, no name; only that one waits.
-	if len(requestsOf(h.leo)) != 0 || listed(h.leo, c.ID) {
+	if len(requestsOf(h.grace)) != 0 || listed(h.grace, c.ID) {
 		t.Fatal("the child sees the stranger")
 	}
 	for _, p := range []string{"/accept", "/decline"} {
-		if _, err := h.leo.call("POST", "/v1/requests/"+c.ID+p, nil, nil); err == nil || err.Status != 404 {
+		if _, err := h.grace.call("POST", "/v1/requests/"+c.ID+p, nil, nil); err == nil || err.Status != 404 {
 			t.Fatalf("the child answered it: %+v", err)
 		}
 	}
-	for _, e := range h.leo.poll(start, 0).Events {
+	for _, e := range h.grace.poll(start, 0).Events {
 		if e.Type != "child.updated" {
 			t.Fatalf("the child's feed has %s", e.Type)
 		}
 	}
 	var mine store.Child
-	h.leo.must("GET", "/v1/me/child", nil, &mine)
+	h.grace.must("GET", "/v1/me/child", nil, &mine)
 	if mine.Waiting != 1 || strings.Contains(dump(mine), "dave") {
 		t.Fatalf("the child's page: %s", dump(mine))
 	}
 	h.a.sound()
 
-	h.meera.decide(map[string]any{"child": "leo", "conv": c.ID, "decision": "approve"})
-	if !listed(h.leo, c.ID) || len(historyTexts(h.leo, c.ID)) != 1 || len(h.meera.approvals()) != 0 {
+	h.heidi.decide(map[string]any{"child": "grace", "conv": c.ID, "decision": "approve"})
+	if !listed(h.grace, c.ID) || len(historyTexts(h.grace, c.ID)) != 1 || len(h.heidi.approvals()) != 0 {
 		t.Fatal("approved, but the chat isn't there")
 	}
-	h.leo.say(c.ID, "no thanks")
+	h.grace.say(c.ID, "no thanks")
 	eventually(t, "dave gets the answer", func() bool { return len(historyTexts(dave, c.ID)) == 2 })
 	h.a.sound()
 
@@ -269,29 +269,29 @@ func TestKD2StrangerIn(t *testing.T) {
 		who      *client
 		decision string
 	}{"later": {erin, "later"}, "block": {frank, "block"}} {
-		c, err := directTo(x.who, "leo@a.example")
+		c, err := directTo(x.who, "grace@a.example")
 		if err != nil {
 			t.Fatal(err)
 		}
 		x.who.say(c.ID, "hi")
-		eventually(t, "an approval for "+name, func() bool { return len(h.meera.approvals()) == 1 })
-		h.meera.decide(map[string]any{"child": "leo", "conv": c.ID, "decision": x.decision})
+		eventually(t, "an approval for "+name, func() bool { return len(h.heidi.approvals()) == 1 })
+		h.heidi.decide(map[string]any{"child": "grace", "conv": c.ID, "decision": x.decision})
 		x.who.say(c.ID, "hello?")
 		time.Sleep(300 * time.Millisecond)
-		if len(h.meera.approvals()) != 0 || listed(h.leo, c.ID) {
+		if len(h.heidi.approvals()) != 0 || listed(h.grace, c.ID) {
 			t.Fatalf("%s: still there", name)
 		}
 	}
 	h.a.sound()
 
 	// Family only: a stranger is turned away and nobody is bothered.
-	h.meera.patchKid(h.leo, map[string]any{"stage": "family"})
+	h.heidi.patchKid(h.grace, map[string]any{"stage": "family"})
 	g := h.d.user("gina")
-	if c, err := directTo(g, "leo@a.example"); err == nil {
+	if c, err := directTo(g, "grace@a.example"); err == nil {
 		g.say(c.ID, "hi")
 	}
 	time.Sleep(500 * time.Millisecond)
-	if n := len(h.meera.approvals()); n != 0 {
+	if n := len(h.heidi.approvals()); n != 0 {
 		t.Fatalf("%d approvals in family only", n)
 	}
 	h.a.sound()
@@ -302,20 +302,20 @@ func TestKD2StrangerIn(t *testing.T) {
 func TestKD3ChildReachesOut(t *testing.T) {
 	h := newHome(t, "approved")
 	h.d.user("dave")
-	if o := lookup(h.leo, "dave@d.example"); len(o) != 1 || o[0].Available || o[0].Code != "approval.needed" || !strings.Contains(o[0].Why, "Meera") {
+	if o := lookup(h.grace, "dave@d.example"); len(o) != 1 || o[0].Available || o[0].Code != "approval.needed" || !strings.Contains(o[0].Why, "Heidi") {
 		t.Fatalf("lookup: %+v", o)
 	}
-	if len(h.meera.approvals()) != 0 {
+	if len(h.heidi.approvals()) != 0 {
 		t.Fatal("looking someone up asked the guardians")
 	}
-	_, err := directTo(h.leo, "dave@d.example")
+	_, err := directTo(h.grace, "dave@d.example")
 	errCode(t, err, "approval.needed")
-	if !strings.Contains(err.Msg, "Meera") {
+	if !strings.Contains(err.Msg, "Heidi") {
 		t.Fatalf("the child isn't told who decides: %q", err.Msg)
 	}
-	directTo(h.leo, "dave@d.example") // again: still one question
-	l := h.meera.approvals()
-	if len(l) != 1 || l[0].People[0].Addr != "dave@d.example" || l[0].AskedBy == nil || l[0].AskedBy.Addr != "leo" {
+	directTo(h.grace, "dave@d.example") // again: still one question
+	l := h.heidi.approvals()
+	if len(l) != 1 || l[0].People[0].Addr != "dave@d.example" || l[0].AskedBy == nil || l[0].AskedBy.Addr != "grace" {
 		t.Fatalf("approvals: %+v", l)
 	}
 	var known int
@@ -324,34 +324,34 @@ func TestKD3ChildReachesOut(t *testing.T) {
 		t.Fatal("the other server was contacted before anyone approved")
 	}
 	var mine store.Child
-	h.leo.must("GET", "/v1/me/child", nil, &mine)
+	h.grace.must("GET", "/v1/me/child", nil, &mine)
 	if len(mine.People) != 1 || mine.People[0].State != "asked" {
 		t.Fatalf("the child doesn't see their own question: %+v", mine.People)
 	}
-	h.meera.decide(map[string]any{"child": "leo", "addr": "dave@d.example", "decision": "approve"})
-	c, err := directTo(h.leo, "dave@d.example")
+	h.heidi.decide(map[string]any{"child": "grace", "addr": "dave@d.example", "decision": "approve"})
+	c, err := directTo(h.grace, "dave@d.example")
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.leo.say(c.ID, "hi dave")
+	h.grace.say(c.ID, "hi dave")
 	h.a.sound()
 
 	// Blocking someone the child talks to ends the chat; the child is told why.
-	if err := h.meera.person(h.leo, map[string]any{"addr": "dave@d.example", "state": "blocked"}); err != nil {
+	if err := h.heidi.person(h.grace, map[string]any{"addr": "dave@d.example", "state": "blocked"}); err != nil {
 		t.Fatal(err)
 	}
-	if listed(h.leo, c.ID) {
+	if listed(h.grace, c.ID) {
 		t.Fatal("blocked, and the chat is still there")
 	}
 	h.a.sound()
-	if _, err := directTo(h.leo, "dave@d.example"); err == nil || !strings.Contains(err.Msg, "blocked") {
+	if _, err := directTo(h.grace, "dave@d.example"); err == nil || !strings.Contains(err.Msg, "blocked") {
 		t.Fatalf("after a block: %+v", err)
 	}
 	// The household can't be blocked, and a bare name needs nobody's yes.
-	if err := h.meera.person(h.leo, map[string]any{"addr": "arjun", "state": "blocked"}); err == nil {
+	if err := h.heidi.person(h.grace, map[string]any{"addr": "frank", "state": "blocked"}); err == nil {
 		t.Fatal("blocked a household member")
 	}
-	h.leo.direct(h.arjun)
+	h.grace.direct(h.frank)
 }
 
 // KD4: groups: here, on another server, and people who join later.
@@ -360,42 +360,42 @@ func TestKD4Groups(t *testing.T) {
 	dave, erin := h.d.user("dave"), h.d.user("erin")
 
 	// Here: nobody brings someone unapproved in beside the child, in either order.
-	g := h.arjun.group("Cricket", h.leo)
-	h.arjun.must("PATCH", "/v1/conversations/"+g.ID, map[string]any{"federation": "on", "federation_peers": "any"}, nil)
-	_, err := h.arjun.call("POST", "/v1/conversations/"+g.ID+"/members", map[string]any{"addr": "dave@d.example"}, nil)
+	g := h.frank.group("Cricket", h.grace)
+	h.frank.must("PATCH", "/v1/conversations/"+g.ID, map[string]any{"federation": "on", "federation_peers": "any"}, nil)
+	_, err := h.frank.call("POST", "/v1/conversations/"+g.ID+"/members", map[string]any{"addr": "dave@d.example"}, nil)
 	errCode(t, err, "approval.needed")
-	g2 := h.arjun.group("Chess")
-	h.arjun.must("PATCH", "/v1/conversations/"+g2.ID, map[string]any{"federation": "on", "federation_peers": "any"}, nil)
-	h.arjun.must("POST", "/v1/conversations/"+g2.ID+"/members", map[string]any{"addr": "erin@d.example"}, nil)
-	_, err = h.arjun.call("POST", "/v1/conversations/"+g2.ID+"/members", map[string]any{"addr": "leo"}, nil)
+	g2 := h.frank.group("Chess")
+	h.frank.must("PATCH", "/v1/conversations/"+g2.ID, map[string]any{"federation": "on", "federation_peers": "any"}, nil)
+	h.frank.must("POST", "/v1/conversations/"+g2.ID+"/members", map[string]any{"addr": "erin@d.example"}, nil)
+	_, err = h.frank.call("POST", "/v1/conversations/"+g2.ID+"/members", map[string]any{"addr": "grace"}, nil)
 	errCode(t, err, "approval.needed")
 	h.a.sound()
-	l := h.meera.approvals()
-	if len(l) != 2 || l[0].AskedBy == nil || l[0].AskedBy.Addr != "arjun" {
+	l := h.heidi.approvals()
+	if len(l) != 2 || l[0].AskedBy == nil || l[0].AskedBy.Addr != "frank" {
 		t.Fatalf("approvals: %+v", l)
 	}
-	h.meera.decide(map[string]any{"child": "leo", "addr": "dave@d.example", "decision": "approve"})
-	h.arjun.must("POST", "/v1/conversations/"+g.ID+"/members", map[string]any{"addr": "dave@d.example"}, nil)
+	h.heidi.decide(map[string]any{"child": "grace", "addr": "dave@d.example", "decision": "approve"})
+	h.frank.must("POST", "/v1/conversations/"+g.ID+"/members", map[string]any{"addr": "dave@d.example"}, nil)
 	h.a.sound()
 
 	// On another server: the whole group waits, everyone new in it named.
 	far := dave.group("Minecraft")
 	dave.must("PATCH", "/v1/conversations/"+far.ID, map[string]any{"federation": "on", "federation_peers": "any"}, nil)
 	dave.must("POST", "/v1/conversations/"+far.ID+"/members", map[string]any{"addr": "erin"}, nil)
-	dave.must("POST", "/v1/conversations/"+far.ID+"/members", map[string]any{"addr": "leo@a.example"}, nil)
+	dave.must("POST", "/v1/conversations/"+far.ID+"/members", map[string]any{"addr": "grace@a.example"}, nil)
 	eventually(t, "the group waits", func() bool {
-		return slices.ContainsFunc(h.meera.approvals(), func(a store.Approval) bool { return a.Conv == far.ID })
+		return slices.ContainsFunc(h.heidi.approvals(), func(a store.Approval) bool { return a.Conv == far.ID })
 	})
-	for _, a := range h.meera.approvals() {
+	for _, a := range h.heidi.approvals() {
 		if a.Conv == far.ID && (a.Kind != "group" || len(a.People) != 1 || a.People[0].Addr != "erin@d.example" || *a.Title != "Minecraft") {
 			t.Fatalf("group approval: %+v", a)
 		}
 	}
-	if listed(h.leo, far.ID) {
+	if listed(h.grace, far.ID) {
 		t.Fatal("the child is in the group already")
 	}
-	h.meera.decide(map[string]any{"child": "leo", "conv": far.ID, "decision": "approve"})
-	if !listed(h.leo, far.ID) {
+	h.heidi.decide(map[string]any{"child": "grace", "conv": far.ID, "decision": "approve"})
+	if !listed(h.grace, far.ID) {
 		t.Fatal("approved, but the group isn't there")
 	}
 	h.a.sound()
@@ -404,27 +404,27 @@ func TestKD4Groups(t *testing.T) {
 	// out of the child's sight until the guardians answer.
 	h.d.user("greg")
 	dave.must("POST", "/v1/conversations/"+far.ID+"/members", map[string]any{"addr": "greg"}, nil)
-	eventually(t, "the group is paused", func() bool { return !listed(h.leo, far.ID) })
+	eventually(t, "the group is paused", func() bool { return !listed(h.grace, far.ID) })
 	h.a.sound()
 	dave.say(far.ID, "while paused")
-	l = h.meera.approvals()
+	l = h.heidi.approvals()
 	i := slices.IndexFunc(l, func(a store.Approval) bool { return a.Conv == far.ID })
 	if i < 0 || l[i].Kind != "paused" || len(l[i].People) != 1 || l[i].People[0].Addr != "greg@d.example" {
 		t.Fatalf("approvals: %+v", l)
 	}
-	if _, err := h.leo.call("POST", "/v1/conversations/"+far.ID+"/messages", map[string]any{"txn": "p1", "type": "msg.text", "body": map[string]string{"text": "x"}}, nil); err == nil {
+	if _, err := h.grace.call("POST", "/v1/conversations/"+far.ID+"/messages", map[string]any{"txn": "p1", "type": "msg.text", "body": map[string]string{"text": "x"}}, nil); err == nil {
 		t.Fatal("the child wrote in a paused group")
 	}
 	// Greg leaves: nobody to ask about, so it comes back by itself.
 	dave.must("DELETE", "/v1/conversations/"+far.ID+"/members/greg", nil, nil)
-	eventually(t, "the group is back", func() bool { return listed(h.leo, far.ID) })
+	eventually(t, "the group is back", func() bool { return listed(h.grace, far.ID) })
 	// He comes back and is blocked: the child is out of it.
 	dave.must("POST", "/v1/conversations/"+far.ID+"/members", map[string]any{"addr": "greg"}, nil)
-	eventually(t, "paused again", func() bool { return !listed(h.leo, far.ID) })
-	if err := h.meera.person(h.leo, map[string]any{"addr": "greg@d.example", "state": "blocked"}); err != nil {
+	eventually(t, "paused again", func() bool { return !listed(h.grace, far.ID) })
+	if err := h.heidi.person(h.grace, map[string]any{"addr": "greg@d.example", "state": "blocked"}); err != nil {
 		t.Fatal(err)
 	}
-	if listed(h.leo, far.ID) || slices.ContainsFunc(h.meera.approvals(), func(a store.Approval) bool { return a.Conv == far.ID }) {
+	if listed(h.grace, far.ID) || slices.ContainsFunc(h.heidi.approvals(), func(a store.Approval) bool { return a.Conv == far.ID }) {
 		t.Fatal("still there after the block")
 	}
 	h.a.sound()
@@ -438,52 +438,52 @@ func TestKD5Stages(t *testing.T) {
 	dave, erin := h.d.user("dave"), h.d.user("erin")
 	far := dave.group("Orchestra")
 	dave.must("PATCH", "/v1/conversations/"+far.ID, map[string]any{"federation": "on", "federation_peers": "any"}, nil)
-	dave.must("POST", "/v1/conversations/"+far.ID+"/members", map[string]any{"addr": "leo@a.example"}, nil)
-	eventually(t, "the group waits", func() bool { return len(h.meera.approvals()) == 1 })
-	h.meera.decide(map[string]any{"child": "leo", "conv": far.ID, "decision": "approve"})
+	dave.must("POST", "/v1/conversations/"+far.ID+"/members", map[string]any{"addr": "grace@a.example"}, nil)
+	eventually(t, "the group waits", func() bool { return len(h.heidi.approvals()) == 1 })
+	h.heidi.decide(map[string]any{"child": "grace", "conv": far.ID, "decision": "approve"})
 	dave.must("POST", "/v1/conversations/"+far.ID+"/members", map[string]any{"addr": "erin"}, nil)
-	eventually(t, "erin joined", func() bool { c, ok := convOn(h.leo, far.ID); return ok && len(c.Members) == 3 })
-	if !listed(h.leo, far.ID) || len(h.meera.approvals()) != 0 {
+	eventually(t, "erin joined", func() bool { c, ok := convOn(h.grace, far.ID); return ok && len(c.Members) == 3 })
+	if !listed(h.grace, far.ID) || len(h.heidi.approvals()) != 0 {
 		t.Fatal("someone joining an approved group needed another yes")
 	}
-	c, err := directTo(erin, "leo@a.example")
+	c, err := directTo(erin, "grace@a.example")
 	if err != nil {
 		t.Fatal(err)
 	}
 	erin.say(c.ID, "hi, from orchestra")
-	eventually(t, "a friend from the group", func() bool { return listed(h.leo, c.ID) })
+	eventually(t, "a friend from the group", func() bool { return listed(h.grace, c.ID) })
 
 	// Stricter again: erin was never approved herself.
-	h.meera.patchKid(h.leo, map[string]any{"stage": "approved"})
-	if listed(h.leo, c.ID) {
+	h.heidi.patchKid(h.grace, map[string]any{"stage": "approved"})
+	if listed(h.grace, c.ID) {
 		t.Fatal("a stricter stage left the chat open")
 	}
 	// Near-adult: the child answers for themselves, and chats that waited are theirs.
-	h.meera.patchKid(h.leo, map[string]any{"stage": "near_adult"})
-	if len(h.meera.approvals()) != 0 {
-		t.Fatalf("a near-adult's guardians are still asked: %+v", h.meera.approvals())
+	h.heidi.patchKid(h.grace, map[string]any{"stage": "near_adult"})
+	if len(h.heidi.approvals()) != 0 {
+		t.Fatalf("a near-adult's guardians are still asked: %+v", h.heidi.approvals())
 	}
 	f := h.d.user("fay")
-	c, err = directTo(f, "leo@a.example")
+	c, err = directTo(f, "grace@a.example")
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.say(c.ID, "hi")
-	eventually(t, "Leo's own request", func() bool {
-		return slices.ContainsFunc(requestsOf(h.leo), func(r store.RequestInfo) bool { return r.Conv.ID == c.ID })
+	eventually(t, "Grace's own request", func() bool {
+		return slices.ContainsFunc(requestsOf(h.grace), func(r store.RequestInfo) bool { return r.Conv.ID == c.ID })
 	})
-	h.leo.must("POST", "/v1/requests/"+c.ID+"/accept", nil, nil)
+	h.grace.must("POST", "/v1/requests/"+c.ID+"/accept", nil, nil)
 	// Paired servers' people, when that is on, without asking.
 	bob := h.b.user("bob")
-	h.meera.patchKid(h.leo, map[string]any{"stage": "approved"})
-	h.meera.patchKid(h.leo, map[string]any{"paired": true})
-	c, err = directTo(bob, "leo@a.example")
+	h.heidi.patchKid(h.grace, map[string]any{"stage": "approved"})
+	h.heidi.patchKid(h.grace, map[string]any{"paired": true})
+	c, err = directTo(bob, "grace@a.example")
 	if err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "a paired server's person", func() bool { return listed(h.leo, c.ID) })
-	h.meera.patchKid(h.leo, map[string]any{"paired": false})
-	if listed(h.leo, c.ID) {
+	eventually(t, "a paired server's person", func() bool { return listed(h.grace, c.ID) })
+	h.heidi.patchKid(h.grace, map[string]any{"paired": false})
+	if listed(h.grace, c.ID) {
 		t.Fatal("turning paired off left the chat open")
 	}
 	h.a.sound()
@@ -492,44 +492,44 @@ func TestKD5Stages(t *testing.T) {
 // KD6: bridges, both the child's own and what a bridge relays, and bots.
 func TestKD6BridgesAndBots(t *testing.T) {
 	e := newEnv(t)
-	root, meera, arjun, leo := e.user("root"), e.user("meera"), e.user("arjun"), e.user("leo")
-	root.kid(leo, "approved", meera)
-	if _, err := leo.call("POST", "/v1/me/bridges", map[string]any{"net": "matrix", "name": "Matrix", "federated": true, "reaches": []string{"home.example"}}, nil); err == nil || err.Code != "forbidden" {
+	root, heidi, frank, grace := e.user("root"), e.user("heidi"), e.user("frank"), e.user("grace")
+	root.kid(grace, "approved", heidi)
+	if _, err := grace.call("POST", "/v1/me/bridges", map[string]any{"net": "matrix", "name": "Matrix", "federated": true, "reaches": []string{"home.example"}}, nil); err == nil || err.Code != "forbidden" {
 		t.Fatalf("the child connected a network: %+v", err)
 	}
-	if _, err := leo.call("POST", "/v1/bots", map[string]any{"display_name": "B", "username": "b"}, nil); err == nil || err.Code != "forbidden" {
+	if _, err := grace.call("POST", "/v1/bots", map[string]any{"display_name": "B", "username": "b"}, nil); err == nil || err.Code != "forbidden" {
 		t.Fatalf("the child made a bot: %+v", err)
 	}
-	meera.patchKid(leo, map[string]any{"links": true})
-	b := e.registerBridge(root, map[string]any{"owner": "leo", "net": "matrix", "name": "Matrix", "federated": true, "reaches": []string{"home.example"}})
+	heidi.patchKid(grace, map[string]any{"links": true})
+	b := e.registerBridge(root, map[string]any{"owner": "grace", "net": "matrix", "name": "Matrix", "federated": true, "reaches": []string{"home.example"}})
 	b.putUser("matrix/bob:home.example", "Bob", "@bob:home.example")
 	b.putUser("matrix/eve:home.example", "Eve", "@eve:home.example")
 
 	// Someone writes on the other network: held, whatever the bridge says it is.
-	p := b.portal("direct", "", "leo", "!1:home.example", "matrix/bob:home.example")
-	if listed(leo, p.ID) || len(requestsOf(leo)) != 0 {
+	p := b.portal("direct", "", "grace", "!1:home.example", "matrix/bob:home.example")
+	if listed(grace, p.ID) || len(requestsOf(grace)) != 0 {
 		t.Fatal("a bridged stranger got through")
 	}
 	b.sendAs("matrix/bob:home.example", p.ID, "$1", "psst")
-	l := meera.approvals()
+	l := heidi.approvals()
 	if len(l) != 1 || l[0].People[0].Addr != "matrix/bob:home.example" {
 		t.Fatalf("approvals: %+v", l)
 	}
 	e.sound()
 	// The child opening a chat there is a question too, and the bridge hears nothing.
-	_, err := leo.call("POST", "/v1/conversations", map[string]string{"target": "matrix/eve:home.example"}, nil)
+	_, err := grace.call("POST", "/v1/conversations", map[string]string{"target": "matrix/eve:home.example"}, nil)
 	errCode(t, err, "approval.needed")
-	if len(meera.approvals()) != 2 {
-		t.Fatalf("approvals: %+v", meera.approvals())
+	if len(heidi.approvals()) != 2 {
+		t.Fatalf("approvals: %+v", heidi.approvals())
 	}
-	meera.decide(map[string]any{"child": "leo", "conv": p.ID, "decision": "approve"})
-	if !listed(leo, p.ID) || len(leo.history(p.ID)) != 1 {
+	heidi.decide(map[string]any{"child": "grace", "conv": p.ID, "decision": "approve"})
+	if !listed(grace, p.ID) || len(grace.history(p.ID)) != 1 {
 		t.Fatal("approved, but the portal isn't there")
 	}
 	// The bridge can't slip someone else into it.
 	b.putUser("matrix/mallory:home.example", "Mallory", "@mallory:home.example")
-	gp := b.portal("group", "Room", "leo", "!2:home.example", "matrix/bob:home.example")
-	if !listed(leo, gp.ID) {
+	gp := b.portal("group", "Room", "grace", "!2:home.example", "matrix/bob:home.example")
+	if !listed(grace, gp.ID) {
 		t.Fatal("a room with only approved people waits")
 	}
 	if _, err := b.call("POST", "/v1/conversations/"+gp.ID+"/members", "matrix/bob:home.example", map[string]any{"addr": "matrix/mallory:home.example"}, nil); err == nil {
@@ -538,18 +538,18 @@ func TestKD6BridgesAndBots(t *testing.T) {
 	e.sound()
 
 	// A grown-up's bot that stays home is fine; one that reaches out is someone new.
-	home, _ := e.makeBot(arjun, map[string]any{"display_name": "Shopping", "username": "shopping"})
+	home, _ := e.makeBot(frank, map[string]any{"display_name": "Shopping", "username": "shopping"})
 	out, _ := e.makeBot(root, map[string]any{"display_name": "Cloudy", "username": "cloudy", "reaches": []string{"api.example.org"}})
-	g := arjun.group("Family", leo)
-	arjun.must("POST", "/v1/conversations/"+g.ID+"/members", map[string]any{"addr": home.user.Addr}, nil)
-	rg := root.group("Homework", leo)
+	g := frank.group("Family", grace)
+	frank.must("POST", "/v1/conversations/"+g.ID+"/members", map[string]any{"addr": home.user.Addr}, nil)
+	rg := root.group("Homework", grace)
 	_, err = root.call("POST", "/v1/conversations/"+rg.ID+"/members", map[string]any{"addr": out.user.Addr}, nil)
 	errCode(t, err, "approval.needed")
-	i := slices.IndexFunc(meera.approvals(), func(a store.Approval) bool { return a.People[0].Addr == out.user.Addr })
+	i := slices.IndexFunc(heidi.approvals(), func(a store.Approval) bool { return a.People[0].Addr == out.user.Addr })
 	if i < 0 {
-		t.Fatalf("no approval for the bot: %+v", meera.approvals())
+		t.Fatalf("no approval for the bot: %+v", heidi.approvals())
 	}
-	meera.decide(map[string]any{"child": "leo", "addr": out.user.Addr, "decision": "approve"})
+	heidi.decide(map[string]any{"child": "grace", "addr": out.user.Addr, "decision": "approve"})
 	root.must("POST", "/v1/conversations/"+rg.ID+"/members", map[string]any{"addr": out.user.Addr}, nil)
 }
 
@@ -557,13 +557,13 @@ func TestKD6BridgesAndBots(t *testing.T) {
 // with guardians and people marked "always".
 func TestKD7QuietHours(t *testing.T) {
 	e, _, pushed := callEnv(t)
-	root, meera, arjun, leo := e.user("root"), e.user("meera"), e.user("arjun"), e.user("leo")
-	root.kid(leo, "approved", meera)
-	meera.quietNow(leo, false)
-	subscribe(t, leo, arjun)
-	withA, withM := leo.direct(arjun), leo.direct(meera)
-	g := arjun.group("Family", leo, meera)
-	early := leo.say(withA.ID, "before")
+	root, heidi, frank, grace := e.user("root"), e.user("heidi"), e.user("frank"), e.user("grace")
+	root.kid(grace, "approved", heidi)
+	heidi.quietNow(grace, false)
+	subscribe(t, grace, frank)
+	withA, withM := grace.direct(frank), grace.direct(heidi)
+	g := frank.group("Family", grace, heidi)
+	early := grace.say(withA.ID, "before")
 	call := func(c *client, conv string) (callResp, *apiErr) {
 		var r callResp
 		_, err := c.call("POST", "/v1/conversations/"+conv+"/call", map[string]string{"kind": "audio"}, &r)
@@ -581,42 +581,42 @@ func TestKD7QuietHours(t *testing.T) {
 		return len(endpointsOf(pushed.calls, "msg")) + len(endpointsOf(pushed.calls, "call"))
 	}
 
-	meera.quietNow(leo, true)
+	heidi.quietNow(grace, true)
 	msg := map[string]any{"txn": "q1", "type": "msg.text", "body": map[string]string{"text": "psst"}}
-	_, err := leo.call("POST", "/v1/conversations/"+withA.ID+"/messages", msg, nil)
+	_, err := grace.call("POST", "/v1/conversations/"+withA.ID+"/messages", msg, nil)
 	refused("a message", err)
-	_, err = leo.call("POST", "/v1/conversations/"+withA.ID+"/messages", map[string]any{"txn": "q2", "type": "msg.text", "persist": false, "body": map[string]string{"text": "psst"}}, nil)
+	_, err = grace.call("POST", "/v1/conversations/"+withA.ID+"/messages", map[string]any{"txn": "q2", "type": "msg.text", "persist": false, "body": map[string]string{"text": "psst"}}, nil)
 	refused("an ephemeral message", err)
-	_, err = leo.call("PATCH", "/v1/messages/"+early.ID, map[string]any{"body": map[string]string{"text": "edited"}}, nil)
+	_, err = grace.call("PATCH", "/v1/messages/"+early.ID, map[string]any{"body": map[string]string{"text": "edited"}}, nil)
 	refused("an edit", err)
-	_, err = leo.call("PUT", "/v1/messages/"+early.ID+"/reactions/%F0%9F%91%8D", nil, nil)
+	_, err = grace.call("PUT", "/v1/messages/"+early.ID+"/reactions/%F0%9F%91%8D", nil, nil)
 	refused("a reaction", err)
-	_, err = leo.call("POST", "/v1/conversations/"+g.ID+"/messages", msg, nil)
+	_, err = grace.call("POST", "/v1/conversations/"+g.ID+"/messages", msg, nil)
 	refused("a group message", err)
-	_, err = call(leo, withA.ID)
+	_, err = call(grace, withA.ID)
 	refused("a call", err)
-	leo.must("DELETE", "/v1/messages/"+early.ID, nil, nil) // taking something back is always fine
+	grace.must("DELETE", "/v1/messages/"+early.ID, nil, nil) // taking something back is always fine
 
 	// Guardians, both ways.
-	leo.say(withM.ID, "I can't sleep")
-	k, err := call(meera, withM.ID)
+	grace.say(withM.ID, "I can't sleep")
+	k, err := call(heidi, withM.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	leo.joinCall(k.Call.ID)
-	meera.must("POST", "/v1/calls/"+k.Call.ID+"/end", nil, nil)
+	grace.joinCall(k.Call.ID)
+	heidi.must("POST", "/v1/calls/"+k.Call.ID+"/end", nil, nil)
 
 	// Others: the caller is told, a message arrives without waking anyone.
-	_, err = call(arjun, withA.ID)
+	_, err = call(frank, withA.ID)
 	refused("being called", err)
-	if !strings.Contains(err.Msg, "Leo has quiet hours until") {
+	if !strings.Contains(err.Msg, "Grace has quiet hours until") {
 		t.Fatalf("the caller reads %q", err.Msg)
 	}
 	time.Sleep(200 * time.Millisecond)
 	before := pushes()
-	arjun.say(withA.ID, "see you tomorrow")
-	seq := leo.seq()
-	k, err = call(arjun, g.ID) // Meera could take it
+	frank.say(withA.ID, "see you tomorrow")
+	seq := grace.seq()
+	k, err = call(frank, g.ID) // Heidi could take it
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -624,31 +624,31 @@ func TestKD7QuietHours(t *testing.T) {
 	if n := pushes(); n != before {
 		t.Fatalf("%d pushes woke the child", n-before)
 	}
-	if ts := eventTypes(leo, seq); slices.Contains(ts, "call.started") {
+	if ts := eventTypes(grace, seq); slices.Contains(ts, "call.started") {
 		t.Fatalf("a call rang in quiet hours: %v", ts)
 	}
-	if !slices.Contains(historyTexts(leo, withA.ID), "2:see you tomorrow") {
-		t.Fatalf("the message isn't there: %v", historyTexts(leo, withA.ID))
+	if !slices.Contains(historyTexts(grace, withA.ID), "2:see you tomorrow") {
+		t.Fatalf("the message isn't there: %v", historyTexts(grace, withA.ID))
 	}
-	_, err = leo.call("POST", "/v1/calls/"+k.Call.ID+"/join", nil, nil)
+	_, err = grace.call("POST", "/v1/calls/"+k.Call.ID+"/join", nil, nil)
 	refused("joining a call", err)
 	// Tonight they may stay up.
-	c := meera.patchKid(leo, map[string]any{"stay_up": true})
+	c := heidi.patchKid(grace, map[string]any{"stay_up": true})
 	if c.Quiet.Now || c.Quiet.OffUntil == nil {
 		t.Fatalf("stay up: %+v", c.Quiet)
 	}
-	leo.joinCall(k.Call.ID)
-	arjun.must("POST", "/v1/calls/"+k.Call.ID+"/end", nil, nil)
-	leo.say(withA.ID, "still up")
-	meera.patchKid(leo, map[string]any{"stay_up": false})
-	_, err = leo.call("POST", "/v1/conversations/"+withA.ID+"/messages", msg, nil)
+	grace.joinCall(k.Call.ID)
+	frank.must("POST", "/v1/calls/"+k.Call.ID+"/end", nil, nil)
+	grace.say(withA.ID, "still up")
+	heidi.patchKid(grace, map[string]any{"stay_up": false})
+	_, err = grace.call("POST", "/v1/conversations/"+withA.ID+"/messages", msg, nil)
 	refused("a message", err)
 	// Someone marked "always".
-	if err := meera.person(leo, map[string]any{"addr": "arjun", "state": "approved", "always": true}); err != nil {
+	if err := heidi.person(grace, map[string]any{"addr": "frank", "state": "approved", "always": true}); err != nil {
 		t.Fatal(err)
 	}
-	leo.say(withA.ID, "goodnight")
-	if _, err := call(arjun, withA.ID); err != nil {
+	grace.say(withA.ID, "goodnight")
+	if _, err := call(frank, withA.ID); err != nil {
 		t.Fatalf("an always person couldn't call: %+v", err)
 	}
 }
@@ -658,41 +658,41 @@ func TestKD7QuietHours(t *testing.T) {
 func TestKD7QuietAcrossServers(t *testing.T) {
 	a, b, _, bob := callPair(t)
 	root := a.login("root", "root-2")
-	meera, leo := a.user("meera"), a.user("leo")
-	root.kid(leo, "approved", meera)
-	if err := meera.person(leo, map[string]any{"addr": "bob@b.example", "state": "approved"}); err != nil {
+	heidi, grace := a.user("heidi"), a.user("grace")
+	root.kid(grace, "approved", heidi)
+	if err := heidi.person(grace, map[string]any{"addr": "bob@b.example", "state": "approved"}); err != nil {
 		t.Fatal(err)
 	}
-	meera.quietNow(leo, false)
-	hosted, err := directTo(leo, "bob@b.example") // hosted by A
+	heidi.quietNow(grace, false)
+	hosted, err := directTo(grace, "bob@b.example") // hosted by A
 	if err != nil {
 		t.Fatal(err)
 	}
 	far := bob.group("Band")
 	bob.must("PATCH", "/v1/conversations/"+far.ID, map[string]any{"federation": "on"}, nil)
-	bob.must("POST", "/v1/conversations/"+far.ID+"/members", map[string]any{"addr": "leo@a.example"}, nil)
-	eventually(t, "the band", func() bool { return listed(leo, far.ID) })
+	bob.must("POST", "/v1/conversations/"+far.ID+"/members", map[string]any{"addr": "grace@a.example"}, nil)
+	eventually(t, "the band", func() bool { return listed(grace, far.ID) })
 	eventually(t, "bob has the chat", func() bool { return listed(bob, hosted.ID) })
-	leo.say(far.ID, "hello band")
+	grace.say(far.ID, "hello band")
 
-	meera.quietNow(leo, true)
+	heidi.quietNow(grace, true)
 	for _, conv := range []string{hosted.ID, far.ID} {
-		_, err := leo.call("POST", "/v1/conversations/"+conv+"/messages", map[string]any{"txn": "z" + conv, "type": "msg.text", "body": map[string]string{"text": "x"}}, nil)
+		_, err := grace.call("POST", "/v1/conversations/"+conv+"/messages", map[string]any{"txn": "z" + conv, "type": "msg.text", "body": map[string]string{"text": "x"}}, nil)
 		errCode(t, err, "quiet.hours")
-		_, err = leo.call("POST", "/v1/conversations/"+conv+"/call", map[string]string{"kind": "audio"}, nil)
+		_, err = grace.call("POST", "/v1/conversations/"+conv+"/call", map[string]string{"kind": "audio"}, nil)
 		errCode(t, err, "quiet.hours")
 	}
 	_, e := bob.call("POST", "/v1/conversations/"+hosted.ID+"/call", map[string]string{"kind": "audio"}, nil)
 	if e == nil || strings.Contains(e.Msg, "quiet") {
 		t.Fatalf("bob calling: %+v", e)
 	}
-	seq := leo.seq()
+	seq := grace.seq()
 	k := bob.startCall(far.ID, "audio").Call
 	time.Sleep(1500 * time.Millisecond)
-	if ts := eventTypes(leo, seq); slices.Contains(ts, "call.started") {
+	if ts := eventTypes(grace, seq); slices.Contains(ts, "call.started") {
 		t.Fatalf("a call from elsewhere rang: %v", ts)
 	}
-	if _, err := leo.call("POST", "/v1/calls/"+k.ID+"/join", nil, nil); err == nil || err.Code != "quiet.hours" {
+	if _, err := grace.call("POST", "/v1/calls/"+k.ID+"/join", nil, nil); err == nil || err.Code != "quiet.hours" {
 		t.Fatalf("joined a call elsewhere: %+v", err)
 	}
 	_ = b
@@ -705,24 +705,24 @@ func TestKD8TrustedAdult(t *testing.T) {
 	aunt := h.d.user("aunt")
 	put := func(body map[string]any) *apiErr {
 		body["addr"] = "aunt@d.example"
-		return h.meera.person(h.leo, body)
+		return h.heidi.person(h.grace, body)
 	}
 	if err := put(map[string]any{"state": "approved", "trusted": true}); err != nil {
 		t.Fatal(err)
 	}
-	h.meera.quietNow(h.leo, true)
-	c, err := directTo(aunt, "leo@a.example")
+	h.heidi.quietNow(h.grace, true)
+	c, err := directTo(aunt, "grace@a.example")
 	if err != nil {
 		t.Fatal(err)
 	}
 	aunt.say(c.ID, "you can always write to me")
-	eventually(t, "the aunt's message", func() bool { return listed(h.leo, c.ID) && len(historyTexts(h.leo, c.ID)) == 1 })
+	eventually(t, "the aunt's message", func() bool { return listed(h.grace, c.ID) && len(historyTexts(h.grace, c.ID)) == 1 })
 	still := func(what string) {
 		t.Helper()
-		if !listed(h.leo, c.ID) {
+		if !listed(h.grace, c.ID) {
 			t.Fatalf("%s cut the trusted adult off", what)
 		}
-		h.leo.say(c.ID, "after: "+what)
+		h.grace.say(c.ID, "after: "+what)
 	}
 	still("quiet hours")
 	for _, body := range []map[string]any{{"state": "blocked"}, {"state": "later"}, {"state": "approved", "always": false}} {
@@ -730,29 +730,29 @@ func TestKD8TrustedAdult(t *testing.T) {
 			t.Fatalf("a guardian did %v: %+v", body, err)
 		}
 	}
-	if _, err := h.meera.call("DELETE", "/v1/children/leo/people", map[string]any{"addr": "aunt@d.example"}, nil); err == nil {
+	if _, err := h.heidi.call("DELETE", "/v1/children/grace/people", map[string]any{"addr": "aunt@d.example"}, nil); err == nil {
 		t.Fatal("a guardian removed the trusted adult")
 	}
-	if _, err := h.root.call("PUT", "/v1/children/leo/people", map[string]any{"addr": "xmpp:aunt@d.example", "state": "blocked"}, nil); err == nil {
+	if _, err := h.root.call("PUT", "/v1/children/grace/people", map[string]any{"addr": "xmpp:aunt@d.example", "state": "blocked"}, nil); err == nil {
 		t.Fatal("an admin blocked the trusted adult by another scheme")
 	}
-	h.meera.patchKid(h.leo, map[string]any{"stage": "family"})
+	h.heidi.patchKid(h.grace, map[string]any{"stage": "family"})
 	still("family only")
-	h.meera.decide(map[string]any{"child": "leo", "addr": "aunt@d.example", "decision": "approve"})
-	if _, err := h.meera.call("POST", "/v1/approvals", map[string]any{"child": "leo", "addr": "aunt@d.example", "decision": "block"}, nil); err == nil {
+	h.heidi.decide(map[string]any{"child": "grace", "addr": "aunt@d.example", "decision": "approve"})
+	if _, err := h.heidi.call("POST", "/v1/approvals", map[string]any{"child": "grace", "addr": "aunt@d.example", "decision": "block"}, nil); err == nil {
 		t.Fatal("blocked through an approval")
 	}
 	// Not by starting over either.
-	h.meera.must("DELETE", "/v1/children/leo", nil, nil)
-	h.root.kid(h.leo, "family", h.meera)
+	h.heidi.must("DELETE", "/v1/children/grace", nil, nil)
+	h.root.kid(h.grace, "family", h.heidi)
 	still("marking the account again")
 	// At most two, and the child's page names them.
-	h.meera.person(h.leo, map[string]any{"addr": "uncle@d.example", "state": "approved", "trusted": true})
-	if err := h.meera.person(h.leo, map[string]any{"addr": "third@d.example", "state": "approved", "trusted": true}); err == nil {
+	h.heidi.person(h.grace, map[string]any{"addr": "uncle@d.example", "state": "approved", "trusted": true})
+	if err := h.heidi.person(h.grace, map[string]any{"addr": "third@d.example", "state": "approved", "trusted": true}); err == nil {
 		t.Fatal("a third trusted adult")
 	}
 	var mine store.Child
-	h.leo.must("GET", "/v1/me/child", nil, &mine)
+	h.grace.must("GET", "/v1/me/child", nil, &mine)
 	if n := len(mine.People); n != 2 || !mine.People[0].Trusted {
 		t.Fatalf("people: %+v", mine.People)
 	}
@@ -760,15 +760,15 @@ func TestKD8TrustedAdult(t *testing.T) {
 		t.Fatalf("told of a removal that wasn't: %+v", mine.TrustRemoved)
 	}
 	// The child can, and then the guardians decide again.
-	h.leo.must("DELETE", "/v1/me/child/trusted", map[string]any{"addr": "aunt@d.example"}, nil)
-	h.leo.must("GET", "/v1/me/child", nil, &mine)
+	h.grace.must("DELETE", "/v1/me/child/trusted", map[string]any{"addr": "aunt@d.example"}, nil)
+	h.grace.must("GET", "/v1/me/child", nil, &mine)
 	if mine.TrustRemoved != nil {
 		t.Fatal("the child's own choice isn't news to them")
 	}
 	if err := put(map[string]any{"state": "blocked"}); err != nil {
 		t.Fatal(err)
 	}
-	if listed(h.leo, c.ID) {
+	if listed(h.grace, c.ID) {
 		t.Fatal("still there after a block")
 	}
 	h.a.sound()
@@ -778,29 +778,29 @@ func TestKD8RemovingATrustedAdult(t *testing.T) {
 	h := newHome(t, "approved")
 	aunt := h.d.user("aunt")
 	aunts := map[string]any{"addr": "aunt@d.example"}
-	h.meera.person(h.leo, map[string]any{"addr": "aunt@d.example", "state": "approved", "trusted": true})
-	c, err := directTo(aunt, "leo@a.example")
+	h.heidi.person(h.grace, map[string]any{"addr": "aunt@d.example", "state": "approved", "trusted": true})
+	c, err := directTo(aunt, "grace@a.example")
 	if err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the chat", func() bool { return listed(h.leo, c.ID) })
+	eventually(t, "the chat", func() bool { return listed(h.grace, c.ID) })
 
 	// Only a guardian or an admin.
-	if _, err := h.arjun.call("DELETE", "/v1/children/leo/trusted", aunts, nil); err == nil || err.Status != 404 {
+	if _, err := h.frank.call("DELETE", "/v1/children/grace/trusted", aunts, nil); err == nil || err.Status != 404 {
 		t.Fatalf("someone else removed them: %+v", err)
 	}
-	if _, err := h.leo.call("DELETE", "/v1/children/leo/trusted", aunts, nil); err == nil {
+	if _, err := h.grace.call("DELETE", "/v1/children/grace/trusted", aunts, nil); err == nil {
 		t.Fatal("the child used the guardians' way")
 	}
-	from := h.leo.seq()
-	h.meera.must("DELETE", "/v1/children/leo/trusted", aunts, nil)
-	if listed(h.leo, c.ID) {
+	from := h.grace.seq()
+	h.heidi.must("DELETE", "/v1/children/grace/trusted", aunts, nil)
+	if listed(h.grace, c.ID) {
 		t.Fatal("not at once")
 	}
-	if !slices.Contains(eventTypes(h.leo, from), "child.updated") {
+	if !slices.Contains(eventTypes(h.grace, from), "child.updated") {
 		t.Fatal("the child's devices weren't told")
 	}
-	if _, err := h.leo.call("POST", "/v1/conversations", map[string]any{"type": "direct", "members": []string{"aunt@d.example"}}, nil); err == nil {
+	if _, err := h.grace.call("POST", "/v1/conversations", map[string]any{"type": "direct", "members": []string{"aunt@d.example"}}, nil); err == nil {
 		t.Fatal("still reachable")
 	}
 
@@ -808,41 +808,41 @@ func TestKD8RemovingATrustedAdult(t *testing.T) {
 	told := func(by, addr string) {
 		t.Helper()
 		var mine store.Child
-		h.leo.must("GET", "/v1/me/child", nil, &mine)
+		h.grace.must("GET", "/v1/me/child", nil, &mine)
 		r := mine.TrustRemoved
 		if r == nil || r.By == nil || r.By.Addr != by || r.Addr != addr || time.Since(r.At) > time.Minute {
 			t.Fatalf("the child is told %+v", r)
 		}
 	}
-	told("meera", "aunt@d.example")
-	h.meera.must("DELETE", "/v1/children/leo/trusted", aunts, nil) // again: nothing new
-	if _, err := h.a.st.Pool.Exec(context.Background(), `INSERT INTO child_log (child_id, by_user, what) SELECT $1, $2, 'stay_up' FROM generate_series(1, 300)`, h.leo.user.ID, h.meera.user.ID); err != nil {
+	told("heidi", "aunt@d.example")
+	h.heidi.must("DELETE", "/v1/children/grace/trusted", aunts, nil) // again: nothing new
+	if _, err := h.a.st.Pool.Exec(context.Background(), `INSERT INTO child_log (child_id, by_user, what) SELECT $1, $2, 'stay_up' FROM generate_series(1, 300)`, h.grace.user.ID, h.heidi.user.ID); err != nil {
 		t.Fatal(err)
 	}
-	h.meera.patchKid(h.leo, map[string]any{"group_people": true})
-	told("meera", "aunt@d.example")
+	h.heidi.patchKid(h.grace, map[string]any{"group_people": true})
+	told("heidi", "aunt@d.example")
 	ask := func(addr string) *apiErr {
-		_, err := h.leo.call("POST", "/v1/me/child/trusted", map[string]any{"addr": addr}, nil)
+		_, err := h.grace.call("POST", "/v1/me/child/trusted", map[string]any{"addr": addr}, nil)
 		return err
 	}
 	if err := ask("aunt@d.example"); err == nil {
 		t.Fatal("asked for someone blocked")
 	}
-	h.meera.must("DELETE", "/v1/children/leo", nil, nil)
-	h.root.kid(h.leo, "approved", h.meera)
-	told("meera", "aunt@d.example")
+	h.heidi.must("DELETE", "/v1/children/grace", nil, nil)
+	h.root.kid(h.grace, "approved", h.heidi)
+	told("heidi", "aunt@d.example")
 
 	// They can ask for someone else: a question of its own, also about
 	// someone at home, who stays reachable while it waits.
-	if err := ask("arjun"); err != nil {
+	if err := ask("frank"); err != nil {
 		t.Fatal(err)
 	}
-	ask("arjun")
+	ask("frank")
 	if err := ask("coach@d.example"); err != nil {
 		t.Fatal(err)
 	}
 	open := func() (n int) { // besides the aunt, who is new again since the account was marked anew
-		for _, a := range h.meera.approvals() {
+		for _, a := range h.heidi.approvals() {
 			if a.Kind == "trusted" {
 				n++
 			}
@@ -852,18 +852,18 @@ func TestKD8RemovingATrustedAdult(t *testing.T) {
 	if n := open(); n != 2 {
 		t.Fatalf("%d asked for", n)
 	}
-	if _, err := h.leo.call("POST", "/v1/approvals", map[string]any{"child": "leo", "kind": "trusted", "addr": "arjun", "decision": "approve"}, nil); err == nil {
+	if _, err := h.grace.call("POST", "/v1/approvals", map[string]any{"child": "grace", "kind": "trusted", "addr": "frank", "decision": "approve"}, nil); err == nil {
 		t.Fatal("the child answered")
 	}
-	h.meera.decide(map[string]any{"child": "leo", "kind": "trusted", "addr": "coach@d.example", "decision": "later"})
+	h.heidi.decide(map[string]any{"child": "grace", "kind": "trusted", "addr": "coach@d.example", "decision": "later"})
 	ask("coach@d.example") // not again today
-	h.meera.decide(map[string]any{"child": "leo", "kind": "trusted", "addr": "arjun", "decision": "approve"})
+	h.heidi.decide(map[string]any{"child": "grace", "kind": "trusted", "addr": "frank", "decision": "approve"})
 	if n := open(); n != 0 {
 		t.Fatalf("%d left", n)
 	}
-	h.meera.decide(map[string]any{"child": "leo", "kind": "trusted", "addr": "coach@d.example", "decision": "approve"}) // too late
+	h.heidi.decide(map[string]any{"child": "grace", "kind": "trusted", "addr": "coach@d.example", "decision": "approve"}) // too late
 	var mine store.Child
-	h.leo.must("GET", "/v1/me/child", nil, &mine)
+	h.grace.must("GET", "/v1/me/child", nil, &mine)
 	if mine.TrustRemoved != nil || len(mine.TrustAsks) != 1 || mine.TrustAsks[0].State != "later" {
 		t.Fatalf("after the answers: %+v %+v", mine.TrustRemoved, mine.TrustAsks)
 	}
@@ -878,9 +878,9 @@ func TestKD8RemovingATrustedAdult(t *testing.T) {
 	}
 	// An admin can too, by any way of writing the address; someone at home
 	// stays in the household.
-	h.root.must("DELETE", "/v1/children/leo/trusted", map[string]any{"addr": "arjun@a.example"}, nil)
-	told("root", "arjun")
-	if _, err := directTo(h.leo, "arjun"); err != nil {
+	h.root.must("DELETE", "/v1/children/grace/trusted", map[string]any{"addr": "frank@a.example"}, nil)
+	told("root", "frank")
+	if _, err := directTo(h.grace, "frank"); err != nil {
 		t.Fatalf("someone at home was cut off: %v", err)
 	}
 	h.a.sound()
@@ -890,35 +890,35 @@ func TestKD8RemovingATrustedAdult(t *testing.T) {
 // out of sight and is asked about; nothing is lost.
 func TestKD9ExistingChats(t *testing.T) {
 	a, _, d, root := reachTrio(t)
-	meera, leo, dave := a.user("meera"), a.user("leo"), d.user("dave")
-	c, err := directTo(leo, "dave@d.example")
+	heidi, grace, dave := a.user("heidi"), a.user("grace"), d.user("dave")
+	c, err := directTo(grace, "dave@d.example")
 	if err != nil {
 		t.Fatal(err)
 	}
-	leo.say(c.ID, "an old friend")
-	other := leo.group("Mine", meera)
-	leo.must("PATCH", "/v1/conversations/"+other.ID, map[string]any{"federation": "on", "federation_peers": "any"}, nil)
-	leo.must("POST", "/v1/conversations/"+other.ID+"/members", map[string]any{"addr": "dave@d.example"}, nil)
+	grace.say(c.ID, "an old friend")
+	other := grace.group("Mine", heidi)
+	grace.must("PATCH", "/v1/conversations/"+other.ID, map[string]any{"federation": "on", "federation_peers": "any"}, nil)
+	grace.must("POST", "/v1/conversations/"+other.ID+"/members", map[string]any{"addr": "dave@d.example"}, nil)
 	_ = dave
-	root.kid(leo, "approved", meera)
+	root.kid(grace, "approved", heidi)
 	a.sound()
-	if listed(leo, c.ID) || len(meera.approvals()) == 0 {
-		t.Fatalf("listed %v, approvals %+v", listed(leo, c.ID), meera.approvals())
+	if listed(grace, c.ID) || len(heidi.approvals()) == 0 {
+		t.Fatalf("listed %v, approvals %+v", listed(grace, c.ID), heidi.approvals())
 	}
-	meera.decide(map[string]any{"child": "leo", "conv": c.ID, "decision": "approve"})
-	if !listed(leo, c.ID) || len(historyTexts(leo, c.ID)) != 1 {
+	heidi.decide(map[string]any{"child": "grace", "conv": c.ID, "decision": "approve"})
+	if !listed(grace, c.ID) || len(historyTexts(grace, c.ID)) != 1 {
 		t.Fatal("the old chat didn't come back whole")
 	}
-	leo.say(c.ID, "still here")
-	if !listed(leo, other.ID) || len(meera.approvals()) != 0 {
-		t.Fatalf("the group: listed %v, approvals %+v", listed(leo, other.ID), meera.approvals())
+	grace.say(c.ID, "still here")
+	if !listed(grace, other.ID) || len(heidi.approvals()) != 0 {
+		t.Fatalf("the group: listed %v, approvals %+v", listed(grace, other.ID), heidi.approvals())
 	}
 	a.sound()
 	// A restart changes nothing.
 	if err := a.st.Init(context.Background(), a.cfg.PublicURL); err != nil {
 		t.Fatal(err)
 	}
-	if !listed(leo, c.ID) {
+	if !listed(grace, c.ID) {
 		t.Fatal("a restart closed the chat")
 	}
 }
@@ -958,31 +958,31 @@ func (c *client) hangUp(id string) {
 // marked "always", or nobody. Guardians and the trusted adult always.
 func TestKD11Calls(t *testing.T) {
 	e, _, pushed := callEnv(t)
-	root, meera, arjun, leo, paati := e.user("root"), e.user("meera"), e.user("arjun"), e.user("leo"), e.user("paati")
-	root.kid(leo, "approved", meera)
-	if c := meera.patchKid(leo, map[string]any{"quiet": nil}); c.Rules.Calls != "everyone" {
+	root, heidi, frank, grace, judy := e.user("root"), e.user("heidi"), e.user("frank"), e.user("grace"), e.user("judy")
+	root.kid(grace, "approved", heidi)
+	if c := heidi.patchKid(grace, map[string]any{"quiet": nil}); c.Rules.Calls != "everyone" {
 		t.Fatalf("calls start as %q", c.Rules.Calls)
 	}
-	_, err := meera.call("PATCH", "/v1/children/leo", map[string]any{"calls": "sometimes"}, nil)
+	_, err := heidi.call("PATCH", "/v1/children/grace", map[string]any{"calls": "sometimes"}, nil)
 	errCode(t, err, "bad_request")
-	if err := meera.person(leo, map[string]any{"addr": "paati", "state": "approved", "trusted": true}); err != nil {
+	if err := heidi.person(grace, map[string]any{"addr": "judy", "state": "approved", "trusted": true}); err != nil {
 		t.Fatal(err)
 	}
-	subscribe(t, leo, arjun)
-	withA, withM, withP := leo.direct(arjun), leo.direct(meera), leo.direct(paati)
-	g := arjun.group("Family", leo, meera)
+	subscribe(t, grace, frank)
+	withA, withM, withP := grace.direct(frank), grace.direct(heidi), grace.direct(judy)
+	g := frank.group("Family", grace, heidi)
 	rings := func() int {
 		pushed.mu.Lock()
 		defer pushed.mu.Unlock()
 		return len(endpointsOf(pushed.calls, "call"))
 	}
 
-	for _, stage := range []string{"everyone", "close"} { // Arjun lives here
-		meera.patchKid(leo, map[string]any{"calls": stage})
+	for _, stage := range []string{"everyone", "close"} { // Frank lives here
+		heidi.patchKid(grace, map[string]any{"calls": stage})
 		for _, x := range []struct {
 			by   *client
 			conv string
-		}{{leo, withA.ID}, {arjun, withA.ID}, {leo, g.ID}, {arjun, g.ID}} {
+		}{{grace, withA.ID}, {frank, withA.ID}, {grace, g.ID}, {frank, g.ID}} {
 			k, err := x.by.tryCall(x.conv)
 			if err != nil {
 				t.Fatalf("%s, %s calling: %+v", stage, x.by.user.Addr, err)
@@ -991,26 +991,26 @@ func TestKD11Calls(t *testing.T) {
 		}
 	}
 
-	c := meera.patchKid(leo, map[string]any{"calls": "off"})
+	c := heidi.patchKid(grace, map[string]any{"calls": "off"})
 	if c.Rules.Calls != "off" || c.Log[0].What != "rules" || !strings.Contains(string(c.Log[0].Data), `"calls":"off"`) {
 		t.Fatalf("rules %+v, log %s", c.Rules, c.Log[0].Data)
 	}
-	_, err = leo.tryCall(withA.ID)
+	_, err = grace.tryCall(withA.ID)
 	errCode(t, err, "calls.not_allowed")
-	_, err = leo.tryCall(g.ID)
+	_, err = grace.tryCall(g.ID)
 	errCode(t, err, "calls.not_allowed")
-	_, err = arjun.tryCall(withA.ID)
+	_, err = frank.tryCall(withA.ID)
 	errCode(t, err, "calls.not_allowed")
-	if !strings.Contains(err.Msg, "Leo") && !strings.Contains(err.Msg, "leo") {
+	if !strings.Contains(err.Msg, "Grace") && !strings.Contains(err.Msg, "grace") {
 		t.Fatalf("someone at home reads %q", err.Msg)
 	}
-	leo.say(withA.ID, "I can still write") // messages are another matter
-	arjun.say(withA.ID, "so can I")
+	grace.say(withA.ID, "I can still write") // messages are another matter
+	frank.say(withA.ID, "so can I")
 
 	// In a group the others ring.
 	time.Sleep(200 * time.Millisecond)
-	before, seq := rings(), leo.seq()
-	k, err := arjun.tryCall(g.ID)
+	before, seq := rings(), grace.seq()
+	k, err := frank.tryCall(g.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1018,20 +1018,20 @@ func TestKD11Calls(t *testing.T) {
 	if n := rings(); n != before {
 		t.Fatalf("%d pushes rang the child", n-before)
 	}
-	if ts := eventTypes(leo, seq); slices.Contains(ts, "call.started") {
+	if ts := eventTypes(grace, seq); slices.Contains(ts, "call.started") {
 		t.Fatalf("the call reached the child: %v", ts)
 	}
-	_, err = leo.call("POST", "/v1/calls/"+k.ID+"/join", nil, nil)
+	_, err = grace.call("POST", "/v1/calls/"+k.ID+"/join", nil, nil)
 	errCode(t, err, "calls.not_allowed")
-	_, err = leo.tryCall(g.ID) // starting is joining when there is one
+	_, err = grace.tryCall(g.ID) // starting is joining when there is one
 	errCode(t, err, "calls.not_allowed")
-	arjun.hangUp(k.ID)
+	frank.hangUp(k.ID)
 
 	// Guardians and the trusted adult, both ways, alone or in a group.
 	for _, x := range []struct {
 		by, to *client
 		conv   string
-	}{{meera, leo, withM.ID}, {leo, meera, withM.ID}, {paati, leo, withP.ID}, {leo, paati, withP.ID}, {meera, leo, g.ID}} {
+	}{{heidi, grace, withM.ID}, {grace, heidi, withM.ID}, {judy, grace, withP.ID}, {grace, judy, withP.ID}, {heidi, grace, g.ID}} {
 		seq := x.to.seq()
 		k, err := x.by.tryCall(x.conv)
 		if err != nil {
@@ -1043,7 +1043,7 @@ func TestKD11Calls(t *testing.T) {
 		x.to.joinCall(k.ID)
 		x.by.hangUp(k.ID)
 	}
-	if got := root.kid(leo, "family", meera); got.Rules.Calls != "close" {
+	if got := root.kid(grace, "family", heidi); got.Rules.Calls != "close" {
 		t.Fatalf("family only: calls %q", got.Rules.Calls)
 	}
 }
@@ -1052,54 +1052,54 @@ func TestKD11Calls(t *testing.T) {
 func TestKD11CallsAcrossServers(t *testing.T) {
 	a, _, _, bob := callPair(t)
 	root := a.login("root", "root-2")
-	meera, leo := a.user("meera"), a.user("leo")
-	root.kid(leo, "approved", meera)
+	heidi, grace := a.user("heidi"), a.user("grace")
+	root.kid(grace, "approved", heidi)
 	person := func(always bool) {
 		t.Helper()
-		if err := meera.person(leo, map[string]any{"addr": "bob@b.example", "state": "approved", "always": always}); err != nil {
+		if err := heidi.person(grace, map[string]any{"addr": "bob@b.example", "state": "approved", "always": always}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	person(false)
-	meera.quietNow(leo, false)
-	hosted, err := directTo(leo, "bob@b.example")
+	heidi.quietNow(grace, false)
+	hosted, err := directTo(grace, "bob@b.example")
 	if err != nil {
 		t.Fatal(err)
 	}
 	far := bob.group("Band")
 	bob.must("PATCH", "/v1/conversations/"+far.ID, map[string]any{"federation": "on"}, nil)
-	bob.must("POST", "/v1/conversations/"+far.ID+"/members", map[string]any{"addr": "leo@a.example"}, nil)
-	eventually(t, "the band", func() bool { return listed(leo, far.ID) })
-	callsOffered(t, hosted.ID, leo, bob)
-	callsOffered(t, far.ID, leo, bob)
+	bob.must("POST", "/v1/conversations/"+far.ID+"/members", map[string]any{"addr": "grace@a.example"}, nil)
+	eventually(t, "the band", func() bool { return listed(grace, far.ID) })
+	callsOffered(t, hosted.ID, grace, bob)
+	callsOffered(t, far.ID, grace, bob)
 
 	for _, rule := range []string{"close", "off"} {
-		meera.patchKid(leo, map[string]any{"calls": rule})
+		heidi.patchKid(grace, map[string]any{"calls": rule})
 		for _, conv := range []string{hosted.ID, far.ID} {
-			_, err := leo.tryCall(conv)
+			_, err := grace.tryCall(conv)
 			errCode(t, err, "calls.not_allowed")
-			leo.say(conv, "writing is fine, "+rule)
+			grace.say(conv, "writing is fine, "+rule)
 		}
 		_, e := bob.tryCall(hosted.ID)
 		if e == nil || !strings.Contains(e.Msg, "They can't take calls right now") {
 			t.Fatalf("bob calling: %+v", e)
 		}
-		seq := leo.seq()
+		seq := grace.seq()
 		k := bob.startCall(far.ID, "audio").Call
 		time.Sleep(time.Second)
-		if ts := eventTypes(leo, seq); slices.Contains(ts, "call.started") {
+		if ts := eventTypes(grace, seq); slices.Contains(ts, "call.started") {
 			t.Fatalf("a call from elsewhere rang: %v", ts)
 		}
-		_, err := leo.call("POST", "/v1/calls/"+k.ID+"/join", nil, nil)
+		_, err := grace.call("POST", "/v1/calls/"+k.ID+"/join", nil, nil)
 		errCode(t, err, "calls.not_allowed")
 		bob.hangUp(k.ID)
 	}
 
 	// Someone the child can always reach.
-	meera.patchKid(leo, map[string]any{"calls": "close"})
+	heidi.patchKid(grace, map[string]any{"calls": "close"})
 	person(true)
 	for _, conv := range []string{hosted.ID, far.ID} {
-		for _, x := range [][2]*client{{leo, bob}, {bob, leo}} {
+		for _, x := range [][2]*client{{grace, bob}, {bob, grace}} {
 			seq := x[1].seq()
 			var k store.Call
 			eventually(t, "a call", func() bool { c, err := x[0].tryCall(conv); k = c; return err == nil }) // once the last one is over there too

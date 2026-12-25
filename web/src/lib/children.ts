@@ -97,7 +97,7 @@ export const CALLS: { calls: CallRule; name: string }[] = [
 
 export const stageName = (s: Stage | string) => STAGES.find((x) => x.stage === s)?.name || s
 
-/** "Meera", "Meera or Arjun", "Meera, Arjun or Paati". */
+/** "Alice", "Alice or Bob", "Alice, Bob or Charlie". */
 export function orList(names: string[], word = 'or'): string {
   if (names.length < 2) return names[0] || 'an admin'
   return `${names.slice(0, -1).join(', ')} ${word} ${names[names.length - 1]}`

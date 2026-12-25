@@ -23,7 +23,7 @@ import com.amolven.hcp.session.Chat
  */
 class KeepAwake(private val context: Context) {
     private val lock: PowerManager.WakeLock? = context.getSystemService(PowerManager::class.java)
-        ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "homebird:connection")?.apply { setReferenceCounted(false) }
+        ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hcp:connection")?.apply { setReferenceCounted(false) }
     private val alarms: AlarmManager? = context.getSystemService(AlarmManager::class.java)
     private var was: ConnState? = null
     @Volatile private var until = 0L
