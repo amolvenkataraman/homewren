@@ -170,6 +170,8 @@ export interface Message {
   call?: Call
   /** A message left when this call wasn't answered (§6.5). */
   voicemail?: { call: string; seconds: number }
+  /** What was said in it, as our server wrote it down (§6.9). */
+  transcript?: { text: string; lang?: string }
   /** On hcp.recording messages (§6.9). No files: we weren't in that call. */
   recording?: { call: string; seconds: number }
   /** A bot's buttons (§11.6). */

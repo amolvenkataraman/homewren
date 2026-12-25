@@ -28,6 +28,8 @@ func (c *client) find(query string) (store.SearchResult, string) {
 		text := []rune("(" + m.Type + ")")
 		if m.Body != nil && m.Body.Text != "" {
 			text = []rune(m.Body.Text)
+		} else if m.Transcript != nil {
+			text = []rune(m.Transcript.Text)
 		} else if m.Fallback != nil {
 			text = []rune(*m.Fallback)
 		}

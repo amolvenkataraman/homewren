@@ -228,10 +228,14 @@ func (s *Store) Find(ctx context.Context, viewerID string, q SearchQuery) (*Sear
 	return out, nil
 }
 
-// text is what a message says: its body, or its fallback if it has none.
+// text is what a message says: its body, or else what was said in it, or its
+// fallback.
 func (m *Message) text() string {
 	if m.Body != nil && m.Body.Text != "" {
 		return m.Body.Text
+	}
+	if m.Transcript != nil {
+		return m.Transcript.Text
 	}
 	return deref(m.Fallback)
 }
@@ -289,26 +293,29 @@ func likeAny(s string) string {
 func (f *finder) exactText(a *args) (cond string, grams []int32, indexed bool) {
 	sub := func(s string) string {
 		p := a.add(likeAny(s))
-		return `(` + hasText + ` ILIKE ` + p + ` OR m.fallback ILIKE ` + p + `)`
+		return `(` + hasText + ` ILIKE ` + p + ` OR m.fallback ILIKE ` + p + ` OR m.transcript ILIKE ` + p + `)`
+	}
+	words := func(q string) string {
+		return `(m.tsv @@ ` + q + ` OR to_tsvector('simple', m.transcript) @@ ` + q + `)`
 	}
 	trigrams, grams, _ := textfold.Pieces(f.q.Text)
 	if trigrams {
-		return `(m.tsv @@ websearch_to_tsquery('simple', ` + a.add(f.q.Text) + `) OR ` + sub(f.q.Text) + `)`, nil, true
+		return `(` + words(`websearch_to_tsquery('simple', `+a.add(f.q.Text)+`)`) + ` OR ` + sub(f.q.Text) + `)`, nil, true
 	}
-	var and, words []string
+	var and, starts []string
 	for _, field := range strings.Fields(f.q.Text) {
 		if _, g, w := textfold.Pieces(field); len(g) > 0 || len(w) == 0 {
 			and = append(and, sub(field))
 			continue
 		}
 		for _, w := range strings.FieldsFunc(field, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsDigit(r) }) {
-			words = append(words, `'`+w+`':*`)
+			starts = append(starts, `'`+w+`':*`)
 		}
 	}
-	if len(words) > 0 {
-		and = append(and, `m.tsv @@ to_tsquery('simple', `+a.add(strings.Join(words, " & "))+`)`)
+	if len(starts) > 0 {
+		and = append(and, words(`to_tsquery('simple', `+a.add(strings.Join(starts, " & "))+`)`))
 	}
-	return `(` + strings.Join(and, ` AND `) + `)`, grams, len(words)+len(grams) > 0
+	return `(` + strings.Join(and, ` AND `) + `)`, grams, len(starts)+len(grams) > 0
 }
 
 // Every query is planned for its own words (CacheDescribe): a prepared
@@ -449,7 +456,7 @@ func (f *finder) check(ctx context.Context, q textfold.Query, cands []hit) ([]hi
 	a := args{f.viewer}
 	w := f.where(&a, searchPos{})
 	text, _, _ := f.exactText(&a)
-	rows, err := f.s.Pool.Query(ctx, `SELECT m.id, m.recv_at, coalesce(m.body->>'text', ''), coalesce(m.fallback, '') FROM messages m
+	rows, err := f.s.Pool.Query(ctx, `SELECT m.id, m.recv_at, coalesce(m.body->>'text', ''), coalesce(m.transcript, ''), coalesce(m.fallback, '') FROM messages m
 		WHERE m.id = ANY(`+a.add(idList)+`) AND `+w+` AND coalesce(NOT `+text+`, true) AND `+visibleMsg+newestFirst,
 		append([]any{pgx.QueryExecModeCacheDescribe}, a...)...)
 	if err != nil {
@@ -459,19 +466,24 @@ func (f *finder) check(ctx context.Context, q textfold.Query, cands []hit) ([]hi
 	var out []hit
 	for rows.Next() {
 		var h hit
-		var body, fallback string
-		if err := rows.Scan(&h.id, &h.at, &body, &fallback); err != nil {
+		var texts [3]string // the first there is, is shown
+		if err := rows.Scan(&h.id, &h.at, &texts[0], &texts[1], &texts[2]); err != nil {
 			return nil, err
 		}
 		h.Similar = true
-		ok := false
-		if h.Marks, ok = q.Match(body); !ok && fallback != "" {
-			if h.Marks, ok = q.Match(fallback); body != "" {
-				h.Marks = nil // they are for the text shown
+		shown := true
+		for _, text := range texts {
+			if text == "" {
+				continue
 			}
-		}
-		if ok {
-			out = append(out, h)
+			if marks, ok := q.Match(text); ok {
+				if shown { // marks are for the text shown
+					h.Marks = marks
+				}
+				out = append(out, h)
+				break
+			}
+			shown = false
 		}
 	}
 	return out, rows.Err()

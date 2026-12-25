@@ -310,7 +310,7 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 	rows, err := q.Query(ctx, `SELECT m.id, m.conv_id, m.n, u.localpart, c.federation, m.device_id, m.sent_at, m.recv_at, m.type,
 		m.body, m.fallback, m.files, m.reply_to, m.origin, m.edited, m.deleted, m.actions, m.interaction,
 		CASE WHEN (m.sender_id = $1 OR m.device_id IN (SELECT device_id FROM bridges WHERE user_id = $1)) AND m.type NOT LIKE 'hcp.%' THEN m.txn ELSE '' END, m.call_id, m.voicemail, CASE WHEN m.sender_id = $1 THEN m.undelivered END,
-		m.recording, `+inRecordedCall+`
+		m.recording, `+inRecordedCall+`, m.transcript, coalesce(m.transcript_lang, '')
 		FROM messages m JOIN users u ON u.id = m.sender_id JOIN conversations c ON c.id = m.conv_id
 		WHERE m.id = ANY($2)`, viewerID, idList)
 	if err != nil {
@@ -322,9 +322,10 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 		var lp, fed string
 		var body, files, origin, actions, inter, voicemail, recording []byte
 		var heard bool
-		var callID *string
+		var callID, said *string
+		var lang string
 		if err := rows.Scan(&m.ID, &m.Conv, &m.N, &lp, &fed, &m.From.Device, &m.TS.Sent, &m.TS.Recv, &m.Type,
-			&body, &m.Fallback, &files, &m.ReplyTo, &origin, &m.Edited, &m.Deleted, &actions, &inter, &m.Txn, &callID, &voicemail, &m.Undelivered, &recording, &heard); err != nil {
+			&body, &m.Fallback, &files, &m.ReplyTo, &origin, &m.Edited, &m.Deleted, &actions, &inter, &m.Txn, &callID, &voicemail, &m.Undelivered, &recording, &heard, &said, &lang); err != nil {
 			return nil, err
 		}
 		if callID != nil && !m.Deleted {
@@ -345,6 +346,9 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 				if err := json.Unmarshal(voicemail, m.Voicemail); err != nil {
 					return nil, err
 				}
+			}
+			if said != nil && *said != "" {
+				m.Transcript = &Transcript{Text: *said, Lang: lang}
 			}
 			if len(body) > 0 && string(body) != "null" {
 				m.Body = &Body{}
@@ -533,7 +537,7 @@ func (s *Store) Edit(ctx context.Context, me User, msgID string, body *Body) (*M
 // revisions go, and msg.deleted is appended.
 func purgeMessage(ctx context.Context, tx pgx.Tx, conv, msgID string) (int64, error) {
 	for _, q := range []string{
-		`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, actions=NULL, interaction=NULL, voicemail=NULL, recording=NULL, undelivered=NULL, deleted=true WHERE id=$1`,
+		`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, actions=NULL, interaction=NULL, voicemail=NULL, transcript=NULL, transcript_lang=NULL, recording=NULL, undelivered=NULL, deleted=true WHERE id=$1`,
 		`DELETE FROM revisions WHERE message_id=$1`,
 		`DELETE FROM reactions WHERE message_id=$1`,
 		`DELETE FROM message_files WHERE message_id=$1`,

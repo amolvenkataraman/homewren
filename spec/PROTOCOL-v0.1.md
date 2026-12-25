@@ -475,6 +475,7 @@ Errors come as the WebSocket's `error` frame (§8) with `call` and `sid` added: 
 - The server refuses `voicemail` from anyone but the call's caller, and while the call is still going (`bad_request`), and when the person called doesn't take messages (`forbidden`).
 - Clients SHOULD offer it when the call is declined or goes unanswered, and while it still rings (hanging up first, since a call that ended is what a message belongs to). They MUST have the microphone on only while a recording screen says so, let the person listen, record again and discard, and stop at 3 minutes. The file SHOULD be WAV, 16-bit PCM, 16 kHz, mono: every client can write it without a codec and every platform plays it.
 - The callee has a missed call and then a message. Clients SHOULD show them as one notification and alert once.
+- **Written down.** A server MAY turn voicemails into text, when its operator has set that up. It MUST do so itself: no sound and no text goes to any service. The message then has `transcript: {text, lang?}` (`lang`: ISO 639-1), and `msg.transcript` tells the clients that see it. The text belongs to the message: the same people see and find it, and deleting the message deletes it. It is not sent to other servers, which make their own if they want to, and clients can't set it. Clients SHOULD show it with the player, never instead of it: names above all are often misheard.
 
 **Recording.** Someone in a call can have the server record its sound. The one promise: **the server records nobody whose device hasn't confirmed that it told them**, with a tone and a mark in their app or a tone on their phone line. The server enforces the confirmation, because a client can be old, broken or offline. It can't know that a person heard or saw it: a tab may be muted, the volume at zero, notifications off, or the app modified. And anyone in a call can record it on their own device, which no server can see; clients MUST NOT suggest otherwise.
 - **Starting.** `POST /calls/{id}/recording`, from a device in the call, once it was answered. The server first sends every session in the call `call.recording` with `state: "on"`, an `id` for this recording, `by` (who started it) and `since`. A client MUST then sound a short tone to its person, on the output the call plays on, and show the mark. It answers `call.recording_ok` with that `id` only once the tone has sounded to its end and the mark is on screen (or in the ongoing-call notification, or, for a tab behind others, in its title), not when either was merely requested. Nothing is recorded until every session has answered. Servers SHOULD limit how often a person starts one, since each start sounds on every device (the reference server: 3 in a row, then one a minute; `rate_limited`).
@@ -620,7 +621,7 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `GET /addresses` | | `{key, fingerprint, public, addresses}`: the server's local addresses (§4.1); people only |
 | `POST /media` | raw bytes | File |
 | `GET /media/{id}` | bearer token, or `exp`, `sig`, `u` | bytes |
-| `GET /search` | `q=&conv=?&limit=20` (max 50) | `{messages: […]}`, newest first |
+| `GET /search` | `q=&conv=?&from=?&has=?&after=?&before=?&similar=?&cursor=?&limit=20` (max 50) | `{messages: […], matches: […], next?}`, newest first |
 | `GET /lookup` | `addr=` | `{addr, options}` (§6.10) |
 | `GET /requests` | | `[{conv, from, at, count, preview}]` (§6.10) |
 | `POST /requests/{conv}/accept` | `{allow?: "addr" \| "domain"}` | Conversation |
@@ -628,7 +629,12 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 
 - **Idempotent sends:** `txn` (1–128 bytes) is chosen by the client. The pair (device, `txn`) is unique: a retry with the same request returns the original message (`200`); reusing a `txn` for a different request gives `conflict.txn`.
 - **Reactions:** `{key}` is one grapheme (normally one emoji), URL-encoded, at most 64 bytes. ZWJ sequences such as 👨‍👩‍👧‍👦 are 25 bytes.
-- **Search** matches whole words (full-text, `simple` configuration, so names and mixed languages work, Devanagari included) or any substring (for partial words and transliterated spellings) in a message's `body.text` and its `fallback`, only in messages the viewer can see. Deleted and ephemeral messages are never found.
+- **Search** matches whole words (full-text, `simple` configuration, so names and mixed languages work, Devanagari included) or any substring (for partial words and transliterated spellings) in a message's `body.text`, its `fallback` and its `transcript` (§6.9), only in messages the viewer can see. Deleted and ephemeral messages are never found, and neither are the words a message had before an edit.
+  - A search with no three letters or digits in a row ("ok", "le") finds words that begin with it instead of any substring. Scripts written without spaces (Chinese, Japanese, Thai) match anywhere. A search for punctuation only MAY look through the newest messages only.
+  - **Filters**, each optional, and `q` too once there is one: `conv`; `from`, an address or `me` (someone unknown has written nothing); `has`: `image`, `video`, `audio`, `file` (any file that isn't only pictures), `link` or `voicemail`; `after` (from this time on) and `before` (before it), RFC 3339, by `ts.recv`.
+  - **Other spellings.** With `similar=true`, exact matches come first and are followed by messages with words that sound or are written nearly the same, or the same in another script: "mysoer" finds Mysore, "dadaji" finds दादाजी, "schluessel" finds Schlüssel. How near is up to the server. Words in quotes, or a word left out with `-`, turn this off. An index for it MUST NOT hold words a person could read, and MUST lose a message's entries when it is deleted or edited.
+  - `matches` has one object for each message, in the same order: `similar: true` on those written another way, and `marks`, what matched, as `[start, end)` pairs in code points of the text shown: `body.text`, or else `transcript.text`, or else `fallback`.
+  - `next`, when there is more, goes into `cursor` with the same search for the next page. A page can be short, or empty, and still have a `next`.
 
 ## 8. Events and sync
 An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "data": { … } }`. `conv` is `null` for user-scoped events.
@@ -642,6 +648,7 @@ An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "dat
 | `msg.new` | Message (current state) |
 | `msg.edited` | Message (current state) |
 | `msg.deleted` | Tombstone |
+| `msg.transcript` | Message (current state): its `transcript` is there now (§6.9) |
 | `reaction.added` / `reaction.removed` | `{message, key, addr}` |
 | `read.updated` | `{addr, n}` |
 | `call.started` / `call.updated` / `call.ended` | Call (§6.9) |
@@ -1460,6 +1467,7 @@ An XMPP app signed in here can call, and be called by, the server's other people
 - **Not carried in v0.1:** group calls, calls through a bridge or with someone on another HCP server (these ring in HCP apps only, and an app's `<propose/>` to one is rejected), ICE restart (an app that changes networks has to call again), adding a picture to a voice call (`content-reject`), and recording: these apps can't show that a call is recorded, so a call with one isn't (§6.9, `unsupported`).
 
 ## Appendix: changes from the first draft
+- Search (§7, 25 December 2026): filters, other spellings and scripts (`similar`), `matches` with what to highlight, and pages; a server can write down voicemails (§6.9, `transcript`, `msg.transcript`).
 - Review of 24 December 2026: limits on `fallback` and on links and mentions (§6.5); a group always has an owner (§6.4); bridged people don't count towards the group size (§6.1); disabling a person stops their bots (§11); pairing never replaces a key, and names come only from a person's own server (§12).
 - Status outside the server (§6.12, 21 December 2026): over a yellow lock or better, to people with an accepted chat, with a per-person switch (`/me/status-sharing`); `POST /fed/presence` (§12.10) and the feature `presence` between servers; `GET /bridge/owner/presence` (§10.3); XMPP contacts elsewhere and gateways get the combined presence instead of an app's own (§14.3, §14.13). Before, presence never left the server.
 - Presence (§6.12): online, idle, do not disturb, invisible and offline among the people on one server, Discord's model; a stored status with an expiry; `mobile` when only phones are in use; a `presence` WebSocket op and ephemeral `presence` and `presence.snapshot` events; `GET /presence`, `GET` and `PUT /me/status`; quiet pushes in do not disturb; XMPP apps as devices and the combined presence from the resource `hcp`; bridges' `connected`. `GET /users` and `GET /admin/users` no longer list bridges' own users or bridged people.

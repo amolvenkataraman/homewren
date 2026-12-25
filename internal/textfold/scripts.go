@@ -301,7 +301,7 @@ func hangulLatin(w []rune) string {
 }
 
 // pinyin.txt: the most common reading of some 9,000 characters (simplified
-// and traditional), without tones, from Unihan by way of go-pinyin (MIT).
+// and traditional), without tones, from Unihan by way of go-pinyin (MIT, pinyin.LICENSE).
 //
 //go:embed pinyin.txt
 var pinyinText string

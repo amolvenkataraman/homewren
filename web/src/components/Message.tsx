@@ -206,7 +206,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
                   {images.length > 0 && <Images files={images} m={m} className="rounded-2xl" />}
                   {others.map((f) =>
                     f.mime?.startsWith('audio/') && safeMediaUrl(f.url) ? (
-                      <VoiceMessage key={f.id} f={f} seconds={m.voicemail?.seconds} voicemail={!!m.voicemail} recording={recording} mine={mine && !eph} />
+                      <VoiceMessage key={f.id} f={f} seconds={m.voicemail?.seconds} voicemail={!!m.voicemail} transcript={m.transcript} recording={recording} mine={mine && !eph} />
                     ) : (
                       <FileLink key={f.id} f={f} mine={mine && !eph} />
                     ),

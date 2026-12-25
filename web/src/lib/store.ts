@@ -559,6 +559,9 @@ function applyEvent(ev: HcpEvent) {
       if (ev.type === 'msg.new') for (const fn of newMsgListeners) fn(m)
       break
     }
+    case 'msg.transcript': // what was said in a voicemail, written down (§6.9)
+      upsertMessage({ ...d, conv: d.conv || conv })
+      break
     case 'msg.status': {
       // A bridge's delivery report (§10.4): only the sender is told.
       const m = conv ? S.convs.get(conv)?.msgs.get(d.message) : undefined

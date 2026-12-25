@@ -337,6 +337,8 @@ function Hit({ m, marks, chat, seen, onOpen }: { m: Message; marks?: [number, nu
   const e = S.convs.get(m.conv)
   const image = m.files?.find((f) => f.mime?.startsWith('image/'))
   const thumb = safeMediaUrl(image?.thumb || image?.url)
+  // The marks are for what it says; a picture without words has its usual name.
+  const said = m.body?.text || m.transcript?.text || (m.type === 'msg.file' ? '' : m.fallback) || ''
   return (
     <button
       type="button"
@@ -348,12 +350,13 @@ function Hit({ m, marks, chat, seen, onOpen }: { m: Message; marks?: [number, nu
         <span className="flex items-baseline gap-2 text-xs text-muted">
           <span className="truncate">
             <span className="font-medium text-fg">{e ? nameIn(e, m.from.addr) : personName(m.from.addr)}</span>
-            {chat && ` · ${e ? convTitle(e) : 'Conversation'}`}
+            {chat && (e?.info.type !== 'direct' || isMe(m.from.addr)) && ` · ${e ? convTitle(e) : 'Conversation'}`}
           </span>
           <span className="ml-auto shrink-0">{fmtTime(m.ts.recv)}</span>
         </span>
         <span className="mt-0.5 line-clamp-2 text-sm [overflow-wrap:anywhere]">
-          {pieces(previewText(m), marks).map((p, i) =>
+          {m.voicemail && said && <Icon name="voicemail" className="mr-1.5 inline size-4 align-[-3px] text-muted" />}
+          {pieces(said || previewText(m), said ? marks : []).map((p, i) =>
             p.on ? (
               <mark key={i} className="rounded bg-amber-200 px-0.5 text-fg dark:bg-amber-400/35">
                 {p.t}

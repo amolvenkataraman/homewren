@@ -2,6 +2,21 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-25: search that finds what people mean, and voicemail as text
+Spec §7 and §6.9; `internal/textfold`, `internal/store/search.go`, `internal/speech`; migrations 0073 and 0074. How it works: `03-ARCHITECTURE.md`, Search.
+- **Fast for every word.** On 1.2 million messages (real public chats: NUS SMS, Topical-Chat, IRC logs; 60 chats, busy test machine), median, someone in 50 of the chats: "ok" 7.0 s before, 3 ms now; "the" 4.6 s, 3 ms; "外婆" 5.9 s, about 20 ms; a word used only years ago 1.4 s, 160 ms. Two searches stay above 300 ms: a word that is very common, but only in chats you aren't in (1.3 s before, about 450 ms now), and one for punctuation that hardly occurs, for someone in few chats (about 380 ms).
+- **Other spellings without AI.** Sound keys and one-letter differences, in Go. Meaning isn't understood: "grandpa's house" doesn't find "dadaji ka ghar". An embedding model would need another engine and hours of indexing (tried earlier); left out.
+- **Hashes, not words, in the index,** so it is no second copy of what people wrote. It costs about 0.5 KB a message.
+- **Only when asked for** (`similar=true`), so apps written before keep getting what they expect. The web app asks for it.
+- **Arabic and Hebrew** are found by typing Latin letters, by their consonants only, so results are rougher there.
+- **A result from long ago opens that part of the chat** (`loadAround` in `web/src/lib/store.ts`). Before, it paged back at most 50 times and then said the message wasn't available.
+- **Speech to text runs in plain Go.** Measured on this machine, one core: Go with 60 lines of assembly 47 GFLOP/s, WebAssembly (wazero) 10, plain Go 9. So Whisper is computed by our own code (about 1,300 lines), and no new library came in. On three clips its text matched the native library sherpa-onnx, with the same model, apart from commas. The demo's voicemail came out right but for the names ("Mira", "Patti") and one slip ("the first found" for "I found").
+- **WebAssembly was not chosen**: five times slower, and the published builds need a browser around them.
+- **In a process of its own,** because of its memory: if that runs out, Linux ends the worker, not hcpd.
+- **Checked** on eight clips, most of them clean recordings, in English, German, Spanish and French. Not checked: Hindi or Tamil, noisy phones, ARM computers (it should work there, slowly).
+- **Proposed, for the owner:** (1) whether to turn it on at home, and with which model: `base` is suggested, it was as good as `small` on the demo; (2) whether each person should be able to say no to it for the voicemails they leave; (3) call recordings the same way, for the people who were in the call only: an hour would take about 12 minutes of one core with `base`. Not built.
+- **Not done:** the Android app shows neither the filters nor transcripts yet.
+
 ## 2026-12-25: bugs found in the security and backup checks
 - **Searching for a rare word stays fast after broad searches.** Postgres kept one plan for every word; with 1.2 million messages a rare word then took about 870 ms, now about 80 (one test machine). The search is now planned for its own words each time.
 

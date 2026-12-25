@@ -136,7 +136,7 @@ func (s *Store) catchUpWords(ctx context.Context) (ok bool, err error) {
 // indexEvents does the messages of the events after upto. Events commit in
 // seq order, so none can turn up behind it later.
 func indexEvents(ctx context.Context, tx pgx.Tx, upto int64) (n int, err error) {
-	rows, err := tx.Query(ctx, `SELECT seq, CASE WHEN type IN ('msg.new', 'msg.edited', 'msg.deleted') THEN data->>'id' END
+	rows, err := tx.Query(ctx, `SELECT seq, CASE WHEN type IN ('msg.new', 'msg.edited', 'msg.deleted', 'msg.transcript') THEN data->>'id' END
 		FROM events WHERE seq > $1 ORDER BY seq LIMIT $2`, upto, wordsEvents)
 	if err != nil {
 		return 0, err
@@ -169,7 +169,7 @@ func putWords(ctx context.Context, tx pgx.Tx, idList []string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM message_words WHERE message_id = ANY($1)`, idList); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT id, concat_ws(E'\n', body->>'text', fallback) FROM messages WHERE id = ANY($1) AND NOT deleted`, idList)
+	rows, err := tx.Query(ctx, `SELECT id, concat_ws(E'\n', body->>'text', fallback, transcript) FROM messages WHERE id = ANY($1) AND NOT deleted`, idList)
 	if err != nil {
 		return err
 	}

@@ -1095,6 +1095,7 @@ func (s *Store) FedEventsAfter(ctx context.Context, peer string, after int64, li
 		if strings.HasPrefix(e.Type, "msg.") {
 			var m Message
 			if json.Unmarshal(e.Data, &m) == nil && len(m.Files) > 0 {
+				m.Transcript = nil // it is this server's own, for people here
 				for j := range m.Files {
 					m.Files[j].URL, m.Files[j].Thumb = "", ""
 				}
@@ -1649,7 +1650,7 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 			return nil
 		case m.Deleted:
 			for _, q := range []string{
-				`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, voicemail=NULL, deleted=true WHERE id=$1`,
+				`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, voicemail=NULL, transcript=NULL, transcript_lang=NULL, deleted=true WHERE id=$1`,
 				`DELETE FROM revisions WHERE message_id=$1`,
 				`DELETE FROM reactions WHERE message_id=$1`,
 				`DELETE FROM message_files WHERE message_id=$1`,
