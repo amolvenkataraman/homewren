@@ -8,9 +8,12 @@
 // content or the space for it changes, and only then), keeps your place when
 // older history is prepended, loads older pages when you scroll near the top,
 // and posts the read marker for the highest message on screen while the page
-// is visible. Scrolled up, a button leads back to the latest message.
+// is visible. Scrolled up, a button leads back to the latest message. A search
+// result from long ago opens just that part of the chat (lib/store.ts,
+// loadAround); scrolling loads on from there in both directions.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { api } from '../lib/api'
 import { deleteMessage, discard, markRead, retry, toggleReaction } from '../lib/actions'
 import {
   S,
@@ -19,6 +22,9 @@ import {
   convTitle,
   findMsg,
   isMe,
+  loadAround,
+  loadLatest,
+  loadNewer,
   loadOlder,
   memberOf,
   nameIn,
@@ -298,9 +304,14 @@ function MessageList({
   const toBottom = useCallback(() => {
     const el = scroller.current
     if (!el) return
+    if (S.convs.get(convId)?.upto != null) {
+      forceBottom.current = true
+      void loadLatest(convId).catch(showError)
+      return
+    }
     atBottom.current = true
     el.scrollTop = el.scrollHeight
-  }, [])
+  }, [convId])
   useEffect(() => {
     if (bottomTick) {
       forceBottom.current = true
@@ -356,26 +367,31 @@ function MessageList({
     const el = scroller.current
     if (!el) return
     const below = el.scrollHeight - el.scrollTop - el.clientHeight
-    atBottom.current = below < 60 && !jumping.current
-    setAway(below > 400)
+    const old = e.upto !== null // an old part of the chat: its end isn't the end
+    atBottom.current = below < 60 && !jumping.current && !old
+    setAway(below > 400 || old)
+    if (old && below < 400) loadNewer(convId).catch(showError)
     if (el.scrollTop < 400 && e.hasMore && !e.loadingOlder) loadOlder(convId).catch(showError)
     scheduleRead()
   }
 
   // ---- jumping to a message (reply quotes, search results) ----
   const jumpTo = useCallback(
-    async (id: string) => {
+    async (id: string, at?: number) => {
       // We're going elsewhere: don't pull the view back down on the way.
       forceBottom.current = false
       atBottom.current = false
       jumping.current = true
-      for (let i = 0; i < 50 && !document.getElementById(`m-${id}`); i++) {
-        const cur = S.convs.get(convId)
-        if (!cur?.hasMore) break
+      let far = false
+      if (!document.getElementById(`m-${id}`)) {
+        far = true
         try {
-          await loadOlder(convId, i ? 200 : 50)
+          const cur = S.convs.get(convId)
+          const n = at || (cur && findMsg(cur, id)?.n) || (await api<Message>('GET', `/messages/${encodeURIComponent(id)}`)).n
+          await loadAround(convId, n)
         } catch (err) {
           jumping.current = false
+          if ((err as { status?: number }).status === 404) return toast('That message isn’t available.', 'info')
           throw err
         }
         await new Promise((r) => requestAnimationFrame(() => r(null)))
@@ -385,13 +401,13 @@ function MessageList({
         jumping.current = false
         return toast('That message isn’t available.', 'info')
       }
-      el.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+      el.scrollIntoView({ block: 'center', behavior: far || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
       setHighlight(id)
       // Already in view near the end: nothing scrolls, so look again where we are.
       setTimeout(() => {
         jumping.current = false
         const s = scroller.current
-        if (s) atBottom.current = s.scrollHeight - s.scrollTop - s.clientHeight < 60
+        if (s) atBottom.current = S.convs.get(convId)?.upto == null && s.scrollHeight - s.scrollTop - s.clientHeight < 60
       }, 700)
       setTimeout(() => setHighlight((h) => (h === id ? null : h)), 1700)
     },
@@ -399,10 +415,12 @@ function MessageList({
   )
   useEffect(() => {
     const on = () => {
-      const id = takeJump(convId)
-      if (id) jumpTo(id).catch(showError)
+      const to = takeJump(convId)
+      if (to) jumpTo(to.id, to.n).catch(showError)
+      return !!to
     }
-    on()
+    // Opened again after looking at an old part of it: back to the present.
+    if (!on()) loadLatest(convId).catch(showError)
     window.addEventListener('hcp:jump', on)
     return () => window.removeEventListener('hcp:jump', on)
   }, [convId, jumpTo])
