@@ -359,7 +359,7 @@ Rules:
 - `type` is `msg.text` (needs non-empty `body.text`), `msg.file` (needs at least one file; `body` is an optional caption), or a namespaced extension type such as `org.example.poll`, which MUST include `fallback` (plain text). `fallback` is at most 16,000 code points. Types starting with `hcp.` are reserved for messages the server writes (`hcp.call` and `hcp.recording`, §6.9, which have no `body`); clients can't send or edit them (`bad_request`).
 - `body.text` is at most 16,000 code points. `body.spans` offsets count Unicode code points in `body.text`, and `e` is exclusive. Span types: `bold`, `italic`, `code`, `link` (with an `http`, `https` or `mailto` `href`), and `mention` (with `addr`). All the `href`s and `addr`s of a message together are at most 64 KiB. No HTML anywhere.
 - At most 20 `files`. `reply_to` must be a message in the same conversation that the sender can see.
-- `n` is assigned by the host, starts at 1 per conversation, and has no gaps. Deleted messages keep their `n`.
+- `n` is assigned by the host, starts at 1 per conversation, and has no gaps, except one jump when the host was restored from a backup (§12.5). Deleted messages keep their `n`.
 - `ts.recv` is authoritative; `ts.sent` is the client's claim.
 - `origin` is set on bridged messages: `{ "net": "tel" | "xmpp" | "matrix" | "whatsapp" | …, "remote_id": "…", "remote_from": "…", "line": "+91…", "imported": true }` (`imported` only on backfilled messages, §10.4).
 - A bot's messages may carry `actions` (buttons, §11.6), and its answers to commands carry `interaction` `{id, by, command?}` (§11.7). A private answer is an ephemeral message with `private: true`, delivered only to the person who asked.
@@ -659,7 +659,8 @@ An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "dat
 - **Message events carry current state.** `msg.new`, `msg.edited` and `msg.deleted` deliver the message as it is when the event is served, not as it was when written. Replaying old events can show a `msg.new` that is already edited or a tombstone, and clients MUST upsert messages by `id`. This keeps edited and deleted text out of the log.
 - **The server's clock:** `now`, beside `events` and in the sync snapshot, is the server's time when it answered (RFC 3339). It can be far from the client's, above all without internet, so a client measures how old something is (whether a call that started is still ringing, §6.9) against it and not against its own clock. Older servers don't send it.
 - **Starting point:** a new or wiped device calls `GET /sync` and follows from the `seq` it returns, rather than replaying from 0. The snapshot is consistent: everything up to that `seq` is in it, and nothing after.
-- **A position from another history:** if `after` is past the server's latest `seq` (the server was restored from an older backup), the server answers `events.resync` (409) to the long-poll, or as an `error` frame to `sync` and then sends nothing more until the next `sync`. The client MUST then call `GET /sync`, replace what it holds, and follow from the returned `seq`. A server restored from a backup SHOULD first raise its counter past any `seq` it handed out before, so that clients see new events rather than this error.
+- **A position from another history:** a server restored from a backup has lost what came after it, and goes on from there. If `after` is a position from the lost part, or past the server's latest `seq`, the server answers `events.resync` (409) to the long-poll, or as an `error` frame to `sync` and then sends nothing more until the next `sync`. The client MUST then call `GET /sync`, replace what it holds, and follow from the returned `seq`.
+- **Restoring a server.** A server restored from a backup MUST NOT give a `seq` out a second time: before it serves anything it raises its counter past every `seq` it can have given out, and remembers the jump. A position inside the jump then belongs to the lost history, whichever client or server brings it, so nothing more is needed from them than the `seq` they already keep. `seq` stays below 2^53, exact in JavaScript. (The reference server jumps to the time in seconds times 2^20. It notices a restored dump by itself at start; after a disk snapshot the admin runs `hcpd new-history` once.)
 
 **Long-poll:** `GET /events?after=N&timeout=30` returns at once if events exist after N, or holds until one arrives or the timeout passes (then `events: []`). It returns at most 500 events; `next` is the `seq` to use next time (the last returned, or N when there are none).
 
@@ -687,7 +688,7 @@ HTTP status plus `{"error":{"code":"…","message":"…"}}`.
 | `limit.upload_size` | 413 | File too large |
 | `limit.upload_quota` | 413 | The account's files would pass the server's per-account cap (§6.6) |
 | `conflict.txn` | 409 | `txn` reused for a different request |
-| `events.resync` | 409 | The event position is past the server's latest `seq` (restored from a backup): call `GET /sync` and follow from its `seq` (§8) |
+| `events.resync` | 409 | The event position is not in this server's history (it was restored from a backup): call `GET /sync` and follow from its `seq` (§8) |
 | `conflict.username` | 409 | Username taken |
 | `conflict.call` | 409 | The person is on another call, or the conversation has one in progress (§10.11) |
 | `federation.no_domain` | 409 | Opening a conversation to federation needs a server domain |
@@ -1186,6 +1187,10 @@ Federation lets people on different HCP servers share conversations. It keeps th
 ### 12.5 The feed
 - `GET /fed/events?after=N&timeout=0..60` → `{next, events}`. A server serves another the events of conversations it hosts, written while at least one member on the caller's domain belonged (§6.4, applied to the caller's users together). The types are `conv.created`, `conv.updated`, `member.added`, `member.removed`, `msg.new`, `msg.edited`, `msg.deleted`, `reaction.added`, `reaction.removed`, `read.updated`, `call.started`, `call.updated` and `call.ended`.
   - It long-polls like `GET /events` and returns at most 500 events. `next` moves past events the caller can't see too.
+  - **After a restore** (§8), a caller whose `after` is from the lost history gets `"restored": true` beside `next` and `events`, at once. A position past the host's latest `seq` gets `events.resync` (409): the host doesn't know yet that it was restored, and its admin must act.
+    - The host's message numbers `n` jump too in conversations with members on other HCP servers (the reference server: by 2^20), because replicas still hold the lost messages under the numbers that came next.
+    - The caller, before it applies the events, fetches `GET /fed/conversations/{id}` for each replica from that host and takes over its settings and members. It keeps messages the host lost. A conversation the host no longer has stays readable, and no longer stands in the way of a new direct conversation between the same two people.
+    - Servers that don't know `restored` still get everything written after the restore.
   - Message events carry the message's current state (§8), without signed URLs. Deleted means gone here too. Call events carry the call's current state too, so a server that was away never rings for a call that is over.
 - **Pulling.** Each server pulls from each server it federates with, in a loop, and applies the events in order.
   - It stores the peer's cursor in the same transaction as each event it applies, so a restarted server resumes exactly where it stopped: nothing missed, nothing applied twice.

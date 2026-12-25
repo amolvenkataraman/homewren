@@ -2,6 +2,13 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-25: bugs found in the security and backup checks
+Each has a test that failed before.
+- **After a restore from a backup, nobody silently misses messages** (spec §8, §12.5; migration 0044; `internal/store/history.go`). The event counter used to go back and give out the same numbers again. A paired server that was ahead got nothing more, for ever, and a phone that had been offline could skip messages.
+  - **No history id in the protocol.** The counter jumps past everything it can have given out and the jump is remembered, so the position apps and servers already send says which history it is from. Apps and paired servers that aren't updated benefit too.
+  - **A restored dump is noticed by itself:** the database notes which tables it lives in, and a dump put back lives in new ones. A disk snapshot looks unchanged from inside, so there an admin runs `hcpd new-history`. Until then both servers show and log the error.
+  - **Proposed: a paired server keeps the messages its partner lost.** They may be the only copy. The alternative is to delete them there too, so both sides look the same.
+
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.
 - **A write outlives its client.** A dropped connection could cancel a request between its commit and the moment others are told, so a message was stored but nobody was nudged. Writes now run to the end.

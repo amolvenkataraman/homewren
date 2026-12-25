@@ -62,7 +62,8 @@ type Server struct {
 	proxies   proxyTracker                  // authenticated proxy sightings, before they become proxySeen
 	tlsBind   tlsBinder                     // GET /tls-binding: signed proof of where TLS ends (tlsbinding.go)
 
-	fed *fed.Service // nil: Federation profile off (federation.go)
+	fed      *fed.Service // nil: Federation profile off (federation.go)
+	fedAhead sync.Map     // domains told in the log that they are ahead of this database (fedEvents)
 
 	bridgeLimit       *limit.Limiter // Bridges profile: each bridge's request budget (bridges.go)
 	recordLimit       *limiter       // recordings each person may start (recording.go)

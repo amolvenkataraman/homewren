@@ -65,6 +65,7 @@ Phones also know the server's home addresses. They learn them, and the key of hc
 - **Start:** [`README.md`](../README.md). **All settings:** [`03-ARCHITECTURE.md`](03-ARCHITECTURE.md).
 - **Ports:** the HTTPS port (through your proxy), and UDP 7882 with TCP 7881 for calls straight to hcpd. Federation uses the HTTPS port. XMPP needs 5222, 5223 and 5269 if you turn it on.
 - **Back up the database and `HCP_DATA_DIR` together.** The folder holds uploads and recordings, and also `bridges.key` and `component.key`. Without `bridges.key` everyone must log in to Matrix again; without `component.key` XMPP gateways need new secrets. Keep it off `/tmp`.
+- **Restoring:** put both back, then start hcpd. It notices a restored `pg_dump` by itself, so phones and paired servers that were ahead of the backup catch up instead of silently missing messages. After a disk snapshot or a copied Postgres folder it can't tell: run `hcpd new-history` once before starting it.
 - **Updating:** replace the binary and restart. Database changes are applied at start, and an older binary refuses a newer database, so back up first.
 
 ## Where to look in the code

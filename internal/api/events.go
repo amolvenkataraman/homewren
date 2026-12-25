@@ -47,16 +47,16 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	deadline := time.NewTimer(time.Duration(timeout) * time.Second)
 	defer deadline.Stop()
 	for first := true; ; first = false {
-		evs, err := s.st.EventsAfter(r.Context(), p.User.ID, after, eventBatch)
-		if err != nil {
-			herr.Write(w, err)
-			return
-		}
-		if first && len(evs) == 0 {
+		if first {
 			if err := s.checkCursor(r.Context(), after); err != nil {
 				herr.Write(w, err)
 				return
 			}
+		}
+		evs, err := s.st.EventsAfter(r.Context(), p.User.ID, after, eventBatch)
+		if err != nil {
+			herr.Write(w, err)
+			return
 		}
 		if len(evs) > 0 || timeout == 0 {
 			writeEvents(w, after, evs)
@@ -86,20 +86,22 @@ func (s *Server) BeginShutdown() {
 	s.closeOnce.Do(func() { close(s.closing) })
 }
 
-// checkCursor refuses a position past the server's last seq: it comes from
-// another history (the server was restored from an older backup). Waiting
-// there would silently skip every event up to it, so the client must start
-// again from GET /sync (spec §8, events.resync).
+// checkCursor refuses a position from another history: the server was
+// restored from a backup, and the position is from what happened after that
+// backup. Following from there would silently skip events, so the client must
+// start again from GET /sync (spec §8, events.resync).
 func (s *Server) checkCursor(ctx context.Context, after int64) error {
 	if after == 0 {
 		return nil
 	}
-	cur, err := s.st.CurrentSeq(ctx)
-	if err != nil {
+	p, cur, err := s.st.PositionOf(ctx, after)
+	switch {
+	case err != nil:
 		return err
-	}
-	if after > cur {
+	case p == store.PositionAhead:
 		return herr.New(herr.EventsResync, fmt.Sprintf("this server's events end at %d, before your position %d (restored from a backup?): call GET /sync and follow from its seq", cur, after))
+	case p == store.PositionLost:
+		return herr.New(herr.EventsResync, fmt.Sprintf("this server was restored from a backup made before your position %d: call GET /sync and follow from its seq", after))
 	}
 	return nil
 }

@@ -89,6 +89,11 @@ func run() error {
 	if err := store.Migrate(ctx, pool, migrations.FS); err != nil {
 		return err
 	}
+	if restored, err := store.CheckRestored(ctx, pool); err != nil {
+		return err
+	} else if restored {
+		log.Print("this database was restored from a backup: event numbers jumped ahead, so apps and other servers notice and catch up (spec §8)")
+	}
 	st := store.New(pool, cfg.Domain, cfg.GroupLimit)
 	if cfg.AllowRegister {
 		st.Defaults.Registration = "open" // the default is closed (finding 6)

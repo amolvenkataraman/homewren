@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -508,17 +509,39 @@ func (s *Server) fedEvents(w http.ResponseWriter, r *http.Request, peer store.Fe
 		herr.Write(w, err)
 		return
 	}
+	from := after
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
 	for {
 		wake := s.fed.WakeCh()
+		// A position from before this server was restored from a backup (spec
+		// §8). Each time round: the restore may happen while the peer waits.
+		pos, cur, err := s.st.PositionOf(r.Context(), from)
+		if err != nil {
+			herr.Write(w, err)
+			return
+		}
+		if pos == store.PositionAhead {
+			// Nobody told hcpd about the restore, so message numbers may repeat:
+			// say so on both sides instead of sending nothing, for ever.
+			if _, told := s.fedAhead.LoadOrStore(peer.Domain, true); !told {
+				log.Printf("ERROR: %s has events of this server up to %d, but the database ends at %d. It was restored from an older copy: stop hcpd, run \"hcpd new-history\" once and start it again. Until then %s gets no new messages.", peer.Domain, from, cur, peer.Domain)
+			}
+			herr.Write(w, herr.New(herr.EventsResync, fmt.Sprintf("this server's events end at %d, before your position %d: it was restored from a backup, and its admin has to run \"hcpd new-history\"", cur, from)))
+			return
+		}
+		restored := pos == store.PositionLost
 		evs, next, err := s.st.FedEventsAfter(r.Context(), peer.Domain, after, 500)
 		if err != nil {
 			herr.Write(w, err)
 			return
 		}
 		left := time.Until(deadline)
-		if len(evs) > 0 || left <= 0 {
-			writeJSON(w, 200, map[string]any{"next": next, "events": evs})
+		if len(evs) > 0 || left <= 0 || restored {
+			out := map[string]any{"next": next, "events": evs}
+			if restored {
+				out["restored"] = true
+			}
+			writeJSON(w, 200, out)
 			return
 		}
 		after = next

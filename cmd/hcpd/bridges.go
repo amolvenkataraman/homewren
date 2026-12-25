@@ -8,6 +8,7 @@ package main
 //	hcpd bridge-worker matrix     the worker hcpd starts and supervises (not for people)
 //	hcpd bridge-import matrix …   move an external hcp-matrix gateway's bridge in
 //	hcpd bridge matrix …          run the Matrix bridge as an external bridge
+//	hcpd new-history              after restoring a disk snapshot (internal/store/history.go)
 
 import (
 	"context"
@@ -51,8 +52,38 @@ func subcommand(name string, args []string) error {
 		return bridgeImport(args)
 	case "bridge":
 		return bridgeExternal(args)
+	case "new-history":
+		return newHistory(args)
 	}
 	return fmt.Errorf("unknown command %q (hcpd takes flags; see -help)", name)
+}
+
+// newHistory is for a restore hcpd can't see by itself (a disk snapshot or a
+// copied Postgres folder; a pg_dump it notices at start): apps and other
+// servers that were ahead of the backup then notice too (spec §8).
+func newHistory(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: hcpd new-history (once, after restoring a disk snapshot or a copy of the Postgres folder, with hcpd stopped)")
+	}
+	cfg, err := config.FromEnv(true)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	pool, err := connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := store.Migrate(ctx, pool, migrations.FS); err != nil {
+		return err
+	}
+	if err := store.NewHistory(ctx, pool); err != nil {
+		return err
+	}
+	fmt.Println("done: apps and other servers will notice that this server was restored, and catch up")
+	return nil
 }
 
 // bridgeWorker is the worker process: control messages on stdin and

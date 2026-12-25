@@ -917,12 +917,11 @@ func (f *Service) loop(ctx context.Context, domain string) {
 		if err == nil {
 			var cur int64
 			if cur, err = f.st.FedCursor(ctx, domain); err == nil {
-				var evs []store.Event
-				var next int64
-				if evs, next, err = f.fetch(ctx, p, cur, f.opt.PollTimeout); err == nil {
+				var fd feed
+				if fd, err = f.fetch(ctx, p, cur, f.opt.PollTimeout); err == nil {
 					l := f.peerLock(domain)
 					l.Lock()
-					err = f.applyLocked(ctx, p, evs, next)
+					err = f.applyLocked(ctx, p, fd)
 					l.Unlock()
 				}
 			}
@@ -951,25 +950,28 @@ func (f *Service) loop(ctx context.Context, domain string) {
 type feed struct {
 	Next   int64         `json:"next"`
 	Events []store.Event `json:"events"`
+	// Restored: our position was from before the peer was restored from a
+	// backup, so what we copied since that backup may be gone there.
+	Restored bool `json:"restored"`
 }
 
-func (f *Service) fetch(ctx context.Context, p store.FedPeer, after int64, wait time.Duration) ([]store.Event, int64, error) {
+func (f *Service) fetch(ctx context.Context, p store.FedPeer, after int64, wait time.Duration) (feed, error) {
+	var fd feed
 	rctx, cancel := context.WithTimeout(ctx, wait+20*time.Second)
 	defer cancel()
 	res, err := f.Do(rctx, p, "GET", fmt.Sprintf("/fed/events?after=%d&timeout=%d", after, int(wait/time.Second)), nil, nil)
 	if err != nil {
-		return nil, after, err
+		return fd, err
 	}
 	if err := res.Err(); err != nil {
-		return nil, after, err
+		return fd, err
 	}
 	// A third-party proxy or tunnel in front of the peer is a middleman (spec §5.4).
 	f.st.SetFedPeerVia(ctx, p.Domain, thirdparty.ProxyIn(res.Header))
-	var fd feed
 	if err := json.Unmarshal(res.Body, &fd); err != nil {
-		return nil, after, err
+		return fd, err
 	}
-	return fd.Events, fd.Next, nil
+	return fd, nil
 }
 
 // CatchUp pulls from a peer until this server has applied its feed up to
@@ -991,11 +993,11 @@ func (f *Service) CatchUp(ctx context.Context, domain string, target int64) erro
 		if err != nil || cur >= target {
 			return err
 		}
-		evs, next, err := f.fetch(ctx, p, cur, 0)
+		fd, err := f.fetch(ctx, p, cur, 0)
 		if err != nil {
 			return err
 		}
-		if err := f.applyLocked(ctx, p, evs, next); err != nil {
+		if err := f.applyLocked(ctx, p, fd); err != nil {
 			return err
 		}
 	}
@@ -1003,12 +1005,18 @@ func (f *Service) CatchUp(ctx context.Context, domain string, target int64) erro
 }
 
 // applyLocked applies a batch from the peer's feed; the caller holds the peer lock.
-func (f *Service) applyLocked(ctx context.Context, p store.FedPeer, evs []store.Event, next int64) error {
+func (f *Service) applyLocked(ctx context.Context, p store.FedPeer, fd feed) error {
 	cur, err := f.st.FedCursor(ctx, p.Domain)
 	if err != nil {
 		return err
 	}
-	for _, e := range evs {
+	if fd.Restored && fd.Next > cur {
+		log.Printf("federation: %s was restored from a backup; comparing the conversations it hosts", p.Domain)
+		if err := f.refreshReplicas(ctx, p); err != nil {
+			return err // before the cursor moves: the next pull tries again
+		}
+	}
+	for _, e := range fd.Events {
 		if e.Seq <= cur {
 			continue
 		}
@@ -1016,8 +1024,47 @@ func (f *Service) applyLocked(ctx context.Context, p store.FedPeer, evs []store.
 			return err
 		}
 	}
-	if next > cur {
-		return f.st.SetFedCursor(ctx, p.Domain, next)
+	if fd.Next > cur {
+		return f.st.SetFedCursor(ctx, p.Domain, fd.Next)
+	}
+	return nil
+}
+
+// refreshReplicas brings the replicas of a restored peer's conversations in
+// line with it (spec §12.5): settings and members as they are there now.
+// Messages it lost stay here, under the numbers they had.
+func (f *Service) refreshReplicas(ctx context.Context, p store.FedPeer) error {
+	convs, err := f.st.ReplicasOf(ctx, p.Domain)
+	if err != nil {
+		return err
+	}
+	for _, id := range convs {
+		c, err := f.snapshot(ctx, p, id)
+		if e := herr.As(err); e != nil && e.Code == herr.NotFound {
+			log.Printf("federation: %s no longer has %s", p.Domain, id)
+			if err := f.st.OrphanReplica(ctx, p.Domain, id); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		evs, err := f.st.ReplicaChanges(ctx, c)
+		if err != nil {
+			return err
+		}
+		for _, e := range evs {
+			res, err := f.st.ApplyFedEvent(ctx, p.Domain, e)
+			if err != nil && !skippable(err) {
+				return err
+			}
+			if err != nil {
+				log.Printf("federation: skipped %s of %s from %s: %v", e.Type, id, p.Domain, err)
+				continue
+			}
+			f.notify(res)
+		}
 	}
 	return nil
 }
