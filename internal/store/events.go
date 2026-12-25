@@ -50,6 +50,12 @@ const visibleEventCarrier = `((e.type NOT LIKE 'call.%' AND ` + visibleEvent + `
 	OR (e.type LIKE 'call.%' AND EXISTS (SELECT 1 FROM calls k JOIN bridges kb ON kb.id = k.bridge_id
 		WHERE kb.user_id = $1 AND kb.deleted_at IS NULL AND k.id = e.data->>'id')))`
 
+// readableMsg holds back an edit or deletion of a message the viewer can't
+// read (spec §6.4): the event is filled in with the whole message, and it may
+// be from before they joined.
+const readableMsg = `(e.type NOT IN ('msg.edited', 'msg.deleted') OR EXISTS (SELECT 1 FROM messages m
+	WHERE m.id = e.data->>'id' AND ` + visibleMsg + `))`
+
 // EventsAfter returns up to limit events visible to the viewer with seq > after,
 // with msg.* events filled in with each message's current state.
 func (s *Store) EventsAfter(ctx context.Context, viewerID string, after int64, limit int) ([]Event, error) {
@@ -63,7 +69,7 @@ func (s *Store) EventsAfter(ctx context.Context, viewerID string, after int64, l
 	var evs []Event
 	for {
 		rows, err := s.Pool.Query(ctx, `SELECT e.seq, e.type, e.conv_id, e.created_at, e.data FROM events e
-			WHERE e.seq > $2 AND `+vis+` ORDER BY e.seq LIMIT $3`, viewerID, after, limit)
+			WHERE e.seq > $2 AND `+vis+` AND `+readableMsg+` ORDER BY e.seq LIMIT $3`, viewerID, after, limit)
 		if err != nil {
 			return nil, err
 		}

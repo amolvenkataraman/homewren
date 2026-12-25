@@ -9,6 +9,7 @@ Each has a test that failed before.
   - **A restored dump is noticed by itself:** the database notes which tables it lives in, and a dump put back lives in new ones. A disk snapshot looks unchanged from inside, so there an admin runs `hcpd new-history`. Until then both servers show and log the error.
   - **Proposed: a paired server keeps the messages its partner lost.** They may be the only copy. The alternative is to delete them there too, so both sides look the same.
 - **`docker compose up` builds the server again.** The Dockerfile didn't copy `third_party/` and `spec/`; a test now compares it with what the build needs. `/data` also belongs to hcpd's own user there.
+- **Editing an old message no longer shows it to people who joined later** (spec §6.4, §12.5). The event carries the whole message, files included, and only the event's own age was checked. The same for bots and other servers.
 
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.

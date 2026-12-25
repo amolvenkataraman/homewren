@@ -1046,6 +1046,12 @@ const visibleToPeer = `EXISTS (SELECT 1 FROM members mb JOIN users u ON u.id = m
 	WHERE mb.conv_id = e.conv_id AND u.domain = $1
 	  AND e.seq >= mb.joined_seq AND (mb.left_seq IS NULL OR e.seq <= mb.left_seq))`
 
+// readableByPeer is readableMsg for a peer ($1), whose people read what was
+// sent while one of them was a member, in a shared history too (§12.9).
+const readableByPeer = `(e.type NOT IN ('msg.edited', 'msg.deleted') OR EXISTS (SELECT 1 FROM messages m
+	JOIN members mm ON mm.conv_id = m.conv_id JOIN users mu ON mu.id = mm.user_id
+	WHERE m.id = e.data->>'id' AND mu.domain = $1 AND m.seq >= mm.joined_seq AND (mm.left_seq IS NULL OR m.seq <= mm.left_seq)))`
+
 // FedEventsAfter is the feed a peer pulls (GET /fed/events): events after
 // `after` in conversations hosted here, visible to the peer's users (§6.4),
 // with messages filled in with their current state. next is the cursor to
@@ -1064,7 +1070,7 @@ func (s *Store) FedEventsAfter(ctx context.Context, peer string, after int64, li
 	}
 	rows, err := tx.Query(ctx, `SELECT e.seq, e.type, e.conv_id, e.created_at, e.data FROM events e
 		JOIN conversations c ON c.id = e.conv_id
-		WHERE e.seq > $2 AND e.seq <= $5 AND c.host IS NULL AND e.user_id IS NULL AND e.type = ANY($4) AND `+visibleToPeer+`
+		WHERE e.seq > $2 AND e.seq <= $5 AND c.host IS NULL AND e.user_id IS NULL AND e.type = ANY($4) AND `+visibleToPeer+` AND `+readableByPeer+`
 		ORDER BY e.seq LIMIT $3`, peer, after, limit, fedEventTypes, top)
 	if err != nil {
 		return nil, after, err

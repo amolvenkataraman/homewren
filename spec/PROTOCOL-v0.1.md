@@ -321,7 +321,7 @@ Every conversation is local only when created. Opening it to federation is a del
 
 ### 6.4 Membership and visibility
 - Founding members join at the `seq` of `conv.created`. Added members join at the `seq` of their `member.added`, and leave at the `seq` of their `member.removed`.
-- **Events:** a user receives an event only if they were a member when it was written. A new member's event stream starts at their `member.added`, whatever the history setting.
+- **Events:** a user receives an event only if they were a member when it was written. A new member's event stream starts at their `member.added`, whatever the history setting. An edit or deletion (`msg.edited`, `msg.deleted`) carries a whole message, so it also needs that the user can see that message under the rules below.
 - **Messages** (history, search, `last_message`, file access, replying, reacting) follow the conversation's `history` setting:
   - `joined` (default): a member sees messages sent while they were a member.
   - `shared`: a member sees every message sent up to the time they left (all of them, while they are still a member), including messages from before they joined.
@@ -1185,7 +1185,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
 - Calls cross servers as §12.11 says. Typing and ephemeral messages stay on one server in v0.1: an ephemeral message reaches only the members on the sender's server.
 
 ### 12.5 The feed
-- `GET /fed/events?after=N&timeout=0..60` → `{next, events}`. A server serves another the events of conversations it hosts, written while at least one member on the caller's domain belonged (§6.4, applied to the caller's users together). The types are `conv.created`, `conv.updated`, `member.added`, `member.removed`, `msg.new`, `msg.edited`, `msg.deleted`, `reaction.added`, `reaction.removed`, `read.updated`, `call.started`, `call.updated` and `call.ended`.
+- `GET /fed/events?after=N&timeout=0..60` → `{next, events}`. A server serves another the events of conversations it hosts, written while at least one member on the caller's domain belonged (§6.4, applied to the caller's users together). An edit or deletion of a message from before the first of them joined isn't served, in a `shared` history too (§12.9). The types are `conv.created`, `conv.updated`, `member.added`, `member.removed`, `msg.new`, `msg.edited`, `msg.deleted`, `reaction.added`, `reaction.removed`, `read.updated`, `call.started`, `call.updated` and `call.ended`.
   - It long-polls like `GET /events` and returns at most 500 events. `next` moves past events the caller can't see too.
   - **After a restore** (§8), a caller whose `after` is from the lost history gets `"restored": true` beside `next` and `events`, at once. A position past the host's latest `seq` gets `events.resync` (409): the host doesn't know yet that it was restored, and its admin must act.
     - The host's message numbers `n` jump too in conversations with members on other HCP servers (the reference server: by 2^20), because replicas still hold the lost messages under the numbers that came next.
