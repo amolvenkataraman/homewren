@@ -13,7 +13,8 @@
 // permission, which we ask for only from a click (never on load).
 
 import { useSyncExternalStore } from 'react'
-import { S, convTitle, isMe, loadConv, myReadN, nameIn, onNewMessage, quiet, type Entry } from './store'
+import { S, convTitle, isMe, loadConv, myReadN, nameIn, onApproval, onNewMessage, quiet, type Entry } from './store'
+import { approvalText, quietStops } from './children'
 import { mayNotify } from './presence'
 import { callText } from './call'
 import { listPreview } from './preview'
@@ -247,6 +248,8 @@ export async function notifyMessage(conv: Entry | undefined, m: Message) {
   }
   const n = e && messageNotice(e, m, inFront())
   if (!e || !n) return
+  // A child's quiet hours (§6.13), except from people they never stop.
+  if (S.child && quietStops(S.child, [m.from.addr])) return
   // A voicemail joins the missed call's notification, if that is still up:
   // one alert, not two (§6.9).
   const missed = missedCallOf(e, m)
@@ -256,6 +259,12 @@ export async function notifyMessage(conv: Entry | undefined, m: Message) {
 
 onNewMessage((m) => {
   notifyMessage(S.convs.get(m.conv), m).catch((err) => console.warn('notification', err))
+})
+
+// Someone new for a child of mine (§6.13).
+onApproval((list) => {
+  if (!mayNotify({ enabled: notifyEnabled(), ready: S.ready, front: inFront(), me: S.presence.me })) return
+  void show('Approval needed', { body: approvalText(list[0]), tag: 'approvals', renotify: true, icon: ICON, badge: ICON, data: { conv: '' } })
 })
 
 // ---------------------------------------------------------------------------

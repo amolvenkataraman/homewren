@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Unit tests for lib/children.ts (npm test).
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { alwaysReachable, approvalText, clock, logText, orList, quietStops, quietText, ruleLines, type Approval, type Child } from '../src/lib/children.ts'
+
+const meera = { addr: 'meera', display_name: 'Meera' }
+const leo = { addr: 'leo', display_name: 'Leo' }
+const dave = { addr: 'dave@d.example', display_name: 'Dave', network: 'hcp' }
+const child = (extra: Partial<Child> = {}): Child => ({
+  ...leo,
+  stage: 'approved',
+  rules: { new_people: 'guardians', group_people: false, paired: false, links: false },
+  quiet: { hours: { from: '21:00', to: '07:00' }, time_zone: 'UTC', now: true, until: '2026-12-25T07:00:00Z' },
+  guardians: [meera],
+  mine: true,
+  people: [],
+  groups: [],
+  waiting: 0,
+  log: [],
+  ...extra,
+})
+const ask = (extra: Partial<Approval>): Approval => ({ child: leo, kind: 'person', people: [dave], at: '2026-12-25T07:00:00Z', ...extra })
+
+test('names in a sentence', () => {
+  assert.equal(orList([]), 'an admin')
+  assert.equal(orList(['Meera']), 'Meera')
+  assert.equal(orList(['Meera', 'Arjun', 'Paati']), 'Meera, Arjun or Paati')
+})
+
+test('quiet hours are shown in the household zone', () => {
+  assert.match(clock('2026-12-25T06:00:00Z', 'Europe/Paris', 'en-GB'), /^0?7:00$/)
+  assert.match(clock('2026-12-25T06:00:00Z', 'Local', 'en-GB'), /^\d?\d:\d\d$/)
+  assert.equal(quietText(null), 'None')
+  assert.match(quietText({ from: '21:00', to: '07:00' }, 'en-US'), /^9:00.PM to 7:00.AM$/)
+  assert.match(quietText({ from: '21:00', to: '07:00', weekend: { from: '22:00', to: '08:00' } }, 'en-GB'), /^21:00 to 0?7:00 · Friday and Saturday 22:00 to 0?8:00$/)
+})
+
+test('quiet hours stop a chat unless everyone in it is always reachable', () => {
+  const c = child({ people: [{ ...dave, addr: 'aunt@x.example', state: 'approved', always: true, trusted: true }] })
+  assert.deepEqual(alwaysReachable(c).map((p) => p.addr), ['meera', 'aunt@x.example'])
+  assert.equal(quietStops(c, ['meera']), false)
+  assert.equal(quietStops(c, ['xmpp:aunt@x.example']), false)
+  assert.equal(quietStops(c, ['meera', 'arjun']), true)
+  assert.equal(quietStops(child({ quiet: { ...c.quiet, now: false } }), ['arjun']), false)
+  assert.equal(quietStops(null, ['arjun']), false)
+})
+
+test('approvals say who asks and never what was written', () => {
+  assert.equal(approvalText(ask({ count: 2 })), 'Dave wants to chat with Leo and sent 2 messages')
+  assert.equal(approvalText(ask({ asked_by: leo })), 'Leo wants to chat with Dave')
+  assert.equal(approvalText(ask({ asked_by: { addr: 'arjun', display_name: 'Arjun' } })), 'Arjun wants to add Dave to a group with Leo')
+  assert.equal(approvalText(ask({ kind: 'group', title: 'Chess' })), 'Leo was added to Chess with Dave')
+  assert.match(approvalText(ask({ kind: 'paused', title: 'Chess' })), /^Dave joined Chess that Leo is in/)
+})
+
+test('the child reads who decides', () => {
+  assert.ok(ruleLines(child()).some((x) => x.includes('Meera has to say yes')))
+  assert.ok(ruleLines(child({ rules: { new_people: 'child', group_people: true, paired: true, links: true } })).includes('You decide yourself who from outside can write to you.'))
+})
+
+test('the log in words', () => {
+  const l = (what: string, data: Record<string, unknown>) => logText({ at: '', by: meera, what, data })
+  assert.equal(l('stage', { stage: 'groups' }), 'chose Friends of approved groups')
+  assert.equal(l('person', { addr: 'xmpp:dave@d.example', name: '', state: 'blocked' }), 'blocked dave@d.example')
+  assert.equal(l('person', { addr: 'arjun', name: 'Arjun', state: 'approved', always: true }), 'approved Arjun, also in quiet hours')
+  assert.equal(l('person', { state: 'later' }), 'said not now to someone')
+  assert.equal(l('quiet', { quiet: null }), 'turned quiet hours off')
+  assert.equal(l('something_new', {}), 'something_new')
+})

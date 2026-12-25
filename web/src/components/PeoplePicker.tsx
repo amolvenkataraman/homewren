@@ -18,6 +18,7 @@ import { Avatar, Icon, Spinner } from './ui'
 import { addrLine, parseBridged } from '../lib/bridges'
 import { EMERGENCY_TEXT, TEL, isEmergency, parsePhone } from '../lib/phone'
 import { BridgeHints, BridgedTarget } from './Bridges'
+import { AskGuardians } from './Children'
 
 export default function PeoplePicker({
   selected,
@@ -190,6 +191,8 @@ function ProtocolPicker({ q, selected, exclude, onPick }: { q: string; selected:
   }, [q])
 
   const state = pickerState(res, busy, !!failed)
+  // A child's account (§6.13): the guardians say yes first.
+  if (res && !busy && res.options[0]?.code === 'approval.needed') return <AskGuardians key={res.addr} addr={res.options[0].addr} why={res.options[0].why} />
   const pick = (o: LookupOption) => onPick({ id: o.addr, addr: o.addr, display_name: o.display_name || displayAddr(o.addr) })
   return (
     <div className="mt-2" aria-live="polite">

@@ -55,9 +55,11 @@ export default function AccountDialog({
             <VoicemailSwitch />
           </Section>
         )}
-        <Section title="Who can message you">
-          <WhoCanMessage />
-        </Section>
+        {!S.child && (
+          <Section title="Who can message you">
+            <WhoCanMessage />
+          </Section>
+        )}
         <Section title="Bridges" id="settings-bridges">
           <MyBridges onOpenChat={onOpenChat} />
         </Section>

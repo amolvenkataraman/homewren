@@ -47,6 +47,8 @@ import { has, isExternal, memberNetwork, networkLabel } from '../lib/features'
 import { badgeNet, bubbleTone, convAvatarMark, headerSubtitle } from '../lib/marks'
 import { FeatureNotice, entryNetworks } from './Tier'
 import { CallsOnlyBar } from './Phone'
+import { QuietBar } from './Children'
+import { quietStops } from '../lib/children'
 import { MarkedAvatar, RING } from './Marks'
 import { stateText } from '../lib/presence'
 import { interactionsIn } from '../lib/interactions'
@@ -101,6 +103,9 @@ export default function ChatView({
     : // "on XMPP · frank@jabber.org", "3 people · on XMPP and WhatsApp too", "@bob" (lib/marks.ts).
       (pres ? stateText(pres) + ' · ' : '') + headerSubtitle(e, isMe, entryNetworks(e))
 
+  // A child's quiet hours (§6.13): the server refuses; this says so first.
+  const hushed = quietStops(S.child, e.info.members.filter((m) => !isMe(m.addr)).map((m) => m.addr))
+
   return (
     <section className="flex min-w-0 flex-1 flex-col bg-bg" aria-label={`Conversation: ${title}`}>
       <header className="@container/head flex h-16 shrink-0 items-center gap-2 border-b border-line px-2 sm:px-4">
@@ -120,7 +125,7 @@ export default function ChatView({
         </div>
         {/* During a call here, the call bar carries the lock. */}
         {C.conv !== convId && <SecurityLock place="header" conv={e.info} />}
-        {has(e.info, 'calls') && <CallButtons conv={convId} />}
+        {has(e.info, 'calls') && !hushed && <CallButtons conv={convId} />}
         <button
           type="button"
           className={`icon-btn ${panelOpen ? 'bg-raised text-fg' : ''}`}
@@ -156,6 +161,8 @@ export default function ChatView({
 
       {e.info.calls_only ? (
         <CallsOnlyBar conv={convId} />
+      ) : hushed && S.child ? (
+        <QuietBar c={S.child} />
       ) : (
       <Composer
         e={e}

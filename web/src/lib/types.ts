@@ -40,6 +40,8 @@ export interface User {
   admin?: boolean
   /** Only on GET /me: how far this account's conversations may reach (§6.10). */
   reach?: Reach
+  /** Only on GET /me: a child's account; GET /me/child has its rules (§6.13). */
+  child?: boolean
   /** Only on GET /me: people may leave me a message when I don't answer (§6.9). */
   voicemail?: boolean
   /** person (absent), bot (§11) or bridged (§10). */

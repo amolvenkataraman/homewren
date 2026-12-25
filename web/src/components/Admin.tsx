@@ -17,6 +17,7 @@ import type { RecordingPolicy } from '../lib/recording'
 import type { AdminUser, BridgeObj, Reach, User } from '../lib/types'
 import { REACH_TEXT } from '../lib/reach'
 import { AdminAgents } from './Agents'
+import { MarkChild } from './Children'
 import { CloseButton, confirmAction, Icon, Modal, showError, Spinner, toast } from './ui'
 
 const enc = encodeURIComponent
@@ -58,6 +59,8 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState('')
   const [resetFor, setResetFor] = useState<string | null>(null)
+  const [childFor, setChildFor] = useState<string | null>(null)
+  const isChild = (u: AdminUser) => S.children.some((c) => c.addr === u.addr)
 
   const load = async () => {
     try {
@@ -224,8 +227,19 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
                       </p>
                     </div>
                   </div>
-                  {u.reach && (
-                    <label className="mt-1.5 flex items-center gap-2 text-xs text-muted">
+                  {childFor === u.addr && (
+                    <MarkChild
+                      u={u}
+                      users={users}
+                      onCancel={() => setChildFor(null)}
+                      onDone={() => {
+                        setChildFor(null)
+                        toast(`${u.display_name || u.addr} has a child’s account. Its rules are under Children in your menu.`, 'info')
+                        void load()
+                      }}
+                    />
+                  )}
+                  {u.reach && !isChild(u) && (                    <label className="mt-1.5 flex items-center gap-2 text-xs text-muted">
                       Reaches
                       <select
                         className="w-full min-w-0 max-w-60 rounded-lg border border-line bg-bg px-2 py-1 text-xs text-fg"
@@ -269,7 +283,8 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
                     <RowMenu
                       label={`Actions for ${u.display_name || u.addr}`}
                       items={[
-                        { label: u.admin ? 'Remove admin' : 'Make admin', run: () => toggleAdmin(u), danger: u.admin },
+                        ...(isChild(u) ? [] : [{ label: u.admin ? 'Remove admin' : 'Make admin', run: () => toggleAdmin(u), danger: u.admin }]),
+                        ...(u.admin ? [] : [{ label: isChild(u) ? 'Stage and guardians' : 'Child’s account', run: () => setChildFor(u.addr) }]),
                         { label: u.disabled ? 'Enable account' : 'Disable account', run: () => toggleDisabled(u), danger: !u.disabled },
                         { label: 'Reset password', run: () => setResetFor(u.addr) },
                       ]}
@@ -286,11 +301,13 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
 }
 
 function Badges({ u }: { u: AdminUser }) {
+  const child = S.children.some((c) => c.addr === u.addr)
   return (
     <>
+      {child && <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium">Child</span>}
       {u.admin && <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium">Admin</span>}
       {u.disabled && <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800 dark:bg-red-950 dark:text-red-200">Disabled</span>}
-      {!u.admin && !u.disabled && <span className="text-xs text-muted">{u.kind === 'bot' ? 'Bot' : 'Member'}</span>}
+      {!u.admin && !u.disabled && !child && <span className="text-xs text-muted">{u.kind === 'bot' ? 'Bot' : 'Member'}</span>}
     </>
   )
 }

@@ -819,8 +819,15 @@ func (s *Store) childView(ctx context.Context, id, viewerID string) (*Child, err
 	if err != nil {
 		return nil, err
 	}
+	names := map[string]string{}
 	for _, x := range people {
 		x.AskedBy, x.DecidedBy = personOf(ctx, s.Pool, x.asked), personOf(ctx, s.Pool, x.decided)
+		if x.DisplayName == "" { // approved before this server knew them
+			if o, ok := s.partyAt(ctx, x.Addr); ok && o.id != "" {
+				x.DisplayName = displayOf(ctx, s.Pool, o.id)
+			}
+		}
+		names[x.Addr] = x.DisplayName
 		c.People = append(c.People, x.ChildPerson)
 	}
 	if rows, err = s.Pool.Query(ctx, `SELECT g.conv_id, c.title, g.state FROM child_groups g JOIN conversations c ON c.id = g.conv_id
@@ -855,6 +862,13 @@ func (s *Store) childView(ctx context.Context, id, viewerID string) (*Child, err
 	}
 	for _, l := range log {
 		l.By = personOf(ctx, s.Pool, l.by)
+		var d map[string]any
+		if l.What == "person" && json.Unmarshal(l.Data, &d) == nil && d["name"] == "" {
+			if a, _ := d["addr"].(string); names[a] != "" {
+				d["name"] = names[a]
+				l.Data, _ = json.Marshal(d)
+			}
+		}
 		c.Log = append(c.Log, l.ChildLog)
 	}
 	list, err := s.approvalsOf(ctx, id)
