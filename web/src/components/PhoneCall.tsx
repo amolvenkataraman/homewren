@@ -4,7 +4,8 @@
 // phone's own call screen. Desktop keeps the in-chat stage (Call.tsx).
 //  - 1:1 voice: the other person's big avatar, name and status; large round
 //    controls at the bottom (Mute, Speaker where the browser can pick an
-//    output, Video), Hang up centred below them.
+//    output, Video), Hang up below them, with Record beside it where the
+//    server allows recording: the row is centred as a whole.
 //  - 1:1 video: their video fills the screen; yours is a draggable picture in
 //    picture that snaps to a corner. Tapping the video shows or hides the
 //    controls (they hide by themselves after 4 s).
@@ -38,6 +39,7 @@ import { mayLeave } from '../lib/voicemail'
 import { Avatar, Icon, showError } from './ui'
 import { usePhone } from './usePhone'
 import { isBridged } from '../lib/phone'
+import { phoneGrid } from '../lib/callgrid'
 import { RecordButton, RecordingMark } from './Recording'
 import { InCallPad, TransferBar, TransferDialog, canTransfer } from './Phone'
 
@@ -205,10 +207,8 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
           </>
         )}
       </div>
-      <div className="mt-6 grid grid-cols-[repeat(3,5.75rem)] items-center justify-center justify-items-center">
-        <span>
-          <RecordButton size="lg" />
-        </span>
+      <div className="mt-6 flex items-center justify-center gap-7">
+        <RecordButton size="lg" />
         <RoundButton size="xl" label="Hang up" icon="phoneOff" tone="red" onClick={act(() => hangUp())} />
       </div>
     </div>
@@ -253,15 +253,14 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
   const recording = (C.recording || C.recordingNote) && <RecordingMark className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+4.25rem)] z-30 px-4" />
 
   if (group) {
-    const n = people.length
-    const grid = n <= 1 ? 'grid-cols-1' : n === 2 ? 'grid-cols-1 grid-rows-2' : n <= 4 ? 'grid-cols-2 grid-rows-2' : 'grid-cols-2 auto-rows-[minmax(11rem,1fr)] overflow-y-auto'
+    const grid = phoneGrid(people.length)
     return (
       <>
         {top}
         {recording}
-        <div className={`grid min-h-0 flex-1 gap-2 px-2 pb-1 ${recording ? 'pt-[calc(env(safe-area-inset-top)+7.25rem)]' : 'pt-[calc(env(safe-area-inset-top)+5.25rem)]'} ${grid}`}>
-          {people.map((p) => (
-            <GroupTile key={p.identity} p={p} label={labels.get(p.identity) || 'Someone'} />
+        <div className={`grid min-h-0 flex-1 gap-2 px-2 pb-1 ${recording ? 'pt-[calc(env(safe-area-inset-top)+7.25rem)]' : 'pt-[calc(env(safe-area-inset-top)+5.25rem)]'} ${grid.grid}`}>
+          {people.map((p, i) => (
+            <GroupTile key={p.identity} className={grid.tile(i)} p={p} label={labels.get(p.identity) || 'Someone'} />
           ))}
         </div>
         {controls}
@@ -296,11 +295,11 @@ function CallScreen({ now, onCollapse }: { now: number; onCollapse: () => void }
   )
 }
 
-function GroupTile({ p, label }: { p: Peer; label: string }) {
+function GroupTile({ p, label, className }: { p: Peer; label: string; className: string }) {
   const track = camera(p)
   const addr = participantAddr(p) || p.identity
   return (
-    <div className={`relative flex min-h-0 items-center justify-center overflow-hidden rounded-2xl bg-white/5 ${p.isSpeaking ? 'ring-[3px] ring-emerald-400' : ''}`}>
+    <div className={`relative flex min-h-0 items-center justify-center overflow-hidden rounded-2xl bg-white/5 ${className} ${p.isSpeaking ? 'ring-[3px] ring-emerald-400' : ''}`}>
       {track && <VideoView track={track} mirror={p.isLocal} contain={false} />}
       {track && p.cameraPaused && <PausedPicture p={p} label={label} />}
       {!track && <Avatar name={label.replace(/ \(\d+\)$/, '')} seed={addr} url={avatarOf(addr)} size="lg" />}

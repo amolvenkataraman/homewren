@@ -38,6 +38,7 @@ import { usePhone } from './usePhone'
 import { has, isExternal } from '../lib/features'
 import { callsStop } from '../lib/children'
 import { limitStops } from '../lib/limits'
+import { stageGrid } from '../lib/callgrid'
 import { isBridged, remoteText, transferredText } from '../lib/phone'
 import { RecordButton, RecordedAlready, RecordingBit, RecordingMark } from './Recording'
 import { InCallPad, PhoneCallButton, TransferBar, TransferDialog, canTransfer } from './Phone'
@@ -300,7 +301,7 @@ export function CallStage() {
     tiles.push({ key: p.identity, p, screen: false, label })
     if (p.isScreenShareEnabled) tiles.push({ key: `${p.identity}-screen`, p, screen: true, label })
   }
-  const cols = tiles.length <= 1 ? 'grid-cols-1' : tiles.length <= 4 ? 'grid-cols-2' : 'grid-cols-3'
+  const grid = stageGrid(tiles.length)
   const act = (fn: () => Promise<void>) => () => fn().catch(showError)
 
   return (
@@ -325,15 +326,15 @@ export function CallStage() {
       {C.error && <p className="px-4 pt-1 text-xs text-amber-300">{C.error}</p>}
       {/* The keypad stands beside the people: below them, its last rows were out of reach on a laptop's screen. */}
       <div className="flex min-h-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className={`grid min-h-0 flex-1 auto-rows-fr gap-2 p-3 ${cols}`}>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col @container/stage">
+      <div className={`grid min-h-0 flex-1 auto-rows-fr gap-2 p-3 ${grid.grid}`}>
         {tiles.length === 0 && (
           <div className="flex items-center justify-center text-white/60">
             <span className="motion-safe:animate-pulse">Connecting…</span>
           </div>
         )}
-        {tiles.map((t) => (
-          <Tile key={t.key} p={t.p} screen={t.screen} label={t.label} ringing={C.phase === 'outgoing' && !bridged} />
+        {tiles.map((t, i) => (
+          <Tile key={t.key} className={grid.tile(i)} p={t.p} screen={t.screen} label={t.label} ringing={C.phase === 'outgoing' && !bridged} />
         ))}
       </div>
       </div>
@@ -364,7 +365,7 @@ export function CallStage() {
   )
 }
 
-function Tile({ p, screen, label, ringing }: { p: Peer; screen: boolean; label: string; ringing: boolean }) {
+function Tile({ p, screen, label, ringing, className }: { className: string; p: Peer; screen: boolean; label: string; ringing: boolean }) {
   const addr = participantAddr(p) || p.identity
   const name = label
   const track = screen ? p.screen : p.camera
@@ -372,7 +373,7 @@ function Tile({ p, screen, label, ringing }: { p: Peer; screen: boolean; label: 
   const micOff = !screen && !p.isMicrophoneEnabled
   return (
     <div
-      className={`relative flex min-h-0 items-center justify-center overflow-hidden rounded-2xl bg-[#1d2128] transition-shadow ${
+      className={`relative flex min-h-0 items-center justify-center overflow-hidden rounded-2xl bg-[#1d2128] transition-shadow ${className} ${
         speaking ? 'ring-[3px] ring-emerald-400' : 'ring-0'
       }`}
     >
