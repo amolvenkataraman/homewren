@@ -3,7 +3,7 @@
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
 ## 2026-12-25: children's accounts (proposed)
-Built overnight from the roadmap's "Next", for the owner to look at. Spec §6.13; migration 0050; `internal/store/children.go` (the policy), `quiet.go`, `guardians.go`; `web/src/components/Children.tsx`. Tests KD1 to KD10.
+Built overnight from the roadmap's "Next", for the owner to look at. Spec §6.13; migrations 0050 and 0051; `internal/store/children.go` (the policy), `quiet.go`, `guardians.go`; `web/src/components/Children.tsx`. Tests KD1 to KD10.
 - **One place decides.** The policy sits where reach already was (`partyOf.judge` in the store), so every network goes through it. Someone new waits as a held membership, like a request, but only the guardians see it.
 - **Only one address leaves the house after a yes.** The child's server asks no other server about someone until a guardian approved them.
 - **A group on another server can add someone we can't stop.** It is hidden from the child until the guardians answer, instead of left for good.
@@ -14,7 +14,7 @@ Built overnight from the roadmap's "Next", for the owner to look at. Spec §6.13
 Choices for the owner (**proposed**, each easy to change):
   - K1. Only an admin marks an account as a child's; the guardians then run it. Otherwise anyone could take charge of anyone.
   - K2. Everyone on this server is household to a child. So sign-up is closed while a child's account exists: a child could otherwise make a second account, and a stranger would count as family.
-  - K3. The trusted adult can't be blocked, removed or silenced by any guardian or admin; only the child can. Naming one can't be undone by a parent, also when it was a mistake. The way out is an admin blocking the whole server or disabling the account.
+  - K3. A guardian or admin can remove the trusted adult at once, because the wrong person may be named or turn out to be harmful. It is a separate, confirmed act: quiet hours, stages and blocks don't touch them. The child is always told who did it and when, in plain sight and not only in the log, and can ask for someone else. (First built so that only the child could remove them; changed the same night as a safety risk.) Someone from outside is blocked by it; someone at home stays household. Migration 0051.
   - K4. The trusted adult is not secret from the admin, and the app says so. Real secrecy needs end-to-end encryption.
   - K5. "Not now" lets the child ask again after a day.
   - K6. The stages' hours (20:00, 21:00, 22:00, none) are guesses.

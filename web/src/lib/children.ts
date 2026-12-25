@@ -18,7 +18,7 @@ export interface ChildPerson extends Person {
   state: 'asked' | 'approved' | 'later' | 'blocked'
   /** Quiet hours don't stop them. */
   always?: boolean
-  /** Guardians can't block, remove or silence them. */
+  /** Quiet hours, stages and blocks don't touch them; a guardian can only take them away openly. */
   trusted?: boolean
   asked_by?: Person
   decided_by?: Person
@@ -59,13 +59,17 @@ export interface Child {
   people: ChildPerson[]
   groups: { conv: string; title: string | null; state: string }[]
   waiting: number
+  /** Whom the child asked for as their trusted adult. */
+  trust_asks?: (Person & { state: 'asked' | 'later' })[]
+  /** The last trusted adult someone else took away, until there is a new one. */
+  trust_removed?: Person & { by: Person | null; at: string }
   log: ChildLog[]
 }
 
 /** GET /approvals: someone new for a child, waiting for a guardian. */
 export interface Approval {
   child: Person
-  kind: 'person' | 'group' | 'paused'
+  kind: 'person' | 'group' | 'paused' | 'trusted'
   conv?: string
   title?: string | null
   people: Person[]
@@ -131,6 +135,7 @@ export function approvalText(a: Approval): string {
   const child = nameOf(a.child)
   const who = a.people.map(nameOf)
   const some = who.length > 3 ? `${who.slice(0, 2).join(', ')} and ${who.length - 2} others` : orList(who, 'and')
+  if (a.kind === 'trusted') return `${child} asks for ${some} as a trusted adult`
   if (a.kind === 'group') return `${child} was added to ${a.title || 'a group'} with ${some}`
   if (a.kind === 'paused') return `${some} joined ${a.title || 'a group'} that ${child} is in. It's hidden from ${child} until you answer.`
   if (a.asked_by && a.asked_by.addr !== a.child.addr) return `${nameOf(a.asked_by)} wants to add ${some} to a group with ${child}`
@@ -184,7 +189,9 @@ export function logText(l: ChildLog): string {
     case 'group':
       return `${verdict(s(d.state))} the group ${s(d.title) || ''}`.trim()
     case 'untrusted':
-      return `${who} is no longer a trusted adult`
+      return `removed ${who} as a trusted adult` + (d.state === 'blocked' ? ', and blocked them' : '')
+    case 'trust_later':
+      return `said not now to ${who} as a trusted adult`
     case 'person':
       if (d.state === 'forgotten') return `removed ${who}`
       if (d.trusted) return `added ${who} as a trusted adult`

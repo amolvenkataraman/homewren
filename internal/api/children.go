@@ -24,9 +24,11 @@ func (s *Server) childRoutes(a func(http.HandlerFunc) http.HandlerFunc) {
 	m.HandleFunc("DELETE /v1/children/{addr}", a(s.unmarkChild))
 	m.HandleFunc("PUT /v1/children/{addr}/people", a(s.childPerson))
 	m.HandleFunc("DELETE /v1/children/{addr}/people", a(s.forgetChildPerson))
+	m.HandleFunc("DELETE /v1/children/{addr}/trusted", a(s.removeTrusted))
 	m.HandleFunc("GET /v1/approvals", a(s.approvals))
 	m.HandleFunc("POST /v1/approvals", a(s.decideApproval))
 	m.HandleFunc("GET /v1/me/child", a(s.myChild))
+	m.HandleFunc("POST /v1/me/child/trusted", a(s.askTrusted))
 	m.HandleFunc("DELETE /v1/me/child/trusted", a(s.dropTrusted))
 	// A question for guardians, and a change of a child's settings, reach
 	// their devices at once.
@@ -41,8 +43,8 @@ func (s *Server) childRoutes(a func(http.HandlerFunc) http.HandlerFunc) {
 func childAPI(pattern string) bool {
 	switch pattern {
 	case "GET /v1/children", "PUT /v1/children/{addr}", "PATCH /v1/children/{addr}", "DELETE /v1/children/{addr}",
-		"PUT /v1/children/{addr}/people", "DELETE /v1/children/{addr}/people", "GET /v1/approvals", "POST /v1/approvals",
-		"GET /v1/me/child", "DELETE /v1/me/child/trusted":
+		"PUT /v1/children/{addr}/people", "DELETE /v1/children/{addr}/people", "DELETE /v1/children/{addr}/trusted", "GET /v1/approvals", "POST /v1/approvals",
+		"GET /v1/me/child", "POST /v1/me/child/trusted", "DELETE /v1/me/child/trusted":
 		return true
 	}
 	return false
@@ -123,6 +125,15 @@ func (s *Server) forgetChildPerson(w http.ResponseWriter, r *http.Request) {
 	s.childResult(w, r, s.st.ForgetChildPerson(r.Context(), principal(r).User, r.PathValue("addr"), in.Addr))
 }
 
+func (s *Server) removeTrusted(w http.ResponseWriter, r *http.Request) {
+	var in addrReq
+	if err := readJSON(w, r, &in); err != nil {
+		herr.Write(w, err)
+		return
+	}
+	s.childResult(w, r, s.st.RemoveTrusted(r.Context(), principal(r).User, r.PathValue("addr"), in.Addr))
+}
+
 func (s *Server) approvals(w http.ResponseWriter, r *http.Request) {
 	list, err := s.st.Approvals(r.Context(), principal(r).User)
 	if err != nil {
@@ -152,6 +163,19 @@ func (s *Server) myChild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, c)
+}
+
+func (s *Server) askTrusted(w http.ResponseWriter, r *http.Request) {
+	var in addrReq
+	if err := readJSON(w, r, &in); err != nil {
+		herr.Write(w, err)
+		return
+	}
+	if err := s.st.AskTrusted(r.Context(), principal(r).User, in.Addr); err != nil {
+		herr.Write(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) dropTrusted(w http.ResponseWriter, r *http.Request) {

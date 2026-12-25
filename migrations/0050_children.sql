@@ -44,7 +44,7 @@ CREATE TABLE child_people (
   name       TEXT NOT NULL DEFAULT '',        -- as known when asked
   network    TEXT NOT NULL DEFAULT 'hcp',
   always     BOOLEAN NOT NULL DEFAULT false,  -- also in quiet hours
-  trusted    BOOLEAN NOT NULL DEFAULT false,  -- only the child can remove or restrict them
+  trusted    BOOLEAN NOT NULL DEFAULT false,  -- quiet hours, stages and blocks don't touch them
   asked_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
   asked_at   TIMESTAMPTZ,
   decided_by TEXT REFERENCES users(id) ON DELETE SET NULL,

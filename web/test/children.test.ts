@@ -52,6 +52,7 @@ test('approvals say who asks and never what was written', () => {
   assert.equal(approvalText(ask({ asked_by: leo })), 'Leo wants to chat with Dave')
   assert.equal(approvalText(ask({ asked_by: { addr: 'arjun', display_name: 'Arjun' } })), 'Arjun wants to add Dave to a group with Leo')
   assert.equal(approvalText(ask({ kind: 'group', title: 'Chess' })), 'Leo was added to Chess with Dave')
+  assert.equal(approvalText(ask({ kind: 'trusted', asked_by: leo })), 'Leo asks for Dave as a trusted adult')
   assert.match(approvalText(ask({ kind: 'paused', title: 'Chess' })), /^Dave joined Chess that Leo is in/)
 })
 
@@ -67,5 +68,7 @@ test('the log in words', () => {
   assert.equal(l('person', { addr: 'arjun', name: 'Arjun', state: 'approved', always: true }), 'approved Arjun, also in quiet hours')
   assert.equal(l('person', { state: 'later' }), 'said not now to someone')
   assert.equal(l('quiet', { quiet: null }), 'turned quiet hours off')
+  assert.equal(l('untrusted', { addr: 'anu@d.example', name: 'Anu', state: 'blocked' }), 'removed Anu as a trusted adult, and blocked them')
+  assert.equal(l('untrusted', { addr: 'paati', name: 'Paati' }), 'removed Paati as a trusted adult')
   assert.equal(l('something_new', {}), 'something_new')
 })

@@ -684,7 +684,8 @@ func TestKD7QuietAcrossServers(t *testing.T) {
 	_ = b
 }
 
-// KD8: a trusted adult: the guardians can't block, remove or silence them.
+// KD8: a trusted adult: no ordinary setting blocks or silences them. A
+// guardian or admin can remove them at once, and the child is told.
 func TestKD8TrustedAdult(t *testing.T) {
 	h := newHome(t, "approved")
 	aunt := h.d.user("aunt")
@@ -741,13 +742,132 @@ func TestKD8TrustedAdult(t *testing.T) {
 	if n := len(mine.People); n != 2 || !mine.People[0].Trusted {
 		t.Fatalf("people: %+v", mine.People)
 	}
+	if mine.TrustRemoved != nil {
+		t.Fatalf("told of a removal that wasn't: %+v", mine.TrustRemoved)
+	}
 	// The child can, and then the guardians decide again.
 	h.leo.must("DELETE", "/v1/me/child/trusted", map[string]any{"addr": "aunt@d.example"}, nil)
+	h.leo.must("GET", "/v1/me/child", nil, &mine)
+	if mine.TrustRemoved != nil {
+		t.Fatal("the child's own choice isn't news to them")
+	}
 	if err := put(map[string]any{"state": "blocked"}); err != nil {
 		t.Fatal(err)
 	}
 	if listed(h.leo, c.ID) {
 		t.Fatal("still there after a block")
+	}
+	h.a.sound()
+}
+
+func TestKD8RemovingATrustedAdult(t *testing.T) {
+	h := newHome(t, "approved")
+	aunt := h.d.user("aunt")
+	aunts := map[string]any{"addr": "aunt@d.example"}
+	h.meera.person(h.leo, map[string]any{"addr": "aunt@d.example", "state": "approved", "trusted": true})
+	c, err := directTo(aunt, "leo@a.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the chat", func() bool { return listed(h.leo, c.ID) })
+
+	// Only a guardian or an admin.
+	if _, err := h.arjun.call("DELETE", "/v1/children/leo/trusted", aunts, nil); err == nil || err.Status != 404 {
+		t.Fatalf("someone else removed them: %+v", err)
+	}
+	if _, err := h.leo.call("DELETE", "/v1/children/leo/trusted", aunts, nil); err == nil {
+		t.Fatal("the child used the guardians' way")
+	}
+	from := h.leo.seq()
+	h.meera.must("DELETE", "/v1/children/leo/trusted", aunts, nil)
+	if listed(h.leo, c.ID) {
+		t.Fatal("not at once")
+	}
+	if !slices.Contains(eventTypes(h.leo, from), "child.updated") {
+		t.Fatal("the child's devices weren't told")
+	}
+	if _, err := h.leo.call("POST", "/v1/conversations", map[string]any{"type": "direct", "members": []string{"aunt@d.example"}}, nil); err == nil {
+		t.Fatal("still reachable")
+	}
+
+	// The child reads who, whom and when, whatever is changed afterwards.
+	told := func(by, addr string) {
+		t.Helper()
+		var mine store.Child
+		h.leo.must("GET", "/v1/me/child", nil, &mine)
+		r := mine.TrustRemoved
+		if r == nil || r.By == nil || r.By.Addr != by || r.Addr != addr || time.Since(r.At) > time.Minute {
+			t.Fatalf("the child is told %+v", r)
+		}
+	}
+	told("meera", "aunt@d.example")
+	h.meera.must("DELETE", "/v1/children/leo/trusted", aunts, nil) // again: nothing new
+	if _, err := h.a.st.Pool.Exec(context.Background(), `INSERT INTO child_log (child_id, by_user, what) SELECT $1, $2, 'stay_up' FROM generate_series(1, 300)`, h.leo.user.ID, h.meera.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.meera.patchKid(h.leo, map[string]any{"group_people": true})
+	told("meera", "aunt@d.example")
+	ask := func(addr string) *apiErr {
+		_, err := h.leo.call("POST", "/v1/me/child/trusted", map[string]any{"addr": addr}, nil)
+		return err
+	}
+	if err := ask("aunt@d.example"); err == nil {
+		t.Fatal("asked for someone blocked")
+	}
+	h.meera.must("DELETE", "/v1/children/leo", nil, nil)
+	h.root.kid(h.leo, "approved", h.meera)
+	told("meera", "aunt@d.example")
+
+	// They can ask for someone else: a question of its own, also about
+	// someone at home, who stays reachable while it waits.
+	if err := ask("arjun"); err != nil {
+		t.Fatal(err)
+	}
+	ask("arjun")
+	if err := ask("coach@d.example"); err != nil {
+		t.Fatal(err)
+	}
+	open := func() (n int) { // besides the aunt, who is new again since the account was marked anew
+		for _, a := range h.meera.approvals() {
+			if a.Kind == "trusted" {
+				n++
+			}
+		}
+		return n
+	}
+	if n := open(); n != 2 {
+		t.Fatalf("%d asked for", n)
+	}
+	if _, err := h.leo.call("POST", "/v1/approvals", map[string]any{"child": "leo", "kind": "trusted", "addr": "arjun", "decision": "approve"}, nil); err == nil {
+		t.Fatal("the child answered")
+	}
+	h.meera.decide(map[string]any{"child": "leo", "kind": "trusted", "addr": "coach@d.example", "decision": "later"})
+	ask("coach@d.example") // not again today
+	h.meera.decide(map[string]any{"child": "leo", "kind": "trusted", "addr": "arjun", "decision": "approve"})
+	if n := open(); n != 0 {
+		t.Fatalf("%d left", n)
+	}
+	h.meera.decide(map[string]any{"child": "leo", "kind": "trusted", "addr": "coach@d.example", "decision": "approve"}) // too late
+	var mine store.Child
+	h.leo.must("GET", "/v1/me/child", nil, &mine)
+	if mine.TrustRemoved != nil || len(mine.TrustAsks) != 1 || mine.TrustAsks[0].State != "later" {
+		t.Fatalf("after the answers: %+v %+v", mine.TrustRemoved, mine.TrustAsks)
+	}
+	trusted := 0
+	for _, p := range mine.People {
+		if p.Trusted {
+			trusted++
+		}
+	}
+	if trusted != 1 {
+		t.Fatalf("%d trusted adults", trusted)
+	}
+	// An admin can too, by any way of writing the address; someone at home
+	// stays in the household.
+	h.root.must("DELETE", "/v1/children/leo/trusted", map[string]any{"addr": "arjun@a.example"}, nil)
+	told("root", "arjun")
+	if _, err := directTo(h.leo, "arjun"); err != nil {
+		t.Fatalf("someone at home was cut off: %v", err)
 	}
 	h.a.sound()
 }

@@ -27,7 +27,7 @@ import {
 } from '../lib/children'
 import { displayAddr } from '../lib/reach'
 import { networkLabel } from '../lib/features'
-import { fmtListTime } from '../lib/text'
+import { fmtListTime, fmtSeparator } from '../lib/text'
 import type { User } from '../lib/types'
 import { Avatar, CloseButton, confirmAction, Icon, Modal, showError, Spinner, toast } from './ui'
 
@@ -67,7 +67,7 @@ function Approvals({ list, empty }: { list: Approval[]; empty?: string }) {
   return (
     <ul className="mt-4 space-y-2">
       {list.map((a) => (
-        <ApprovalRow key={a.child.addr + (a.conv || a.people[0]?.addr)} a={a} />
+        <ApprovalRow key={a.kind + a.child.addr + (a.conv || a.people[0]?.addr)} a={a} />
       ))}
     </ul>
   )
@@ -79,7 +79,7 @@ function ApprovalRow({ a }: { a: Approval }) {
   async function decide(decision: 'approve' | 'later' | 'block') {
     setBusy(decision)
     try {
-      await api('POST', '/approvals', { body: { child: a.child.addr, ...(a.conv ? { conv: a.conv } : { addr: first?.addr }), decision } })
+      await api('POST', '/approvals', { body: { child: a.child.addr, ...(a.conv ? { conv: a.conv } : { addr: first?.addr }), ...(a.kind === 'trusted' ? { kind: a.kind } : {}), decision } })
       await refreshChildren()
     } catch (err) {
       showError(err)
@@ -96,7 +96,7 @@ function ApprovalRow({ a }: { a: Approval }) {
           <ul className="mt-0.5 text-xs text-muted">
             {a.people.map((p) => (
               <li key={p.addr} className="truncate">
-                {displayAddr(p.addr)} · {networkLabel(p.network || 'hcp')}
+                {/[@/]/.test(p.addr) ? `${displayAddr(p.addr)} · ${networkLabel(p.network || 'hcp')}` : 'On this server'}
               </li>
             ))}
           </ul>
@@ -104,7 +104,7 @@ function ApprovalRow({ a }: { a: Approval }) {
         </div>
       </div>
       <div className="mt-3 flex flex-wrap justify-end gap-2">
-        {(['block', 'later', 'approve'] as const).map((d) => (
+        {(['block', 'later', 'approve'] as const).filter((d) => d !== 'block' || a.kind !== 'trusted').map((d) => (
           <button key={d} type="button" className={(d === 'approve' ? 'btn-primary' : 'btn-secondary') + ' max-sm:flex-1 max-sm:px-2 whitespace-nowrap'} disabled={!!busy} onClick={() => decide(d)}>
             {busy === d && <Spinner className="size-4" />}
             {{ block: 'Block', later: 'Not now', approve: 'Approve' }[d]}
@@ -400,6 +400,15 @@ function PersonRow({ p, busy, send, child }: { p: ChildPerson; busy: boolean; se
     if (v === 'forget') return void send('DELETE', '/people', { addr: p.addr })
     await send('PUT', '/people', v === 'always' ? { addr: p.addr, state: 'approved', always: true } : { addr: p.addr, state: v, always: v === 'approved' ? false : undefined })
   }
+  async function removeTrusted() {
+    const ok = await confirmAction({
+      title: `Remove ${nameOf(p)} as ${child}'s trusted adult?`,
+      body: `${home ? `Quiet hours apply to ${nameOf(p)} again.` : `${nameOf(p)} is blocked at once: no messages or calls.`} ${child} is told that you did this and when, and can ask for someone else.`,
+      action: 'Remove',
+      danger: true,
+    })
+    if (ok) await send('DELETE', '/trusted', { addr: p.addr })
+  }
   return (
     <li className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
       <Avatar name={nameOf(p)} seed={p.addr} size="sm" />
@@ -408,8 +417,11 @@ function PersonRow({ p, busy, send, child }: { p: ChildPerson; busy: boolean; se
         <p className="truncate text-xs text-muted">{home ? 'On this server' : (p.display_name ? displayAddr(p.addr) + ' · ' : '') + networkLabel(p.network || 'hcp')}</p>
       </div>
       {p.trusted ? (
-        <span className="ml-auto shrink-0 rounded-full bg-accent-soft px-2.5 py-1 text-xs font-medium" title={`Only ${child} can remove them.`}>
-          Trusted adult
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          <span className="rounded-full bg-accent-soft px-2.5 py-1 text-xs font-medium">Trusted adult</span>
+          <button type="button" className="icon-btn" disabled={busy} onClick={removeTrusted} aria-label={`Remove ${nameOf(p)} as trusted adult`} title="Remove as trusted adult">
+            <Icon name="close" />
+          </button>
         </span>
       ) : (
         <select
@@ -446,7 +458,7 @@ function AddPerson({ c, trusted, busy, send, onDone }: { c: Child; trusted: bool
     if (trusted) {
       const ok = await confirmAction({
         title: `Make ${at} ${name}'s trusted adult?`,
-        body: `${name} can always reach them, also in quiet hours. After this, no guardian or admin can block, remove or silence them here: only ${name} can.`,
+        body: `${name} can always reach them, also in quiet hours. Quiet hours, stages and blocks don't touch them. You can remove them any time, and ${name} is told.`,
         action: 'Add trusted adult',
       })
       if (!ok) return
@@ -479,7 +491,7 @@ function AddPerson({ c, trusted, busy, send, onDone }: { c: Child; trusted: bool
       </datalist>
       <p className="mt-1.5 text-xs text-muted">
         {trusted
-          ? `Someone ${name} can turn to without you. You can't take this back; ${name} can. Their messages are stored here like all others, so the admin could read them.`
+          ? `Someone ${name} can turn to without you. You can remove them, and ${name} is told if you do. Their messages are stored here like all others, so the admin could read them.`
           : 'Someone at home is added to those quiet hours never stop.'}
       </p>
       <div className="mt-3 flex justify-end gap-2">
@@ -522,15 +534,45 @@ function Log({ c }: { c: Child }) {
 // ---------------------------------------------------------------------------
 // The child's page
 
+// The removal of a trusted adult stays under the account name until the
+// child opened their rules in this browser (and in the rules after that).
+const SEEN = 'hcp.trustRemovedSeen'
+function lastSeen(): string {
+  try {
+    return localStorage.getItem(SEEN) || ''
+  } catch {
+    return ''
+  }
+}
+function markSeen(at: string): string {
+  try {
+    localStorage.setItem(SEEN, at)
+  } catch {
+    // private mode: seen until the page reloads
+  }
+  return at
+}
+
 /** Under the account name: that quiet hours are on, and the way to the rules. */
 export function MyRulesButton() {
   useStore()
   const [open, setOpen] = useState(false)
+  const [seen, setSeen] = useState(lastSeen)
   const c = S.child
   if (!c) return null
+  const news = !!c.trust_removed && c.trust_removed.at !== seen
+  function show() {
+    setOpen(true)
+    if (c?.trust_removed) setSeen(markSeen(c.trust_removed.at))
+  }
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm hover:bg-raised">
+      {news && c.trust_removed && (
+        <p className="px-3 pt-1 text-sm">
+          {c.trust_removed.by ? nameOf(c.trust_removed.by) : 'An admin'} removed {nameOf(c.trust_removed)} as your trusted adult.
+        </p>
+      )}
+      <button type="button" onClick={show} className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm hover:bg-raised">
         <Icon name="shield" className="size-5 text-muted" />
         <span className="flex-1 font-medium">Your rules</span>
         <span className="text-xs text-muted">{c.quiet.now ? `Quiet until ${clock(c.quiet.until, c.quiet.time_zone)}` : ''}</span>
@@ -546,7 +588,8 @@ function MyRules({ c }: { c: Child }) {
   const g = orList(c.guardians.map(nameOf), 'and')
   const asked = c.people.filter((p) => p.state !== 'approved')
   const trusted = c.people.filter((p) => p.trusted)
-  const others = c.waiting - asked.filter((p) => p.state === 'asked').length
+  const asks = c.trust_asks || []
+  const others = c.waiting - [...asked, ...asks].filter((p) => p.state === 'asked').length
   async function drop(p: ChildPerson) {
     const ok = await confirmAction({
       title: `Is ${nameOf(p)} no longer your trusted adult?`,
@@ -604,15 +647,20 @@ function MyRules({ c }: { c: Child }) {
             </p>
           )}
         </Section>
-        {trusted.length > 0 && (
-          <Section title="Your trusted adult">
+        <Section title="Your trusted adult">
+          {c.trust_removed && (
+            <p className="mb-2 text-sm">
+              {fmtSeparator(c.trust_removed.at)}: {c.trust_removed.by ? nameOf(c.trust_removed.by) : 'An admin'} removed {nameOf(c.trust_removed)} as your trusted adult. You can ask for someone else.
+            </p>
+          )}
+          {trusted.length > 0 && (
             <ul className="space-y-2">
               {trusted.map((p) => (
                 <li key={p.addr} className="flex items-center gap-3 rounded-xl border border-line px-3 py-2">
                   <Avatar name={nameOf(p)} seed={p.addr} size="sm" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{nameOf(p)}</span>
-                    <span className="block text-xs text-muted">You can always write to or call them. Nobody but you can change that.</span>
+                    <span className="block text-xs text-muted">You can always write to or call them. If someone removes them, you see who and when.</span>
                   </span>
                   <button type="button" className="icon-btn" onClick={() => drop(p)} aria-label={`Remove ${nameOf(p)} as trusted adult`} title="Remove as trusted adult">
                     <Icon name="close" />
@@ -620,8 +668,9 @@ function MyRules({ c }: { c: Child }) {
                 </li>
               ))}
             </ul>
-          </Section>
-        )}
+          )}
+          {trusted.length < 2 && <AskTrusted c={c} />}
+        </Section>
         <Section title="Who can see what">
           <p className="text-sm text-muted">
             {g} can see who wants to talk to you, not what you write. The person who runs this server can read everything on it, yours and everyone else's.
@@ -631,6 +680,57 @@ function MyRules({ c }: { c: Child }) {
           <Log c={c} />
         </Section>
       </div>
+    </>
+  )
+}
+
+/** The child asks for someone they can always reach. */
+function AskTrusted({ c }: { c: Child }) {
+  const [open, setOpen] = useState(false)
+  const [addr, setAddr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const g = orList(c.guardians.map(nameOf))
+  async function ask(ev: FormEvent) {
+    ev.preventDefault()
+    setBusy(true)
+    try {
+      await api('POST', '/me/child/trusted', { body: { addr: addr.trim() } })
+      await refreshChildren()
+      setOpen(false)
+      setAddr('')
+    } catch (err) {
+      showError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      {(c.trust_asks || []).map((p) => (
+        <p key={p.addr} className="mt-2 text-sm text-muted">
+          You asked for {nameOf(p)}. {p.state === 'asked' ? `Waiting for ${g}.` : 'The answer was not now. You can ask again tomorrow.'}
+        </p>
+      ))}
+      {open ? (
+        <form onSubmit={ask} className="mt-2">
+          <label htmlFor="trusted-ask" className="label">
+            Who should you always be able to reach?
+          </label>
+          <input id="trusted-ask" className="field" value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="name@their-server.example" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoFocus />
+          <div className="mt-3 flex justify-end gap-2">
+            <button type="button" className="btn-secondary" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-primary" disabled={busy || !addr.trim()}>
+              Ask {g}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" className="btn-ghost -ml-3 mt-1 text-sm" onClick={() => setOpen(true)}>
+          Ask for {c.trust_removed ? 'someone else' : c.people.some((p) => p.trusted) ? 'a second one' : 'a trusted adult'}
+        </button>
+      )}
     </>
   )
 }

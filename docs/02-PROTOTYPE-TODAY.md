@@ -242,7 +242,7 @@ Children's accounts (spec §6.13; `internal/api/children_test.go`, `internal/xmp
 - **KD5. Stages:** friends of approved groups, paired servers, near-adult; a stricter stage closes what it no longer allows.
 - **KD6. Bridges and bots:** a portal waits, invited or not; opening one asks; a bridge can't add anyone new; bots that reach out need approval.
 - **KD7. Quiet hours:** no sending, editing, reacting or calling, nothing rings or is pushed, here and across servers; guardians and "always" people excepted; lifted for a night; weekends and clock changes.
-- **KD8. Trusted adult:** no guardian or admin blocks, removes or silences them, by any route; the child can.
+- **KD8. Trusted adult:** no ordinary setting blocks or silences them, by any route; a guardian or admin removes them at once by a separate request; the child is told who and when, whatever changes later, and can ask for someone else.
 - **KD9. Existing chats** are hidden, asked about and come back whole.
 - **KD10. A shared phone line:** a child calls, and is passed, only approved numbers.
 

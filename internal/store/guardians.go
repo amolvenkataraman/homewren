@@ -77,13 +77,31 @@ type Child struct {
 	People      []ChildPerson `json:"people"`
 	Groups      []ChildGroup  `json:"groups"`
 	Waiting     int           `json:"waiting"` // questions the guardians haven't answered
-	Log         []ChildLog    `json:"log"`
+	TrustAsks   []TrustAsk    `json:"trust_asks,omitempty"`
+	// The last trusted adult a guardian or admin removed, until there is a
+	// new one: the child is always told who did it, and when.
+	TrustRemoved *TrustRemoved `json:"trust_removed,omitempty"`
+	Log          []ChildLog    `json:"log"`
+}
+
+// TrustAsk is someone the child asked for as their trusted adult.
+type TrustAsk struct {
+	Person
+	Network string `json:"network"`
+	State   string `json:"state"` // asked | later
+}
+
+// TrustRemoved says who took a trusted adult away, and when.
+type TrustRemoved struct {
+	Person
+	By *Person   `json:"by"`
+	At time.Time `json:"at"`
 }
 
 // Approval is one question for a child's guardians.
 type Approval struct {
 	Child   Person        `json:"child"`
-	Kind    string        `json:"kind"` // person | group | paused
+	Kind    string        `json:"kind"` // person | group | paused | trusted
 	Conv    string        `json:"conv,omitempty"`
 	Title   *string       `json:"title,omitempty"`
 	People  []RequestFrom `json:"people"`             // who has to be approved
@@ -125,7 +143,7 @@ func writeLog(ctx context.Context, tx pgx.Tx, childID, by, what string, data any
 	if _, err := tx.Exec(ctx, `INSERT INTO child_log (child_id, by_user, what, data) VALUES ($1, $2, $3, $4)`, childID, by, what, raw); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `DELETE FROM child_log WHERE child_id=$1 AND id NOT IN (SELECT id FROM child_log WHERE child_id=$1 ORDER BY id DESC LIMIT 200)`, childID)
+	_, err = tx.Exec(ctx, `DELETE FROM child_log WHERE child_id=$1 AND what <> 'untrusted' AND id NOT IN (SELECT id FROM child_log WHERE child_id=$1 ORDER BY id DESC LIMIT 200)`, childID)
 	return err
 }
 
@@ -500,10 +518,10 @@ type PersonInput struct {
 	Addr    string `json:"addr"`
 	State   string `json:"state"`   // approved | later | blocked
 	Always  *bool  `json:"always"`  // reachable in quiet hours too
-	Trusted bool   `json:"trusted"` // a trusted adult: from now on only the child can change this
+	Trusted bool   `json:"trusted"` // a trusted adult: only RemoveTrusted, or the child, ends that
 }
 
-var errTrusted = herr.Forbiddenf("This is a trusted adult: only the child can remove them.")
+var errTrusted = herr.Forbiddenf("This is a trusted adult. Remove them as the trusted adult first: the child is told.")
 
 // SetChildPerson is a guardian deciding about one person.
 func (s *Store) SetChildPerson(ctx context.Context, by User, childAddr string, in PersonInput) error {
@@ -562,6 +580,11 @@ func (s *Store) setPerson(ctx context.Context, tx pgx.Tx, childID, by, key, name
 		childID, key, in.State, name, network, always, trusted, by); err != nil {
 		return err
 	}
+	if trusted {
+		if _, err := tx.Exec(ctx, `DELETE FROM child_trust_asks WHERE child_id=$1 AND addr=$2`, childID, key); err != nil {
+			return err
+		}
+	}
 	return writeLog(ctx, tx, childID, by, "person", map[string]any{"addr": key, "name": name, "state": in.State, "always": always, "trusted": trusted})
 }
 
@@ -610,12 +633,110 @@ func (s *Store) DropTrusted(ctx context.Context, child User, who string) error {
 	})
 }
 
+// RemoveTrusted is a guardian or admin taking a trusted adult away. It is
+// its own act, never a side effect of another setting, and works at once:
+// someone from outside is blocked, someone of the household is an ordinary
+// member of it again. The child is told who did it and when (TrustRemoved).
+func (s *Store) RemoveTrusted(ctx context.Context, by User, childAddr, who string) error {
+	id, addr, _, err := s.guardianFor(ctx, by, childAddr)
+	if err != nil {
+		return err
+	}
+	key, name, _, household, err := s.cleanPerson(ctx, id, who)
+	if err != nil { // an account that is gone, say
+		key, name, household = childKey(strings.ToLower(strings.TrimSpace(who))), "", false
+	}
+	return s.policyTx(ctx, id, addr, func(tx pgx.Tx) error {
+		state := PersonBlocked
+		if household {
+			state = PersonApproved
+		}
+		var known string
+		err := tx.QueryRow(ctx, `UPDATE child_people SET trusted=false, always=false, state=$3, decided_by=$4, decided_at=now()
+			WHERE child_id=$1 AND addr=$2 AND trusted RETURNING name`, id, key, state, by.ID).Scan(&known)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // removed already
+		}
+		if err != nil {
+			return err
+		}
+		if name == "" {
+			name = known
+		}
+		return writeLog(ctx, tx, id, by.ID, "untrusted", map[string]any{"addr": key, "name": name, "state": state})
+	})
+}
+
+// AskTrusted is the child asking their guardians for a trusted adult.
+func (s *Store) AskTrusted(ctx context.Context, child User, who string) error {
+	if !s.isChild(child.ID) {
+		return herr.NotFoundf("this isn't a child's account")
+	}
+	key, name, network, _, err := s.cleanPerson(ctx, child.ID, who)
+	if err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		c, err := s.childPolicyOf(ctx, tx, child.ID)
+		if err != nil || c == nil {
+			return err
+		}
+		switch p := c.people[key]; {
+		case p.trusted:
+			return nil
+		case p.state == PersonBlocked:
+			return ErrReach("Your guardians blocked this person.")
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO child_trust_asks (child_id, addr, name, network)
+			SELECT $1, $2, $3, $4 WHERE (SELECT count(*) FROM child_trust_asks WHERE child_id=$1) < $5
+			ON CONFLICT (child_id, addr) DO UPDATE SET asked_at=now(), refused_at=NULL WHERE child_trust_asks.refused_at < now() - $6::interval`,
+			child.ID, key, name, network, maxAsks, askAgain)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err // waiting, or answered today
+		}
+		return s.approvalNew(ctx, tx, child.ID)
+	})
+}
+
+// decideTrusted answers AskTrusted.
+func (s *Store) decideTrusted(ctx context.Context, by User, in DecisionInput) error {
+	id, addr, _, err := s.guardianFor(ctx, by, in.Child)
+	if err != nil {
+		return err
+	}
+	key, name, network, _, err := s.cleanPerson(ctx, id, in.Addr)
+	if err != nil {
+		return err
+	}
+	if in.Decision == "block" {
+		return herr.BadRequestf("answer approve or later")
+	}
+	return s.policyTx(ctx, id, addr, func(tx pgx.Tx) error {
+		var open bool
+		err := tx.QueryRow(ctx, `SELECT refused_at IS NULL FROM child_trust_asks WHERE child_id=$1 AND addr=$2 FOR UPDATE`, id, key).Scan(&open)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && !open {
+			return nil // answered already
+		}
+		if err != nil {
+			return err
+		}
+		if in.Decision == "approve" {
+			return s.setPerson(ctx, tx, id, by.ID, key, name, network, PersonInput{State: PersonApproved, Trusted: true})
+		}
+		if _, err := tx.Exec(ctx, `UPDATE child_trust_asks SET refused_at=now() WHERE child_id=$1 AND addr=$2`, id, key); err != nil {
+			return err
+		}
+		return writeLog(ctx, tx, id, by.ID, "trust_later", map[string]any{"addr": key, "name": name})
+	})
+}
+
 // DecisionInput is POST /approvals: a guardian's answer about a person
 // (addr) or a conversation that waits (conv).
 type DecisionInput struct {
 	Child    string `json:"child"`
 	Addr     string `json:"addr"`
 	Conv     string `json:"conv"`
+	Kind     string `json:"kind"`     // "trusted": the child asked for them as their trusted adult
 	Decision string `json:"decision"` // approve | later | block
 }
 
@@ -624,6 +745,9 @@ func (s *Store) DecideApproval(ctx context.Context, by User, in DecisionInput) e
 	state := map[string]string{"approve": PersonApproved, "later": PersonLater, "block": PersonBlocked}[in.Decision]
 	if state == "" {
 		return herr.BadRequestf("decision is approve, later or block")
+	}
+	if in.Kind == "trusted" {
+		return s.decideTrusted(ctx, by, in)
 	}
 	if in.Conv == "" {
 		return s.SetChildPerson(ctx, by, in.Child, PersonInput{Addr: in.Addr, State: state})
@@ -863,7 +987,7 @@ func (s *Store) childView(ctx context.Context, id, viewerID string) (*Child, err
 	for _, l := range log {
 		l.By = personOf(ctx, s.Pool, l.by)
 		var d map[string]any
-		if l.What == "person" && json.Unmarshal(l.Data, &d) == nil && d["name"] == "" {
+		if l.What != "group" && json.Unmarshal(l.Data, &d) == nil && d["name"] == "" {
 			if a, _ := d["addr"].(string); names[a] != "" {
 				d["name"] = names[a]
 				l.Data, _ = json.Marshal(d)
@@ -871,9 +995,45 @@ func (s *Store) childView(ctx context.Context, id, viewerID string) (*Child, err
 		}
 		c.Log = append(c.Log, l.ChildLog)
 	}
+	if err := s.trustView(ctx, id, c, names); err != nil {
+		return nil, err
+	}
 	list, err := s.approvalsOf(ctx, id)
 	c.Waiting = len(list)
 	return c, err
+}
+
+// trustView fills in what the child asked for and what was taken away.
+func (s *Store) trustView(ctx context.Context, id string, c *Child, names map[string]string) error {
+	rows, err := s.Pool.Query(ctx, `SELECT addr, name, network, CASE WHEN refused_at IS NULL THEN 'asked' ELSE 'later' END FROM child_trust_asks WHERE child_id=$1 ORDER BY asked_at DESC`, id)
+	if err != nil {
+		return err
+	}
+	if c.TrustAsks, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (TrustAsk, error) {
+		var x TrustAsk
+		err := r.Scan(&x.Addr, &x.DisplayName, &x.Network, &x.State)
+		return x, err
+	}); err != nil {
+		return err
+	}
+	var t TrustRemoved
+	var by *string
+	err = s.Pool.QueryRow(ctx, `SELECT coalesce(l.data->>'addr', ''), coalesce(l.data->>'name', ''), l.by_user, l.at FROM child_log l
+		WHERE l.child_id=$1 AND l.what='untrusted' AND l.by_user IS DISTINCT FROM $1
+		AND NOT EXISTS (SELECT 1 FROM child_log n WHERE n.child_id=$1 AND n.id > l.id AND n.what='person' AND n.data->>'trusted' = 'true')
+		ORDER BY l.id DESC LIMIT 1`, id).Scan(&t.Addr, &t.DisplayName, &by, &t.At)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if t.DisplayName == "" {
+		t.DisplayName = names[t.Addr]
+	}
+	t.By, t.At = personOf(ctx, s.Pool, by), t.At.UTC()
+	c.TrustRemoved = &t
+	return nil
 }
 
 // Approvals lists what waits for the viewer: the open questions about
@@ -995,6 +1155,21 @@ func (s *Store) approvalsOf(ctx context.Context, childID string) ([]Approval, er
 		if !listed[x.f.Addr] {
 			out = append(out, Approval{Child: child, Kind: "person", People: []RequestFrom{x.f}, AskedBy: localOnly(personOf(ctx, s.Pool, x.by)), At: x.at.UTC()})
 		}
+	}
+	rows, err = s.Pool.Query(ctx, `SELECT addr, name, network, asked_at FROM child_trust_asks WHERE child_id=$1 AND refused_at IS NULL ORDER BY asked_at DESC`, childID)
+	if err != nil {
+		return nil, err
+	}
+	trust, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (arow, error) {
+		var x arow
+		err := r.Scan(&x.f.Addr, &x.f.DisplayName, &x.f.Network, &x.at)
+		return x, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range trust {
+		out = append(out, Approval{Child: child, Kind: "trusted", People: []RequestFrom{x.f}, AskedBy: &child, At: x.at.UTC()})
 	}
 	return out, nil
 }
