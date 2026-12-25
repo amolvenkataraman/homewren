@@ -138,8 +138,8 @@ export function requestLine(r: RequestInfo): string {
 /** What each reach means, for admins and the person themselves. */
 export const REACH_TEXT: Record<Reach, string> = {
   local: 'People on this server only',
-  verified: 'Also people on paired servers',
-  servers: 'Also people on other servers, no bridges',
+  verified: 'People here and on paired servers',
+  servers: 'People here and on other servers, no bridges',
   open: 'Everyone, bridged networks too',
 }
 

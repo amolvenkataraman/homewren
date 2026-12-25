@@ -62,8 +62,8 @@ object Reaches {
 
     fun label(value: String?): String = when (value) {
         LOCAL -> "People on this server only"
-        VERIFIED -> "Also people on paired servers"
-        SERVERS -> "Also people on other servers, no bridges"
+        VERIFIED -> "People here and on paired servers"
+        SERVERS -> "People here and on other servers, no bridges"
         else -> "Everyone, bridged networks too"
     }
 

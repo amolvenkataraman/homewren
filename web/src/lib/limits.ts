@@ -13,8 +13,8 @@ export const REACHES: Reach[] = ['local', 'verified', 'servers', 'open']
 export const FRIEND: { reach: Reach; limits: Limits } = { reach: 'verified', limits: { links: 'off', new_per_day: 5, per_hour: 60 } }
 
 export const RULES: { value: '' | 'home' | 'off'; name: string }[] = [
-  { value: '', name: 'With everyone they can talk to' },
-  { value: 'home', name: 'Only with people on this server' },
+  { value: '', name: 'Everyone they can talk to' },
+  { value: 'home', name: 'This server only' },
   { value: 'off', name: 'Off' },
 ]
 

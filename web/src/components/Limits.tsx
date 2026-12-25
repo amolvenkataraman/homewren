@@ -82,9 +82,9 @@ export function LimitFields({ value, onChange }: { value: Limits; onChange: (l: 
     )
   }
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
+    <div className="grid gap-3 sm:grid-cols-2 lg:gap-x-5">
       {rule('calls', 'Calls')}
-      {rule('files', 'Attachments, sent and opened')}
+      {rule('files', 'Attachments')}
       {count('new_per_day', 'New people outside, a day', 'People on other servers they write to first. 0: only answer.')}
       {count('per_hour', 'Messages outside, an hour', 'To chats with someone who isn’t on this server.')}
       <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm sm:col-span-2">

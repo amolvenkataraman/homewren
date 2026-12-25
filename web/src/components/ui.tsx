@@ -290,7 +290,8 @@ export function Floating({ show, className, children, ...rest }: { show: string 
   }, [show])
   useEffect(() => {
     const el = ref.current
-    if (!el || typeof el.showPopover !== 'function') return
+    // Its dialog may just have closed and left the page: find() puts this elsewhere, then this runs again.
+    if (!el?.isConnected || typeof el.showPopover !== 'function') return
     if (el.matches(':popover-open')) el.hidePopover()
     if (show) el.showPopover() // shown again: back on top
   }, [show, host])

@@ -6,7 +6,7 @@
 // list (spec §5.4: refused and warning hosts; built-ins are locked, admins
 // may add their own).
 
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, updateSessionUser } from '../lib/api'
 import { S, presenceFor, rememberUsers, setMe, useStore } from '../lib/store'
 import { peopleOnly, stateText } from '../lib/presence'
@@ -116,9 +116,9 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
       await patch(u, { admin: true }, `${u.display_name || u.addr} is now an admin.`)
     }
   }
-  // Reach (spec §6.10): lowering it makes the account leave conversations
+  // Reach and limits (spec §6.10, §6.15): lowering reach makes the account leave conversations
   // with people now outside it, so ask first and say what happened.
-  async function setReach(u: AdminUser, reach: Reach | undefined, limits?: Limits) {
+  async function setReach(u: AdminUser, reach: Reach | undefined, limits: Limits) {
     const lower = !!reach && REACHES.indexOf(reach) < REACHES.indexOf(u.reach || 'open')
     if (lower) {
       const ok = await confirmAction({
@@ -127,16 +127,18 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
         action: 'Change reach',
         danger: true,
       })
-      if (!ok) return
+      if (!ok) return false
     }
     setBusy(u.addr)
     try {
-      const out = await api<AdminUser>('PATCH', `/admin/users/${enc(u.addr)}`, { body: { ...(reach && reach !== u.reach && { reach }), ...(limits && { limits }) } })
+      const out = await api<AdminUser>('PATCH', `/admin/users/${enc(u.addr)}`, { body: { ...(reach && reach !== u.reach && { reach }), limits } })
       const n = out.left?.length || 0
       toast(n ? `${u.display_name || u.addr} left ${n} ${n === 1 ? 'conversation' : 'conversations'}.` : `Changed for ${u.display_name || u.addr}.`, 'info')
       await load()
+      return true
     } catch (err) {
       showError(err)
+      return false
     } finally {
       setBusy('')
     }
@@ -213,7 +215,8 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
           </thead>
           <tbody className="divide-y divide-line">
             {users.map((u) => (
-              <tr key={u.id} className={u.disabled ? 'opacity-60' : ''}>
+              <Fragment key={u.id}>
+              <tr className={u.disabled ? 'opacity-60' : ''}>
                 <td className="px-3 py-2">
                   <div className="flex items-center gap-2.5">
                     <MarkedAvatar name={u.display_name || u.addr} seed={u.addr} url={u.avatar_url} size="sm" mark={null} ring={RING.panel} presence={presenceFor(u)} />
@@ -241,25 +244,11 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
                       }}
                     />
                   )}
-                  {limitsFor === u.addr ? (
-                    <div className="mt-2 max-w-xl">
-                      <LimitsForm
-                        reach={isChild(u) ? undefined : u.reach}
-                        limits={u.limits || {}}
-                        onCancel={() => setLimitsFor(null)}
-                        onSave={async (reach, limits) => {
-                          await setReach(u, reach, limits)
-                          setLimitsFor(null)
-                        }}
-                      />
-                    </div>
-                  ) : (
-                    u.kind !== 'bot' && (
-                      <>
-                        {u.reach && !isChild(u) && u.reach !== 'open' && <p className="mt-1.5 text-xs text-muted">Can talk to: {REACH_TEXT[u.reach]}</p>}
-                        <LimitNote limits={u.limits} />
-                      </>
-                    )
+                  {limitsFor !== u.addr && u.kind !== 'bot' && (
+                    <>
+                      {u.reach && !isChild(u) && u.reach !== 'open' && <p className="mt-1.5 text-xs text-muted">Can talk to: {REACH_TEXT[u.reach].toLowerCase()}</p>}
+                      <LimitNote limits={u.limits} />
+                    </>
                   )}
                   {resetFor === u.addr && (
                     <ResetPassword
@@ -298,6 +287,21 @@ function People({ onLostAdmin, onBridges }: { onLostAdmin: () => void; onBridges
                   )}
                 </td>
               </tr>
+              {limitsFor === u.addr && (
+                <tr className="!border-t-0">
+                  <td colSpan={5} className="px-3 pb-3">
+                    <LimitsForm
+                      reach={isChild(u) ? undefined : u.reach}
+                      limits={u.limits || {}}
+                      onCancel={() => setLimitsFor(null)}
+                      onSave={async (reach, limits) => {
+                        if (await setReach(u, reach, limits)) setLimitsFor(null) // else what was typed stays
+                      }}
+                    />
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>
