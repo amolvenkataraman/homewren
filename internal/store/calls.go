@@ -454,8 +454,14 @@ func (s *Store) StartCall(ctx context.Context, me User, deviceID, convID, kind, 
 		if err == nil {
 			return s.updateCall(ctx, tx, live, res, func(k *callRow) error {
 				res.Addr = s.addr(me.Addr, k.Fed)
+				if err := s.joinQuiet(ctx, tx, me.ID, k.Conv, k.ID, k.CallerID); err != nil {
+					return err
+				}
 				return joinCall(k, me.ID, res)
 			})
+		}
+		if err := s.checkQuiet(ctx, tx, me.ID, convID); err != nil { // spec §6.13
+			return err
 		}
 		var br *bridgeCall
 		if remote, remoteLP, err := bridgedDirect(ctx, tx, convID); err != nil {
@@ -483,6 +489,11 @@ func (s *Store) StartCall(ctx context.Context, me User, deviceID, convID, kind, 
 		}
 		if br != nil {
 			if err := saveBridgeCall(ctx, tx, callID, br); err != nil {
+				return err
+			}
+		}
+		if br == nil {
+			if err := s.hushCall(ctx, tx, convID, callID, me.ID, others == 1); err != nil {
 				return err
 			}
 		}
@@ -528,8 +539,11 @@ func joinCall(k *callRow, userID string, res *CallResult) error {
 
 // JoinCall answers or rejoins a call in progress.
 func (s *Store) JoinCall(ctx context.Context, me User, callID string) (*CallResult, error) {
-	return s.withCall(ctx, callID, me.ID, func(_ pgx.Tx, k *callRow, _ string, res *CallResult) error {
+	return s.withCall(ctx, callID, me.ID, func(tx pgx.Tx, k *callRow, _ string, res *CallResult) error {
 		res.Addr = s.addr(me.Addr, k.Fed)
+		if err := s.joinQuiet(ctx, tx, me.ID, k.Conv, k.ID, k.CallerID); err != nil {
+			return err
+		}
 		return joinCall(k, me.ID, res)
 	})
 }
@@ -553,7 +567,7 @@ func (s *Store) DeclineCall(ctx context.Context, me User, callID string) (*CallR
 		}
 		var waiting bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM members WHERE conv_id=$1 AND left_seq IS NULL AND hold IS NULL
-			AND user_id <> $2 AND NOT (user_id = ANY($3)))`, k.Conv, k.CallerID, k.Declined).Scan(&waiting); err != nil {
+			AND user_id <> $2 AND NOT (user_id = ANY($3)) AND NOT (user_id = ANY((SELECT hushed FROM calls WHERE id=$4)::text[])))`, k.Conv, k.CallerID, k.Declined, k.ID).Scan(&waiting); err != nil {
 			return err
 		}
 		if !waiting {
@@ -697,7 +711,7 @@ func (s *Store) CurrentCall(ctx context.Context, viewerID, convID string) (*Call
 // liveCallsOf returns the calls in progress in the viewer's current conversations.
 func (s *Store) liveCallsOf(ctx context.Context, q querier, viewerID string) ([]*Call, error) {
 	rows, err := q.Query(ctx, `SELECT k.id FROM calls k JOIN members mb ON mb.conv_id = k.conv_id
-		WHERE mb.user_id=$1 AND mb.left_seq IS NULL AND mb.hold IS NULL AND k.state <> 'ended' ORDER BY k.id`, viewerID)
+		WHERE mb.user_id=$1 AND mb.left_seq IS NULL AND mb.hold IS NULL AND k.state <> 'ended' AND NOT ($1 = ANY(k.hushed)) ORDER BY k.id`, viewerID)
 	if err != nil {
 		return nil, err
 	}

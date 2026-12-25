@@ -234,5 +234,17 @@ Status outside the server (spec §6.12, §10.3, §12.10, §14.3; `TestMS1…Test
 - **MX2. Gateways:** a yellow gateway gets its owner's combined presence, a red one never.
 - **Matrix:** states map to `online`, `unavailable` and `offline`; a room with a listed server silences it; stopping, and starting after a crash, says offline.
 
+Children's accounts (spec §6.13; `internal/api/children_test.go`, `internal/xmpp/children_test.go`, `internal/store/quiet_test.go`):
+- **KD1. Marking:** only an admin marks an account, with a stage and guardians; a guardian changes it and nobody else can; the child reads the rules and the log; self-registration is closed; it can be ended.
+- **KD2. A stranger writes** (HCP, XMPP): the guardians are asked without the text, the child hears only that someone waits; approve, not now, block; family only asks nobody.
+- **KD3. The child writes to someone new** (HCP, XMPP): `approval.needed`, and no other server is contacted before the yes.
+- **KD4. Groups:** adding someone new beside a child, or a child beside someone new, needs approval; a group elsewhere waits; someone joining there hides it until answered.
+- **KD5. Stages:** friends of approved groups, paired servers, near-adult; a stricter stage closes what it no longer allows.
+- **KD6. Bridges and bots:** a portal waits, invited or not; opening one asks; a bridge can't add anyone new; bots that reach out need approval.
+- **KD7. Quiet hours:** no sending, editing, reacting or calling, nothing rings or is pushed, here and across servers; guardians and "always" people excepted; lifted for a night; weekends and clock changes.
+- **KD8. Trusted adult:** no guardian or admin blocks, removes or silences them, by any route; the child can.
+- **KD9. Existing chats** are hidden, asked about and come back whole.
+- **KD10. A shared phone line:** a child calls, and is passed, only approved numbers.
+
 ## Definition of done
 All acceptance tests pass, `go vet` and `go test ./...` are clean, `docker compose up` (or `podman-compose up` on the dev laptop) starts a working server from scratch, and the README says how to run it.

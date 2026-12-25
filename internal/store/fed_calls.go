@@ -212,6 +212,9 @@ func (s *Store) applyFedCall(ctx context.Context, tx pgx.Tx, convID, peer string
 		if c.State == CallEnded {
 			return nil // it came and went while this server was away: its log message says so
 		}
+		if err := s.hushCall(ctx, tx, convID, c.ID, caller, false); err != nil {
+			return err
+		}
 		r := &CallResult{CallerID: caller, Started: true}
 		if r.Call, err = s.loadCall(ctx, tx, c.ID); err != nil {
 			return err

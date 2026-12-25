@@ -68,4 +68,19 @@ func (s *Server) reachOpen(ctx context.Context, userID string) bool {
 	return err == nil && r == store.ReachOpen
 }
 
+// farOK is reachOpen for one address elsewhere. A child whose guardians
+// decide (spec §6.13) sends nothing past the conversations of this server,
+// not even a query, except to people already approved; and nobody's quiet
+// hours end at a room on another server.
+func (s *Server) farOK(ctx context.Context, userID string, to jid) bool {
+	if !s.reachOpen(ctx, userID) || s.st.QuietNow(ctx, userID) {
+		return false
+	}
+	if !s.st.Guarded(ctx, userID) {
+		return true
+	}
+	ok, _, err := s.st.ChildAdmits(ctx, userID, "xmpp:"+to.bare())
+	return err == nil && ok && to.local != ""
+}
+
 const reachClosedText = "Your account can only talk to people on this server or on paired servers."

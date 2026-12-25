@@ -36,15 +36,19 @@ type Store struct {
 	// convsUpdated is told which conversations got conv.updated outside a
 	// request (a peer's features or trust changed: fed.go retierDomain), so
 	// clients can be woken. SetConvsUpdated.
-	convsUpdated atomic.Pointer[func([]string)]
-	bridges      atomic.Pointer[bridgeReg]                  // Bridges profile: every bridge, by id and by its own user (bridges.go)
-	reachChanged atomic.Pointer[func(userID, reach string)] // SetReachChanged
-	opens        opens                                      // Bridges profile: open-chat requests waiting for bridges (bridges_open.go)
-	bots         atomic.Pointer[botReg]                     // Bots profile: every bot, by user id and username (bots.go)
-	fedEchoes    sync.Map                                   // message ids our people sent to a host, expected back in its feed (fed.go)
-	bridgeLive   atomic.Pointer[func(userID string) bool]   // SetBridgeLive
-	shareHook    atomic.Pointer[func()]                     // SetShareChanged (mirror.go)
-	ephTxns      ephTxns                                    // persist:false sends seen lately, by (device, txn) (ephemeral.go)
+	convsUpdated  atomic.Pointer[func([]string)]
+	bridges       atomic.Pointer[bridgeReg]                  // Bridges profile: every bridge, by id and by its own user (bridges.go)
+	reachChanged  atomic.Pointer[func(userID, reach string)] // SetReachChanged
+	opens         opens                                      // Bridges profile: open-chat requests waiting for bridges (bridges_open.go)
+	bots          atomic.Pointer[botReg]                     // Bots profile: every bot, by user id and username (bots.go)
+	fedEchoes     sync.Map                                   // message ids our people sent to a host, expected back in its feed (fed.go)
+	bridgeLive    atomic.Pointer[func(userID string) bool]   // SetBridgeLive
+	shareHook     atomic.Pointer[func()]                     // SetShareChanged (mirror.go)
+	kids          atomic.Pointer[kidSet]                     // the children's accounts (children.go)
+	toTell        sync.Map                                   // open transactions -> guardians to tell once they commit
+	approvalAsked atomic.Pointer[func(guardians []string)]   // SetApprovalAsked
+	childChanged  atomic.Pointer[func(userIDs []string)]     // SetChildChanged
+	ephTxns       ephTxns                                    // persist:false sends seen lately, by (device, txn) (ephemeral.go)
 
 	// FirstUserAdmin: the first account to sign up becomes the admin. Set
 	// before Init, only for a server nobody else can reach
@@ -164,7 +168,13 @@ func (s *Store) Init(ctx context.Context, publicURL string) error {
 	if err := s.loadBots(ctx, s.Pool); err != nil {
 		return err
 	}
-	return s.loadSettings(ctx)
+	if err := s.loadSettings(ctx); err != nil {
+		return err
+	}
+	if err := s.loadKids(ctx, s.Pool); err != nil {
+		return err
+	}
+	return s.SettleChildren(ctx)
 }
 
 // Federation states of a conversation.
@@ -222,12 +232,25 @@ func (s *Store) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	defer s.tellGuardians(tx, false) // nothing left to tell after a commit
 	if err := fn(tx); err != nil {
+		var a *askErr // a child's guardians must say yes first: ask them (children.go)
+		if errors.As(err, &a) && len(a.asks) > 0 {
+			tx.Rollback(context.WithoutCancel(ctx))
+			if e := s.recordAsks(context.WithoutCancel(ctx), a.asks); e != nil {
+				return e
+			}
+			a.asks = nil
+		}
 		return err
 	}
 	// A caller that gives up now must not leave it unknown whether this
 	// happened: the commit is always seen through.
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	return tx.Commit(cctx)
+	if err := tx.Commit(cctx); err != nil {
+		return err
+	}
+	s.tellGuardians(tx, true)
+	return nil
 }

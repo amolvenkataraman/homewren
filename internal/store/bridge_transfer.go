@@ -109,6 +109,11 @@ func (s *Store) TransferCall(ctx context.Context, me User, callID, to, mode stri
 			return nil, nil, err
 		}
 	}
+	if until, quiet, err := s.quietFor(ctx, s.Pool, target.ID, conv, me.ID); err != nil {
+		return nil, nil, err
+	} else if quiet {
+		return nil, nil, errQuiet(displayOf(ctx, s.Pool, target.ID)+" has", until)
+	}
 	convs, err := s.callConvs(ctx, callID)
 	if err != nil {
 		return nil, nil, err

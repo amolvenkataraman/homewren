@@ -64,6 +64,8 @@ func newBridgeLimit(cfg config.Config) *limit.Limiter {
 func bridgeDenied(pattern string) bool {
 	_, path, _ := strings.Cut(pattern, " ")
 	switch {
+	case childAPI(pattern):
+		return true
 	case strings.HasPrefix(path, "/v1/auth/"), path == "/v1/me/password", strings.HasPrefix(path, "/v1/me/devices"),
 		strings.HasPrefix(path, "/v1/push/"), strings.HasPrefix(path, "/v1/admin/"), strings.HasPrefix(path, "/v1/me/bridges"),
 		strings.HasPrefix(path, "/v1/calls/"), path == "/v1/conversations/{id}/call", strings.HasPrefix(path, "/v1/me/lines"), path == "/v1/users", path == "/v1/lookup", path == "/v1/addresses":

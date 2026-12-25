@@ -79,7 +79,7 @@ func (ss *session) handleIQ(iq *Element) {
 			ss.iqErr(iq, "cancel", "not-allowed", err.Error())
 			return
 		}
-		if !s.reachOpen(ss.ctx, ss.user.ID) {
+		if !s.farOK(ss.ctx, ss.user.ID, to) {
 			ss.iqErr(iq, "cancel", "not-allowed", reachClosedText)
 			return
 		}

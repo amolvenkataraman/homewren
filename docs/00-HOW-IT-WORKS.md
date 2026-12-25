@@ -32,6 +32,7 @@ Everything else works the same way: edits, reactions, read markers, people joini
 - **Owners** of a group add and remove people. If the last owner leaves, the person who has been there longest takes over.
 - **Admins** manage accounts, settings, and which bridges and bots may run. The first admin is made on the server with `hcpd -create-admin <name>`.
 - **Reach** is set for each account: only this server, approved servers, or anyone. Messages from strangers wait as requests.
+- **Children's accounts** have guardians, who say yes to anyone new from outside, on every network, and set quiet hours. The child reads the same rules. Guardians see who, never what was written.
 
 ## The lock
 Each conversation shows the worst thing on its path:

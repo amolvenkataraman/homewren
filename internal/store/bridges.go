@@ -654,6 +654,9 @@ func (s *Store) bridgeOwner(ctx context.Context, q querier, addr string) (User, 
 // (*<net>/<owner>, kind bot) and its one device, whose token hash is given.
 // approve is whether an admin approves the refused hosts it reaches.
 func (s *Store) CreateBridge(ctx context.Context, owner User, in BridgeInput, tokenHash []byte, approve bool) (*Bridge, error) {
+	if err := s.mayLink(ctx, owner.ID); err != nil { // a child's account (spec §6.13)
+		return nil, err
+	}
 	if !ids.ValidNet(in.Net) {
 		return nil, herr.BadRequestf("net is 1-32 characters: a-z, 0-9, hyphen")
 	}
@@ -1422,6 +1425,9 @@ func (s *Store) CreatePortal(ctx context.Context, b *Bridge, in PortalInput) (*C
 		// is a local person, and a bridge never links two outsiders. (Checked
 		// before a request holds the owner: they own it, pending their answer.)
 		if err := s.checkRelay(ctx, tx, convID, true, "no such portal"); err != nil {
+			return err
+		}
+		if done, err := s.holdChildPortal(ctx, tx, convID, owner.ID, order); err != nil || done && len(order) > 0 {
 			return err
 		}
 		if inviter == "" && in.InvitedByNetwork {

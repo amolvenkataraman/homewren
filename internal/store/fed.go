@@ -121,7 +121,7 @@ func (s *Store) SaveFedPeer(ctx context.Context, p FedPeer) error {
 		p.Trust = TrustPaired
 	}
 	// Pairing an open peer turns its conversations from yellow to green.
-	return s.retierDomain(ctx, p.Domain, func(tx pgx.Tx) error {
+	err := s.retierDomain(ctx, p.Domain, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO fed_peers (domain, url, key, sas, trust, key_expires) VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (domain) DO UPDATE SET url=EXCLUDED.url, key=EXCLUDED.key, sas=EXCLUDED.sas, trust=EXCLUDED.trust,
 				key_expires=EXCLUDED.key_expires, status = CASE WHEN EXCLUDED.trust = 'paired' THEN 'paired' ELSE fed_peers.status END
@@ -139,6 +139,10 @@ func (s *Store) SaveFedPeer(ctx context.Context, p FedPeer) error {
 		_, err = tx.Exec(ctx, `UPDATE users SET trust=$2 WHERE domain=$1 AND network='hcp' AND trust <> $2`, p.Domain, p.Trust)
 		return err
 	})
+	if err == nil && p.Trust == TrustPaired {
+		err = s.SettleChildren(ctx) // a child may be allowed a paired server's people
+	}
+	return err
 }
 
 // SetFedPeerStatus pauses (disabled) or resumes (paired) a peer.
@@ -151,6 +155,9 @@ func (s *Store) SetFedPeerStatus(ctx context.Context, domain, status string) err
 	if err == nil && tag.RowsAffected() == 0 {
 		return herr.NotFoundf("no such peer")
 	}
+	if err == nil {
+		err = s.SettleChildren(ctx) // a child may have been allowed that server's people
+	}
 	return err
 }
 
@@ -160,6 +167,9 @@ func (s *Store) DeleteFedPeer(ctx context.Context, domain string) error {
 	s.shareChanged()
 	if err == nil && tag.RowsAffected() == 0 {
 		return herr.NotFoundf("no such peer")
+	}
+	if err == nil {
+		err = s.SettleChildren(ctx) // a child may have been allowed that server's people
 	}
 	return err
 }
@@ -1409,7 +1419,7 @@ func (s *Store) CreateReplica(ctx context.Context, peer string, c *Conversation,
 			if err != nil {
 				return err
 			}
-			out := false
+			out, wait := false, false
 			for _, o := range mems {
 				if !o.remote {
 					continue
@@ -1418,9 +1428,22 @@ func (s *Store) CreateReplica(ctx context.Context, peer string, c *Conversation,
 				if err != nil {
 					return err
 				}
-				if !covers(me.reach, op) {
+				if me.child != nil {
+					// A child's guardians decide about everyone in it (spec §6.13).
+					switch me.child.firstContact(me.judge(op, c.ID), c.ID) {
+					case Request:
+						wait = wait || me.judge(op, c.ID) == judgeAsk
+						continue
+					case Allow:
+						continue
+					}
+				}
+				if !me.admits(op, c.ID) {
 					out = true
 				}
+			}
+			if wait && !out {
+				hold = HoldRequest
 			}
 			if out {
 				hold = HoldRefused
@@ -1622,6 +1645,9 @@ func (s *Store) ApplyFedEvent(ctx context.Context, peer string, e Event) (*Appli
 		}
 		return nil // other types don't cross servers
 	})
+	if err == nil && e.Type == "member.removed" {
+		s.unpause(ctx, convID) // whom a child's guardians were asked about may be gone
+	}
 	return res, err
 }
 

@@ -63,6 +63,21 @@ func (s *Store) PushTargets(ctx context.Context, convID string, f PushFilter) ([
 	})
 }
 
+// PushTargetsOf lists the subscribed, active devices of these people.
+func (s *Store) PushTargetsOf(ctx context.Context, users []string) ([]PushTarget, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT d.user_id, p.device_id, p.endpoint, p.p256dh, p.auth
+		FROM users u JOIN devices d ON d.user_id = u.id AND d.revoked_at IS NULL JOIN push_subscriptions p ON p.device_id = d.id
+		WHERE u.id = ANY($1) AND u.disabled_at IS NULL`, users)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (PushTarget, error) {
+		var t PushTarget
+		err := r.Scan(&t.UserID, &t.DeviceID, &t.Endpoint, &t.P256dh, &t.Auth)
+		return t, err
+	})
+}
+
 // PushResult records a delivery: gone deletes the subscription, ok resets the
 // failure count. After 50 failures in a row the subscription is dropped.
 func (s *Store) PushResult(ctx context.Context, deviceID, endpoint string, ok, gone bool) error {

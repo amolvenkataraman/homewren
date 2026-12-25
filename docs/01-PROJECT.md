@@ -29,7 +29,7 @@ It's two things:
 - Federation is not all-or-nothing. Every outside server must be **paired** (Nilaya Link / Kith pairing), and **every account has its own reach**.
 - A trust ladder for children (example ages): about 9, parents, grandparents, aunts, uncles and approved cousins → about 11, plus approved friends → about 13, any paired server → about 15, open federation with a requests inbox → adult, full account.
 - Policy is enforced on the server for every protocol at once, so a modified client can't get around it.
-- Planned: separate **reach** (who they can talk to) from **reading** (what parents see), so reading can loosen with age. Consider a small set of channels parents can't read or block (a kids' helpline, one trusted adult outside the home), named at setup.
+- **Reach** (who they can talk to) is separate from **reading** (what parents see). Reach is built: children's accounts with four stages, guardians' approvals, quiet hours and a trusted adult whom parents' controls can't block (spec §6.13). Parents are shown no messages; the admin can read everything, as for everyone. A channel the admin can't read either (a kids' helpline) would need the optional end-to-end encrypted chats.
 - Prior art: Snikket's "limited" accounts block sending to other servers but still receive from them.
 
 ## Decisions already made

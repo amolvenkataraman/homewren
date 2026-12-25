@@ -364,6 +364,9 @@ func cleanReads(r *string) (string, error) {
 // bot, no password) and one device whose token hash is given. Who may make
 // bots is the bots setting (everyone, admins, off).
 func (s *Store) CreateBot(ctx context.Context, owner User, in BotInput, tokenHash []byte) (*Bot, error) {
+	if err := s.mayLink(ctx, owner.ID); err != nil { // a child's account (spec §6.13)
+		return nil, err
+	}
 	switch s.Settings().Bots {
 	case "off":
 		return nil, herr.Forbiddenf("this server doesn't allow new bots")
@@ -590,7 +593,7 @@ func (s *Store) changeBot(ctx context.Context, b *Bot, change func(tx pgx.Tx) er
 	}
 	res.Bot = s.botForViewer(res.Bot, "")
 	res.Bot.Left = left
-	return res, nil
+	return res, s.SettleChildren(ctx) // a bot that now reaches other hosts is someone new to a child
 }
 
 // UpdateBot changes one of the owner's bots. reads can change only while
@@ -1275,6 +1278,9 @@ func (s *Store) Invoke(ctx context.Context, me User, deviceID, convID string, in
 	if cmd == nil {
 		return "", false, "", herr.BadRequestf(b.DisplayName + " has no command /" + in.Name)
 	}
+	if err := s.checkQuiet(ctx, s.Pool, me.ID, convID); err != nil {
+		return "", false, "", err
+	}
 	fed, err := convFed(ctx, s.Pool, convID)
 	if err != nil {
 		return "", false, "", err
@@ -1355,6 +1361,9 @@ func (s *Store) Press(ctx context.Context, me User, deviceID, msgID, action stri
 		return "", "", "", err
 	} else if !ok {
 		return "", "", "", herr.NotFoundf("no such message")
+	}
+	if err := s.checkQuiet(ctx, s.Pool, me.ID, convID); err != nil {
+		return "", "", "", err
 	}
 	var list []Action
 	json.Unmarshal(actions, &list)

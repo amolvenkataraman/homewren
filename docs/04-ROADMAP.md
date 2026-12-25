@@ -2,7 +2,8 @@
 
 ## Where it stands (24 December 2026)
 - **Done:** phases 0 to 3, bridges and bots (4), phone numbers through a provider (5), call recording (6), and Matrix as a built-in bridge to an existing account (7).
-- **Next:** parental controls; a real phone number and real XMPP apps to test with.
+- **Children's accounts** (spec §6.13): server and web app; the Android app shows the server's refusals as text and has no screens for them yet.
+- **Next:** a real phone number and real XMPP apps to test with.
 - **Later, or not planned:** WhatsApp, Signal and Telegram bridges, SMS through your own phone, a desktop app, being a full Matrix homeserver (7a, 7b).
 
 The plan below is as it was made.

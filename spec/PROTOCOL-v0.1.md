@@ -28,7 +28,7 @@ The key words MUST, SHOULD and MAY are as in RFC 2119. "HCP" is a working name.
 | Lines | Phone numbers as first-class objects (relay phone or provider) | MAY |
 | Bridges | A separate program, set up for one person, mirrors their chats on another network (§10) | MAY |
 | Bots | Accounts driven by programs: commands, buttons, webhooks; read only what they need (§11) | MAY |
-| Policy | Account trust levels, requests inbox, guardian approval | MAY |
+| Policy | Account trust levels, requests inbox (§6.10), children's accounts (§6.13) | MAY |
 | Presence | Online, idle, do not disturb and invisible, among the people on one server, and to people they chat with elsewhere over a yellow lock or better (§6.12) | MAY |
 | XMPP | XMPP apps sign in as the server's users: chats, groups as rooms, archive, carbons, uploads; with open federation, contacts and rooms on other XMPP servers (§14) | MAY |
 
@@ -269,7 +269,7 @@ Principle 10 is enforced with a shared list and two actions.
 
 `kind` is `person`, `bot` (§11) or `bridged` (§10); absent means `person`. A bot adds `bot: {owner, about, public, reads, reaches}`, and a bridged user adds `bridged: {net, remote}`. Apps mark bots and bridged people wherever they show a name.
 
-`GET /me` adds `admin` (bool) and `reach` (§6.10). Clients show avatars with `avatar_url`, a signed thumbnail URL the server adds wherever it returns a User. Conversation members carry `avatar` and `avatar_url` too.
+`GET /me` adds `admin` (bool), `reach` (§6.10) and `child: true` for a child's account (§6.13). Clients show avatars with `avatar_url`, a signed thumbnail URL the server adds wherever it returns a User. Conversation members carry `avatar` and `avatar_url` too.
 
 `addr` is in the form for its context (§3.2).
 
@@ -394,7 +394,7 @@ Push wakes a device; it never carries message content. It goes only to a push di
 - `GET /admin/users` → `[{id, addr, display_name, kind?, admin, disabled, reach, created_at, last_seen, devices}]`: this server's people and bots (`kind: "bot"`). Bridged people and bridges' own users are not accounts to manage here: an admin sees them with their bridges (§10.1, `GET /admin/bridges`). People on other servers aren't listed either.
 - `POST /admin/users` `{username, password, display_name?, admin?, reach?}` → `201`. Works when registration is closed. `reach` (§6.10) defaults to `open`.
 - `PATCH /admin/users/{addr}` `{display_name?, admin?, disabled?, password?, reach?}`. Disabling revokes the account's tokens and push subscriptions. A server MUST refuse to remove or disable its last admin (`forbidden`). Lowering `reach` makes the account leave every conversation now outside it, with `member.removed`; the answer lists them in `left: [{id, title}]`. Raising it changes nothing retroactively. Only people have a reach (`bad_request` for bots and bridged users). `admin`, `disabled` and `password` don't apply to bots either (`bad_request`): `PATCH /admin/bots/{addr}` manages those (§11).
-- `GET /admin/settings` and `PATCH /admin/settings` `{registration: "open"|"closed", group_limit, call_recording: "anyone"|"starter"|"off"}`. Group limit is 2 to 500; lowering it doesn't remove anyone. `call_recording` says who may record a call (§6.9); on a call through a bridge (§10.11) the `starter` is the person here who is in it, also when the call came from outside. There is no setting that records calls by itself, and none that hides a recording from the people in it.
+- `GET /admin/settings` and `PATCH /admin/settings` `{registration: "open"|"closed", group_limit, call_recording: "anyone"|"starter"|"off", time_zone}`. `time_zone` is the household's (an IANA name), for quiet hours (§6.13). Group limit is 2 to 500; lowering it doesn't remove anyone. `call_recording` says who may record a call (§6.9); on a call through a bridge (§10.11) the `starter` is the person here who is in it, also when the call came from outside. There is no setting that records calls by itself, and none that hides a recording from the people in it.
 - Every other endpoint answers `forbidden` to non-admins.
 
 ### 6.9 Calls (Calls profile)
@@ -581,6 +581,42 @@ Bots and bridges get `forbidden` from all of them.
 
 **XMPP** apps take part as devices and see the combined presence (§14.3).
 
+### 6.13 Children's accounts (Policy profile)
+An admin can mark an account as a child's and name its **guardians**, one to six people on this server. They decide who from outside the child may talk to, and when it is quiet. The child reads the same rules. All of it is enforced by the server at the same places as reach (§6.10), so it holds for HCP, other servers, XMPP and bridges alike, whatever app the child uses.
+
+- **Who, not what.** This section is about *reach*. It gives nobody the text of a message: approvals name the person, the network, a group's title and how many messages wait, never what they say. A server's admin can read everything on it, as for every account; apps MUST NOT tell a child otherwise.
+- **The stage** sets the defaults, and a guardian can change each one:
+
+| `stage` | Someone new from outside (`new_people`) | `group_people` | `paired` | `links` | Quiet hours |
+|---|---|---|---|---|---|
+| `family` | nobody: refused, and nobody is asked | no | no | no | 20:00 to 07:00 |
+| `approved` | the guardians are asked (`guardians`) | no | no | no | 21:00 to 07:00 |
+| `groups` | the guardians are asked | yes | no | no | 22:00 to 07:00 |
+| `near_adult` | the child decides (`child`), by their own contact rules (§6.10) | yes | yes | yes | none |
+
+  `group_people`: people in a group the guardians approved may write to the child, and new people may join those groups. `paired`: people on paired servers (§12.2) need no approval. `links`: the child may make bots (§11) and bridges (§10.1). Choosing a stage sets the rules to its defaults; quiet hours change with it only while they are still the old stage's.
+- **While it is a child's account** this policy takes the place of the account's `reach`, which can't be set, and the account can't be an admin or a guardian. People on this server are the household and always allowed. For that reason a server with a child's account takes no self-registration: `registration` in discovery is `closed`, whatever the setting. When it ends, the account gets the reach it had before.
+- **Who counts as new:** people on other servers and networks; a bot that reaches other hosts (§11.1) or that a child runs. A grown-up household member's bot that reaches no host is that person's. The same address on HCP and XMPP is one person to the policy.
+- **Someone new contacting the child** is held like a request (§6.10), but for the guardians: it isn't in the child's `GET /requests`, the child can't accept it, and learns only that someone waits (`waiting`). The sender learns nothing either. This applies to a direct chat, to being added to a group elsewhere, and to a bridge's portal, invited or not (§10.4).
+- **The child contacting someone new**, or anyone adding someone new to a conversation with the child (or the child to a conversation with someone new), gets `approval.needed` (403), and the guardians are asked. The child's server contacts no other server or bridge about the address first; `GET /lookup` answers with one option, not available, with that code. Someone on another server learns no more than reach would tell them (§6.10).
+- **Someone new joining a conversation hosted elsewhere**, which this server can't prevent, hides the conversation from the child (as when removed, `member.removed`) until the guardians answer or the person is gone. Calls through a shared phone line (§10.11), transfers included, are held to the same rule.
+- **Approvals.** `GET /approvals` → `[{child: {addr, display_name}, kind, conv?, title?, people: [{addr, display_name, network, trust}], asked_by?, count?, at}]`, newest first, for the guardians, and for the admins when a child has no guardian left. `kind` is `person`, `group` or `paused` (someone joined). `POST /approvals` `{child, conv | addr, decision: "approve" | "later" | "block"}` → `204`. Approving a group approves the people in it. `later` refuses for now: the child may ask again a day later, a stranger can't. Answering twice changes nothing. At most 50 questions a child wait at once.
+- **Changing the rules** takes effect at once in the conversations the child already has: one with someone no longer allowed is hidden, and asked about, or left when they are blocked.
+- **Quiet hours** are in the household's time zone (`time_zone` in `GET /admin/settings`, an IANA name), with other times for Friday and Saturday nights if wanted. During them the child's account can't send, edit, react, press a bot's buttons or start or join a call (`quiet.hours`, 403), and nothing rings or is pushed to its devices, whatever app or server is used. Messages to the child are stored and there to read; deleting stays possible. Calling the child alone answers `quiet.hours`; in a group the others ring and the child isn't told. A call already going on goes on.
+  - **Never stopped:** guardians, the trusted adult and people marked `always`, both ways, and conversations in which everyone else is one of these.
+  - A guardian can lift them until the end of the night (`stay_up`).
+  - **Emergencies:** no HCP server calls emergency numbers (§10.11). Apps SHOULD say so where they show quiet hours.
+  - A message the child writes in another network's own app, relayed by a bridge, was sent already and isn't stopped.
+- **The trusted adult.** Guardians can name up to two people as `trusted`: a grandparent, an aunt, a teacher. From then on no guardian or admin can block or remove them, take away `always`, or do so by changing the stage or ending the child's account and starting it again (`forbidden`). Only the child can (`DELETE /me/child/trusted`), after which they are an ordinary approved person. Their messages are not secret from the server's admin. An admin who unpairs or blocks a whole server, or disables an account, still cuts them off.
+- **No secrets.** `GET /me/child` gives the child the stage, the rules, quiet hours, the guardians, who is approved, the answers to their own questions, and a log of who changed what and when. Blocks of strangers the child never heard of appear in it without a name.
+- **Endpoints**, for people only (never bots or bridges):
+  - `GET /children` → `[Child]`: the viewer's children; an admin gets all, with `mine` saying which are theirs. Child: `{addr, display_name, avatar_url?, stage, rules: {new_people, group_people, paired, links}, quiet: {hours: {from, to, weekend?: {from, to}} | null, time_zone, now, until?, off_until?}, guardians: [{addr, display_name}], mine, people: [{addr, display_name, network, state, always?, trusted?, asked_by?, decided_by?, at?}], groups: [{conv, title, state}], waiting, log: [{at, by, what, data}]}`. A person's `state` is `asked`, `approved`, `later` or `blocked`.
+  - `PUT /children/{addr}` `{stage, guardians: [addr], time_zone?}`, admins only: marks the account, or changes its stage and guardians. `time_zone` is kept when the server has none yet.
+  - `PATCH /children/{addr}` `{stage?, new_people?, group_people?, paired?, links?, quiet?, stay_up?, time_zone?}` and `DELETE /children/{addr}`, guardians and admins.
+  - `PUT /children/{addr}/people` `{addr, state, always?, trusted?}` and `DELETE` with `{addr}` (they are new again).
+  - `GET /me/child`; `DELETE /me/child/trusted` `{addr}`; `GET /me` has `child: true`.
+  - Someone who isn't a guardian or an admin gets `not_found`.
+
 ## 7. Endpoints (Core, Media, Search)
 All under the `api` base from discovery. Bodies are JSON unless noted. Push and Admin endpoints are in §6.7 and §6.8.
 
@@ -625,6 +661,7 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `GET /requests` | | `[{conv, from, at, count, preview}]` (§6.10) |
 | `POST /requests/{conv}/accept` | `{allow?: "addr" \| "domain"}` | Conversation |
 | `POST /requests/{conv}/decline` | | `204` |
+| `GET /approvals`, `POST /approvals`, `GET /children`, `GET /me/child`, … | | Children's accounts (§6.13) |
 
 - **Idempotent sends:** `txn` (1–128 bytes) is chosen by the client. The pair (device, `txn`) is unique: a retry with the same request returns the original message (`200`); reusing a `txn` for a different request gives `conflict.txn`.
 - **Reactions:** `{key}` is one grapheme (normally one emoji), URL-encoded, at most 64 bytes. ZWJ sequences such as 👨‍👩‍👧‍👦 are 25 bytes.
@@ -653,6 +690,8 @@ An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "dat
 | `bridge.request` | `{conv, addr, accepted}`, user-scoped, to the bridge only: a person answered a portal's invitation (§10.4) |
 | `request.new` | `{conv, from}`: user-scoped, a held first contact (§6.10), without message text |
 | `request.removed` | `{conv, accepted}`: user-scoped; an accepted request is followed by `conv.created` for that person |
+| `approval.new` | `{child}`: user-scoped, to a child's guardians: someone new waits for them (§6.13) |
+| `child.updated` | `{child}`: user-scoped, to the child and its guardians: read the settings and approvals again (§6.13) |
 
 - **Visibility:** as in §6.4.
 - **Ordering guarantee:** events become visible in `seq` order. Once a client has seen `seq` N, no event with a lower `seq` appears later, so "everything after N" never misses anything. (The reference server takes `seq` from a counter row locked until commit.)
@@ -683,6 +722,8 @@ HTTP status plus `{"error":{"code":"…","message":"…"}}`.
 | `forbidden` | 403 | Not allowed (not the sender, not an owner, registration closed) |
 | `policy.restricted` | 403 | Blocked by account trust policy (Policy profile) |
 | `reach.denied` | 403 | Would put an account in a conversation with someone outside its reach (§6.10) |
+| `approval.needed` | 403 | A child's guardians have to approve this person first; they have been asked (§6.13) |
+| `quiet.hours` | 403 | A child's quiet hours stop this (§6.13) |
 | `limit.group_size` | 409 | The group would exceed the server's size limit |
 | `limit.upload_size` | 413 | File too large |
 | `limit.upload_quota` | 413 | The account's files would pass the server's per-account cap (§6.6) |
@@ -1278,7 +1319,6 @@ Everyone in a call uses only their own server, for signalling and for media (§6
 ## 13. Later profiles (outline only)
 - **Call recording:** `call.recording` points to a stored file, and every participant sees a recording indicator.
 - **Lines:** a `line` object (`{id, e164, backend: "relay" | "provider", status}`). SMS and MMS map to messages with `origin.net = "tel"`. Relayed calls use the Calls profile.
-- **Policy:** trust levels per account, an allowlist of addresses and servers, a requests inbox (`request.new` events), guardian approval events, and "reach" kept separate from "reading".
 
 ## 14. XMPP (XMPP profile)
 XMPP is a second front door onto the same server, not a separate chat system. Existing XMPP apps (Conversations, Monal, Gajim, Dino) sign in as the server's own users, with the same password, and see the same conversations and history as HCP apps. Everything they do goes through the same messages, events, `txn` idempotency and `seq` order as an HCP client. Someone using an XMPP app is an ordinary member: nothing in a conversation marks them differently.

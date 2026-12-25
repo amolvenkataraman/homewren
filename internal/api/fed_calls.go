@@ -324,9 +324,17 @@ func (s *Server) forwardCall(w http.ResponseWriter, r *http.Request, host, convI
 			fail(err)
 			return
 		}
+		if err := s.st.CheckQuiet(ctx, p.User.ID, convID); err != nil { // spec §6.13
+			fail(err)
+			return
+		}
 		s.st.ExpectFedCall(convID, p.User.ID)
 		req.Op, req.Kind, req.Call = "call_start", in.Kind, ""
 	case "POST /v1/calls/{id}/join":
+		if err := s.st.JoinQuiet(ctx, p.User.ID, req.Call); err != nil {
+			fail(err)
+			return
+		}
 		req.Op = "call_join"
 	case "POST /v1/calls/{id}/decline":
 		req.Op = "call_decline"
@@ -351,7 +359,7 @@ func (s *Server) forwardCall(w http.ResponseWriter, r *http.Request, host, convI
 		return
 	}
 	if req.Op == "call_join" || req.Op == "call_decline" { // their other devices stop ringing
-		s.queueCallPush(c, "call.ended", store.PushFilter{Only: []string{p.User.ID}, SkipDevice: p.DeviceID})
+		s.queueCallPush(c, "call.ended", "", store.PushFilter{Only: []string{p.User.ID}, SkipDevice: p.DeviceID})
 	}
 	if req.Op != "call_start" && req.Op != "call_join" {
 		w.WriteHeader(http.StatusNoContent)

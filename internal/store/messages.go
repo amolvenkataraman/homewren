@@ -94,6 +94,11 @@ func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID
 	} else if !ok {
 		return 0, 0, herr.NotFoundf("no such conversation")
 	}
+	if in.BridgeUser == "" { // what a bridge relays was sent on its network already
+		if err := s.checkQuiet(ctx, tx, me.ID, convID); err != nil { // spec §6.13
+			return 0, 0, err
+		}
+	}
 	if in.ReplyTo != nil {
 		viewer := me.ID
 		if in.BridgeUser != "" {
@@ -235,6 +240,9 @@ func (s *Store) Ephemeral(ctx context.Context, me User, deviceID, convID string,
 		return nil, nil, err
 	} else if !ok {
 		return nil, nil, herr.NotFoundf("no such conversation")
+	}
+	if err := s.checkQuiet(ctx, s.Pool, me.ID, convID); err != nil {
+		return nil, nil, err
 	}
 	fed, err := convFed(ctx, s.Pool, convID)
 	if err != nil {
@@ -502,6 +510,9 @@ func (s *Store) Edit(ctx context.Context, me User, msgID string, body *Body) (*M
 		if sender != me.ID {
 			return herr.Forbiddenf("only the sender can edit")
 		}
+		if err := s.checkQuiet(ctx, tx, me.ID, conv); err != nil {
+			return err
+		}
 		if deleted {
 			return herr.BadRequestf("message is deleted")
 		}
@@ -595,6 +606,9 @@ func (s *Store) React(ctx context.Context, me User, msgID, key string, add bool)
 		}
 		var q, typ string
 		if add {
+			if err := s.checkQuiet(ctx, tx, me.ID, convID); err != nil {
+				return err
+			}
 			q, typ = `INSERT INTO reactions (message_id, key, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, "reaction.added"
 		} else {
 			q, typ = `DELETE FROM reactions WHERE message_id=$1 AND key=$2 AND user_id=$3`, "reaction.removed"
@@ -713,6 +727,9 @@ func (s *Store) Typing(ctx context.Context, me User, convID string) (string, []s
 	}
 	if !member {
 		return "", nil, herr.NotFoundf("no such conversation")
+	}
+	if s.checkQuiet(ctx, s.Pool, me.ID, convID) != nil {
+		others = nil // a child in quiet hours can't send it either
 	}
 	return s.addr(me.Addr, fed), others, nil
 }

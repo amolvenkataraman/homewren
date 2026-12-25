@@ -450,8 +450,13 @@ func (ss *session) handlePresence(el *Element) {
 	}
 	if to.domain != s.cfg.Domain {
 		// Directed presence to another server: rooms there, subscriptions.
-		if s.cfg.S2S && !ss.remote && to.domain != "" && s.checkPeer(to.domain) == nil && s.reachOpen(ss.ctx, ss.user.ID) {
-			ss.directed(el, to) // presence.go
+		if s.cfg.S2S && !ss.remote && to.domain != "" && s.checkPeer(to.domain) == nil {
+			switch {
+			case s.farOK(ss.ctx, ss.user.ID, to):
+				ss.directed(el, to) // presence.go
+			case typ == "subscribe": // a child adding a contact: their guardians are asked
+				_ = s.st.ChildMayContact(ss.ctx, ss.user.ID, "xmpp:"+to.bare())
+			}
 		}
 		return
 	}

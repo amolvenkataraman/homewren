@@ -21,6 +21,7 @@ type Me struct {
 	// Voicemail: people may leave a message when this person doesn't answer
 	// a call (§6.9). Theirs to change with PATCH /me.
 	Voicemail bool `json:"voicemail"`
+	Child     bool `json:"child,omitempty"` // a child's account: see GET /me/child (§6.13)
 }
 
 // AdminUser is one row of GET /admin/users.
@@ -96,6 +97,7 @@ func (s *Store) GetMe(ctx context.Context, userID string) (Me, error) {
 	}
 	s.userKind(&m.User, kind, bridgeID, remote)
 	m.AvatarURL = s.AvatarURL(m.Avatar, userID)
+	m.Child = s.isChild(userID)
 	return m, err
 }
 
@@ -272,6 +274,9 @@ func (s *Store) AdminUpdateUser(ctx context.Context, addr string, u AdminUserUpd
 			return herr.NotFoundf("no such user")
 		} else if err != nil {
 			return err
+		}
+		if u.Admin != nil && *u.Admin && s.isChild(id) {
+			return herr.BadRequestf("a child's account can't be an admin")
 		}
 		if kind != "person" && (u.Admin != nil || u.Disabled != nil || u.PasswordHash != nil) {
 			return herr.BadRequestf("that is for people's accounts: bots and bridges have their own pages under Admin")

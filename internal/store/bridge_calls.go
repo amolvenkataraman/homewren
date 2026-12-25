@@ -452,6 +452,11 @@ func (s *Store) SharedConv(ctx context.Context, b *Bridge, person User, remoteID
 	key := pair[0] + "|" + pair[1]
 	convID := ids.New(ids.Conversation)
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if s.isChild(person.ID) { // a child calls and is given calls only with people approved (spec §6.13)
+			if err := s.checkReachPair(ctx, tx, person.ID, remoteID); err != nil {
+				return err
+			}
+		}
 		var existing, portal string
 		err := tx.QueryRow(ctx, `SELECT id, coalesce(bridge_id, '') FROM conversations WHERE direct_key=$1 FOR NO KEY UPDATE`, key).Scan(&existing, &portal)
 		if err == nil {
@@ -670,6 +675,11 @@ func (s *Store) BridgeStartCall(ctx context.Context, b *Bridge, convID, line str
 	}
 	if remote == "" {
 		return nil, herr.BadRequestf("a bridge carries calls only in its direct portals")
+	}
+	if _, quiet, err := s.quietFor(ctx, s.Pool, b.OwnerID, convID, remote); err != nil {
+		return nil, err
+	} else if quiet {
+		missed = true // a child's quiet hours: logged, and voicemail takes it
 	}
 	var res *CallResult
 	err = s.inConvTx(ctx, convID, "", func(tx pgx.Tx, _ string) error {

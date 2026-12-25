@@ -26,6 +26,8 @@ type Pusher interface {
 // pushJob is one wake-up for some devices of a conversation's members.
 type pushJob struct {
 	conv    string
+	users   []string // instead of conv: these people (children.go)
+	by      string   // who it is from: a child's quiet hours let some people through
 	filter  store.PushFilter
 	payload []byte
 	opts    push.Options
@@ -38,20 +40,20 @@ const callRingTTL = 45
 // (and any users in skip, who have already seen it).
 func (s *Server) queueMsgPush(conv, id, sender string, n int64, skip ...string) {
 	payload, _ := json.Marshal(map[string]any{"v": 1, "type": "msg", "conv": conv, "id": id, "n": n})
-	s.queuePush(pushJob{conv: conv, filter: store.PushFilter{Skip: append([]string{sender}, skip...)},
+	s.queuePush(pushJob{conv: conv, by: sender, filter: store.PushFilter{Skip: append([]string{sender}, skip...)},
 		payload: payload, opts: push.Options{Topic: push.Topic(conv)}})
 }
 
 // queueCallPush sends a call's ring ("call") or stop-ringing ("call.ended")
 // wake-up. Both share the call's topic, so a phone that was offline gets
 // only the latest.
-func (s *Server) queueCallPush(c *store.Call, typ string, f store.PushFilter) {
+func (s *Server) queueCallPush(c *store.Call, typ, caller string, f store.PushFilter) {
 	p := map[string]any{"v": 1, "type": typ, "conv": c.Conv, "call": c.ID}
 	if typ == "call" {
 		p["kind"] = c.Kind
 	}
 	payload, _ := json.Marshal(p)
-	s.queuePush(pushJob{conv: c.Conv, filter: f, payload: payload,
+	s.queuePush(pushJob{conv: c.Conv, by: caller, filter: f, payload: payload,
 		opts: push.Options{Topic: push.Topic(c.ID), TTL: callRingTTL, Urgency: "high"}})
 }
 
@@ -90,10 +92,25 @@ func (s *Server) pushWorker(ctx context.Context) {
 }
 
 func (s *Server) deliver(ctx context.Context, j pushJob) {
-	ts, err := s.st.PushTargets(ctx, j.conv, j.filter)
+	var ts []store.PushTarget
+	var err error
+	if j.users != nil {
+		ts, err = s.st.PushTargetsOf(ctx, j.users)
+	} else {
+		ts, err = s.st.PushTargets(ctx, j.conv, j.filter)
+	}
 	if err != nil {
 		log.Printf("push targets: %v", err)
 		return
+	}
+	if j.conv != "" && s.st.HasChildren() {
+		// A child's phone stays asleep in quiet hours (spec §6.13).
+		var who []string
+		for _, t := range ts {
+			who = append(who, t.UserID)
+		}
+		hushed := s.st.Hushed(ctx, j.conv, j.by, who)
+		ts = slices.DeleteFunc(ts, func(t store.PushTarget) bool { return slices.Contains(hushed, t.UserID) })
 	}
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8)

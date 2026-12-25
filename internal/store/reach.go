@@ -126,6 +126,10 @@ type partyOf struct {
 	bridgeNet          string // a bridged user's network
 	reach              string
 	peerPaired, exists bool
+	child              *childPolicy // a child's account: who it may talk to (children.go)
+	botOwner           string       // a bot's owner
+	botHousehold       bool         // a grown-up's bot that talks to no other host
+	bridgeUser         bool         // a bridge's own user
 }
 
 // local reports whether the party is one of this server's own people (or bots).
@@ -177,7 +181,11 @@ func (s *Store) party(ctx context.Context, q querier, userID string) (partyOf, e
 	if p.kind == "bridged" {
 		p.bridgeNet = NetOf(p.key) // <net>/<id> (§10.3)
 	}
-	return p, nil
+	if p.domain == "" {
+		s.partyAgent(&p)
+		p.child, err = s.childPolicyOf(ctx, q, userID)
+	}
+	return p, err
 }
 
 // covers reports whether reach admits a party.
@@ -239,7 +247,7 @@ func (s *Store) ReachAllows(ctx context.Context, localID, otherID string) (bool,
 	if err != nil || !me.local() {
 		return true, err
 	}
-	return covers(me.reach, other), nil
+	return me.admits(other, ""), nil
 }
 
 // UserReach returns a local account's reach.
@@ -251,8 +259,8 @@ func (s *Store) UserReach(ctx context.Context, userID string) (string, error) {
 
 // checkReachJoin: userID may join convID only if every party there is inside
 // every local member's reach once they are in. generic hides names (the
-// caller is another server).
-func (s *Store) checkReachJoin(ctx context.Context, q querier, convID, userID string, generic bool) error {
+// caller is another server). actor is who brings them in.
+func (s *Store) checkReachJoin(ctx context.Context, q querier, convID, userID string, generic bool, actor string) error {
 	nu, err := s.party(ctx, q, userID)
 	if err != nil {
 		return err
@@ -270,13 +278,18 @@ func (s *Store) checkReachJoin(ctx context.Context, q querier, convID, userID st
 		if err != nil {
 			return err
 		}
+		for _, x := range [][2]partyOf{{nu, o}, {o, nu}} {
+			if x[0].local() && x[0].child != nil && !x[0].admits(x[1], convID) {
+				return s.notAdmitted(ctx, q, x[0], x[1], actor, generic)
+			}
+		}
 		switch {
-		case nu.local() && !o.local() && !covers(nu.reach, o):
+		case nu.local() && !o.local() && !nu.admits(o, convID):
 			if generic {
 				return ErrReach("someone can't be added to this conversation")
 			}
 			return ErrReach(displayOf(ctx, q, userID) + "'s account can only talk to " + reachName(nu.reach) + ", and " + partyName(o) + " are in this conversation")
-		case !nu.local() && o.local() && !covers(o.reach, nu):
+		case !nu.local() && o.local() && !o.admits(nu, convID):
 			if generic {
 				return ErrReach("someone in this conversation can't talk to " + partyName(nu))
 			}
@@ -297,10 +310,13 @@ func (s *Store) checkReachPair(ctx context.Context, q querier, localID, otherID 
 	if err != nil {
 		return err
 	}
-	if me.local() && !covers(me.reach, o) {
+	if me.local() && !me.admits(o, "") {
+		if me.child != nil {
+			return s.notAdmitted(ctx, q, me, o, me.id, false)
+		}
 		return ErrReach("your account can only talk to " + reachName(me.reach))
 	}
-	if o.local() && !me.local() && !covers(o.reach, me) {
+	if o.local() && !me.local() && !o.admits(me, "") {
 		return ErrReach("this person can't be reached")
 	}
 	return nil
@@ -397,7 +413,8 @@ func (s *Store) decideIn(ctx context.Context, q querier, localID, remoteID, exce
 	if o.local() || !me.local() {
 		return Allow, nil
 	}
-	if !covers(me.reach, o) {
+	v := me.judge(o, except)
+	if v == judgeRefuse {
 		return Refuse, nil
 	}
 	if o.network == NetworkXMPP {
@@ -408,6 +425,9 @@ func (s *Store) decideIn(ctx context.Context, q querier, localID, remoteID, exce
 		if blocked {
 			return Refuse, nil
 		}
+	}
+	if me.child != nil && v != judgeSelf {
+		return me.child.firstContact(v, except), nil
 	}
 	return s.decideRules(ctx, q, localID, o.net(), o.addr(), o.domain, o.trust == TrustPaired && o.peerPaired, remoteID, except)
 }
@@ -464,8 +484,13 @@ func (s *Store) DecideFor(ctx context.Context, localID, addr, domain string, pai
 	} else {
 		o.trust = TrustOpen
 	}
-	if !covers(me.reach, o) {
+	o.key = addr
+	v := me.judge(o, "")
+	if v == judgeRefuse {
 		return Refuse, nil
+	}
+	if me.child != nil && v != judgeSelf {
+		return me.child.firstContact(v, ""), nil
 	}
 	remoteID := ""
 	if addr != "" {
@@ -682,6 +707,17 @@ func (s *Store) setHold(ctx context.Context, tx pgx.Tx, convID, userID, hold, by
 	if hold != HoldRequest {
 		return nil
 	}
+	if guarded, err := s.guardedHold(ctx, tx, userID); err != nil {
+		return err
+	} else if guarded { // a child's guardians answer it, and the child hears nothing of it
+		if _, err := tx.Exec(ctx, `UPDATE members SET guarded='first' WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL`, convID, userID); err != nil {
+			return err
+		}
+		if err := capRequests(ctx, tx, userID); err != nil {
+			return err
+		}
+		return s.approvalNew(ctx, tx, userID)
+	}
 	if err := capRequests(ctx, tx, userID); err != nil {
 		return err
 	}
@@ -701,12 +737,26 @@ func (s *Store) addHeld(ctx context.Context, tx pgx.Tx, convID, userID, by strin
 	if err != nil {
 		return err
 	}
-	seq, err := appendEvent(ctx, tx, nil, &userID, "request.new", map[string]any{"conv": convID, "from": from})
+	guarded, err := s.guardedHold(ctx, tx, userID)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO members (conv_id, user_id, role, joined_seq, read_n, hold, held_at, held_by)
-		SELECT $1, $2, 'member', $3, last_n, 'request', now(), $4 FROM conversations WHERE id=$1`, convID, userID, seq, by); err != nil {
+	var seq int64
+	var how *string
+	if guarded { // for a child's guardians (children.go)
+		first := guardedFirst
+		how = &first
+		if err := s.approvalNew(ctx, tx, userID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT v FROM event_seq`).Scan(&seq); err != nil { // ours: the row is locked
+			return err
+		}
+	} else if seq, err = appendEvent(ctx, tx, nil, &userID, "request.new", map[string]any{"conv": convID, "from": from}); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO members (conv_id, user_id, role, joined_seq, read_n, hold, held_at, held_by, guarded)
+		SELECT $1, $2, 'member', $3, last_n, 'request', now(), $4, $5 FROM conversations WHERE id=$1`, convID, userID, seq, by, how); err != nil {
 		return err
 	}
 	return capRequests(ctx, tx, userID)
@@ -843,7 +893,7 @@ type RequestInfo struct {
 // Requests lists a person's pending requests, newest first.
 func (s *Store) Requests(ctx context.Context, userID string) ([]RequestInfo, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT conv_id, held_at, coalesce(held_by, ''), joined_seq FROM members
-		WHERE user_id=$1 AND hold='request' AND left_seq IS NULL ORDER BY held_at DESC`, userID)
+		WHERE user_id=$1 AND hold='request' AND guarded IS NULL AND left_seq IS NULL ORDER BY held_at DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -914,7 +964,7 @@ func (s *Store) AcceptRequest(ctx context.Context, userID, convID, allow string)
 			return err
 		}
 		var by *string
-		err := tx.QueryRow(ctx, `SELECT held_by FROM members WHERE conv_id=$1 AND user_id=$2 AND hold='request' AND left_seq IS NULL FOR NO KEY UPDATE`,
+		err := tx.QueryRow(ctx, `SELECT held_by FROM members WHERE conv_id=$1 AND user_id=$2 AND hold='request' AND guarded IS NULL AND left_seq IS NULL FOR NO KEY UPDATE`,
 			convID, userID).Scan(&by)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return herr.NotFoundf("no such request")
@@ -923,7 +973,7 @@ func (s *Store) AcceptRequest(ctx context.Context, userID, convID, allow string)
 			return err
 		}
 		// Reach (spec §6.10): never into a conversation with someone outside it.
-		if err := s.checkReachJoin(ctx, tx, convID, userID, false); err != nil {
+		if err := s.checkReachJoin(ctx, tx, convID, userID, false, userID); err != nil {
 			return err
 		}
 		if by != nil {
@@ -949,7 +999,7 @@ func (s *Store) AcceptRequest(ctx context.Context, userID, convID, allow string)
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE members SET hold=NULL, held_at=NULL WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL`, convID, userID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE members SET hold=NULL, held_at=NULL, guarded=NULL WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL`, convID, userID); err != nil {
 			return err
 		}
 		snap, err := s.convSnapshot(ctx, tx, convID)
@@ -976,7 +1026,7 @@ func (s *Store) AcceptRequest(ctx context.Context, userID, convID, allow string)
 // DeclineRequest hides a pending request for good. The sender learns nothing.
 func (s *Store) DeclineRequest(ctx context.Context, userID, convID string) error {
 	return s.inTx(ctx, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE members SET hold='declined' WHERE conv_id=$1 AND user_id=$2 AND hold='request' AND left_seq IS NULL`, convID, userID)
+		tag, err := tx.Exec(ctx, `UPDATE members SET hold='declined' WHERE conv_id=$1 AND user_id=$2 AND hold='request' AND guarded IS NULL AND left_seq IS NULL`, convID, userID)
 		if err != nil {
 			return err
 		}
@@ -1003,10 +1053,10 @@ func (s *Store) unholdByHousehold(ctx context.Context, tx pgx.Tx, convID, userID
 		return false, err
 	}
 	// Reach (spec §6.10): never into a conversation with someone outside it.
-	if err := s.checkReachJoin(ctx, tx, convID, userID, false); err != nil {
+	if err := s.checkReachJoin(ctx, tx, convID, userID, false, userID); err != nil {
 		return true, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE members SET hold=NULL, held_at=NULL WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL`, convID, userID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE members SET hold=NULL, held_at=NULL, guarded=NULL WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL`, convID, userID); err != nil {
 		return true, err
 	}
 	snap, err := s.convSnapshot(ctx, tx, convID)
@@ -1066,7 +1116,7 @@ func (s *Store) leaveOutOfReach(ctx context.Context, tx pgx.Tx, userID string) (
 		if err != nil {
 			return nil, nil, err
 		}
-		if !covers(me.reach, o) {
+		if !me.admits(o, p.conv) {
 			bad[p.conv] = true
 		}
 	}
@@ -1157,7 +1207,7 @@ func (s *Store) refuseHeldOutOfReach(ctx context.Context, tx pgx.Tx, me partyOf)
 		if err != nil {
 			return err
 		}
-		if covers(me.reach, o) {
+		if me.admits(o, p.conv) {
 			continue
 		}
 		done[p.conv] = true
@@ -1221,6 +1271,11 @@ func (s *Store) SetReach(ctx context.Context, tx pgx.Tx, userID, reach string) (
 	if kind != "person" || dom != nil {
 		return nil, nil, herr.BadRequestf("only people on this server have a reach")
 	}
+	if c, err := s.childPolicyOf(ctx, tx, userID); err != nil {
+		return nil, nil, err
+	} else if c != nil {
+		return nil, nil, herr.Forbiddenf("this is a child's account: who it can talk to is set under Children")
+	}
 	if _, err := tx.Exec(ctx, `UPDATE users SET reach=$2 WHERE id=$1`, userID, reach); err != nil {
 		return nil, nil, err
 	}
@@ -1243,8 +1298,11 @@ func (s *Store) checkReachSet(ctx context.Context, q querier, userIDs []string) 
 		ps[i] = p
 	}
 	for i, a := range ps {
-		for _, b := range ps {
-			if a.local() && !b.local() && !covers(a.reach, b) {
+		for j, b := range ps {
+			if i != j && a.child != nil && !a.admits(b, "") {
+				return s.notAdmitted(ctx, q, a, b, ps[0].id, false)
+			}
+			if a.local() && !b.local() && !a.admits(b, "") {
 				if i == 0 {
 					return ErrReach("your account can only talk to " + reachName(a.reach))
 				}
@@ -1324,7 +1382,14 @@ func (s *Store) replicaReach(ctx context.Context, tx pgx.Tx, convID, uid, by str
 		if err != nil {
 			return err
 		}
-		if !me.local() || covers(me.reach, p) {
+		if !me.local() || me.admits(p, convID) {
+			continue
+		}
+		if me.child != nil && me.judge(p, convID) == judgeAsk { // out of sight until a guardian answers
+			if err := s.pauseFor(ctx, tx, me, convID, fed, uid, l.held); err != nil {
+				return err
+			}
+			res.Extra = append(res.Extra, id)
 			continue
 		}
 		if _, err := tx.Exec(ctx, `UPDATE members SET hold='refused', held_at=now() WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL`, convID, id); err != nil {
@@ -1408,6 +1473,16 @@ func (s *Store) CheckPortalReach(ctx context.Context, owner string, members []st
 		if err != nil {
 			return err
 		}
+		if ownerP.child != nil {
+			// A child's bridge brings nobody the guardians haven't approved:
+			// CreatePortal holds the chat for them.
+			if ownerP.child.firstContact(ownerP.judge(b, ""), "") == Refuse {
+				return s.askNow(ctx, s.notAdmitted(ctx, s.Pool, ownerP, b, ownerP.id, false), b.key)
+			}
+			if ownerP.judge(b, "") != judgeSelf {
+				continue
+			}
+		}
 		if d != Allow && !(how == PortalInvited && d == Request) && how != PortalAsked {
 			return ErrReach(displayOf(ctx, s.Pool, ownerP.id) + " doesn't accept new chats from people on " + b.bridgeNet + " who aren't on their list")
 		}
@@ -1428,12 +1503,16 @@ func (s *Store) DecideXMPP(ctx context.Context, localID, addr, domain string) (D
 	if err != nil || !me.exists || !me.local() || me.kind != "person" {
 		return Refuse, err
 	}
-	if !covers(me.reach, partyOf{kind: "person", domain: domain, network: NetworkXMPP, trust: TrustOpen, exists: true}) {
+	v := me.judge(partyOf{key: remoteKey(NetworkXMPP, addr), kind: "person", domain: domain, network: NetworkXMPP, trust: TrustOpen, exists: true}, "")
+	if v == judgeRefuse {
 		return Refuse, nil
 	}
 	var blocked bool
 	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM xmpp_blocks WHERE user_id=$1 AND jid IN ($2, $3))`, localID, addr, domain).Scan(&blocked); err != nil || blocked {
 		return Refuse, err
+	}
+	if me.child != nil && v != judgeSelf {
+		return me.child.firstContact(v, ""), nil
 	}
 	return s.decideRules(ctx, s.Pool, localID, NetworkXMPP, addr, domain, false, "", "")
 }

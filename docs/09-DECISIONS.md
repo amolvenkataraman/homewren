@@ -2,6 +2,26 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-25: children's accounts (proposed)
+Built overnight from the roadmap's "Next", for the owner to look at. Spec §6.13; migration 0050; `internal/store/children.go` (the policy), `quiet.go`, `guardians.go`; `web/src/components/Children.tsx`. Tests KD1 to KD10.
+- **One place decides.** The policy sits where reach already was (`partyOf.judge` in the store), so every network goes through it. Someone new waits as a held membership, like a request, but only the guardians see it.
+- **Only one address leaves the house after a yes.** The child's server asks no other server about someone until a guardian approved them.
+- **A group on another server can add someone we can't stop.** It is hidden from the child until the guardians answer, instead of left for good.
+- **Approvals never show what was written.** Who and what are separate things, and a stranger's name is the most a child or guardian needs.
+- **"Emergencies" are people, not numbers.** The server can't call emergency numbers (spec §10.11), so quiet hours never stop guardians, the trusted adult and people marked "always", and a guardian can lift them for the night.
+- **Quiet hours use the household's time zone,** a new server setting taken from the first guardian's browser.
+
+Choices for the owner (**proposed**, each easy to change):
+  - K1. Only an admin marks an account as a child's; the guardians then run it. Otherwise anyone could take charge of anyone.
+  - K2. Everyone on this server is household to a child. So sign-up is closed while a child's account exists: a child could otherwise make a second account, and a stranger would count as family.
+  - K3. The trusted adult can't be blocked, removed or silenced by any guardian or admin; only the child can. Naming one can't be undone by a parent, also when it was a mistake. The way out is an admin blocking the whole server or disabling the account.
+  - K4. The trusted adult is not secret from the admin, and the app says so. Real secrecy needs end-to-end encryption.
+  - K5. "Not now" lets the child ask again after a day.
+  - K6. The stages' hours (20:00, 21:00, 22:00, none) are guesses.
+  - K7. Marking an account hides its chats with people from outside until they are approved. Nothing is deleted.
+  - K8. A grown-up's bot that reaches no other host is allowed; others need approval.
+- **Not covered:** what a child writes in another network's own app (a bridge relays it after it was sent); a second account on someone else's server; the Android app, which shows the refusals as text but has no screens for this. The spec artifact wasn't republished.
+
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.
 - **A write outlives its client.** A dropped connection could cancel a request between its commit and the moment others are told, so a message was stored but nobody was nudged. Writes now run to the end.
@@ -368,7 +388,7 @@ The owner asked for three things: pick the protocol when one domain runs several
 - **Owner decisions taken as defaults** (open for the owner to change):
   - D1. New accounts default to `open` reach (alternative: `verified`).
   - D2. Lowering a reach makes the account leave the conflicting conversations (alternatives: refuse until resolved, or remove the remote people).
-  - D3. Children: out of reach is refused, no guardian approval queue.
+  - D3. Children: out of reach is refused, no guardian approval queue. **Superseded 2026-12-25** (children's accounts, above).
   - D4. No push for a new request (a quiet "New message request" push is possible).
   - D5. Bridge networks let strangers in by default (`allow`): the person linked that account.
   - D6. The spec artifact is regenerated locally; republishing is left to the coordinator.

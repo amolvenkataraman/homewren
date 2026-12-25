@@ -658,6 +658,9 @@ func (ss *session) directFar(to jid) (string, error) {
 	if !s.reachOpen(ss.ctx, ss.user.ID) {
 		return "", herr.Forbiddenf(reachClosedText)
 	}
+	if err := s.st.ChildMayContact(ss.ctx, ss.user.ID, "xmpp:"+to.bare()); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ss.ctx, 15*time.Second)
 	defer cancel()
 	if err := s.ensurePeer(ctx, to.domain); err != nil { // unreachable: say so now, not after a minute's ringing

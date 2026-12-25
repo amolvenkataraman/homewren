@@ -681,7 +681,7 @@ func (c *compConn) invited(p store.User, room, inviter string) {
 // gateway may reach them (and they it). A gateway works for its owner only
 // (spec §10.1, §14.13).
 func (c *compConn) mayReach(p store.User) bool {
-	return c.srv.st.IsOwner(p.ID, c.b.ID) && c.srv.reachOpen(c.ctx, p.ID)
+	return c.srv.st.IsOwner(p.ID, c.b.ID) && c.srv.reachOpen(c.ctx, p.ID) && !c.srv.st.Guarded(c.ctx, p.ID)
 }
 
 // welcome reports whether p's contact rules let a contact on the gateway in
@@ -1848,7 +1848,7 @@ func (s *Server) componentRoute(ss *session, el *Element) bool {
 		case b.Disabled:
 			fail("cancel", "service-unavailable", b.Name+" is paused")
 			return true
-		case !s.reachOpen(ss.ctx, ss.user.ID):
+		case !s.reachOpen(ss.ctx, ss.user.ID) || s.st.Guarded(ss.ctx, ss.user.ID): // a gateway is open to its whole network
 			fail("cancel", "not-allowed", reachClosedText)
 			return true
 		case err != nil || !ok:

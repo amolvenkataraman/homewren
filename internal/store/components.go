@@ -480,6 +480,13 @@ func (s *Store) LocalPerson(ctx context.Context, lp string) (User, error) {
 // an ordinary portal; requests, held in their Requests; refused, nothing is
 // made (reach.denied).
 func (s *Store) holdNetworkInvite(ctx context.Context, tx pgx.Tx, convID, ownerID, network string) error {
+	if c, err := s.childPolicyOf(ctx, tx, ownerID); err != nil {
+		return err
+	} else if c != nil && c.NewPeople == NewGuardians { // the guardians answer it (children.go)
+		return s.setHold(ctx, tx, convID, ownerID, HoldRequest, "")
+	} else if c != nil && c.NewPeople == NewNobody {
+		return ErrReach(displayOf(ctx, tx, ownerID) + " doesn't accept new chats")
+	}
 	d, err := s.decideRules(ctx, tx, ownerID, network, "", "", false, "", convID)
 	if err != nil {
 		return err
