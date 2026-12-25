@@ -18,6 +18,7 @@ Each has a test that failed before.
 - **The server's key survives its first caller hanging up.** Behind a proxy with federation off, one dropped request right after a start made the phones' check of the connection fail for everyone until the next restart.
 - **Usernames made only of dots are refused** (spec §3.1). An admin couldn't disable or remove `..`, because it means something else in a URL. An account that already has such a name still signs in.
 - **Refusing one person's upload no longer deletes the same file someone else is uploading at that moment.**
+- **Searching for a rare word stays fast after broad searches.** Postgres kept one plan for every word; with 1.2 million messages a rare word then took about 870 ms, now about 80 (one test machine). The search is now planned for its own words each time.
 
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.

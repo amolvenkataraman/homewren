@@ -691,11 +691,13 @@ func (s *Store) Search(ctx context.Context, viewerID, q, convID string, limit in
 		return nil, herr.BadRequestf("q is required")
 	}
 	like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
+	// CacheDescribe: planned for these words each time. A prepared statement
+	// gets one plan for all words, a bad one for rare words.
 	rows, err := s.Pool.Query(ctx, `SELECT m.id FROM messages m
 		WHERE NOT m.deleted AND ($4 = '' OR m.conv_id = $4)
 		  AND (m.tsv @@ websearch_to_tsquery('simple', $2) OR (m.body->>'text') ILIKE $3 OR m.fallback ILIKE $3)
 		  AND `+visibleMsg+`
-		ORDER BY m.recv_at DESC LIMIT $5`, viewerID, q, like, convID, limit)
+		ORDER BY m.recv_at DESC LIMIT $5`, pgx.QueryExecModeCacheDescribe, viewerID, q, like, convID, limit)
 	if err != nil {
 		return nil, err
 	}
