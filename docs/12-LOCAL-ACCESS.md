@@ -40,8 +40,11 @@ nginx already answers for `chat.example.org`. Tell hcpd where nginx is on your o
 HCP_PUBLIC_URL=https://chat.example.org
 HCP_LISTEN=127.0.0.1:8080
 HCP_TRUSTED_PROXIES=127.0.0.1
+HCP_TLS_PROXY_CERT=/etc/ssl/example.org/fullchain.pem
 HCP_LOCAL_PROXY=192.168.1.10,10.8.0.1
 ```
+
+`HCP_TLS_PROXY_CERT` is the certificate nginx uses (not its key), in a place hcpd can read. Without it the phone app shows a red lock on every chat.
 
 `HCP_LOCAL_PROXY=auto` uses all of this machine's LAN and VPN addresses. The phone app then connects to that IP address and still demands the certificate for `chat.example.org`, so it needs no DNS at all.
 
@@ -79,6 +82,7 @@ The server needs no address on the public internet. The router forwards one UDP 
 HCP_PUBLIC_URL=https://chat.example.org
 HCP_LISTEN=127.0.0.1:8080
 HCP_TRUSTED_PROXIES=127.0.0.1
+HCP_TLS_PROXY_CERT=/etc/ssl/example.org/fullchain.pem
 HCP_LOCAL_PROXY=192.168.1.10,10.8.0.1
 HCP_LOCAL_LISTEN=:8443
 HCP_MEDIA_IPS=192.168.1.10,10.8.0.1

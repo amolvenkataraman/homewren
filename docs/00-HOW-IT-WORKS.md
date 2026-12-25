@@ -43,6 +43,8 @@ Each conversation shows the worst thing on its path:
 | Amber | A company can see who talks and when (a tunnel, matrix.org) |
 | Red | A company can read or control it (phone carriers, Discord, WhatsApp) |
 
+**Every chat red on the phone ("TLS ends before your server")?** If hcpd is behind a reverse proxy, one setting is probably missing. The phone checks that the certificate it got is your proxy's, so tell hcpd which one that is: set `HCP_TLS_PROXY_CERT` to the proxy's certificate file (not its key), in a place hcpd can read. hcpd's log says at start whether it could.
+
 ## Calls
 hcpd is the media server too (an SFU: it passes each person's sound and picture to the others). Joining goes over the WebSocket; the media goes straight to UDP 7882 (or TCP 7881), encrypted. Devices must therefore reach one of the addresses in `HCP_MEDIA_IPS` directly: at home, over your VPN, or through a forwarded port.
 - **Not answered** after 45 seconds is a missed call, and the caller can leave a voicemail.

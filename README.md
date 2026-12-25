@@ -28,9 +28,10 @@ Everything above is built and tested. Phone numbers have been tested only agains
 ## Run it
 hcpd accepts only encrypted connections. Either put it behind a reverse proxy that has the certificate:
 ```
-DATABASE_URL=postgres://… HCP_PUBLIC_URL=https://chat.example.org HCP_TRUSTED_PROXIES=127.0.0.1 HCP_LISTEN=127.0.0.1:8443 ./hcpd
+DATABASE_URL=postgres://… HCP_PUBLIC_URL=https://chat.example.org HCP_TRUSTED_PROXIES=127.0.0.1 HCP_LISTEN=127.0.0.1:8443 \
+HCP_TLS_PROXY_CERT=/etc/ssl/chat.example.org/fullchain.pem ./hcpd
 ```
-or give it one (`HCP_TLS_CERT`, `HCP_TLS_KEY`). Then:
+`HCP_TLS_PROXY_CERT` is the certificate your proxy uses (not its key), in a place hcpd can read. Without it the phone app shows a red lock on every chat, because it can't tell your proxy from a company that decrypts. Or give hcpd a certificate of its own (`HCP_TLS_CERT`, `HCP_TLS_KEY`). Then:
 1. **Make the admin:** `echo 'a good password' | ./hcpd -create-admin alice`, with the same settings. Admins make the other accounts in the web app.
 2. **Open UDP 7882 and TCP 7881** to hcpd itself for calls, and set `HCP_MEDIA_IPS` to the addresses your devices reach the machine at. A proxy doesn't carry them.
 3. **Put the web app** (`web/dist`) on any HTTPS web server and enter your server's address.
