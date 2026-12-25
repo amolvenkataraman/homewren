@@ -330,7 +330,8 @@ func init() {
 }
 
 // ParseQuery reads a search. ok is false when it asks for exact words
-// (quotes, or a word left out with a minus), or has none.
+// (quotes, or a word left out with a minus), or has no word that could be
+// written another way.
 func ParseQuery(q string) (Query, bool) {
 	if strings.ContainsAny(q, `"“”„«»`) || strings.HasPrefix(q, "-") || strings.Contains(q, " -") {
 		return Query{}, false
@@ -356,7 +357,7 @@ func ParseQuery(q string) (Query, bool) {
 	if len(kept) > 12 {
 		kept = kept[:12]
 	}
-	return Query{kept}, len(kept) > 0
+	return Query{kept}, slices.ContainsFunc(kept, func(t term) bool { return t.kind != gram })
 }
 
 // Entries gives, for each word of the query, the index entries of which a
@@ -443,7 +444,7 @@ func alike(q term, text []rune, raw, k string, noVowels bool) bool {
 	a, b := squeeze(q.raw), squeeze(raw)
 	// A beginning: "dada" finds दादाजी.
 	if len(q.raw) >= 4 && len(q.key) >= 3 && len(k) > len(q.key) && k[:len(q.key)] == q.key && !ascii(text) &&
-		distance(a, b[:min(len(b), len(a))]) <= slack(len(a)) {
+		distance(a, b[:min(len(b), len(a))]) <= 1 {
 		return true
 	}
 	if distance(a, b) > slack(max(len(a), len(b))) {
@@ -453,6 +454,9 @@ func alike(q term, text []rune, raw, k string, noVowels bool) bool {
 		return true
 	}
 	if max(len(k), len(q.key)) < minTypo || k[0] != q.key[0] {
+		return false
+	}
+	if m := max(len(a), len(b)); distance(a, b) > slack(m)-1 { // another sound: then the letters must be close
 		return false
 	}
 	d := distance(k, q.key)

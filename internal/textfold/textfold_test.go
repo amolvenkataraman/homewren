@@ -77,7 +77,7 @@ func TestFinds(t *testing.T) {
 		{"sushi", "すしを食べる", "すしを"},
 		{"annyeong", "안녕", "안녕"},
 		{"waipo", "明天我们去外婆家吃饭吧", "外婆"},
-		{"外婆", "明天我们去外婆家吃饭吧", "外婆"},
+		{"外婆 mingtian", "明天我们去外婆家吃饭吧", "明天|外婆"},
 		// Questions
 		{"what did grandpa say about the house", "Grandpa said the house in Mysore should never be sold", "Grandpa|house"},
 		{"house mysoer", "Grandpa said the house in Mysore should never be sold", "house|Mysore"},
@@ -97,6 +97,9 @@ func TestDoesNotFind(t *testing.T) {
 		{"look", "cook the rice"},
 		{"milk", "silk scarf, mint"},
 		{"leo", "love you"},
+		{"waipo", "a Sony Vaio"},
+		{"khana", "in den Kanälen"},
+		{"外婆", "婆家在外"},
 		{"2024", "2023 was better"},
 		{"house mysoer", "the house is cold"},
 		{`"mysoer"`, "Mysore"},

@@ -54,10 +54,10 @@ const (
 	searchRecent = 4000
 	// searchMarksOnly: how far back a search for nothing but punctuation
 	// goes; no index has it.
-	searchMarksOnly = 100000
+	searchMarksOnly = 50000
 	// Of the messages the index of spellings gives, how many are looked at
 	// at once, and for one page.
-	similarBatch, similarMost = 400, 10000
+	similarBatch, similarMost = 400, 2400
 
 	hasText = `(m.body->>'text')`
 	// Also the condition of an index (migration 0073).
@@ -314,7 +314,10 @@ func (f *finder) exactText(a *args) (cond string, grams []int32, indexed bool) {
 // Every query is planned for its own words (CacheDescribe): a prepared
 // statement gets one plan for all words, a bad one for rare ones.
 func (f *finder) hits(ctx context.Context, sql string, a args) ([]hit, error) {
-	rows, err := f.s.Pool.Query(ctx, sql, append([]any{pgx.QueryExecModeCacheDescribe}, a...)...)
+	return collectHits(f.s.Pool.Query(ctx, sql, append([]any{pgx.QueryExecModeCacheDescribe}, a...)...))
+}
+
+func collectHits(rows pgx.Rows, err error) ([]hit, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +398,7 @@ func (f *finder) similar(ctx context.Context, pos searchPos, limit int) (out []h
 		if pos.id != "" {
 			sql += ` AND (recv_at, message_id) < (` + a.add(pos.at) + `, ` + a.add(pos.id) + `)`
 		}
-		cands, err := f.hits(ctx, sql+` ORDER BY recv_at DESC, message_id DESC LIMIT `+a.add(similarMost), a)
+		cands, err := f.candidates(ctx, sql+` ORDER BY recv_at DESC, message_id DESC LIMIT `+a.add(similarMost), a)
 		if err != nil {
 			return nil, "", err
 		}
@@ -420,6 +423,20 @@ func (f *finder) similar(ctx context.Context, pos searchPos, limit int) (out []h
 		}
 		return out, "", nil
 	}
+}
+
+// candidates reads the index of spellings. Postgres adds up how common each
+// entry of a word is, though they are mostly of the same messages, and would
+// then read the whole table: a second instead of a tenth.
+func (f *finder) candidates(ctx context.Context, sql string, a args) (out []hit, err error) {
+	err = pgx.BeginTxFunc(ctx, f.s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = off`); err != nil {
+			return err
+		}
+		out, err = collectHits(tx.Query(ctx, sql, append([]any{pgx.QueryExecModeCacheDescribe}, a...)...))
+		return err
+	})
+	return out, err
 }
 
 // check keeps, of some candidates, those the viewer may see, that the filters
