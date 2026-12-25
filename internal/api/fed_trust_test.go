@@ -11,6 +11,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,9 +22,9 @@ import (
 	"hcpd/internal/store"
 )
 
-// oldServer is another HCP server that knows only the first form of pairing
-// (one request, one nonce), and publishes the key pub in its discovery.
-func oldServer(t *testing.T, domain string, id *fed.Identity, publish []byte) *httptest.Server {
+// peerStub is another HCP server that publishes the key pub in its discovery
+// and answers server-to-server requests with what answer returns, signed.
+func peerStub(t *testing.T, domain string, id *fed.Identity, publish []byte, answer func(r *http.Request) (int, any)) *httptest.Server {
 	t.Helper()
 	var srv *httptest.Server
 	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -30,17 +33,30 @@ func oldServer(t *testing.T, domain string, id *fed.Identity, publish []byte) *h
 				"federation": map[string]any{"key": fed.KeyString(publish), "url": srv.URL + "/v1"}})
 			return
 		}
-		status, out := 404, []byte(`{"error":{"code":"not_found","message":"not here"}}`)
-		if r.URL.Path == "/v1/fed/pair" {
-			status = 200
-			out, _ = json.Marshal(map[string]any{"nonce": base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef")),
-				"domain": domain, "url": srv.URL + "/v1", "key": fed.KeyString(id.Pub)})
+		status, v := answer(r)
+		if status == 0 {
+			status, v = 404, map[string]any{"error": map[string]string{"code": "not_found", "message": "not here"}}
 		}
+		out, _ := json.Marshal(v)
 		w.Header().Set(fed.HdrSig, id.SignResponse(r.Header.Get(fed.HdrSig), status, out))
 		w.WriteHeader(status)
 		w.Write(out)
 	}))
 	t.Cleanup(srv.Close)
+	return srv
+}
+
+// oldServer knows only the first form of pairing: one request, one nonce.
+func oldServer(t *testing.T, domain string, id *fed.Identity, publish []byte) *httptest.Server {
+	t.Helper()
+	var srv *httptest.Server
+	srv = peerStub(t, domain, id, publish, func(r *http.Request) (int, any) {
+		if r.URL.Path != "/v1/fed/pair" {
+			return 0, nil
+		}
+		return 200, map[string]any{"nonce": base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef")),
+			"domain": domain, "url": srv.URL + "/v1", "key": fed.KeyString(id.Pub)}
+	})
 	return srv
 }
 
@@ -293,5 +309,81 @@ func TestFedFilesHaveALimit(t *testing.T) {
 	eventually(t, "three messages", func() bool { return len(vic.history(conv)) == 3 })
 	if !onDisk(v, a.ID) || onDisk(v, b.ID) || !onDisk(v, c.ID) {
 		t.Errorf("stored: %v %v %v, want the first and the last", onDisk(v, a.ID), onDisk(v, b.ID), onDisk(v, c.ID))
+	}
+}
+
+// pairedStub is a paired server on f whose feed is answer's.
+func pairedStub(t *testing.T, f *fedServer, domain string, answer func(r *http.Request) (int, any)) {
+	t.Helper()
+	id := newIdentity(t)
+	srv := peerStub(t, domain, id, id.Pub, answer)
+	if err := f.st.SaveFedPeer(context.Background(), store.FedPeer{Domain: domain, URL: srv.URL + "/v1", Key: id.Pub, SAS: "000 000"}); err != nil {
+		t.Fatal(err)
+	}
+	f.stop()
+	f.start("closed")
+}
+
+// A server that answers at once without news isn't asked again at once, and
+// one batch holds at most 500 events (§12.5).
+func TestFeedPaceAndSize(t *testing.T) {
+	v := newFedServer(t, "v.example")
+	v.user("root")
+	var asked, batch atomic.Int64
+	batch.Store(500)
+	pairedStub(t, v, "p.example", func(r *http.Request) (int, any) {
+		switch r.URL.Path {
+		case "/v1/fed/info":
+			return 200, map[string]any{"version": "0.1", "features": []string{}}
+		case "/v1/fed/events":
+			after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+			asked.Add(1)
+			evs := []store.Event{}
+			if after == 0 || after == 500 && batch.Load() > 500 {
+				for i := range batch.Load() {
+					evs = append(evs, store.Event{Seq: after + i + 1, Type: "x.test", Data: json.RawMessage("{}")})
+				}
+			}
+			return 200, map[string]any{"next": after + int64(len(evs)), "events": evs}
+		}
+		return 0, nil
+	})
+	peer := func() store.FedPeer {
+		p, _, err := v.st.FedPeer(context.Background(), "p.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	eventually(t, "500 events at once", func() bool { return peer().Cursor == 500 })
+	from := asked.Load()
+	time.Sleep(2500 * time.Millisecond)
+	if n := asked.Load() - from; n > 4 {
+		t.Errorf("asked %d times in 2.5 seconds with nothing new", n)
+	}
+	batch.Store(501)
+	eventually(t, "the error", func() bool { p := peer(); return p.LastError != nil && strings.Contains(*p.LastError, "501 events") })
+	if c := peer().Cursor; c != 500 {
+		t.Errorf("the position moved to %d", c)
+	}
+}
+
+// An answer has a size limit, so a server can't use up this one's memory.
+func TestFedAnswerSize(t *testing.T) {
+	v := newFedServer(t, "v.example")
+	v.user("root")
+	vic := v.user("vic")
+	pairedStub(t, v, "p.example", func(r *http.Request) (int, any) {
+		switch r.URL.Path {
+		case "/v1/fed/users/pat":
+			return 200, map[string]string{"addr": "pat@p.example", "display_name": "Pat"}
+		case "/v1/fed/users/max":
+			return 200, map[string]string{"addr": "max@p.example", "display_name": strings.Repeat("Max", 2<<20)}
+		}
+		return 0, nil
+	})
+	vic.must("POST", "/v1/conversations", map[string]any{"type": "direct", "members": []string{"pat@p.example"}}, nil)
+	if _, err := vic.call("POST", "/v1/conversations", map[string]any{"type": "direct", "members": []string{"max@p.example"}}, nil); err == nil || err.Code != "federation.unavailable" {
+		t.Errorf("a 6 MB name: %+v", err)
 	}
 }

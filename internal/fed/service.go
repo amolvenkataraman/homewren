@@ -127,6 +127,9 @@ func New(st *store.Store, disk *media.Disk, id *Identity, opt Options) *Service 
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     90 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second,
+		// The size limits below count what a peer sends, so nothing may grow
+		// after it.
+		DisableCompression: true,
 	}
 	*f = Service{st: st, disk: disk, id: id, opt: opt, privHosts: f.privHosts,
 		http: &http.Client{
@@ -318,8 +321,25 @@ func (r *Resp) Err() error {
 	return &herr.Error{Code: eb.Error.Code, Message: eb.Error.Message, HTTP: r.Status}
 }
 
-// do sends one signed request to baseURL+path and verifies the signed answer with key.
-func (f *Service) do(ctx context.Context, baseURL string, key ed25519.PublicKey, to, method, path string, body []byte, hdr http.Header) (*Resp, error) {
+// How much of an answer is read (spec §12.3). Files may be as large as
+// uploads here.
+const (
+	maxAnswer = 4 << 20  // anything but the two below
+	maxFeed   = 32 << 20 // GET /fed/events: older servers end a batch by count only
+	maxEvents = 500      // and at most this many events
+	// minGap is how long the pull loop waits before it asks again after an
+	// answer that came at once and brought nothing.
+	minGap = time.Second
+)
+
+// tooLarge: a peer's answer is over its limit.
+type tooLarge struct{ why string }
+
+func (e tooLarge) Error() string { return e.why }
+
+// do sends one signed request to baseURL+path and verifies the signed answer
+// with key. An answer of more than max bytes is an error.
+func (f *Service) do(ctx context.Context, baseURL string, key ed25519.PublicKey, to, method, path string, body []byte, hdr http.Header, max int64) (*Resp, error) {
 	if !strings.HasPrefix(baseURL, "https://") {
 		return nil, errors.New("federation runs only over https://")
 	}
@@ -344,9 +364,15 @@ func (f *Service) do(ctx context.Context, baseURL string, key ed25519.PublicKey,
 		return nil, err
 	}
 	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, f.opt.UploadMax+1<<20))
+	if res.ContentLength > max {
+		return nil, tooLarge{fmt.Sprintf("%s answered with %d bytes, more than the %d allowed here", to, res.ContentLength, max)}
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, max+1))
 	if err != nil {
 		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, tooLarge{fmt.Sprintf("%s answered with more than the %d bytes allowed here", to, max)}
 	}
 	if err := VerifyResponse(key, sig, res.StatusCode, b, res.Header.Get(HdrSig)); err != nil {
 		return nil, fmt.Errorf("%s answered without a valid signature (%d)", to, res.StatusCode)
@@ -356,7 +382,7 @@ func (f *Service) do(ctx context.Context, baseURL string, key ed25519.PublicKey,
 
 // Do sends a signed request to a peer.
 func (f *Service) Do(ctx context.Context, p store.FedPeer, method, path string, body []byte, hdr http.Header) (*Resp, error) {
-	return f.do(ctx, p.URL, p.Key, p.Domain, method, path, body, hdr)
+	return f.do(ctx, p.URL, p.Key, p.Domain, method, path, body, hdr, maxAnswer)
 }
 
 // usablePeer returns the peer for a domain, fetching an open peer's key when
@@ -716,7 +742,7 @@ func (f *Service) Pair(ctx context.Context, invite string) (store.FedPeer, error
 	ask := func(nonce []byte) (pairReq, error) {
 		body, _ := json.Marshal(pairReq{V: pairV, Nonce: b64.EncodeToString(nonce), Secret: inv.Secret, Domain: f.opt.Domain, URL: f.opt.URL, Key: KeyString(f.id.Pub)})
 		var out pairReq
-		res, err := f.do(rctx, inv.URL, key, inv.Domain, "POST", "/fed/pair", body, nil)
+		res, err := f.do(rctx, inv.URL, key, inv.Domain, "POST", "/fed/pair", body, nil, maxAnswer)
 		if err != nil {
 			var tp *thirdparty.Error
 			if errors.As(err, &tp) {
@@ -1005,6 +1031,7 @@ func (f *Service) loop(ctx context.Context, domain string) {
 				f.st.FedPeerResult(context.WithoutCancel(ctx), domain, nil)
 			}
 		}
+		asked, brought := time.Now(), false
 		if err == nil {
 			var cur int64
 			if cur, err = f.st.FedCursor(ctx, domain); err == nil {
@@ -1014,6 +1041,9 @@ func (f *Service) loop(ctx context.Context, domain string) {
 					l.Lock()
 					err = f.applyLocked(ctx, p, fd)
 					l.Unlock()
+					for _, e := range fd.Events {
+						brought = brought || e.Seq > cur
+					}
 				}
 			}
 		}
@@ -1023,6 +1053,12 @@ func (f *Service) loop(ctx context.Context, domain string) {
 		f.st.FedPeerResult(context.WithoutCancel(ctx), domain, err)
 		if err == nil {
 			backoff = time.Second
+			if gap := min(minGap, f.opt.PollTimeout) - time.Since(asked); !brought && gap > 0 {
+				select {
+				case <-ctx.Done():
+				case <-time.After(gap):
+				}
+			}
 			continue
 		}
 		log.Printf("federation: pulling from %s: %v (retrying in %v)", domain, err, backoff)
@@ -1050,7 +1086,7 @@ func (f *Service) fetch(ctx context.Context, p store.FedPeer, after int64, wait 
 	var fd feed
 	rctx, cancel := context.WithTimeout(ctx, wait+20*time.Second)
 	defer cancel()
-	res, err := f.Do(rctx, p, "GET", fmt.Sprintf("/fed/events?after=%d&timeout=%d", after, int(wait/time.Second)), nil, nil)
+	res, err := f.do(rctx, p.URL, p.Key, p.Domain, "GET", fmt.Sprintf("/fed/events?after=%d&timeout=%d", after, int(wait/time.Second)), nil, nil, maxFeed)
 	if err != nil {
 		return fd, err
 	}
@@ -1061,6 +1097,9 @@ func (f *Service) fetch(ctx context.Context, p store.FedPeer, after int64, wait 
 	f.st.SetFedPeerVia(ctx, p.Domain, thirdparty.ProxyIn(res.Header))
 	if err := json.Unmarshal(res.Body, &fd); err != nil {
 		return fd, err
+	}
+	if len(fd.Events) > maxEvents {
+		return feed{}, fmt.Errorf("%s sent %d events at once, more than the %d allowed", p.Domain, len(fd.Events), maxEvents)
 	}
 	return fd, nil
 }
@@ -1386,7 +1425,11 @@ func (f *Service) fetchFile(ctx context.Context, p store.FedPeer, id string) err
 	}
 	rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	res, err := f.Do(rctx, p, "GET", "/fed/media/"+id, nil, nil)
+	res, err := f.do(rctx, p.URL, p.Key, p.Domain, "GET", "/fed/media/"+id, nil, nil, max(f.opt.UploadMax, maxAnswer))
+	var large tooLarge
+	if errors.As(err, &large) {
+		return noFile{large.why + " (HCP_UPLOAD_MAX)"}
+	}
 	if err != nil {
 		return err
 	}

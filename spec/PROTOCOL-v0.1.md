@@ -1164,6 +1164,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
   The request carries `HCP-Fed-From`, `HCP-Fed-To`, `HCP-Fed-Time` and `HCP-Fed-Sig` (base64url). The receiver refuses a time more than 5 minutes from its own, another receiver's domain, an unknown sender, or a bad signature, with `federation.unpaired`. It checks the headers (time, receiver, a known or open-tier sender) before reading the body, and MAY close the connection without reading it. Bodies are at most 1 MiB, except `POST /fed/media` (up to `limits.upload_bytes`, streamed and checked against the signed hash once read); larger ones get `413`. Because the signature covers the body's hash, a receiver can stream a file to disk and check it afterwards, and a sender can stream a file it has hashed first.
 - **Every response is signed** too, in `HCP-Fed-Sig`, over `HCP-FED-v1 response`, the request's signature, the status and the hex SHA-256 of the body, one per line. The caller checks it with the same key. An answer can't be forged, or replayed for another request.
 - **Why signatures and not mutual TLS.** TLS often ends at a reverse proxy in front of the server (§5.1), where a client certificate never reaches it. Signatures pass through the proxy and bind every message to the server's key.
+- **Answers have limits too.** A caller reads at most 32 MiB of `GET /fed/events`, a file up to its own `limits.upload_bytes`, and 4 MiB of any other answer. It asks for no compression, so what is counted is what arrives. A larger answer counts as a failed request.
 - Servers never follow redirects between each other.
 
 ### 12.4 Conversations across servers
@@ -1192,7 +1193,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
 
 ### 12.5 The feed
 - `GET /fed/events?after=N&timeout=0..60` → `{next, events}`. A server serves another the events of conversations it hosts, written while at least one member on the caller's domain belonged (§6.4, applied to the caller's users together). An edit or deletion of a message from before the first of them joined isn't served, in a `shared` history too (§12.9). The types are `conv.created`, `conv.updated`, `member.added`, `member.removed`, `msg.new`, `msg.edited`, `msg.deleted`, `reaction.added`, `reaction.removed`, `read.updated`, `call.started`, `call.updated` and `call.ended`.
-  - It long-polls like `GET /events` and returns at most 500 events, or fewer when they are large. `next` moves past events the caller can't see too.
+  - It long-polls like `GET /events` and returns at most 500 events (a caller refuses more), or fewer when they are large. `next` moves past events the caller can't see too.
   - **After a restore** (§8), a caller whose `after` is from the lost history gets `"restored": true` beside `next` and `events`, at once. A position past the host's latest `seq` gets `events.resync` (409): the host doesn't know yet that it was restored, and its admin must act.
     - The host's message numbers `n` jump too in conversations with members on other HCP servers (the reference server: by 2^20), because replicas still hold the lost messages under the numbers that came next.
     - The caller, before it applies the events, fetches `GET /fed/conversations/{id}` for each replica from that host and takes over its settings and members. It keeps messages the host lost. A conversation the host no longer has stays readable, and no longer stands in the way of a new direct conversation between the same two people.
@@ -1201,6 +1202,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
 - **Pulling.** Each server pulls from each server it federates with, in a loop, and applies the events in order.
   - It stores the peer's cursor in the same transaction as each event it applies, so a restarted server resumes exactly where it stopped: nothing missed, nothing applied twice.
   - Disabled and removed peers aren't pulled.
+  - After an answer that brought nothing new, it asks again a second after the last request at the earliest.
 - **Applying.**
   - An event for a conversation it doesn't know makes the server fetch `GET /fed/conversations/{id}` (the conversation, if a current member is on the caller's domain). It creates the replica from it and writes a local `conv.created` for its members.
   - **Senders.** A new message's sender must be on the host's server. It may be one of the receiving server's own people only for a message that server forwarded (§12.6). In a group, a current member on a third server may also send. Anything else is forged and dropped.
