@@ -127,7 +127,7 @@ fun CallScreen(chat: Chat, activity: CallActivity, answer: MutableState<Boolean?
                 }
                 LaunchedEffect(s.outcome, held, offered) {
                     if (held) return@LaunchedEffect
-                    if (s.outcome != null) delay(if (offered) 10_000 else if (s.outcomeTitle != null) 4_000 else 1_500)
+                    if (s.outcome != null) delay(if (offered) 10_000 else 4_000)
                     close()
                 }
                 s.outcome?.let { words ->
@@ -934,7 +934,7 @@ internal fun CallEndedLayout(
         Column(modifier = Modifier.alpha(0.75f), horizontalAlignment = Alignment.CenterHorizontally) {
             avatar()
             NText(name, style = Nilaya.type.display, color = White, maxLines = 1, modifier = Modifier.padding(top = 24.dp, start = 24.dp, end = 24.dp))
-            NText(words, style = Nilaya.type.bodyLarge, color = Dim, modifier = Modifier.padding(top = 8.dp))
+            NText(words, style = Nilaya.type.bodyLarge.copy(textAlign = TextAlign.Center), color = Dim, modifier = Modifier.padding(top = 8.dp, start = 24.dp, end = 24.dp))
         }
         Spacer(Modifier.weight(1f))
         onLeaveMessage?.let {
@@ -942,7 +942,7 @@ internal fun CallEndedLayout(
             Spacer(Modifier.height(28.dp))
         }
         if (onCallAgain != null || onMessage != null || onClose != null) {
-            Row(modifier = Modifier.padding(bottom = 40.dp), horizontalArrangement = Arrangement.spacedBy(36.dp)) {
+            Row(modifier = Modifier.padding(bottom = 40.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 onCallAgain?.let { EndedButton(NIcons.Phone, "Call again", it) }
                 onMessage?.let { EndedButton(NIcons.Chat, "Message", it) }
                 onClose?.let { EndedButton(NIcons.Close, "Close", it) }
@@ -953,7 +953,7 @@ internal fun CallEndedLayout(
 
 @Composable
 private fun EndedButton(icon: NIcons, label: String, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(76.dp)) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(100.dp)) {
         Box(
             modifier = Modifier.size(64.dp).clip(CircleShape).background(TileBg)
                 .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)

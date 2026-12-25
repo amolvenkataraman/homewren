@@ -33,8 +33,9 @@ android {
         targetSdk = 34
         versionCode = hcpVersionCode
         versionName = "0.1.0"
-        // Phones only: WebRTC's native library is large, and nobody runs this on an x86 emulator.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        // Phones only: WebRTC's native library is large. -Phcp.abi=x86_64 builds for an emulator instead (see
+        // TESTING_ON_PHONE.md); never ship that one.
+        ndk { abiFilters += (findProperty("hcp.abi") as String?)?.split(",") ?: listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     if (releaseSigning.values.all { it != null }) {
@@ -139,5 +140,6 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
     testImplementation("org.robolectric:robolectric:4.14.1") // renders screens on the computer (no emulator)
 }

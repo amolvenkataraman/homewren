@@ -37,7 +37,7 @@ export function safeMediaUrl(url: string | undefined | null): string | null {
   if (!url) return null
   try {
     // Connected at a local address, files come from there too (spec §4.1).
-    const u = new URL(fileUrl(url, getSession()?.api || '', apiBase()))
+    const u = new URL(fileUrl(url, getSession()?.files || getSession()?.api || '', apiBase()))
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return null
     if (!isServerUrl(u.href) || refused(u.hostname)) return null
     return u.href

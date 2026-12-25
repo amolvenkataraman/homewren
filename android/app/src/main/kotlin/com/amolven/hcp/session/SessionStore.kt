@@ -4,10 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import com.amolven.hcp.core.api.Discovery
 import com.amolven.hcp.core.api.Hcp
-import com.amolven.hcp.core.api.User
-import kotlinx.serialization.Serializable
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -15,55 +12,31 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * What a signed-in phone remembers: the server, its discovery document, the bearer token and device, and who signed
- * in. The password is never part of it.
- */
-@Serializable
-data class SavedSession(
-    val origin: String,
-    val api: String,
-    val token: String,
-    val deviceId: String,
-    val username: String,
-    val user: User,
-    val discovery: Discovery,
-    /**
-     * The server's long-term key, pinned at sign-in (first use) for its signed TLS statement (spec §5.4). Null for
-     * sessions saved before the app checked TLS: pinned on the next check.
-     */
-    val tlsPin: com.amolven.hcp.core.net.TlsPin? = null,
-    /** The same server's local addresses (spec §4.1), as it last listed them; used only with [tlsPin]. */
-    val routes: List<com.amolven.hcp.core.net.LocalRoute> = emptyList(),
-) {
-    val host: String get() = origin.substringAfter("://")
-}
-
-/**
  * Keeps the session on the phone, encrypted with an AES key that lives in the Android Keystore and never leaves it
  * (as Nilaya's account module does). Only platform APIs.
  */
-class SessionStore(context: Context) {
+class SessionStore(context: Context) : SessionVault {
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
 
-    fun load(): SavedSession? {
+    override fun load(): SavedSession? {
         val plain = prefs.getString(KEY, null)?.let(::open) ?: return null
         return runCatching { Hcp.json.decodeFromString(SavedSession.serializer(), plain) }.getOrNull()
     }
 
-    fun save(session: SavedSession) {
+    override fun save(session: SavedSession) {
         prefs.edit().putString(KEY, seal(Hcp.json.encodeToString(SavedSession.serializer(), session))).apply()
     }
 
-    fun clear() {
+    override fun clear() {
         prefs.edit().remove(KEY).apply()
     }
 
     /** What the sign-in screen fills in after a sign-out on the server: not secret, kept in the clear. */
-    var lastServer: String
+    override var lastServer: String
         get() = prefs.getString(LAST_SERVER, "").orEmpty()
         set(value) = prefs.edit().putString(LAST_SERVER, value).apply()
 
-    var lastUsername: String
+    override var lastUsername: String
         get() = prefs.getString(LAST_USER, "").orEmpty()
         set(value) = prefs.edit().putString(LAST_USER, value).apply()
 

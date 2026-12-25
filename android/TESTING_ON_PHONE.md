@@ -1,9 +1,34 @@
 # Testing on a phone
 
-None of this was run on a phone or an emulator: it compiles (debug and release), the core and app unit tests pass
-(including one against a real hcpd over the WebSocket, the call rules, the host allowlist and the ICE guard), lint
-has no errors, and both checks pass (no Google services; no third-party host in the release APK).
+None of this was run on a phone. What an emulator could show was tried (below), it compiles (debug and release), the
+unit tests pass (including one against a real hcpd over the WebSocket, the call rules, the host allowlist and the ICE
+guard), lint has no errors, and both checks pass (no Google services; no third-party host in the release APK).
 This list is what only a phone can confirm. Each item says what to do and what should happen.
+
+## Tried on an emulator (25 December 2026)
+
+Android 11, the plain AOSP image without Google services, against a real hcpd with its own certificate:
+- signing in with the home's own certificate and its code; chats, sending, replying from the notification
+- offline and back; three hours away and back, also on mobile data only; a restart; an update over the installed app
+- messages arriving with the screen off and Android in deep sleep (`dumpsys deviceidle force-idle`): within 5 seconds
+- attaching and opening pictures and files, saving to the phone; polls and lists shown as text
+- turning the phone, and Android ending the app: what was being written or attached is still there
+- dark mode; calls that ring (full screen over the lock screen, a banner in use), missed calls, voicemail in the chat
+
+**Calls only partly.** The emulator's microphone stops Android's own sound service, so a normal call never got past
+"Connecting…" there; the app gives up and says so. With a throwaway build that leaves the microphone and speaker out,
+the phone's side connected to the server once and sound packets arrived, just as the app's time ran out (it was 20
+seconds, now 30). So no call was held, heard or seen on it: **try calls first on a real phone.** Playing a voicemail
+wasn't tried either.
+
+**Not shown by it:** a real radio and battery, the makers' own power saving (Samsung's "Sleeping apps"), Bluetooth,
+the earpiece and proximity sensor, a real camera and microphone, how fast anything is.
+
+To run it: `emulator -avd <name> -no-window -gpu swiftshader_indirect`, a build with
+`./gradlew :app:assembleDebug -Phcp.abi=x86_64` (only for this: normal builds are for phones), and from inside it the
+computer is `10.0.2.2`: start hcpd with `HCP_LOCAL_LISTEN=:8444 HCP_LOCAL_URLS=10.0.2.2 HCP_MEDIA_IPS=10.0.2.2` and
+sign in to `10.0.2.2:8444`. Without hardware virtualisation (`/dev/kvm`), set `ANDROID_I_WANT_MY_TCG=yes`, add
+`-accel off -cores 1`, and allow five minutes for the start.
 
 ## Before you start
 
@@ -315,6 +340,8 @@ compare; things to look at:
 - [ ] First start after signing in: Android asks for notification permission. Allow it.
 - [ ] A quiet "Connected" notification sits in the shade (lowest importance, no sound, no status-bar icon on most
       phones). Its text follows the connection: Connected, Connecting…, Offline.
+- [ ] Leave the phone alone for an hour, screen off and not charging, then send from the web: it notifies within
+      seconds, at the latest after a quarter of an hour.
 - [ ] Swipe the app away from recents, lock the phone, send from the web: a notification arrives within seconds,
       with the sender's name and text; a group shows the group name.
 - [ ] Several messages: one notification per conversation, lines stacked.
@@ -346,6 +373,7 @@ compare; things to look at:
 - [ ] Airplane mode off: within a few seconds the banner goes, the waiting message is sent once, and messages
       sent meanwhile from the web appear.
 - [ ] Switch Wi-Fi to mobile data: it reconnects by itself.
+- [ ] Turn the phone while a text is half written, a file is attached or a photo is open: it stays.
 - [ ] Airplane mode, force-stop the app, open it: it opens at once with the saved chats.
 
 ## No internet at home

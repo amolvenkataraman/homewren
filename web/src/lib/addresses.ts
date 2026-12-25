@@ -96,7 +96,7 @@ export function sharedRange(host: string): boolean {
  * that works here stays, also when the server doesn't list it (a name on the
  * router, the machine around a container).
  */
-export function adopt<S extends { origin: string; api: string; local?: LocalAccess }>(s: S, list: AddressList): S {
+export function adopt<S extends { origin: string; api: string; files?: string; local?: LocalAccess }>(s: S, list: AddressList): S {
   const key = s.local?.key || list.key
   if (!key || list.key !== key) return s
   let { origin, api } = s
@@ -120,7 +120,8 @@ export function adopt<S extends { origin: string; api: string; local?: LocalAcce
   for (const r of kept) {
     if (listed.length && !routes.some((x) => x.url === r.url)) routes.push({ ...r, spki: listed[0].spki, cert_sha256: listed[0].cert_sha256 })
   }
-  return { ...s, origin, api, local: { key, routes, accepted } }
+  const files = list.api && trimSlash(list.api) !== api ? trimSlash(list.api) : undefined
+  return { ...s, origin, api, ...(files || s.files ? { files } : {}), local: { key, routes, accepted } }
 }
 
 /** Local addresses this browser can use: accepted, and still with that certificate. */

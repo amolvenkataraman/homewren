@@ -1,5 +1,6 @@
 package com.amolven.hcp.ui
 
+import com.amolven.hcp.core.thisDevice
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -92,7 +93,7 @@ fun ReadableInPath(decrypting: List<ThirdPartyWarning>, tlsProblem: String? = nu
         val providers = decrypting.mapNotNull { it.provider ?: it.listed ?: it.host }.distinct()
         NText(
             if (providers.isNotEmpty()) "${providers.joinToString(" and ")} decrypts the connection to your server, so it can read every message."
-            else "Something between this phone and your server decrypts the connection, so it can read every message.",
+            else "Something between this $thisDevice and your server decrypts the connection, so it can read every message.",
         )
         ReadMore(readMoreOpen) {
             IconLine(NIcons.Eye, "That includes your password when you sign in, every file, and who talks to whom. It could also change what passes through.")
@@ -160,7 +161,7 @@ fun ThirdPartyInPath(warnings: List<ThirdPartyWarning>, userCa: List<LockParty> 
         LockHeading(LockState.ThirdParty)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (w in warnings) IconLine(warningIcon(w), ThirdPartyWarnings.line(w), tint = Nilaya.colors.warning)
-            for (p in userCa) IconLine(NIcons.LkMiddleman, "Certificate from a CA installed on this phone · ${p.host}", tint = Nilaya.colors.warning)
+            for (p in userCa) IconLine(NIcons.LkMiddleman, "Certificate from a CA installed on this $thisDevice · ${p.host}", tint = Nilaya.colors.warning)
         }
         NText(
             if (warnings.isNotEmpty() && warnings.all { ThirdPartyWarnings.isUnknownVpn(it.provider) }) "This address may be on a company's VPN, which could see who connects and when, not what's said."
@@ -175,7 +176,7 @@ fun ThirdPartyInPath(warnings: List<ThirdPartyWarning>, userCa: List<LockParty> 
                 IconLine(NIcons.Person, "Your server's operator chose this. It's allowed, but it's not as private as a server reached directly.")
             }
             if (userCa.isNotEmpty()) {
-                IconLine(NIcons.LkMiddleman, "A certificate authority installed on this phone vouches for the server. Whoever holds it could issue a certificate for any name and read the traffic. That's expected for a household's own CA.")
+                IconLine(NIcons.LkMiddleman, "A certificate authority installed on this $thisDevice vouches for the server. Whoever holds it could issue a certificate for any name and read the traffic. That's expected for a household's own CA.")
             }
             for (why in warnings.map { it.why }.filter { it.isNotBlank() }.distinct()) NMeta(why)
         }

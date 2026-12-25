@@ -1,6 +1,6 @@
 // Nilaya's design system, copied from Nilaya mobile so this app looks like its sibling. Compose Multiplatform:
-// everything is in commonMain except the back handler (androidMain). Only the Android target is declared today;
-// an iOS port adds iosArm64() and iosSimulatorArm64() and writes PlatformBackHandler for iOS.
+// everything is in commonMain except the font, the back handler and the overlay window (androidMain).
+// An iOS port adds iosArm64() and iosSimulatorArm64() and writes those for iOS.
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.library)

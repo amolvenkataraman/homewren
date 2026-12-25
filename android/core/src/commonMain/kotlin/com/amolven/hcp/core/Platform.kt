@@ -18,5 +18,11 @@ internal expect class Lock() {
     fun <T> withLock(block: () -> T): T
 }
 
+/** What people call the thing this app runs on, for "This phone was signed out…": "phone" or "computer". */
+expect val thisDevice: String
+
+/** What this app says it is when it signs in and about presence (spec §6.12): `mobile` or `desktop`. */
+val devicePlatform: String get() = if (thisDevice == "phone") "mobile" else "desktop"
+
 /** The text of spec/third-party-hosts.json as it was at build time (spec §5.4). */
 internal expect fun builtInThirdPartyJson(): String

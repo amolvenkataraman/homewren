@@ -1,5 +1,15 @@
 package com.amolven.hcp.ui
 
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.amolven.nilaya.ui.NIconButton
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -107,6 +117,7 @@ data class MessageItem(
 /** Called by a message row. */
 interface MessageHandler {
     fun menu(m: Message)
+    fun reply(m: Message) {}
     fun react(m: Message, key: String)
     fun jump(id: String)
     fun openImage(m: Message, file: FileRef)
@@ -120,8 +131,8 @@ interface MessageHandler {
 
 private val bubbleText = androidx.compose.ui.text.TextStyle(fontFamily = com.amolven.nilaya.ui.NilayaFont, fontSize = 16.sp, lineHeight = 22.sp)
 
-/** The widest a bubble gets (§3 Bubble): 72% of the chat's width, up to 296 dp. */
-fun bubbleMax(width: Dp): Dp = (width * 0.72f).coerceAtMost(296.dp)
+/** The widest a bubble gets (§3 Bubble): 72% of the chat's width, up to 296 dp; 480 dp in a computer's window. */
+fun bubbleMax(width: Dp, desktop: Boolean = false): Dp = (width * 0.72f).coerceAtMost(if (desktop) 480.dp else 296.dp)
 
 /** A bubble's shape from its place in a run (§3 Bubble): 20, with 6 on the joined corners. */
 fun bubbleShape(mine: Boolean, first: Boolean, last: Boolean): RoundedCornerShape {
@@ -204,10 +215,16 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
     val showAvatarSlot = item.group && !mine
     val reactions = if (m.deleted) emptyMap() else m.reactions.filterValues { it.isNotEmpty() }
     val onOut = mine && !eph && !m.deleted
+    // A computer has a pointer: the text can be selected, the right button opens the actions, and two of them show
+    // beside the message under the pointer. A phone: tap or hold.
+    val desktop = LocalDesktop.current
+    val pointer = remember { MutableInteractionSource() }
+    val hovered by pointer.collectIsHoveredAsState()
 
     Column(
         modifier = Modifier.fillMaxWidth()
             .then(if (highlighted) Modifier.background(c.accentSoft) else Modifier)
+            .then(if (desktop) Modifier.hoverable(pointer) else Modifier)
             .padding(horizontal = 12.dp)
             .padding(top = if (row.first) 8.dp else 2.dp),
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
@@ -224,8 +241,12 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                     if (row.last) PersonAvatar(item.senderName, item.avatarUrl, item.avatarId, size = 32.dp, key = m.from.addr, network = item.network)
                 }
             }
-            Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start, modifier = Modifier.widthIn(max = maxWidth)) {
-                val click = Modifier.combinedClickable(
+            val beside: @Composable () -> Unit = {
+                if (desktop && m.persist && !m.deleted) PointerActions(hovered, item.canReact, mine, onReact = { handler.menu(m) }, onReply = { handler.reply(m) })
+            }
+            if (mine) beside()
+            Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start, modifier = Modifier.widthIn(max = maxWidth).weight(1f, fill = false)) {
+                val click = if (desktop) Modifier.onRightClick(!m.deleted) { handler.menu(m) } else Modifier.combinedClickable(
                     enabled = !m.deleted,
                     role = Role.Button,
                     onClickLabel = "Message actions",
@@ -261,8 +282,10 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                         item.quote?.let { q -> QuoteBlock(q, onOut, onClick = { m.replyTo?.let(handler::jump) }) }
                         images.forEach { f -> InlineImage(m, f, RoundedCornerShape(16.dp), handler) }
                         others.forEach { f ->
-                            if (f.isAudio && f.url != null) VoiceMessageRow(f, m.voicemail?.seconds, voicemail = m.voicemail != null, fg = fg, onOut = onOut, recording = m.isRecording)
-                            else FileRow(f, fg, onOut, onClick = { handler.openFile(f) })
+                            if (f.isAudio && f.url != null) {
+                                VoiceMessageRow(f, m.voicemail?.seconds, voicemail = m.voicemail != null, fg = fg, onOut = onOut, recording = m.isRecording, onFailed = { handler.refresh(m) })
+                                if (f === others.first { it.isAudio }) m.transcript?.let { TranscriptText(it, fg, onOut) }
+                            } else FileRow(f, fg, onOut, onClick = { handler.openFile(f) })
                         }
                         if (m.isRecording && others.isEmpty()) Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -274,7 +297,7 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                             }
                         }
                         if (text != null) {
-                            BasicText(
+                            Selectable(desktop) { BasicText(
                                 annotated(text, if (onOut) c.onBubbleOut else c.accent),
                                 style = bubbleText.copy(color = fg),
                                 modifier = Modifier.padding(
@@ -282,12 +305,13 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                                     top = if (images.isNotEmpty()) 8.dp else if (item.quote != null) 0.dp else 8.dp,
                                     bottom = if (images.isNotEmpty()) 4.dp else 8.dp,
                                 ),
-                            )
+                            ) }
                         }
                     }
                 }
                 if (reactions.isNotEmpty()) Reactions(m, reactions, item, mine, handler)
             }
+            if (!mine) beside()
         }
         // A bridge couldn't deliver it (§10.4): said on every such message, not only the last of a run.
         m.undelivered?.takeIf { mine && !m.deleted }?.let { why ->
@@ -297,6 +321,37 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
             }
         }
         MetaLine(item, eph, Modifier.padding(start = if (showAvatarSlot) 44.dp else 4.dp, end = 4.dp))
+    }
+}
+
+/** The message under the pointer (a computer): React (with everything else that can be done) and Reply, in its row's free space. */
+@Composable
+private fun PointerActions(shown: Boolean, canReact: Boolean, mine: Boolean, onReact: () -> Unit, onReply: () -> Unit) {
+    val c = Nilaya.colors
+    // Always laid out, so nothing moves when the pointer passes.
+    Row(modifier = Modifier.alpha(if (shown) 1f else 0f).clearAndSetSemantics { }) {
+        val reply = @Composable { NIconButton(NIcons.Reply, "Reply", onClick = onReply, tint = c.muted, iconSize = 18.dp, modifier = Modifier.size(32.dp)) }
+        if (mine) reply()
+        NIconButton(if (canReact) NIcons.Smile else NIcons.More, "React and more", onClick = onReact, tint = c.muted, iconSize = 18.dp, modifier = Modifier.size(32.dp))
+        if (!mine) reply()
+    }
+}
+
+/** Text that can be selected with the mouse, on a computer. */
+@Composable
+private fun Selectable(on: Boolean, content: @Composable () -> Unit) {
+    if (on) SelectionContainer(content = content) else content()
+}
+
+/** The mouse's right button; nothing inside sees it (a text's own Copy menu would come up too). */
+private fun Modifier.onRightClick(enabled: Boolean, onClick: () -> Unit): Modifier = if (!enabled) this else pointerInput(onClick) {
+    awaitPointerEventScope {
+        while (true) {
+            val e = awaitPointerEvent(PointerEventPass.Initial)
+            if (e.type != PointerEventType.Press || !e.buttons.isSecondaryPressed) continue
+            e.changes.forEach { it.consume() }
+            onClick()
+        }
     }
 }
 
@@ -525,7 +580,7 @@ fun PendingView(row: Timeline.PendingRow, maxWidth: Dp, onRetry: () -> Unit, onD
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             NIcon(NIcons.Info, tint = c.danger, size = 16.dp)
-                            NText(listOfNotNull("Not sent", p.error?.ifBlank { null }).joinToString(": ") + ". Tap to retry", style = Nilaya.type.meta, color = c.danger, maxLines = 2)
+                            NText(Texts.notSent(p.error), style = Nilaya.type.meta, color = c.danger, maxLines = 2)
                         }
                         NButton("Discard", onClick = onDiscard, style = NButtonStyle.Text, compact = true)
                     }

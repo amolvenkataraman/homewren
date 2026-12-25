@@ -110,7 +110,7 @@ fun MessageActionsSheet(
                                         .then(if (on) Modifier.background(c.accentSoft) else Modifier)
                                         .clickable(role = Role.Button, onClickLabel = if (on) "Remove $key" else "React $key") { onReact(key) },
                                     contentAlignment = Alignment.Center,
-                                ) { BasicText(key, style = TextStyle(fontSize = 26.sp), maxLines = 1) }
+                                ) { BasicText(key, style = TextStyle(fontFamily = com.amolven.nilaya.ui.NilayaFont, fontSize = 26.sp), maxLines = 1) }
                             }
                             Box(
                                 modifier = Modifier.weight(1f, fill = false).widthIn(max = 44.dp).aspectRatio(1f).clip(CircleShape).background(c.surface2)
@@ -213,6 +213,7 @@ data class MessageCan(val react: Boolean = true, val reply: Boolean = true, val 
 /** Any emoji, from the phone's emoji keyboard: the first character typed is the reaction (§7: one grapheme). */
 @Composable
 fun EmojiDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    if (LocalDesktop.current) return EmojiGridDialog("React", onDismiss, onPick)
     var value by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -227,6 +228,31 @@ fun EmojiDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
         NButtonRow(modifier = Modifier.padding(top = 12.dp)) {
             NButton("Cancel", onClick = onDismiss, style = NButtonStyle.Text)
             NButton(if (ok) "React $first" else "React", onClick = { if (ok) onPick(first!!) }, enabled = ok)
+        }
+    }
+}
+
+/** A computer's keyboard has no emoji key: the common ones to click, by what they show. */
+val CommonEmoji: List<String> = (
+    "😀 😃 😄 😁 😆 😅 😂 🤣 🙂 🙃 😉 😊 😇 🥰 😍 😘 😋 😛 😜 🤪 🤗 🤭 🤫 🤔 😐 😏 🙄 😬 😌 😔 😴 🤒 🤧 🥳 😎 🤓 😕 😟 😮 😲 😳 🥺 😢 😭 😱 😤 😡 🤯 " +
+        "👍 👎 👌 ✌️ 🤞 🤙 👋 🙏 👏 🙌 💪 🤝 👀 ❤️ 🧡 💛 💚 💙 💜 🖤 💔 💯 ✅ ❌ ❓ ❗ ⭐ 🔥 🎉 🎂 🎁 🎈 " +
+        "🐶 🐱 🐰 🦊 🐻 🐼 🐸 🐵 🐔 🦋 🌸 🌹 🌻 🌳 🌧️ ☀️ 🌙 🌈 ❄️ " +
+        "🍎 🍌 🍓 🥑 🍞 🧀 🍳 🍕 🍔 🍟 🌮 🍛 🍜 🍣 🍦 🍪 🍫 ☕ 🍵 🍺 🍷 " +
+        "🏠 🚗 🚲 🚌 ✈️ 🛒 📷 📚 💡 🔑 ⏰ 📅 🧹 🛏️ ⚽ 🎵 🎮 💊 💤"
+    ).split(' ')
+
+/** The emoji to choose from, on a computer; one click picks. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun EmojiGridDialog(title: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    NDialog(onDismiss = onDismiss, title = title) {
+        androidx.compose.foundation.layout.FlowRow {
+            CommonEmoji.forEach { e ->
+                Box(
+                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClickLabel = e) { onPick(e) },
+                    contentAlignment = Alignment.Center,
+                ) { BasicText(e, style = TextStyle(fontFamily = com.amolven.nilaya.ui.NilayaFont, fontSize = 24.sp), maxLines = 1) }
+            }
         }
     }
 }

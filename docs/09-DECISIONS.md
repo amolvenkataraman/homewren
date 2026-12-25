@@ -2,6 +2,14 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-25: the Android app, run for real (owner's first priority; the choices below are proposed)
+The app had never run outside unit tests. It now ran on an emulator (Android 11 without Google services) against this server; what was found and fixed is in `android/TESTING_ON_PHONE.md` and the commits.
+- **The connection is kept while the phone sleeps** (proposed): the processor stays awake for up to a minute after the connection is lost, ten seconds per message, and a look every quarter of an hour. Without it a dead connection went unnoticed until the phone was picked up. It costs battery; how much, only a real phone can say.
+- **A server with its own certificate is also tried on mobile data.** Its address may be the only one there is (a VPN, a forwarded port); its key is checked before anything is sent.
+- **Files are fetched by the app and handed on,** never opened as a link: a browser doesn't accept the home's own certificate, and another app has no business with a signed link.
+- **`GET /addresses` always says how file URLs begin** (`api`), also on a server without a public address: apps at home showed no pictures there. Spec §4.1.
+- **Not shown yet: a whole call.** The emulator can't run one (its microphone stops Android's sound service), so calls are the first thing to try on a phone.
+
 ## 2026-12-25: pinned messages (proposed)
 Spec §6.14; `internal/store/pins.go`, `web/src/components/Pins.tsx`.
 - **Anyone in the chat pins and unpins, for everyone.** Proposed: in a household, asking an owner to pin the Wi-Fi password is silly. At most 20.

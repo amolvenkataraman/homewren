@@ -104,6 +104,11 @@ class RoutesTest {
         val other = "https://chat.home.example.evil.example/v1/f/abc"
         assertEquals(other, Routes.fileUrl(other, "$origin/v1", "https://192.168.1.10:8443/v1"))
         assertEquals("https://chat.home.example/v10/x", Routes.fileUrl("https://chat.home.example/v10/x", "$origin/v1", "https://192.168.1.10:8443/v1"))
+        // A server at home that was never told an address of its own names itself.
+        val lan = "https://192.168.1.10:8443/v1"
+        assertEquals("$lan/media/m_1?sig=1", Routes.fileUrl("https://localhost:8443/v1/media/m_1?sig=1", lan, lan))
+        assertEquals("$lan/media/m_1?sig=1", Routes.fileUrl("http://127.0.0.1:8080/v1/media/m_1?sig=1", lan, lan))
+        for (u in listOf("https://localhost.evil.example/v1/media/a", "https://localhost:1/other", "https://evil.example/https://localhost/v1/media/a")) assertEquals(u, Routes.fileUrl(u, lan, lan))
     }
 
     @Test
@@ -139,5 +144,19 @@ class RoutesTest {
         assertEquals(listOf(true, true, false, false, false), listOf("100.64.0.1", "100.127.9.9", "100.63.0.1", "100.128.0.1", "100.64.example").map(Routes::sharedRange))
         // A provider in front of the public address stays red at home, however well the local connection checks out.
         assertEquals(LockState.NotSecure, lock(null, at = "https://home.ngrok-free.app").state)
+    }
+
+    @Test
+    fun on_mobile_data_only_addresses_that_can_answer_there_are_tried() {
+        for (h in listOf("192.168.1.10", "10.8.0.1", "172.20.0.2", "100.101.2.3", "169.254.1.1", "::1", "fd00::1", "fe80::1", "nas", "nas.local", "server.home.arpa"))
+            assertTrue(Routes.atHomeOnly(h), h)
+        for (h in listOf("203.0.113.7", "172.32.0.1", "2001:db8::1", "home.example.org")) assertTrue(!Routes.atHomeOnly(h), h)
+        assertTrue(!Routes.anywhere(lan, origin))
+        assertTrue(!Routes.anywhere(viaName, "https://other.example"), "dials the address at home")
+        // Its own certificate at a forwarded port: works from anywhere.
+        assertTrue(Routes.anywhere(lan.copy(url = "https://home.example.org:8443"), origin))
+        // The address this phone signed in at has worked on the network it has.
+        assertTrue(Routes.anywhere(lan, lan.url))
+        assertTrue(Routes.anywhere(lan.copy(kept = true), origin))
     }
 }

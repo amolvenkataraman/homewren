@@ -391,8 +391,8 @@ class ChatStore(
         if (m.n > e.info.lastN) e.info = e.info.copy(lastN = m.n)
         if (e.lastMessage?.id == m.id) e.lastMessage = m
         val mine = isMe(m.from.addr)
-        // Sending a message advances the sender's own read marker (§6.5).
-        if (mine && prev == null) me?.let { bumpRead(e, it.addr, m.n) }
+        // Sending a message advances the sender's own read marker (§6.5), unless the server sent it later (§7.1).
+        if (mine && prev == null && !m.sentLater) me?.let { bumpRead(e, it.addr, m.n) }
         if (!wasCovered && !mine) {
             val was = prev != null && countsAsUnread(prev, readN)
             val now = countsAsUnread(m, readN)
@@ -528,6 +528,11 @@ class ChatStore(
             "msg.new", "msg.edited", "msg.deleted" -> {
                 val m = ev.payload(Message.serializer())
                 upsertMessage(m.copy(conv = m.conv.ifBlank { conv.orEmpty() }), live = true, kind = ev.type)
+            }
+            // What was said in a voicemail is written down now (§6.9): nothing to notify about.
+            "msg.transcript" -> {
+                val m = ev.payload(Message.serializer())
+                upsertMessage(m.copy(conv = m.conv.ifBlank { conv.orEmpty() }), kind = ev.type)
             }
             "msg.status" -> {
                 // A bridge's delivery report (§10.4): only the sender is told.

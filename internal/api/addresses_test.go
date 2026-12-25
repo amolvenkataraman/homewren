@@ -70,6 +70,7 @@ func pinned(spki string) *http.Client {
 type addrList struct {
 	Key, Fingerprint string
 	Public           *string
+	API              string
 	Addresses        []localaccess.Address
 }
 
@@ -114,6 +115,9 @@ func TestLocalAddresses(t *testing.T) {
 
 	var l addrList
 	alice.must("GET", "/v1/addresses", nil, &l)
+	if l.API != e.cfg.PublicURL+"/v1" { // what file URLs begin with, though there is no public address
+		t.Fatalf("api: %+v", l)
+	}
 	if l.Public != nil || len(l.Addresses) != 2 || l.Addresses[0].URL != base || l.Addresses[1].Connect != "192.0.2.10:8444" || l.Addresses[1].URL != "https://chat.invalid:8444" {
 		t.Fatalf("addresses: %+v", l)
 	}

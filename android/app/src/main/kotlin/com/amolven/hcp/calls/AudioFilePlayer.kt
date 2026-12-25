@@ -6,7 +6,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import com.amolven.hcp.core.api.FileRef
-import com.amolven.hcp.session.Http
+import com.amolven.hcp.session.Reach
 import com.amolven.hcp.ui.VoicePlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -21,8 +21,8 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Plays voicemail and other audio files. The file is fetched over the app's own HTTP client ([Http], so the host
- * allowlist and TLS rules hold; Android's player would make its own connection) into the app's private cache, and
+ * Plays voicemail and other audio files. The file is fetched over the app's own checked connection ([Reach], so the
+ * host allowlist and TLS rules hold, and the server is reached at home too; Android's player would make its own connection) into the app's private cache, and
  * deleted when another one is loaded. Nothing plays while [inCall]. Runs on the main thread.
  */
 class AudioFilePlayer(private val context: Context, private val inCall: () -> Boolean) : VoicePlayer {
@@ -103,7 +103,7 @@ class AudioFilePlayer(private val context: Context, private val inCall: () -> Bo
         dir.deleteRecursively()
         dir.mkdirs()
         val out = File(dir, "message")
-        Http.okhttp.newCall(Request.Builder().url(url).build()).execute().use { r ->
+        Reach.files.newCall(Request.Builder().url(url).build()).execute().use { r ->
             if (!r.isSuccessful) throw IOException("${r.code}")
             r.body!!.byteStream().use { from -> out.outputStream().use(from::copyTo) }
         }

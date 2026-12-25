@@ -84,6 +84,23 @@ object Routes {
     fun sharedRange(host: String): Boolean =
         ipv4.matches(host) && host.startsWith("100.") && host.split('.')[1].toInt() in 64..127
 
+    /** An address that only means something on a network at home (or a VPN), never on mobile data. */
+    fun atHomeOnly(host: String): Boolean {
+        val h = host.lowercase()
+        if (ipv4.matches(h)) {
+            val (a, b) = h.split('.').map { it.toIntOrNull() ?: return true }
+            return a == 10 || a == 127 || (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 169 && b == 254) || (a == 100 && b in 64..127)
+        }
+        if (':' in h) return h == "::1" || h.startsWith("fc") || h.startsWith("fd") || Regex("^fe[89ab]").containsMatchIn(h)
+        return '.' !in h || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home") || h.endsWith(".internal") || h.endsWith(".home.arpa")
+    }
+
+    /**
+     * Whether to try [r] on whatever network the phone has, mobile data included: an address on the internet, or the
+     * one this phone signed in at ([origin]), which has worked over that network.
+     */
+    fun anywhere(r: LocalRoute, origin: String): Boolean = r.kept || r.url == origin || !atHomeOnly(r.host)
+
     /**
      * The addresses to keep from [list], and with them the one this phone signed in at ([kept], if any): it works, so
      * it stays even when the server doesn't list it (a name on the router, the machine around a container).
@@ -123,11 +140,18 @@ object Routes {
     /**
      * A file URL from the server for the address in use: the server writes them with its public [publicApi] prefix,
      * and signs the path and query, not the host (§4.1). Any other URL is left alone.
+     *
+     * Older servers without a public address don't say what that prefix is; their file URLs name the machine itself
+     * (`https://localhost:8443`), which from here can only mean the server.
      */
     fun fileUrl(url: String, publicApi: String, api: String): String {
         val from = publicApi.trimEnd('/') + "/"
-        return if (publicApi != api && url.startsWith(from)) api.trimEnd('/') + "/" + url.substring(from.length) else url
+        if (publicApi != api && url.startsWith(from)) return api.trimEnd('/') + "/" + url.substring(from.length)
+        val rest = itself.matchAt(url, 0)?.let { url.substring(it.range.last + 1) } ?: return url
+        return api.trimEnd('/') + "/media/" + rest
     }
+
+    private val itself = Regex("""https?://(localhost|127\.\d+\.\d+\.\d+)(:\d+)?/v1/media/""")
 
     private const val MAX = 16
 }

@@ -1,5 +1,6 @@
 package com.amolven.hcp.core.net
 
+import com.amolven.hcp.core.thisDevice
 import com.amolven.hcp.core.api.Discovery
 import com.amolven.hcp.core.api.ThirdPartyWarning
 
@@ -161,13 +162,13 @@ object SecurityLock {
             tls
         }
         when (checked?.check) {
-            TlsCheck.Terminated -> problems += "TLS ends before $serverHost: something between this phone and your server decrypts the connection."
-            TlsCheck.KeyChanged -> problems += "The statement from $serverHost isn't signed by the server key this phone pinned. Someone may be in between, or the server has a new key."
+            TlsCheck.Terminated -> problems += "TLS ends before $serverHost: something between this $thisDevice and your server decrypts the connection."
+            TlsCheck.KeyChanged -> problems += "The statement from $serverHost isn't signed by the server key this $thisDevice pinned. Someone may be in between, or the server has a new key."
             else -> {}
         }
         val warnings = (ThirdPartyWarnings.of(origin, api, discovery, mediaUrls, list) + extra).map { w ->
             if (!local && w.decrypts && checked?.vouches == true && (w.about == "server" || w.about == "proxy")) {
-                w.copy(level = com.amolven.hcp.core.api.HostCategory.MIDDLEMAN, why = "This phone checked that TLS reaches your server unopened. " + w.why)
+                w.copy(level = com.amolven.hcp.core.api.HostCategory.MIDDLEMAN, why = "This $thisDevice checked that TLS reaches your server unopened. " + w.why)
             } else {
                 w
             }

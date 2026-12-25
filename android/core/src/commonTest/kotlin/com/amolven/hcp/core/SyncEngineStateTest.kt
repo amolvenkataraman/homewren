@@ -237,4 +237,36 @@ class SyncEngineStateTest {
         assertEquals(ChatStore.Quote.Missing, store.quote(e, "m_elsewhere"))
         assertNotNull(store.quote(e, e.messages.first().id) as? ChatStore.Quote.Loaded)
     }
+
+    @Test
+    fun `a voicemail's words arrive after it, quietly`() {
+        val (store, rec) = recordedStore(r)
+        val vm = """"id":"m_vm","conv":"${r.direct}","n":50,"from":{"addr":"${r.bob}"},"type":"msg.file","voicemail":{"seconds":4}"""
+        fun event(type: String, json: String) = store.applyEvents(listOf(com.amolven.hcp.core.api.Event(store.lastSeq + 1, type, r.direct, data = com.amolven.hcp.core.api.Hcp.json.parseToJsonElement(json))))
+        event("msg.new", "{$vm}")
+        val unread = store.entry(r.direct)!!.unread
+        rec.log.clear()
+        event("msg.transcript", """{$vm,"transcript":{"text":"Call me when you're home","lang":"en"}}""")
+        assertEquals("Call me when you're home", store.entry(r.direct)!!.message("m_vm")?.transcript?.text)
+        assertEquals(unread, store.entry(r.direct)!!.unread)
+        assertTrue(rec.log.none { it.startsWith("message msg.new") }, "nothing to notify about: ${rec.log}")
+    }
+
+    @Test
+    fun `a message of mine that the server sent later doesn't mark the chat read`() {
+        val (store, _) = recordedStore(r)
+        val e = store.entry(r.direct)!!
+        store.upsertMessage(Message("m_1", conv = r.direct, n = 50, from = From(r.bob), type = Message.TYPE_TEXT), live = true, kind = "msg.new")
+        assertEquals(1, e.unread)
+        store.upsertMessage(Message("m_2", conv = r.direct, n = 51, from = From(r.me.addr, r.device), txn = "later:x"), live = true, kind = "msg.new")
+        assertEquals(1, e.unread)
+        store.upsertMessage(Message("m_3", conv = r.direct, n = 52, from = From(r.me.addr, r.device), txn = "typed"), live = true, kind = "msg.new")
+        assertEquals(0, e.unread)
+    }
+
+    @Test
+    fun `why a message wasn't sent, in one sentence`() {
+        assertEquals("Not sent. Tap to retry", com.amolven.hcp.core.text.Texts.notSent(null))
+        assertEquals("Not sent: The file is too big. Tap to retry", com.amolven.hcp.core.text.Texts.notSent("The file is too big."))
+    }
 }

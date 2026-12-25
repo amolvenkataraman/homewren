@@ -36,6 +36,9 @@ object Texts {
     /** A body for what someone typed: the text plus spans for its links. */
     fun makeBody(text: String): Body = Body(text, linkSpans(text))
 
+    /** Under a message that didn't go out: why, when the server or the app said, and that a tap tries again. */
+    fun notSent(why: String?): String = listOfNotNull("Not sent", why?.trim()?.trimEnd('.')?.ifBlank { null }).joinToString(": ") + ". Tap to retry"
+
     /**
      * One line for the conversation list, notifications and reply quotes. Call log rows are worded for the viewer
      * ([isMe] says who that is; see [Calls.line]).

@@ -9,9 +9,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -55,6 +58,7 @@ import kotlin.coroutines.resumeWithException
 object Rtc {
     @Volatile private var made: Pair<EglBase, PeerConnectionFactory>? = null
 
+    /** The first call's request for it takes a moment: call it off the main thread. */
     fun get(context: Context): Pair<EglBase, PeerConnectionFactory> = made ?: synchronized(this) {
         made ?: run {
             val app = context.applicationContext
@@ -105,6 +109,15 @@ data class Peer(
 )
 
 /**
+ * What [block] returns, run in this scope, or null when it takes longer than [ms]. It isn't stopped then: a library
+ * waiting for Android can't be. Whoever closes the scope cleans up after it.
+ */
+internal suspend fun <T> CoroutineScope.within(ms: Long, block: suspend () -> T): T? {
+    val work = async { block() }
+    return withTimeoutOrNull(ms) { work.await() }
+}
+
+/**
  * This device's media in one call (§6.9, Calls profile v2; the web client's `call.ts` is the model). One
  * PeerConnection to the HCP server itself, which is the call's media server: no ICE servers at all (no STUN, no
  * TURN), negotiated over the HCP WebSocket ([SyncEngine.sendCall], `call.*` frames). The server always offers; mids
@@ -141,6 +154,7 @@ class CallMedia(
     private var helper: SurfaceTextureHelper? = null
     @Volatile private var front = true
     @Volatile private var closed = false
+    private val answering = Mutex()
 
     // Main thread only.
     private val remote = HashMap<String, MediaStreamTrack>()
@@ -164,16 +178,16 @@ class CallMedia(
     /** Opens the microphone (and camera), joins the call's media and waits until it is connected. */
     suspend fun start(video: Boolean): String? {
         var warning: String? = null
-        withContext(rtc) {
+        scope.within(SETUP_MS) {
             // No STUN or TURN, ever (§6.9): an empty ICE server list.
             pc = factory.createPeerConnection(IceGuard.rtcConfig(), observer) ?: throw IOException("couldn't set up the call's media")
             audio = runCatching { factory.createAudioTrack("mic", factory.createAudioSource(MediaConstraints())) }.getOrNull()
             if (audio == null) warning = "Couldn't use the microphone. Check the app's permissions."
             if (video && !openCamera()) warning = "Couldn't use the camera."
-        }
+        } ?: throw IOException("this phone's sound or camera didn't start; try again, or restart the phone")
         cameraOn = camera != null
         if (!join()) throw IOException("calls need a live connection to your server")
-        withTimeoutOrNull(20_000) { connected.await() } ?: throw IOException("your server didn't answer the call setup")
+        withTimeoutOrNull(CONNECT_MS) { connected.await() } ?: throw IOException("your server didn't answer the call setup")
         sendMute()
         return warning
     }
@@ -225,7 +239,8 @@ class CallMedia(
         if (!closed) sync.sendCall(op("call.recording_ok") { put("id", id) })
     }
 
-    private suspend fun answer(sdp: String) {
+    /** One offer at a time: a second one, after the connection came back, waits until the first is answered. */
+    private suspend fun answer(sdp: String): Unit = answering.withLock {
         val pc = pc ?: return
         pc.setRemote(SessionDescription(SessionDescription.Type.OFFER, sdp))
         for (t in pc.transceivers) {
@@ -412,6 +427,10 @@ class CallMedia(
     }
 
     private companion object {
+        const val SETUP_MS = 20_000L
+
+        /** Longer than the 20 seconds the server gives an answer, so that one given late still has time to connect. */
+        const val CONNECT_MS = 30_000L
         val trackMap = MapSerializer(String.serializer(), TrackInfo.serializer())
 
         suspend fun PeerConnection.setRemote(sdp: SessionDescription) = suspendCancellableCoroutine { c ->

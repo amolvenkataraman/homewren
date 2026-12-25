@@ -61,7 +61,7 @@ fun NOverlay(
     darkNav: Boolean? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(onDismissRequest = onDismiss, properties = overlayProperties(dim)) {
         val behind = dim >= 0.4f || Nilaya.colors.bg.luminance() < 0.5f
         OverlayWindowStyle(darkStatus = darkStatus ?: behind, darkNav = darkNav ?: behind, dim = dim)
         Box(modifier = Modifier.fillMaxSize(), content = content)
@@ -75,6 +75,9 @@ fun NOverlay(
  */
 @Composable
 expect fun OverlayWindowStyle(darkStatus: Boolean, darkNav: Boolean, dim: Float)
+
+/** How the overlay's Dialog is laid out: over the whole screen on Android; over the whole app window, with [dim] behind it, on a computer. */
+internal expect fun overlayProperties(dim: Float): DialogProperties
 
 /** Taps here go nowhere: on a card or sheet over a scrim that closes the overlay when tapped. */
 fun Modifier.keepTaps(): Modifier = pointerInput(Unit) { detectTapGestures { } }

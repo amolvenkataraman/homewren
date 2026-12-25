@@ -1,5 +1,6 @@
 package com.amolven.hcp.core.sync
 
+import com.amolven.hcp.core.devicePlatform
 import com.amolven.hcp.core.text.nowMillis
 import kotlin.concurrent.Volatile
 import com.amolven.hcp.core.api.Event
@@ -73,6 +74,8 @@ class SyncEngine(
         val pongTimeoutMs: Long = 10_000,
         val openTimeoutMs: Long = 10_000,
         val maxBackoffMs: Long = 30_000,
+        /** With nobody looking, a server that is away is asked less often: every try wakes the radio. */
+        val backgroundMaxBackoffMs: Long = 120_000,
         val socketRetryWhilePollingMs: Long = 60_000,
     )
 
@@ -101,6 +104,8 @@ class SyncEngine(
     /** The ping interval right now. */
     val pingIntervalMs: Long get() = if (uiVisible) timing.pingMs else timing.backgroundPingMs
 
+    private val maxBackoffMs: Long get() = if (uiVisible) timing.maxBackoffMs else timing.backgroundMaxBackoffMs
+
     val running: Boolean get() = loop?.isActive == true
 
     fun start() {
@@ -121,6 +126,14 @@ class SyncEngine(
     /** Reconnect now instead of waiting out the backoff (the network changed, the app came to the front). */
     fun kick() {
         if (!live) kicks.trySend(Unit)
+    }
+
+    /**
+     * The network may have changed under a connection that still looks live, or the phone slept for long: ask the
+     * server now. Without an answer in [Timing.pongTimeoutMs] the socket is dropped and a new one is made.
+     */
+    fun check() {
+        if (live) pingNow.trySend(Unit) else kicks.trySend(Unit)
     }
 
     @Volatile private var attempt: Job? = null
@@ -145,6 +158,9 @@ class SyncEngine(
     @Volatile var callFrames: ((JsonObject) -> Unit)? = null
     @Volatile var onLive: (() -> Unit)? = null
 
+    /** Events or a call's frame have arrived and are about to be taken in: a sleeping phone stays awake for that. Any thread. */
+    @Volatile var onEvents: (() -> Unit)? = null
+
     /** Sends a `call.*` op. False when the WebSocket isn't live (calls need it; long-polling can't carry them). */
     fun sendCall(op: JsonObject): Boolean {
         val s = socket ?: return false
@@ -154,7 +170,7 @@ class SyncEngine(
 
     /**
      * Presence (§6.12): whether the phone is in use (in front, screen on, touched within ten minutes). Sent with
-     * `platform: mobile` once on every (re)connect, then only when it changes; the background connection stays and
+     * `platform` once on every (re)connect, then only when it changes; the background connection stays and
      * just says `active: false`.
      */
     @Volatile var presenceActive: Boolean = false
@@ -169,7 +185,7 @@ class SyncEngine(
     private fun sendPresence(): Boolean {
         val s = socket ?: return false
         if (!live) return false
-        val op = buildJsonObject { put("op", "presence"); put("active", presenceActive); put("platform", PLATFORM) }
+        val op = buildJsonObject { put("op", "presence"); put("active", presenceActive); put("platform", devicePlatform) }
         return s.outgoing.trySend(Frame.Text(op.toString())).isSuccess
     }
 
@@ -191,9 +207,9 @@ class SyncEngine(
                 coroutineScope { async { connectOnce() }.also { attempt = it }.await() }
             } catch (e: CancellationException) {
                 if (!currentCoroutineContext().isActive) throw e
-                false // the socket's own scope was cancelled (closed under us): just a failed connection
+                live // the socket's own scope was cancelled (closed under us, or no pong): it ended, as when it closes
             } catch (e: Exception) {
-                false
+                live // likewise when the network under a working one broke: try again at once, not later and later
             }
             socket = null
             live = false
@@ -213,11 +229,17 @@ class SyncEngine(
             if (fails >= 2 && poller == null) startPolling()
             if (poller == null) _state.value = ConnState.Connecting
             val wait = if (poller != null) timing.socketRetryWhilePollingMs else backoff
-            backoff = minOf(backoff * 2, timing.maxBackoffMs)
+            backoff = minOf(backoff * 2, maxBackoffMs)
             val kicked = withTimeoutOrNull(wait + Random.nextLong(500)) { kicks.receive() } != null
             if (kicked) backoff = 1_000L
         }
     }
+
+    /**
+     * Nothing answers on the socket. It is left behind, not closed politely: OkHttp waits a minute for the other
+     * side's goodbye, which never comes from a network that has gone.
+     */
+    private class DeadSocket : Exception("no answer")
 
     /** One WebSocket connection, until it closes. True if it ever became live (first events frame received). */
     private suspend fun connectOnce(): Boolean {
@@ -236,7 +258,7 @@ class SyncEngine(
                 var lastPong = nowMillis()
                 val opener = launch {
                     delay(timing.openTimeoutMs)
-                    if (!live) ws.close(CloseReason(CloseReason.Codes.NORMAL, "no answer"))
+                    if (!live) throw DeadSocket()
                 }
                 val pinger = launch {
                     while (isActive) {
@@ -244,17 +266,16 @@ class SyncEngine(
                         val sentAt = nowMillis()
                         ws.send(Frame.Text("""{"op":"ping"}"""))
                         delay(timing.pongTimeoutMs)
-                        if (lastPong < sentAt) {
-                            ws.close(CloseReason(CloseReason.Codes.GOING_AWAY, "no pong"))
-                            break
-                        }
+                        if (lastPong < sentAt) throw DeadSocket()
                     }
                 }
                 try {
                     for (frame in ws.incoming) {
                         if (frame !is Frame.Text) continue
                         val obj = runCatching { Hcp.json.parseToJsonElement(frame.readText()).jsonObject }.getOrNull() ?: continue
-                        when (obj["op"]?.jsonPrimitive?.content) {
+                        val op = obj["op"]?.jsonPrimitive?.content
+                        if (op != "pong") onEvents?.invoke()
+                        when (op) {
                             "events" -> {
                                 val events = obj["events"]?.let { Hcp.json.decodeFromJsonElement(ListSerializer(Event.serializer()), it) }.orEmpty()
                                 val next = obj["next"]?.jsonPrimitive?.longOrNull
@@ -274,8 +295,6 @@ class SyncEngine(
                                 if (event != null) withContext(storeContext) { store.applyEphemeral(event) }
                             }
                             "pong" -> lastPong = nowMillis()
-                            "call.offer", "call.roster", "call.speakers", "call.closed" ->
-                                callFrames?.let { f -> withContext(storeContext) { f(obj) } }
                             "error" -> {
                                 val errCode = (obj["error"] as? JsonObject)?.get("code")?.jsonPrimitive?.content
                                 if (errCode == RESYNC) {
@@ -298,6 +317,8 @@ class SyncEngine(
                                     ws.close(CloseReason(CloseReason.Codes.NORMAL, "signed out"))
                                 }
                             }
+                            // Every other frame of a call is its media session's (call.offer, call.recording…).
+                            else -> if (op?.startsWith("call.") == true) callFrames?.let { f -> withContext(storeContext) { f(obj) } }
                         }
                     }
                 } finally {
@@ -305,6 +326,8 @@ class SyncEngine(
                     pinger.cancel()
                 }
             }
+        } catch (e: DeadSocket) {
+            // On to the next one.
         } finally {
             socket = null
             runCatching { ws.close(CloseReason(CloseReason.Codes.NORMAL, "bye")) }
@@ -314,14 +337,18 @@ class SyncEngine(
 
     private fun startPolling() {
         if (poller != null) return
-        _state.value = ConnState.Polling
         poller = scope.launch {
             var wait = 1_000L
+            // Until something has answered, and after an outage: only ask whether the server is there. A long poll
+            // answers after half a minute, and the app would say "offline" all that time.
+            var known = false
             while (isActive) {
                 try {
                     val after = withContext(storeContext) { store.lastSeq }
-                    val page = api.events(after, 30)
+                    val page = api.events(after, if (known) 30 else 0)
+                    known = true
                     withContext(storeContext) { store.applyEvents(page.events, page.next, page.now) }
+                    if (!live) _state.value = ConnState.Polling
                     // No ephemeral events over long-polling: refresh presence with each page instead.
                     if (!live) {
                         try {
@@ -333,7 +360,6 @@ class SyncEngine(
                             // An older server without presence: show none.
                         }
                     }
-                    if (!live) _state.value = ConnState.Polling
                     wait = 1_000L
                 } catch (e: CancellationException) {
                     throw e
@@ -349,13 +375,15 @@ class SyncEngine(
                             // Offline again: back off below, and the next page asks again.
                         }
                     }
+                    known = false
                     if (!live) _state.value = ConnState.Offline
                     delay(wait)
-                    wait = minOf(wait * 2, timing.maxBackoffMs)
+                    wait = minOf(wait * 2, maxBackoffMs)
                 } catch (e: Exception) {
+                    known = false
                     if (!live) _state.value = ConnState.Offline
                     delay(wait)
-                    wait = minOf(wait * 2, timing.maxBackoffMs)
+                    wait = minOf(wait * 2, maxBackoffMs)
                 }
             }
         }
@@ -368,7 +396,6 @@ class SyncEngine(
     }
 
     private companion object {
-        const val PLATFORM = "mobile"
         const val RESYNC = "events.resync"
     }
 

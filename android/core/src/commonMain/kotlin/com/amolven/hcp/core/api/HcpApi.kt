@@ -20,6 +20,7 @@ import io.ktor.http.content.TextContent
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
+import com.amolven.hcp.core.devicePlatform
 import com.amolven.hcp.core.ioDispatcher
 import com.amolven.hcp.core.net.ForeignHostException
 import com.amolven.hcp.core.net.HostAllowlist
@@ -113,7 +114,7 @@ class HcpApi(
     // ---- accounts (§5.3) ----
 
     /** Signs in as a device; [platform] (`mobile`, `desktop`, `web`) is how its presence counts (§6.12). */
-    suspend fun login(username: String, password: String, deviceName: String, platform: String? = "mobile"): LoginResult =
+    suspend fun login(username: String, password: String, deviceName: String, platform: String? = devicePlatform): LoginResult =
         call(HttpMethod.Post, "/auth/login", buildJsonObject {
             put("username", username); put("password", password); put("device_name", deviceName)
             if (platform != null) put("platform", platform)
@@ -447,7 +448,7 @@ class HcpApi(
     /** Streams [upload] to `POST /media`; the answer is the stored file (`sha256:` id, type, size, dimensions). */
     suspend fun upload(upload: Upload): FileRef =
         call(HttpMethod.Post, "/media", null, FileRef.serializer()) {
-            timeout { requestTimeoutMillis = 10 * 60_000L; socketTimeoutMillis = 60_000L }
+            timeout { requestTimeoutMillis = Long.MAX_VALUE; socketTimeoutMillis = 60_000L } // a video over a slow line takes as long as it takes, while bytes go out
             setBody(object : OutgoingContent.WriteChannelContent() {
                 override val contentType: ContentType = runCatching { ContentType.parse(upload.mime) }.getOrDefault(ContentType.Application.OctetStream)
                 override val contentLength: Long? = upload.size.takeIf { it >= 0 }

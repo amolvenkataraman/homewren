@@ -55,8 +55,7 @@ class CallService : Service() {
         val want = wantedTypes(m)
         if (want == types && !force) return true
         val notification = m.ringer.ongoing(chat, m.state.value)
-        // If Android won't treat the app as one that places its own calls, fall back to microphone (and camera) only.
-        for (t in listOf(want, want and ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL.inv())) {
+        for (t in attempts(want)) {
             if (runCatching { ServiceCompat.startForeground(this, Ringer.ONGOING_ID, notification, t) }.isSuccess) {
                 types = want
                 return true
@@ -92,8 +91,20 @@ class CallService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        /**
+         * What to ask Android for, in turn: everything the call needs; without "phone call", if it won't treat the app
+         * as one that places its own calls; and without microphone and camera, which it may refuse to an app that isn't
+         * on screen: then the call goes on, and is heard as soon as the app is opened.
+         */
+        internal fun attempts(want: Int): List<Int> {
+            val phone = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+            return listOf(want, want and phone.inv(), phone).filter { it != 0 }.distinct()
+        }
+
+        /** An ordinary start first, as for ChatService: a call that ends before the service is up must not end the app. */
         fun start(context: Context) {
-            runCatching { ContextCompat.startForegroundService(context, Intent(context, CallService::class.java)) }
+            val service = Intent(context, CallService::class.java)
+            runCatching { context.startService(service) }.onFailure { runCatching { ContextCompat.startForegroundService(context, service) } }
         }
 
         /** The camera went on or off: the service's types follow. */

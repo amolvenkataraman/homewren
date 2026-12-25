@@ -1,5 +1,6 @@
 package com.amolven.hcp.ui
 
+import com.amolven.hcp.core.thisDevice
 import com.amolven.nilaya.ui.NIcons
 import com.amolven.nilaya.ui.NIcon
 import androidx.compose.ui.unit.sp
@@ -143,7 +144,7 @@ fun SignInScreen(chat: ChatHost, accountFor: String? = null) {
         } catch (e: Exception) {
             when {
                 e.isThirdPartyRefusal -> untrusted = address.host to e.userMessage(address.host)
-                e is UntrustedCertificateException -> ownCertificate = true
+                e is UntrustedCertificateException -> { ownCertificate = true; step = 0 } // the code is compared there, also after signing out
                 e is IllegalArgumentException -> discError = e.message
                 else -> discError = e.userMessage(address.host)
             }
@@ -329,7 +330,7 @@ fun SignInScreen(chat: ChatHost, accountFor: String? = null) {
                     }
                     Spacer(Modifier.weight(1f))
                     NText(
-                        "This phone will appear in your devices as \u201c${chat.deviceName}\u201d.", style = Nilaya.type.meta.copy(textAlign = TextAlign.Center),
+                        "This $thisDevice will appear in your devices as \u201c${chat.deviceName}\u201d.", style = Nilaya.type.meta.copy(textAlign = TextAlign.Center),
                         color = Nilaya.colors.muted, modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -493,7 +494,7 @@ private fun ServerHint(
             "${d.server?.name ?: "HCP server"} ${d.server?.version.orEmpty()} at ${address?.host}. " +
                 if (d.registrationOpen) "Anyone can create an account here." else "Accounts are made by the server's admin.",
         )
-        address != null -> NMeta("This phone will talk to ${address.host} and nothing else.")
+        address != null -> NMeta("This $thisDevice will talk to ${address.host} and nothing else.")
         server.isNotBlank() -> NMeta("That doesn't look like a server address.")
         else -> NMeta("Your household server's address.")
     }

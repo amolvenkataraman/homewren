@@ -82,6 +82,9 @@ class CallManager(private val context: Context, private val chat: Chat) {
 
     /** The call's media session on this device, while in a call. */
     private var media: CallMedia? = null
+
+    /** Which call the app is in or getting into. Work begun for an earlier one stops when it sees that. */
+    private var attempt = 0
     private val audio = AudioRouter(context) { main.launch { bump() } }
 
     /** The EGL context the video views draw with (set up with the first call). */
@@ -247,14 +250,16 @@ class CallManager(private val context: Context, private val chat: Chat) {
         set(State(Phase.Connecting, null, conv, kind))
         CallService.start(context)
         noteFullScreenIntent()
+        val mine = ++attempt
         main.launch {
             var joined: CallJoin? = null
             try {
                 val j = api.startCall(conv, kind, line)
                 joined = j
                 dismissed += j.call.id
+                if (mine != attempt) return@launch leave(j.call.id) // hung up before the server had answered
                 set(_state.value.copy(call = j.call, kind = j.call.kind))
-                connect(j, video = j.call.video)
+                connect(j, video = j.call.video, mine)
                 // Events may have come meanwhile: the call may be over, or its newest state known.
                 val now = _state.value.call
                 if (_state.value.phase != Phase.Connecting || now?.id != j.call.id) return@launch
@@ -270,7 +275,7 @@ class CallManager(private val context: Context, private val chat: Chat) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failed(joined?.call?.id, e)
+                if (mine == attempt) failed(joined?.call?.id, e)
             }
         }
     }
@@ -285,16 +290,18 @@ class CallManager(private val context: Context, private val chat: Chat) {
         chat.voicemail.callTookOver()
         set(State(Phase.Connecting, call, call.conv, call.kind))
         CallService.start(context)
+        val mine = ++attempt
         main.launch {
             try {
                 val j = api.joinCall(call.id)
+                if (mine != attempt) return@launch leave(call.id) // hung up meanwhile, and the server may have seen that first
                 set(_state.value.copy(call = j.call))
-                connect(j, video)
-                goLive()
+                connect(j, video, mine)
+                if (mine == attempt) goLive()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failed(call.id, e)
+                if (mine == attempt) failed(call.id, e)
             }
         }
     }
@@ -314,13 +321,12 @@ class CallManager(private val context: Context, private val chat: Chat) {
         val s = _state.value
         if (s.phase == Phase.Incoming) return decline()
         val id = s.call?.id
-        val api = chat.session?.api
-        if (tell && id != null && api != null) main.launch(NonCancellable) { runCatching { api.leaveCall(id) } }
+        if (tell && id != null) leave(id)
         teardown()
         // A live call that ends (either side hangs up) says so for a moment, with how long it lasted.
         val ended = outcome ?: "Call ended".takeIf { s.phase == Phase.Live }
         val words = if (ended == "Call ended" && s.phase == Phase.Live && s.since > 0) "Call ended · ${Calls.clock(System.currentTimeMillis() - s.since)}" else ended
-        set(State(outcome = words, outcomeTitle = store.entry(s.conv)?.let(store::title), outcomeConv = s.conv.ifEmpty { null }, outcomeKind = s.kind, outcomeLine = s.call?.line?.id))
+        set(over(s, words))
     }
 
     /** They aren't answering: hangs up and records a message instead (§6.9). */
@@ -340,12 +346,21 @@ class CallManager(private val context: Context, private val chat: Chat) {
         hangUp(tell = false, outcome = "Ended for everyone")
     }
 
+    /** [s] is over: [words] say how, with who it was, "Call again" and "Message". */
+    private fun over(s: State, words: String?) =
+        State(outcome = words, outcomeTitle = store.entry(s.conv)?.let(store::title), outcomeConv = s.conv.ifEmpty { null }, outcomeKind = s.kind, outcomeLine = s.call?.line?.id)
+
     /** Connecting failed after the server made (or let us join) the call: leave on the server too. */
     private fun failed(id: String?, e: Exception) {
-        val api = chat.session?.api
-        if (id != null && api != null) main.launch(NonCancellable) { runCatching { api.leaveCall(id) } }
+        if (id != null) leave(id)
+        val s = _state.value
         teardown()
-        set(State(outcome = "Couldn't connect the call: ${e.userMessage(chat.saved?.host ?: "the server")}"))
+        set(over(s, "Couldn't connect the call: ${e.userMessage(chat.saved?.host ?: "the server")}"))
+    }
+
+    private fun leave(id: String) {
+        val api = chat.session?.api ?: return
+        main.launch(NonCancellable) { runCatching { api.leaveCall(id) } }
     }
 
     /** Signing out: drop everything without telling the server. */
@@ -371,6 +386,7 @@ class CallManager(private val context: Context, private val chat: Chat) {
     }
 
     private fun teardown(tell: Boolean = true) {
+        attempt++
         ringer.stopRingback()
         hangUpLater?.cancel()
         val m = media
@@ -383,9 +399,12 @@ class CallManager(private val context: Context, private val chat: Chat) {
 
     // ---------------------------------------------------------------- media
 
-    private suspend fun connect(j: CallJoin, video: Boolean) {
+    private suspend fun connect(j: CallJoin, video: Boolean, mine: Int) {
         if (j.media.v < 2) throw java.io.IOException("this server uses an older kind of calls; update the server")
         val sync = chat.session?.sync ?: throw java.io.IOException("not signed in")
+        // The library is large, and asks Android's sound and picture services: not something the screen can wait for.
+        withContext(Dispatchers.Default) { Rtc.get(context) }
+        if (mine != attempt) return
         val m = CallMedia(
             context, j.call.id, sync, store.deviceId, { store.me?.addr },
             onChange = { onMedia() },
@@ -579,7 +598,7 @@ class CallManager(private val context: Context, private val chat: Chat) {
         }
     }
 
-    fun audioDevices(): List<AudioDevice> = if (media != null) audio.available() else emptyList()
+    fun audioDevices(): List<AudioDevice> = if (media != null) audio.available else emptyList()
 
     fun selectedAudio(): AudioDevice? = audio.selected
 

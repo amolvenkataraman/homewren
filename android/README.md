@@ -115,7 +115,10 @@ skipped.
 - **With the app closed:** a foreground service keeps the WebSocket open (backoff, ping, reconnect when the network
   comes back, long-poll fallback) under a quiet "Connected" notification. It starts with the app and after a
   reboot; Account › "Only while open" turns it off. It pings every 25 s while the app is on screen or in a call, and
-  every 3 minutes with only the service holding it (each ping wakes the radio). New messages post one notification per
+  every 3 minutes with only the service holding it (each ping wakes the radio). With the screen off, Android sleeps
+  between network packets: the service keeps the processor awake for a minute after losing the connection and for ten
+  seconds per message, and an alarm every quarter of an hour checks that a quiet connection is still alive
+  (`delivery/KeepAwake.kt`). New messages post one notification per
   conversation (sender and text) with Reply and Mark read; nothing while that chat is on screen; read elsewhere
   clears it. A reply the server doesn't have within 9 s turns the notification into "Not sent: tap to retry" (same
   txn, so never twice).
@@ -141,10 +144,15 @@ skipped.
 - **Offline:** the last sync (conversations and their 50 latest messages) is kept as small JSON files in the app's
   no-backup storage, so the app opens instantly and works read-only offline. Sends wait and retry with the same
   `txn`, so a retry never sends twice.
+- **Files** open in the phone's own app for them: Chat fetches the file from the server, over the address and
+  certificate it uses itself, and hands on a copy that only that app may read (`MessageFiles.kt`). No other app is
+  given a link.
+- **What you were writing** (text, a reply, an edit, a file about to go) survives turning the phone and Android ending
+  the app in the background.
 
 ## Layout
 
-Kotlin Multiplatform, with only the Android target declared for now:
+Kotlin Multiplatform, with an Android target (`jvmCommonMain` is what needs a JVM but not Android):
 
 ```
 core/     common Kotlin (commonMain), unit-tested (commonTest; a few JVM-only tests in androidUnitTest): the API client
@@ -274,7 +282,7 @@ the app asks once and Account has a row for it (Settings › Apps › Chat › F
 
 ## Kotlin Multiplatform and an iOS port
 
-Only `androidTarget()` is declared (owner's decision: iOS is planned for later if someone wants to contribute). An
+Only the Android target is declared (owner's decision: iOS is planned for later if someone wants to contribute). An
 iOS port adds `iosArm64()` and `iosSimulatorArm64()` to `core`, `ui` and `screens` and writes:
 
 - **core** (`src/iosMain`): `ioDispatcher` (Dispatchers.IO), `systemDateNames()` (NSDateFormatter: weekday and month

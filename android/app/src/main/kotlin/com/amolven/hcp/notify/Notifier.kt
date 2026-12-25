@@ -18,13 +18,14 @@ import com.amolven.hcp.R
 import com.amolven.hcp.core.api.User
 import com.amolven.hcp.core.state.ConnState
 import com.amolven.hcp.core.state.NotificationTracker
+import com.amolven.hcp.session.MessageNotices
 
 /**
  * The app's notifications: one MessagingStyle notification per conversation (sender names and text, inline Reply and
  * Mark read), and the background connection's quiet one. What should show is decided in core
  * ([NotificationTracker]); this only draws it.
  */
-class Notifier(private val context: Context) {
+class Notifier(private val context: Context) : MessageNotices {
     private val manager = NotificationManagerCompat.from(context)
 
     init {
@@ -55,8 +56,10 @@ class Notifier(private val context: Context) {
         return PendingIntent.getActivity(context, conv?.let(::idFor) ?: 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
+    override fun show(thread: NotificationTracker.Thread, me: User, quiet: Boolean) = show(thread, me, null, quiet)
+
     /** Shows (or updates) a conversation's notification; [replied] adds our own inline reply at the end. */
-    fun show(thread: NotificationTracker.Thread, me: User, replied: String? = null, quiet: Boolean = false) {
+    fun show(thread: NotificationTracker.Thread, me: User, replied: String?, quiet: Boolean = false) {
         if (!allowed()) return
         val mePerson = Person.Builder().setName("You").setKey(me.addr).build()
         val style = NotificationCompat.MessagingStyle(mePerson)
@@ -123,7 +126,7 @@ class Notifier(private val context: Context) {
      * sent: tap to retry", with the reply under it. Tapping retries with the same txn (no duplicate); the send also
      * keeps retrying in the background, and this goes once it lands.
      */
-    fun notSent(conv: String, title: String, text: String, txn: String) {
+    override fun notSent(conv: String, title: String, text: String, txn: String) {
         if (!allowed()) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED ||
             Build.VERSION.SDK_INT < 33
@@ -156,10 +159,10 @@ class Notifier(private val context: Context) {
             .build()
     }
 
-    fun cancel(conv: String) = manager.cancel(idFor(conv))
+    override fun cancel(conv: String) = manager.cancel(idFor(conv))
 
     /** Every message notification (the connection's stays while its service runs). */
-    fun cancelAll() {
+    override fun cancelAll() {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         for (n in nm.activeNotifications) if (n.id != CONNECTION_ID) nm.cancel(n.id)
     }

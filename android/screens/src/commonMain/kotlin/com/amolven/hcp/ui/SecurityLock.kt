@@ -1,5 +1,6 @@
 package com.amolven.hcp.ui
 
+import com.amolven.hcp.core.thisDevice
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -203,7 +204,7 @@ private fun ThirdPartySheet(own: String?, warnings: List<com.amolven.hcp.core.ap
 private fun TlsBlockedSummary(own: String) {
     LockHeading(LockState.ThirdParty)
     NText(
-        "This phone couldn't check the connection to $own: the server's signed statement of where encryption ends " +
+        "This $thisDevice couldn't check the connection to $own: the server's signed statement of where encryption ends " +
             "didn't arrive. Something in between may be hiding from the check. It's encrypted, but nothing vouches " +
             "that only your server can read it.",
         style = Nilaya.type.bodyLarge,
@@ -222,7 +223,7 @@ private fun TlsLine(t: com.amolven.hcp.core.net.TlsResult) {
         com.amolven.hcp.core.net.TlsCheck.Unchecked -> if (t.blocked) "not checked, the statement was blocked" else "not checked"
     }
     val key = t.fingerprint?.let { " · key $it" + if (t.pin?.verified == true) " (verified)" else "" }.orEmpty()
-    IconLine(NIcons.LkSecure, "Checked by this phone · $what$key", muted = true)
+    IconLine(NIcons.LkSecure, "Checked by this $thisDevice · $what$key", muted = true)
 }
 
 @Composable
@@ -230,7 +231,7 @@ private fun PartyLine(icon: NIcons, p: LockParty) {
     val tls = when {
         p.loopback -> "on this device (loopback, test mode)"
         !p.encrypted -> "not encrypted"
-        p.userCa -> "encrypted, CA installed on this phone"
+        p.userCa -> "encrypted, CA installed on this $thisDevice"
         else -> "encrypted"
     }
     PathRow(icon, if (p.role == "media") "Calls" else "Messages", "${p.host} · $tls")

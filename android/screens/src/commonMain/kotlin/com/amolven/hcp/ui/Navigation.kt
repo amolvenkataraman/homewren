@@ -53,9 +53,10 @@ sealed interface Route {
     }
 }
 
-class Nav(val stack: SnapshotStateList<String>) {
+/** [push] is open: beside the chat list, a wide window shows what the list opens in place of what was there. */
+open class Nav(val stack: SnapshotStateList<String>) {
     val top: Route get() = Route.decode(stack.last())
-    fun push(r: Route) { stack += r.encode() }
+    open fun push(r: Route) { stack += r.encode() }
     fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
     /** Opens a chat on top of the list, whatever was open. */
     fun openChat(conv: String, jumpTo: String? = null) {

@@ -1,5 +1,6 @@
 package com.amolven.hcp.core.api
 
+import com.amolven.hcp.core.thisDevice
 import kotlinx.io.IOException
 
 /** An error answer from the server: HTTP status plus `{"error":{"code","message"}}` (§9). */
@@ -30,7 +31,7 @@ val Throwable.isRetryable: Boolean get() = isNetwork || (this is HcpException &&
 /** What to tell a person about a failed call. Callers rethrow cancellation before asking. */
 fun Throwable.userMessage(host: String): String = when (this) {
     is HcpException -> when {
-        signedOut -> "This phone was signed out on the server. Sign in again."
+        signedOut -> "This $thisDevice was signed out on the server. Sign in again."
         code == "rate_limited" -> "Too many attempts. Wait a minute and try again."
         code == "limit.upload_size" -> "That file is larger than the server accepts."
         code == "transport.insecure" -> "The server refused an unencrypted connection. Use its https:// address."

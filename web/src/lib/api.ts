@@ -38,6 +38,8 @@ export function isRetryable(err: unknown): boolean {
 export interface Session {
   origin: string // e.g. "https://chat.home.example"
   api: string // e.g. "https://chat.home.example/v1" (from discovery)
+  /** What the server's file URLs begin with, when that isn't `api`: a server at home without a public address. */
+  files?: string
   token: string
   deviceId: string
   user: User

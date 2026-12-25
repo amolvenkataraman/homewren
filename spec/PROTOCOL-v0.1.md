@@ -126,7 +126,7 @@ A server in someone's home should keep working for the people in that home when 
     { "kind": "pinned", "url": "https://192.168.1.10:8443", "spki": ["sha256/…"], "cert_sha256": "4F:0A:…" },
     { "kind": "public_cert", "url": "https://chat.home.example", "connect": "192.168.1.10:443" } ] }
 ```
-- `public` is the origin others reach the server at, or `null` when it has none (a loopback or test address); `api` is discovery's `api` there, the prefix of file URLs. `key` and `fingerprint` are the server's identity.
+- `public` is the origin others reach the server at, or `null` when it has none (a loopback or test address); `api` is discovery's `api` there, the prefix of file URLs. A server without a public address still gives `api`, because its file URLs begin with it, though nobody can connect there. `key` and `fingerprint` are the server's identity.
 - **`pinned`:** the server itself listens there with TLS 1.3 and its own certificate, normally self-signed, so no name, DNS or certificate authority is needed. `spki` lists the certificate's public-key hashes (the form of §5.4). `cert_sha256` is the SHA-256 of the whole certificate, as browsers show it, for a person to compare. The server terminates this TLS itself, so the channel-binding check (§5.4) works in full.
 - **`public_cert`:** the server's normal name and publicly trusted certificate, reached at a local IP address (`connect`, `ip:port`). The client connects to that IP address, but keeps the name in `url` for SNI, `Host` and the whole certificate check, as if a local DNS server had answered. When `connect`'s port isn't the one in `public`, `url` carries it.
 - **A VPN address is an address like any other.** A server MAY have no address that works from the public internet at all: its public name resolves only to a LAN or VPN address, or it has only `pinned` ones, and people sign in for the first time at home or on the VPN. Nothing in this protocol needs a forwarded port, except other servers reaching this one (§12).
@@ -138,7 +138,7 @@ A server in someone's home should keep working for the people in that home when 
 
 **Discovery on a local address** answers with an `api` that works on that same address (`https://192.168.1.10:8443/v1` when asked at `https://192.168.1.10:8443`), so a client can sign in there with no internet.
 
-**File URLs.** The server writes signed file URLs (§6.6) with its public address. A client connected elsewhere replaces the public `api` prefix with the `api` it is using; the path and query are what is signed, not the host. It MUST do this only for the server's own prefix.
+**File URLs.** The server writes signed file URLs (§6.6) with its public address. A client connected elsewhere replaces that prefix (`api` in `GET /addresses`) with the `api` it is using; the path and query are what is signed, not the host. It MUST do this only for the server's own prefix.
 
 **Trusting a `pinned` address.** A client MUST NOT accept a self-signed certificate merely because it was offered, and MUST NOT offer "continue anyway". It trusts one only when the public key matches a value obtained in one of these ways:
 1. **Already signed in:** the `spki` in `GET /addresses`, read over a connection it already trusts.

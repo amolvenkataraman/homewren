@@ -6,6 +6,7 @@ import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 
@@ -48,3 +49,5 @@ actual fun OverlayWindowStyle(darkStatus: Boolean, darkNav: Boolean, dim: Float)
         }
     }
 }
+
+internal actual fun overlayProperties(dim: Float): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)

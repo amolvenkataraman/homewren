@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +52,7 @@ import com.amolven.hcp.core.api.FileRef
 import com.amolven.hcp.core.api.Line
 import com.amolven.hcp.core.api.LineUse
 import com.amolven.hcp.core.api.Phone
+import com.amolven.hcp.core.api.Transcript
 import com.amolven.hcp.core.api.userMessage
 import com.amolven.nilaya.ui.NActionRow
 import com.amolven.nilaya.ui.NAppBar
@@ -260,10 +263,12 @@ internal fun RecordGlyph(tint: Color) {
 
 /** A voicemail ([seconds] long, as the server says) or another audio file: play, where it is, how long. */
 @Composable
-fun VoiceMessageRow(f: FileRef, seconds: Int?, voicemail: Boolean, fg: Color, onOut: Boolean, recording: Boolean = false) {
+fun VoiceMessageRow(f: FileRef, seconds: Int?, voicemail: Boolean, fg: Color, onOut: Boolean, recording: Boolean = false, onFailed: () -> Unit = {}) {
     val c = Nilaya.colors
     val player = LocalVoicePlayer.current
     val now = player?.now?.collectAsState()?.value?.takeIf { it.id == f.id } ?: VoicePlayer.Now()
+    // Its signed address may have run out: a fresh one is there when the person tries again (§6.6).
+    LaunchedEffect(now.error) { if (now.error) onFailed() }
     val length = now.lengthMs.takeIf { it > 0 } ?: f.durationMs ?: ((seconds ?: 0) * 1000L)
     val fraction = if (length > 0) (now.atMs.toFloat() / length).coerceIn(0f, 1f) else 0f
     val what = if (voicemail) "voicemail" else if (recording) "call recording" else "audio"
@@ -309,6 +314,29 @@ fun VoiceMessageRow(f: FileRef, seconds: Int?, voicemail: Boolean, fg: Color, on
         }
     }
 }
+
+/**
+ * What was said in a voicemail or recording ([Transcript], §6.9), under the player: words are often misheard, so it
+ * never stands alone, and a screen reader hears where it comes from.
+ */
+@Composable
+fun TranscriptText(t: Transcript, fg: Color, onOut: Boolean) {
+    if (t.text.isBlank()) return
+    var all by remember(t.text) { mutableStateOf(false) }
+    val long = t.text.length > TRANSCRIPT_SHORT
+    Column(Modifier.widthIn(max = 320.dp).padding(start = 12.dp, end = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        NText(
+            t.text, style = Nilaya.type.body, color = fg, maxLines = if (long && !all) 6 else Int.MAX_VALUE,
+            modifier = Modifier.semantics { contentDescription = "What was said, written down automatically: ${t.text}" },
+        )
+        if (long) NText(
+            if (all) "Show less" else "Show all", style = Nilaya.type.bodyStrong, color = if (onOut) fg else Nilaya.colors.accent,
+            modifier = Modifier.heightIn(min = 44.dp).clickable(role = Role.Button) { all = !all }.wrapContentHeight(),
+        )
+    }
+}
+
+private const val TRANSCRIPT_SHORT = 320
 
 // ------------------------------------------------------------------------------------------------ settings and admin
 

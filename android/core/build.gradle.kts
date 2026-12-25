@@ -1,7 +1,8 @@
 // The HCP client, shared: models, the API client, sync and the store, the call state rules, call-log wording and
-// formatting. Kotlin Multiplatform with only the Android target declared today. An iOS port adds
-// `iosArm64()` and `iosSimulatorArm64()` below and writes the few `actual`s under src/androidMain for iOS
-// (see android/README.md, "Kotlin Multiplatform and an iOS port").
+// formatting. Kotlin Multiplatform for Android. What needs a JVM but not Android (OkHttp,
+// TLS checks, reaching the server, the cache's files) is in src/jvmCommonMain. An iOS port adds `iosArm64()` and
+// `iosSimulatorArm64()` below and writes the `actual`s for iOS (see android/README.md, "Kotlin Multiplatform and an
+// iOS port").
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.library)
@@ -22,13 +23,23 @@ kotlin {
             api(libs.serialization.json)
             api(libs.kotlinx.datetime)
         }
+        val jvmCommonMain by creating {
+            dependsOn(commonMain.get())
+            dependencies {
+                api(libs.ktor.client.okhttp)
+                api(libs.okhttp)
+            }
+        }
+        androidMain.get().dependsOn(jvmCommonMain)
+        val jvmCommonTest by creating {
+            dependsOn(commonTest.get())
+            dependencies { implementation(libs.okhttp.mockwebserver) } // a WebSocket server for the sync engine's tests
+        }
+        getByName("androidUnitTest").dependsOn(jvmCommonTest)
         commonTest.dependencies {
             implementation(kotlin("test"))
             implementation(libs.ktor.client.mock)
             implementation(libs.coroutines.test)
-        }
-        androidUnitTest.dependencies {
-            implementation(libs.ktor.client.okhttp) // the live check against a running hcpd (HCP_TEST_SERVER)
         }
     }
 }
@@ -45,6 +56,8 @@ val copyThirdPartyList by tasks.registering(Copy::class) {
 android {
     namespace = "com.amolven.hcp.core"
     sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("generated/thirdParty/resources").get().asFile)
+    // The Android plugin doesn't look in the shared JVM source set for the unit tests' files.
+    sourceSets["test"].resources.srcDir("src/jvmCommonTest/resources")
     testOptions.unitTests.all {
         // The live check reads this; pass it through and rerun when it changes.
         it.inputs.property("HCP_TEST_SERVER", System.getenv("HCP_TEST_SERVER") ?: "")

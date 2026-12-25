@@ -62,12 +62,11 @@ func (s *Server) addresses(w http.ResponseWriter, r *http.Request) {
 		Key         string                `json:"key"`
 		Fingerprint string                `json:"fingerprint"`
 		Public      *string               `json:"public"`
-		API         *string               `json:"api"`
+		API         string                `json:"api"` // what file URLs begin with, also without a public address
 		Addresses   []localaccess.Address `json:"addresses"`
-	}{Key: fed.KeyString(id.Pub), Fingerprint: fed.Fingerprint(id.Pub), Addresses: s.local.Addresses()}
+	}{Key: fed.KeyString(id.Pub), Fingerprint: fed.Fingerprint(id.Pub), API: s.cfg.PublicURL + "/v1", Addresses: s.local.Addresses()}
 	if p := s.publicOrigin(); p != "" {
-		api := p + "/v1"
-		out.Public, out.API = &p, &api
+		out.Public = &p
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, out)

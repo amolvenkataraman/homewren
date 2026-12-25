@@ -248,7 +248,7 @@ class SecurityLockTest {
         assertTrue(verified.vouches)
         val r = SecurityLock.of(ngrokTls, "$ngrokTls/v1", disc(media = null), list = list, tls = verified)
         assertEquals(LockState.ThirdParty, r.state, "ngrok passes TLS through to the server: it sees who and when")
-        assertTrue(r.warnings.single().why.startsWith("This phone checked"))
+        assertTrue(r.warnings.single().why.startsWith("This $thisDevice checked"))
     }
 
     /** SEC2 M10: with a pinned key, nothing done to the statement in between leaves the phone unchecked. */

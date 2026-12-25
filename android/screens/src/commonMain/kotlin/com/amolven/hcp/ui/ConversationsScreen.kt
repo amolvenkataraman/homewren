@@ -112,10 +112,10 @@ fun convRow(store: ChatStore, e: Entry, now: Instant, zone: TimeZone, use24: Boo
 
 /**
  * The chat list (§4.2): the header ("Chats", the account lock pill, your avatar), the search field, then the rows,
- * most recent first, and the new-chat button. Empty: an invitation to start one. Before the first sync: skeleton rows.
+ * most recent first ([selected]: the one open beside the list, on a wide window), and the new-chat button. Empty: an invitation to start one. Before the first sync: skeleton rows.
  */
 @Composable
-fun ConversationsScreen(chat: ChatHost, nav: Nav) {
+fun ConversationsScreen(chat: ChatHost, nav: Nav, selected: String? = null) {
     val version by chat.store.version.collectAsState()
     val use24 = use24Hour()
     val rows = remember(version) {
@@ -179,7 +179,7 @@ fun ConversationsScreen(chat: ChatHost, nav: Nav) {
             }
             LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 88.dp)) {
                 items(rows, key = { it.id }) { row ->
-                    ConversationRow(row, onClick = { nav.push(Route.ChatRoute(row.id)) })
+                    ConversationRow(row, selected = row.id == selected, onClick = { nav.push(Route.ChatRoute(row.id)) })
                 }
             }
         }
@@ -224,11 +224,12 @@ private fun RequestsRow(requests: List<com.amolven.hcp.core.api.RequestInfo>, on
 
 /** A chat row (§3 ChatRow): 72 dp at least, the avatar, name and time, then a status glyph, the preview and the badge. */
 @Composable
-private fun ConversationRow(row: ConvRow, onClick: () -> Unit) {
+private fun ConversationRow(row: ConvRow, selected: Boolean, onClick: () -> Unit) {
     val c = Nilaya.colors
     val unread = row.unread > 0
     Row(
         modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 72.dp)
+            .then(if (selected) Modifier.background(c.surface2) else Modifier)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = listOfNotNull(com.amolven.hcp.core.state.Presence.describe(row.title, row.presence), if (unread) "${row.unread} unread" else null, row.preview, row.time, row.mark).joinToString(". ")

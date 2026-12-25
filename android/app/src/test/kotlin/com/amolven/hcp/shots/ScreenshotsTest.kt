@@ -1330,6 +1330,10 @@ class ScreenshotsTest {
         }
         shot("10c-call-video-font130-360dp-3button", call = true, device = s22, width = 360, fontScale = 1.3f) { OneToOne(video = true, controls = true, lock = lock) }
         shot("13b-call-group-3button", call = true, device = s22) { Group(lock = lock) }
+        shot("14b-call-failed-font130-360dp", width = 360, fontScale = 1.3f, call = true) {
+            CallEndedLayout("Charlie", "Couldn't connect the call: this phone's sound or camera didn't start; try again, or restart the phone",
+                avatar = { PersonAvatar("Charlie", null, null, size = 128.dp) }, onCallAgain = {}, onMessage = {}, onClose = {})
+        }
         shot("14-call-ended", call = true) { CallEndedLayout("Charlie", "Call ended · 2:14", avatar = { PersonAvatar("Charlie", null, null, size = 128.dp) }, onCallAgain = {}, onMessage = {}, onClose = {}) }
     }
 

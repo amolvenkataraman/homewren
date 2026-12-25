@@ -1,5 +1,6 @@
 package com.amolven.hcp.ui
 
+import com.amolven.hcp.core.thisDevice
 import com.amolven.hcp.core.state.Presence
 import com.amolven.hcp.core.state.PresenceState
 
@@ -164,7 +165,7 @@ fun StatusBanners(chat: ChatHost) {
         error != null && !chat.store.ready -> NBanner("$error Trying again…", m, icon = NIcons.CloudOff)
         !slow -> {}
         vpnBlocks && conn != ConnState.Live && chat.store.ready -> NBanner(VPN_BLOCKS, m, tone = NTone.Warning, icon = NIcons.CloudOff)
-        conn == ConnState.Offline && chat.store.ready -> NBanner("Offline. Showing what's saved on this phone.", m, icon = NIcons.CloudOff)
+        conn == ConnState.Offline && chat.store.ready -> NBanner("Offline. Showing what's saved on this $thisDevice.", m, icon = NIcons.CloudOff)
         conn == ConnState.Connecting && chat.store.ready -> NBanner("Connecting…", m, icon = NIcons.Refresh)
         else -> {}
     }
@@ -198,6 +199,12 @@ expect fun use24Hour(): Boolean
  * provides it (the call itself lives in the app module); nothing by default.
  */
 val LocalCallBar = androidx.compose.runtime.staticCompositionLocalOf<@Composable () -> Unit> { {} }
+
+/**
+ * Whether this is a computer with a pointer and a keyboard: messages can be selected with the mouse and show their
+ * actions beside them, Enter sends, bubbles are wider. The desktop app provides true.
+ */
+val LocalDesktop = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /** A section header in a full-width list (§3 SectionHeader): padding 20 top, 8 bottom, 16 at the sides. */
 @Composable

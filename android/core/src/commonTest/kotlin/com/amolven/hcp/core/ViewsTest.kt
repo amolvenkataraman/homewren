@@ -173,3 +173,20 @@ class ViewsTest {
         assertNotNull(Hcp.json.encodeToString(Cache.Conv.serializer(), kept))
     }
 }
+
+class FileNamesTest {
+    private fun name(n: String?, mime: String? = "application/pdf") = com.amolven.hcp.core.text.FileNames.safe(com.amolven.hcp.core.api.FileRef("f_1", mime, name = n))
+
+    @Test
+    fun a_sender_s_file_name_is_only_a_name() {
+        assertEquals("bill.pdf", name("bill.pdf"))
+        assertEquals("passwd", name("../../etc/passwd"))
+        assertEquals("a.pdf", name("C:\\temp\\a.pdf"))
+        assertEquals("hidden", name(".hidden"))
+        assertEquals("f_1.pdf", name(null))
+        assertEquals("f_1", name("..", "application/vnd.x"))
+        val long = name("x".repeat(300) + ".pdf")
+        assertEquals(120, long.length)
+        assertEquals("pdf", long.substringAfterLast('.'))
+    }
+}

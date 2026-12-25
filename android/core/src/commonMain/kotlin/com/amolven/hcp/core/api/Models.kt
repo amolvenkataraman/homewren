@@ -348,10 +348,14 @@ data class Message(
     val voicemail: Voicemail? = null,
     /** On `hcp.recording` messages (§6.9). Without [files]: we weren't in that call. */
     val recording: RecordingOf? = null,
+    /** What was said in it, as the server wrote it down (§6.9): shown with the player, never instead of it. */
+    val transcript: Transcript? = null,
     /** Only on our own: a bridge couldn't deliver it, and why (may be empty, §10.4). */
     val undelivered: String? = null,
 ) {
     val ephemeral: Boolean get() = !persist
+    /** Sent by the server at a time its author chose (§7.1): it doesn't say that they have read the chat. */
+    val sentLater: Boolean get() = txn?.startsWith("later:") == true
     val isCall: Boolean get() = type == TYPE_CALL
     val isRecording: Boolean get() = type == TYPE_RECORDING
 
@@ -362,6 +366,10 @@ data class Message(
         const val TYPE_RECORDING = "hcp.recording"
     }
 }
+
+/** Words often misheard, names above all; [lang] is an ISO 639-1 code. */
+@Serializable
+data class Transcript(val text: String = "", val lang: String? = null)
 
 /** One entry of the event log (§8). [conv] is null for user-scoped events. */
 @Serializable

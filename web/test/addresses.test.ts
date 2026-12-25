@@ -120,8 +120,13 @@ test('the key and the public address of a session', () => {
   // Signed in at the public address: nothing is accepted yet.
   const pub = adopt<{ origin: string; api: string; local?: typeof got.local }>({ origin: 'https://chat.home.example', api: 'https://chat.home.example/v1' }, list)
   assert.deepEqual(ready(pub.local), [])
-  // No public address: the session stays where it is.
+  // No public address: the session stays where it is, and knows how the server's file URLs begin.
   assert.equal(adopt(s, { ...list, public: null, api: null }).origin, lan.url)
+  const home = adopt(s, { ...list, public: null, api: 'https://localhost:8443/v1' })
+  assert.equal(home.origin, lan.url)
+  assert.equal(home.files, 'https://localhost:8443/v1')
+  assert.equal(fileUrl('https://localhost:8443/v1/media/a?sig=1', home.files!, home.api), lan.url + '/v1/media/a?sig=1')
+  assert.equal(got.files, undefined)
 })
 
 test('file URLs move only for the server’s own prefix', () => {
