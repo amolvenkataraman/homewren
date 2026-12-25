@@ -304,7 +304,7 @@ func (s *Server) fedDeletePeer(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
-	s.fed.StopLoop(d)
+	s.fed.Forget(d)
 	s.hub.Presence.DropSource(fedSource(d))
 	w.WriteHeader(http.StatusNoContent)
 }

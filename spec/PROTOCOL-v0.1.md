@@ -1127,6 +1127,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
   - A server MUST NOT connect to an open-tier peer at a loopback, private, link-local, CGNAT or other non-public address, judged on the resolved address after DNS. Otherwise anyone with a domain could point it at the household's own network. Paired servers may use private addresses (a LAN or VPN), and so may the URL in an invite an admin pasted.
 - **Upgrading.** Pairing with a server already known through the open tier upgrades it to paired in place. Conversations, people and the feed cursor stay as they are.
 - **Third parties (§5.4) apply to peers.** A peer whose domain or URL is on a refused host is refused (`transport.third_party`). A peer reached through a warned host (a tunnel, cloud hosting) is allowed. It is listed in discovery `warnings` with `about: "peer"`, and its conversations are `middleman`. So is a peer whose answers show a third-party proxy in front of it.
+- A server also stops pulling (§12.5) from servers of a tier it no longer allows, and a removed peer's address loses its permission to be private.
 - A server answers a request from a tier it doesn't allow, or from a peer an admin disabled, with `federation.unpaired`.
 
 ### 12.2 Identity and pairing

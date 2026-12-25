@@ -455,3 +455,33 @@ func TestFedRefusalsAreAlike(t *testing.T) {
 		t.Errorf("another file than the signed one: %d", res.StatusCode)
 	}
 }
+
+// With HCP_FEDERATION=closed, a server that was only ever reached through
+// the open tier isn't pulled from any more; back on, it is.
+func TestClosedDoesNotPullOpenServers(t *testing.T) {
+	v := newFedServerMode(t, "v.example", "both")
+	v.user("root")
+	var asked atomic.Int64
+	id := newIdentity(t)
+	srv := peerStub(t, "o.example", id, id.Pub, func(r *http.Request) (int, any) {
+		asked.Add(1)
+		if r.URL.Path == "/v1/fed/events" {
+			return 200, map[string]any{"next": 0, "events": []any{}}
+		}
+		return 0, nil
+	})
+	v.disc["o.example"] = srv.URL + "/.well-known/hcp"
+	signedGet(t, v, id, "o.example", "/fed/info")
+	eventually(t, "a pull", func() bool { return asked.Load() > 0 })
+	v.stop()
+	v.start("closed")
+	time.Sleep(300 * time.Millisecond)
+	from := asked.Load()
+	time.Sleep(1500 * time.Millisecond)
+	if n := asked.Load() - from; n != 0 {
+		t.Errorf("asked %d times", n)
+	}
+	v.start("both")
+	signedGet(t, v, id, "o.example", "/fed/info")
+	eventually(t, "a pull again", func() bool { return asked.Load() > from })
+}

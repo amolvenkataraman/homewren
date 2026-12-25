@@ -110,18 +110,40 @@ func TestOpenPeersStayOffPrivateAddresses(t *testing.T) {
 			c.Close()
 		}
 	}()
-	f := &Service{privHosts: map[string]bool{}}
+	f := &Service{private: map[string]string{}, http: http.DefaultClient}
 	dial := f.guardedDial(&net.Dialer{Timeout: time.Second})
 	if c, err := dial(context.Background(), "tcp", ln.Addr().String()); err == nil {
 		c.Close()
 		t.Fatal("an open-tier dial reached a loopback address")
 	}
-	f.allowPrivate("https://" + ln.Addr().String() + "/v1")
+	f.allowPrivate("b.example", "https://"+ln.Addr().String()+"/v1")
 	c, err := dial(context.Background(), "tcp", ln.Addr().String())
 	if err != nil {
 		t.Fatalf("a paired peer's private address was refused: %v", err)
 	}
 	c.Close()
+	// Only that address, and only while it is paired.
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if c, err := dial(context.Background(), "tcp", other.Addr().String()); err == nil {
+		c.Close()
+		t.Error("another port of the paired peer's host was reached")
+	}
+	undo := f.allowPrivate("b.example", "https://nas.lan/v1") // pairing again fails
+	undo()
+	if c, err := dial(context.Background(), "tcp", ln.Addr().String()); err != nil {
+		t.Errorf("a failed pairing took the peer's address away: %v", err)
+	} else {
+		c.Close()
+	}
+	f.Forget("b.example")
+	if c, err := dial(context.Background(), "tcp", ln.Addr().String()); err == nil {
+		c.Close()
+		t.Error("a removed peer's private address was still reached")
+	}
 }
 
 // The newer comparison code depends on both keys and on a nonce from each

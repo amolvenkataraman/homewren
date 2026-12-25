@@ -94,9 +94,10 @@ type Service struct {
 	down  downPeers // peers that couldn't be reached a moment ago (down.go)
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
-	// privHosts are the URL hosts of paired peers: the only hosts this server
-	// will dial at a private address (see Options.OpenAllowPrivate).
-	privHosts map[string]bool
+	// private is the address (host:port) in each paired peer's URL, by domain:
+	// the only ones this server will dial on a private network (see
+	// Options.OpenAllowPrivate).
+	private map[string]string
 	loops     map[string]context.CancelFunc
 	ctx       context.Context
 
@@ -119,7 +120,7 @@ func New(st *store.Store, disk *media.Disk, id *Identity, opt Options) *Service 
 		opt.UploadMax = 26214400
 	}
 	dialer := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
-	f := &Service{privHosts: map[string]bool{}}
+	f := &Service{}
 	tr := &http.Transport{
 		DialContext:         thirdparty.DialContext(f.guardedDial(dialer)),
 		TLSClientConfig:     &tls.Config{RootCAs: opt.RootCAs, MinVersion: tls.VersionTLS12},
@@ -131,7 +132,7 @@ func New(st *store.Store, disk *media.Disk, id *Identity, opt Options) *Service 
 		// after it.
 		DisableCompression: true,
 	}
-	*f = Service{st: st, disk: disk, id: id, opt: opt, privHosts: f.privHosts,
+	*f = Service{st: st, disk: disk, id: id, opt: opt, private: map[string]string{},
 		http: &http.Client{
 			Transport: thirdparty.Transport(tr),
 			// A signature covers one path; never follow a redirect.
@@ -152,10 +153,7 @@ func (f *Service) guardedDial(d *net.Dialer) func(ctx context.Context, network, 
 		if err != nil {
 			return nil, err
 		}
-		f.mu.Lock()
-		ok := f.opt.OpenAllowPrivate || f.privHosts[strings.ToLower(host)]
-		f.mu.Unlock()
-		if ok {
+		if f.opt.OpenAllowPrivate || f.isPaired(addr) {
 			return d.DialContext(ctx, network, addr)
 		}
 		g := *d
@@ -170,13 +168,49 @@ func (f *Service) guardedDial(d *net.Dialer) func(ctx context.Context, network, 
 	}
 }
 
-// allowPrivate records a paired peer's URL host.
-func (f *Service) allowPrivate(rawURL string) {
-	if u, err := url.Parse(rawURL); err == nil && u.Hostname() != "" {
-		f.mu.Lock()
-		f.privHosts[strings.ToLower(u.Hostname())] = true
-		f.mu.Unlock()
+// allowPrivate records a paired peer's address, and returns what undoes that.
+func (f *Service) allowPrivate(domain, rawURL string) (undo func()) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" {
+		return func() {}
 	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	old, had := f.private[domain]
+	f.private[domain] = strings.ToLower(net.JoinHostPort(u.Hostname(), port))
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if delete(f.private, domain); had {
+			f.private[domain] = old
+		}
+	}
+}
+
+func (f *Service) isPaired(addr string) bool {
+	addr = strings.ToLower(addr)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, a := range f.private {
+		if a == addr {
+			return true
+		}
+	}
+	return false
+}
+
+// Forget stops pulling from a peer an admin removed, and takes back its
+// permission to be on a private network.
+func (f *Service) Forget(domain string) {
+	f.StopLoop(domain)
+	f.mu.Lock()
+	delete(f.private, domain)
+	f.mu.Unlock()
+	f.http.CloseIdleConnections()
 }
 
 var nonPublicPrefixes = []netip.Prefix{
@@ -227,7 +261,7 @@ func (f *Service) Start(ctx context.Context) error {
 	}
 	for _, p := range peers {
 		if p.Trust == store.TrustPaired {
-			f.allowPrivate(p.URL)
+			f.allowPrivate(p.Domain, p.URL)
 		}
 		if p.Status == "paired" {
 			f.EnsureLoop(p.Domain)
@@ -759,7 +793,13 @@ func (f *Service) Pair(ctx context.Context, invite string) (store.FedPeer, error
 		}
 	}
 	// An admin pasted this invite, so its URL may be on the LAN or a VPN.
-	f.allowPrivate(inv.URL)
+	undo := f.allowPrivate(inv.Domain, inv.URL)
+	paired := false
+	defer func() {
+		if !paired {
+			undo()
+		}
+	}()
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	ask := func(nonce []byte) (pairReq, error) {
@@ -816,6 +856,7 @@ func (f *Service) Pair(ctx context.Context, invite string) (store.FedPeer, error
 	if err := f.st.SaveFedPeer(ctx, p); err != nil {
 		return p, err
 	}
+	paired = true
 	f.EnsureLoop(p.Domain)
 	p, _, err = f.st.FedPeer(ctx, p.Domain)
 	return p, err
@@ -918,7 +959,7 @@ func (f *Service) AcceptPair(ctx context.Context, r *http.Request, body []byte) 
 	if err := f.st.SaveFedPeer(ctx, p); err != nil {
 		return nil, err
 	}
-	f.allowPrivate(p.URL)
+	f.allowPrivate(p.Domain, p.URL)
 	f.EnsureLoop(p.Domain)
 	return json.Marshal(pairReq{Nonce: b64.EncodeToString(mine), Domain: f.opt.Domain, URL: f.opt.URL, Key: KeyString(f.id.Pub)})
 }
@@ -1041,8 +1082,11 @@ func (f *Service) loop(ctx context.Context, domain string) {
 	var lastInfo time.Time
 	for ctx.Err() == nil {
 		p, ok, err := f.st.FedPeer(ctx, domain)
-		if err == nil && (!ok || p.Status != "paired") {
+		if err == nil && (!ok || p.Status != "paired" || p.Trust == store.TrustOpen && !f.openOK()) {
 			return
+		}
+		if err == nil {
+			p, err = f.usablePeer(ctx, domain) // looks an open peer's key up again when it is an hour old
 		}
 		if err == nil && time.Since(lastInfo) > InfoRefresh {
 			if ierr := f.refreshInfo(ctx, p); ierr != nil {
