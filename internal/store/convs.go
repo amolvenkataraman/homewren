@@ -667,18 +667,16 @@ func (s *Store) RemoveMember(ctx context.Context, me User, convID, addr string) 
 		if typ != "group" {
 			return herr.BadRequestf("members can only be removed from groups")
 		}
-		byLP, lps, err := s.userIDsByAddr(ctx, tx, []string{addr})
+		// Looked for among the members only: the answer says nothing about
+		// whom others here know (spec §6.10).
+		lp, err := s.memberByAddr(ctx, tx, convID, addr, &uid)
 		if err != nil {
 			return err
 		}
-		lp := lps[0]
-		uid = byLP[lp]
 		if uid != me.ID && role != "owner" {
 			return herr.Forbiddenf("only an owner can remove other members")
 		}
-		if _, ok, err := memberRole(ctx, tx, convID, uid); err != nil {
-			return err
-		} else if !ok {
+		if uid == "" {
 			return herr.NotFoundf("not a member")
 		}
 		tierBefore, err := s.tierOf(ctx, tx, convID)
@@ -724,6 +722,29 @@ func (s *Store) RemoveMember(ctx context.Context, me User, convID, addr string) 
 	}
 	c, err := s.GetConversation(ctx, me.ID, convID)
 	return c, uid, seq, err
+}
+
+// memberByAddr finds a current member by address: their row key, and their
+// id in uid ("" when no member has that address).
+func (s *Store) memberByAddr(ctx context.Context, q querier, convID, addr string, uid *string) (string, error) {
+	*uid = ""
+	keys := []string{}
+	if lp, ok := s.localpartOf(addr); ok {
+		keys = append(keys, lp)
+	} else if r, ok := s.ParseRemote(addr); ok {
+		keys = append(keys, r.Key)
+		if r.Network == NetworkHCP && !r.Explicit { // else whom the XMPP fallback reached, as when adding
+			keys = append(keys, remoteKey(NetworkXMPP, r.Key))
+		}
+	}
+	var lp string
+	err := q.QueryRow(ctx, `SELECT u.localpart, u.id FROM members m JOIN users u ON u.id = m.user_id
+		WHERE m.conv_id=$1 AND m.left_seq IS NULL AND m.hold IS NULL AND u.localpart = ANY($2) ORDER BY u.localpart LIKE 'xmpp:%' LIMIT 1`,
+		convID, keys).Scan(&lp, uid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return lp, err
 }
 
 // keepOwner makes the person from this server who has been in a group the

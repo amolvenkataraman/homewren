@@ -135,6 +135,11 @@ func (s *Store) CheckPeopleInclude(ctx context.Context, actor User, convID strin
 		if !ok {
 			continue // other servers and networks: the usual rules
 		}
+		if ids.ValidBridged(lp) { // before looking: whether someone here knows them is their business (§6.10)
+			net := NetOf(lp)
+			l := NetLabel(net, s.BridgeOfOwner(actor.ID, net))
+			return herr.Forbiddenf("People on " + l + " join chats through your " + l + " bridge. Start the chat from New chat by typing " + lp + ".")
+		}
 		var kind string
 		var bridgeID *string
 		err := s.Pool.QueryRow(ctx, `SELECT kind, bridge_id FROM users WHERE localpart=$1 AND domain IS NULL`, lp).Scan(&kind, &bridgeID)
@@ -144,12 +149,7 @@ func (s *Store) CheckPeopleInclude(ctx context.Context, actor User, convID strin
 		if err != nil {
 			return err
 		}
-		switch {
-		case kind == "bridged":
-			net := NetOf(lp)
-			l := NetLabel(net, s.BridgeOfOwner(actor.ID, net))
-			return herr.Forbiddenf("People on " + l + " join chats through your " + l + " bridge. Start the chat from New chat by typing " + lp + ".")
-		case kind == "bot" && bridgeID != nil:
+		if kind == "bot" && bridgeID != nil {
 			if b := s.BridgeOfUser(s.userIDOf(ctx, lp)); b == nil || b.OwnerID != actor.ID {
 				return herr.NotFoundf("no such user: " + lp)
 			}

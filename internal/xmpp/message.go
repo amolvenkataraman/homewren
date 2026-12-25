@@ -91,16 +91,17 @@ func (ss *session) mayWrite(lp string) error {
 	if ss.remote { // the contact rules were checked when the stanza came in (fromRemote)
 		return nil
 	}
-	if _, err := s.st.UserByLocalpart(ss.ctx, lp); err != nil {
-		return herr.NotFoundf("")
-	}
 	// Someone on a bridged network is reached through a portal the person's
-	// own bridge opened (spec §10.5): an existing direct chat, or none.
+	// own bridge opened (spec §10.5): an existing direct chat, or none. The
+	// answer is the same whether anyone here knows them.
 	if ids.IsBridgedForm(lp) {
 		if id, err := s.st.ExistingDirect(ss.ctx, ss.user, lp); err != nil || id == "" {
 			return &herr.Error{Code: "not_allowed", HTTP: 403, Message: "open the chat with " + lp + " from an HCP app first (New chat)"}
 		}
 		return nil
+	}
+	if _, err := s.st.VisibleUser(ss.ctx, ss.user.ID, lp); err != nil {
+		return herr.NotFoundf("")
 	}
 	return s.st.CheckPeopleInclude(ss.ctx, ss.user, "", []string{lp})
 }

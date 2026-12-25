@@ -27,6 +27,7 @@ Each has a test that failed before.
   - **What remains:** a new device at a new address waits (10 minutes at most) while many addresses are guessing at that account. So does a new device, or an XMPP app, behind a proxy that hides addresses. Set `HCP_TRUSTED_PROXIES` so hcpd sees the real ones.
 - **Passwords sent at the same moment count together.** Dozens could pass before the first one had failed.
 - **A wrong current password when changing it** counts and is logged like a wrong sign-in, for that session only.
+- **Looking someone up says nothing about whom others talk to** (spec §6.10). A contact another member has on Discord or by phone number, a private bot, or somebody's bridge now gets the same answer as an address nobody has: in lookup, when adding or removing people, and over XMPP.
 - **One member's bridge can't take over another's contact** (spec §10.3; migration 0090). Two bridges in one house still share a person, `matrix/bob:matrix.org`, with one name and picture. Which ID on the network means whom is now each bridge's own, and a bridge finds only the people it wrote down itself (or its owner's earlier bridge did). Existing bridges keep everyone they knew.
   - **Still shared, for the owner to decide:** the name, picture and handle. The last bridge to set them wins, so one member's bridge can rename a contact both have. The alternative is a profile per owner, with more to store and two names for one person in the house.
 
