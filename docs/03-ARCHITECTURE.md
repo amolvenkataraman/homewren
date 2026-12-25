@@ -31,6 +31,7 @@ One Go process: HTTP API, WebSocket hub and migration runner. One Postgres datab
 | `DATABASE_URL` `pool_max_conns` | `16` | Database connections; add `?pool_max_conns=N` to the URL to change it |
 | `HCP_PUSH_HOSTS` | (none: push off) | Your own UnifiedPush distributor(s), `host` or `host:port`, comma-separated. Vendor push services (Google, Apple, Mozilla, Microsoft…) are refused |
 | `HCP_AUTH_BURST` | `10` | Login and sign-up attempts per client address before rate limiting (refills one per 6 s) |
+| `HCP_SPEECH_MODEL` | | Folder with a Whisper model: voicemails are then written down on this server, shown under the player and found by search (below, "Voicemail as text"). Unset: off |
 | `HCP_CALLS` | `on` | The Calls profile (spec §6.9). hcpd is its own media server (`internal/sfu`, a Pion WebRTC SFU in the same process): no LiveKit, no TURN or STUN, no other server. `off` turns calls off |
 | `HCP_MEDIA_UDP` | `:7882` | Calls: the one UDP port every call's media uses (ICE-lite, DTLS-SRTP). Open it in the firewall; it is not HTTP, so a reverse proxy doesn't carry it. Calls with people on other HCP servers use it too, server to server: one of the two servers must be reachable at one of its `HCP_MEDIA_IPS` |
 | `HCP_MEDIA_TCP` | `:7881` | Calls: ICE over TCP, for networks that block UDP; `off` to disable |
@@ -137,7 +138,17 @@ In one `REPEATABLE READ, READ ONLY` transaction: read `event_seq.v`, the user's 
 - Garbage collection: a periodic task deletes files that no `message_files` row references and that are older than 24 hours (rows and bytes on disk).
 
 ## Search
-`messages.tsv` is a generated `tsvector` (`simple` config so names and mixed languages work; Devanagari tokenizes correctly, checked on Postgres 16 in both UTF-8 and C locales). Query with `websearch_to_tsquery('simple', $q)`, joined to the visibility rules (current or past membership range), newest first, limit 50. Also match `body->>'text' ILIKE '%' || $q || '%'` through the `pg_trgm` index, for partial words and Hinglish spellings; at household volume both are instant.
+`internal/store/search.go` (spec §7). Who may see what is decided in one place, `visibleMsg`, for every kind of match; the lists and indexes before it only save time.
+- **Exact matches.** First the newest 4,000 messages of the viewer's conversations are looked through: a common word fills a page from them. Then the word indexes: `messages.tsv` (a generated `tsvector`, `simple` config, so names, mixed languages and Devanagari work) and `pg_trgm` for substrings. Every search is planned for its own words.
+- **Other spellings** (`internal/textfold`). Each word is turned into Latin letters (the scripts of India, Cyrillic, Greek, Arabic, Hebrew, Japanese kana, and pinyin for Chinese), folded to how it sounds, and stored as hashes in `message_words`, also with one letter left out and, for non-Latin words, as beginnings. A search looks up the same hashes, then compares the real words in Go. `textfold.Version` must go up when what `Index` returns changes: the index is then built again in the background.
+- **Keeping it right.** The index follows the event log, just before each search and once a minute, and goes through older messages newest first after the update. A trigger deletes a message's entries in the transaction that deletes or edits it.
+- **Size and speed** (1.2 million messages, 4 shared cores): about 600 MB more disk (0.5 KB a message) and 4 minutes in the background, once. Common, rare and misspelled words take 3 to 200 ms. See `09-DECISIONS.md`.
+
+## Voicemail as text
+Off unless `HCP_SPEECH_MODEL` is a folder with a Whisper model. `internal/speech` runs the model in plain Go, with a little assembly on x86-64 (AVX2). hcpd starts `hcpd speech-worker` for it, a process of its own with a low priority and none of hcpd's environment, which ends a minute after the last voicemail; hcpd itself never holds the model.
+- **The model** is the operator's to fetch, once, by hand: `sherpa-onnx-whisper-base.tar.bz2` (198 MB) or `-tiny` or `-small`, from the `asr-models` release of github.com/k2-fsa/sherpa-onnx. hcpd reads `*-encoder.onnx`, `*-decoder.onnx` and `*-tokens.txt`; the `int8` files can go. In a container, mount the folder.
+- **What it takes** per voicemail of up to 30 seconds, one x86-64 core at 2.1 GHz: tiny 3 s and 210 MB of memory, base 6 s and 370 MB, small 20 s and 1.1 GB. On other processors there is no assembly yet: expect several times as long.
+- Reads WAV, which every client here records. A voicemail in another format from a bridge has no text. Voicemails from before it was turned on are done too, newest first.
 
 ## Web client, XMPP and Matrix
 See [`web/README.md`](../web/README.md), [`13-XMPP.md`](13-XMPP.md) and spec §10.10. The XMPP and bridge layers translate to the same core: they write through `internal/store` like the API does, and never insert into `events` themselves.

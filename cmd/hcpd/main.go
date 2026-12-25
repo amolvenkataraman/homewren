@@ -201,6 +201,15 @@ func run() error {
 		log.Printf("ERROR: built-in bridges are off: %v", err)
 	}
 
+	go safe.Loop(ctx, "search index", st.RunSearchIndex)
+	if cfg.SpeechModel != "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("transcripts: %w", err)
+		}
+		log.Printf("transcripts: voicemails are written down here, with the speech model in %s", cfg.SpeechModel)
+		go safe.Loop(ctx, "transcripts", func(ctx context.Context) { apiSrv.RunTranscripts(ctx, exe, cfg.SpeechModel) })
+	}
 	go safe.Loop(ctx, "status mirror", apiSrv.Mirror().Run) // people's status on other servers (spec §6.12)
 
 	// Request contexts end with the drain deadline at the latest (BaseContext);

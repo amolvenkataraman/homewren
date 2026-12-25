@@ -14,6 +14,7 @@ import { addrLine, isBridgedAddr, portalAdd, relayWarning } from '../lib/bridges
 import type { Federation, History, User } from '../lib/types'
 import { Icon, Spinner, confirmAction, showError, toast } from './ui'
 import PeoplePicker from './PeoplePicker'
+import { searchIn } from './Search'
 import { confirmAgentAdd } from './Agents'
 import { has, memberNetwork, networkLabel } from '../lib/features'
 import { badgeNet, convAvatarMark, headerSubtitle } from '../lib/marks'
@@ -75,6 +76,18 @@ export default function InfoPanel({ convId, onClose }: { convId: string; onClose
                   : 'Direct message'}
             </p>
           </div>
+
+          <button
+            type="button"
+            className="btn-secondary w-full"
+            onClick={() => {
+              if (window.matchMedia('(max-width: 1279px)').matches) onClose()
+              searchIn(convId)
+            }}
+          >
+            <Icon name="search" className="size-4" />
+            Search in this chat
+          </button>
 
           <ChatSection e={e} />
 

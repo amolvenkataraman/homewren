@@ -228,6 +228,23 @@
       },
       "additionalProperties": false
     },
+    "transcript": {
+      "type": "object",
+      "description": "What was said in a voicemail, as the reader's server wrote it down (§6.9)",
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "lang": {
+          "type": "string",
+          "description": "ISO 639-1"
+        }
+      },
+      "additionalProperties": false
+    },
     "recording": {
       "type": "object",
       "description": "On hcp.recording messages: the call it is a recording of (§6.9). files is absent for people who weren't in that call.",

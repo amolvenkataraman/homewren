@@ -25,6 +25,7 @@ type Config struct {
 	AllowRegister  bool
 	GroupLimit     int
 	UploadMax      int64
+	SpeechModel    string         // HCP_SPEECH_MODEL: folder of a Whisper model that writes down voicemails (internal/speech); "" = off
 	UploadQuota    int64          // HCP_UPLOAD_QUOTA: bytes of files one account may hold (default 2 GiB; 0 = no cap)
 	AuthBurst      int            // login/register attempts per client address before rate limiting (refills one per 6 s)
 	CORSOrigins    []string       // web client origins allowed to call the API; "*" allows any (safe: auth is bearer tokens, no cookies)
@@ -253,6 +254,11 @@ func FromEnv(insecure bool) (Config, error) {
 	if v := os.Getenv("HCP_UPLOAD_MAX"); v != "" {
 		if c.UploadMax, err = strconv.ParseInt(v, 10, 64); err != nil || c.UploadMax < 1 {
 			return c, fmt.Errorf("HCP_UPLOAD_MAX must be a positive integer")
+		}
+	}
+	if c.SpeechModel = os.Getenv("HCP_SPEECH_MODEL"); c.SpeechModel != "" {
+		if st, err := os.Stat(c.SpeechModel); err != nil || !st.IsDir() {
+			return c, fmt.Errorf("HCP_SPEECH_MODEL must be a folder with a speech model (docs/03-ARCHITECTURE.md): %q isn't one", c.SpeechModel)
 		}
 	}
 	if v := os.Getenv("HCP_UPLOAD_QUOTA"); v != "" {

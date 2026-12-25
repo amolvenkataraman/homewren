@@ -42,6 +42,10 @@ func TestMain(m *testing.M) {
 	if runTestWorker() { // builtin_test.go: hcpd's host started this binary as its Matrix worker
 		return
 	}
+	if len(os.Args) == 3 && os.Args[1] == "speech-worker" { // transcripts_test.go
+		fakeSpeech(os.Args[2])
+		return
+	}
 	adminURL = os.Getenv("DATABASE_URL")
 	if adminURL == "" {
 		fmt.Println("DATABASE_URL not set: skipping integration tests")

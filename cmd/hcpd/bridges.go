@@ -32,6 +32,7 @@ import (
 	"hcpd/internal/bridgehost"
 	"hcpd/internal/bridges/matrix"
 	"hcpd/internal/config"
+	"hcpd/internal/speech"
 	"hcpd/internal/store"
 	"hcpd/migrations"
 )
@@ -50,6 +51,14 @@ func subcommand(name string, args []string) error {
 		return bridgeWorker(args)
 	case "bridge-import":
 		return bridgeImport(args)
+	case "speech-worker": // hcpd starts it itself (internal/speech/worker.go)
+		if len(args) != 1 {
+			return errors.New("usage: hcpd speech-worker <folder>")
+		}
+		bridgehost.LimitWorker()
+		// If memory runs out, this is what may go: not hcpd or the database.
+		_ = os.WriteFile("/proc/self/oom_score_adj", []byte("1000"), 0)
+		return speech.Work(args[0], os.Stdin, os.Stdout)
 	case "bridge":
 		return bridgeExternal(args)
 	case "new-history":

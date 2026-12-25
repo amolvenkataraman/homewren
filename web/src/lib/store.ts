@@ -50,6 +50,12 @@ export interface Entry {
   /** True while older messages may exist on the server. */
   hasMore: boolean
   loadingOlder: boolean
+  /**
+   * Looking at an old part of the chat (loadAround): what is loaded ends at
+   * this n and newer messages are left out until they are asked for. Null:
+   * loaded to the end.
+   */
+  upto: number | null
   /** Ephemeral (persist:false) messages seen this session, by arrival. */
   eph: (Message & { _arrived: number })[]
   pending: Pending[]
@@ -268,6 +274,7 @@ async function fetchQuote(id: string) {
 
 /** Do the loaded messages include everything above our read marker? */
 function covered(e: Entry): boolean {
+  if (e.upto !== null) return false
   if (!e.hasMore) return true
   const lo = lowestN(e)
   return lo !== null && lo <= myReadN(e) + 1
@@ -290,6 +297,7 @@ function newEntry(info: Conversation): Entry {
     sorted: null,
     hasMore: (info.last_n || 0) > 0,
     loadingOlder: false,
+    upto: null,
     eph: [],
     pending: [],
     typing: new Map(),
@@ -385,6 +393,16 @@ export function upsertMessage(m: Message) {
   // fetched when the user scrolls up.
   const lo = lowestN(e)
   if (!prev && lo !== null && m.n < lo && e.hasMore) return
+  // The same at the other end, while an old part is shown.
+  if (!prev && e.upto !== null && m.n > e.upto) {
+    if (m.n > (e.info.last_n || 0)) {
+      e.info = { ...e.info, last_n: m.n }
+      if (!isMe(m.from?.addr) && !m.deleted) e.unread++
+    }
+    if (m.n >= (e.lastMessage?.n || 0)) e.lastMessage = m
+    changed()
+    return
+  }
   const wasCovered = covered(e)
   const readN = myReadN(e)
   e.msgs.set(m.id, m)
@@ -541,6 +559,9 @@ function applyEvent(ev: HcpEvent) {
       if (ev.type === 'msg.new') for (const fn of newMsgListeners) fn(m)
       break
     }
+    case 'msg.transcript': // what was said in a voicemail, written down (§6.9)
+      upsertMessage({ ...d, conv: d.conv || conv })
+      break
     case 'msg.status': {
       // A bridge's delivery report (§10.4): only the sender is told.
       const m = conv ? S.convs.get(conv)?.msgs.get(d.message) : undefined
@@ -768,6 +789,66 @@ async function fetchOlder(e: Entry, id: string, limit: number): Promise<void> {
   }
 }
 
+type Page = { messages: Message[]; more: boolean }
+
+/** Show another part of a chat: only these messages are loaded then. */
+function showPart(e: Entry, r: Page, upto: number | null) {
+  // What the list shows of the newest message goes on without it loaded.
+  e.lastMessage = lastMsg(e)
+  e.msgs = new Map((r.messages || []).map((m) => [m.id, m]))
+  e.sorted = null
+  e.hasMore = !!r.more
+  e.upto = upto !== null && upto < (e.info.last_n || 0) ? upto : null
+  recount(e)
+  changed()
+}
+
+/**
+ * Load the messages around n. A little above what is loaded, page there; far
+ * away (a search result from years ago), show just that part.
+ */
+export async function loadAround(id: string, n: number) {
+  const e = S.convs.get(id)
+  if (!e) return
+  for (let lo = lowestN(e); lo !== null && n < lo && lo - n <= 400 && e.hasMore; ) {
+    await loadOlder(id, 200)
+    const next = lowestN(e)
+    if (next === lo) break
+    lo = next
+  }
+  const lo = lowestN(e)
+  if (lo !== null && n >= lo && (e.upto === null || n <= e.upto)) return
+  const upto = n + 25
+  showPart(e, await api<Page>('GET', `/conversations/${enc(id)}/messages`, { query: { limit: 50, before: upto + 1 } }), upto)
+}
+
+/** The next messages after an old part of a chat. */
+const newerRunning = new Set<Entry>()
+export async function loadNewer(id: string) {
+  const e = S.convs.get(id)
+  if (!e || e.upto === null || newerRunning.has(e)) return
+  newerRunning.add(e)
+  try {
+    const from = e.upto
+    const r = await api<Page>('GET', `/conversations/${enc(id)}/messages`, { query: { limit: 50, before: from + 51 } })
+    if (e.upto !== from) return // elsewhere by now
+    for (const m of r.messages || []) if (m.n > from) e.msgs.set(m.id, m)
+    e.sorted = null
+    e.upto = from + 50 < (e.info.last_n || 0) ? from + 50 : null
+    recount(e)
+    changed()
+  } finally {
+    newerRunning.delete(e)
+  }
+}
+
+/** Back from an old part of a chat to its newest messages. */
+export async function loadLatest(id: string) {
+  const e = S.convs.get(id)
+  if (!e || e.upto === null) return
+  showPart(e, await api<Page>('GET', `/conversations/${enc(id)}/messages`, { query: { limit: 50 } }), null)
+}
+
 /** Refresh one message, e.g. because its signed media URLs expired. */
 export async function refreshMessage(m: Message) {
   const fresh = await api<Message>('GET', `/messages/${enc(m.id)}`)
@@ -891,16 +972,16 @@ export function openSettings(section: string) {
 // ---- going to a message (a search result) ----
 // The chat it is in may not be on screen yet, so the wish is kept until its
 // message list takes it.
-let jump: { conv: string; id: string } | null = null
+let jump: { conv: string; id: string; n?: number } | null = null
 
-export function askJump(conv: string, id: string) {
-  jump = { conv, id }
+export function askJump(conv: string, id: string, n?: number) {
+  jump = { conv, id, n }
   window.dispatchEvent(new Event('hcp:jump'))
 }
 
-export function takeJump(conv: string): string | null {
+export function takeJump(conv: string): { id: string; n?: number } | null {
   if (jump?.conv !== conv) return null
-  const { id } = jump
+  const to = jump
   jump = null
-  return id
+  return to
 }

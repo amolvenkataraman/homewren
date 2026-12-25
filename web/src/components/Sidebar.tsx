@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Sidebar.tsx: account menu, search box and the conversation list.
+// Sidebar.tsx: account menu, the conversation list, and around it the search box (Search.tsx).
 
 import { memo, useEffect, useRef, useState } from 'react'
-import { api, getSession } from '../lib/api'
-import { S, activity, askJump, avatarOf, convTitle, isMe, lastMsg, nameIn, personName, presenceFor, setMyStatus, useStore, type Entry } from '../lib/store'
+import { getSession } from '../lib/api'
+import { S, activity, avatarOf, convTitle, isMe, lastMsg, presenceFor, setMyStatus, useStore, type Entry } from '../lib/store'
 import { STATUS_CHOICES, fmtUntil, myShown, stateText, untilChoices, type Status } from '../lib/presence'
-import { fmtListTime, previewText } from '../lib/text'
-import type { Message } from '../lib/types'
-import { Icon, Spinner, showError } from './ui'
+import { fmtListTime } from '../lib/text'
+import { Icon, showError } from './ui'
 import NewConversation from './NewConversation'
 import AccountDialog from './Account'
 import { listPreview } from '../lib/preview'
@@ -21,10 +20,10 @@ import { entryNetworks } from './Tier'
 import { MarkedAvatar, PresenceShape, RING } from './Marks'
 import { RequestsButton } from './Requests'
 import { DialPad, phoneLines } from './Phone'
+import Search from './Search'
 
 export default function Sidebar({ current, onOpen, onLogout }: { current: string | null; onOpen: (id: string | null) => void; onLogout: () => void }) {
   useStore()
-  const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
   const [dialling, setDialling] = useState(false)
   const entries = [...S.convs.values()].sort((a, b) => activity(b) - activity(a))
@@ -45,25 +44,9 @@ export default function Sidebar({ current, onOpen, onLogout }: { current: string
       <div className="flex px-3 pb-2">
         <SecurityLock place="list" />
       </div>
-      <div className="px-3 pb-2">
-        <label className="relative block">
-          <span className="sr-only">Search messages</span>
-          <Icon name="search" className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted" />
-          <input
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setQ('')}
-            placeholder="Search messages"
-            className="min-h-11 w-full rounded-full border border-transparent bg-raised pl-10 pr-4 text-fg placeholder:text-muted focus:border-accent focus:outline-none"
-          />
-        </label>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {!q.trim() && <RequestsButton onOpenConv={(id) => onOpen(id)} />}
-        {q.trim() ? (
-          <SearchResults q={q.trim()} onOpen={(id) => onOpen(id)} />
-        ) : entries.length ? (
+      <Search onOpen={onOpen}>
+        <RequestsButton onOpenConv={(id) => onOpen(id)} />
+        {entries.length ? (
           <ul className="space-y-0.5">
             {entries.map((e) => (
               <li key={e.info.id}>
@@ -77,7 +60,7 @@ export default function Sidebar({ current, onOpen, onLogout }: { current: string
             <p className="mt-1">Start one with the pencil button above.</p>
           </div>
         )}
-      </div>
+      </Search>
       <DialPad open={dialling} onClose={() => setDialling(false)} onOpen={onOpen} />
       <NewConversation
         open={creating}
@@ -162,82 +145,6 @@ export function FedMarker({ e }: { e: Entry }) {
       </span>
     )
   return null
-}
-
-function SearchResults({ q, onOpen }: { q: string; onOpen: (id: string) => void }) {
-  const [res, setRes] = useState<Message[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    let live = true
-    setBusy(true)
-    const t = setTimeout(async () => {
-      try {
-        const r = await api<{ messages: Message[] }>('GET', '/search', { query: { q, limit: 30 } })
-        if (live) setRes(r.messages || [])
-      } catch (err) {
-        if (live) {
-          showError(err)
-          setRes([])
-        }
-      } finally {
-        if (live) setBusy(false)
-      }
-    }, 250)
-    return () => {
-      live = false
-      clearTimeout(t)
-    }
-  }, [q])
-
-  if (busy && !res)
-    return (
-      <div className="flex justify-center py-8 text-muted">
-        <Spinner />
-      </div>
-    )
-  if (!res?.length) return <p className="px-4 py-8 text-center text-sm text-muted">{busy ? 'Searching…' : `No messages match “${q}”.`}</p>
-  return (
-    <ul className="space-y-0.5" aria-label="Search results">
-      {res.map((m) => {
-        const e = S.convs.get(m.conv)
-        return (
-          <li key={m.id}>
-            <button
-              type="button"
-              className="w-full rounded-xl px-3 py-2.5 text-left hover:bg-raised"
-              onClick={() => {
-                if (!e) return showError(new Error('You’re no longer in that conversation.'))
-                onOpen(m.conv)
-                askJump(m.conv, m.id)
-              }}
-            >
-              <span className="flex items-baseline gap-2 text-xs text-muted">
-                <span className="truncate font-medium text-fg">{e ? convTitle(e) : 'Conversation'}</span>
-                <span className="ml-auto shrink-0">{fmtListTime(m.ts.recv)}</span>
-              </span>
-              <span className="mt-0.5 block text-xs text-muted">{e ? nameIn(e, m.from.addr) : personName(m.from.addr)}</span>
-              <span className="mt-0.5 line-clamp-2 text-sm">
-                <Highlight text={previewText(m)} q={q} />
-              </span>
-            </button>
-          </li>
-        )
-      })}
-    </ul>
-  )
-}
-
-/** Mark the first case-insensitive occurrence of q (as text, never HTML). */
-function Highlight({ text, q }: { text: string; q: string }) {
-  const i = text.toLowerCase().indexOf(q.toLowerCase())
-  if (i < 0 || !q) return <>{text}</>
-  return (
-    <>
-      {text.slice(0, i)}
-      <mark className="rounded bg-accent-soft px-0.5 text-fg">{text.slice(i, i + q.length)}</mark>
-      {text.slice(i + q.length)}
-    </>
-  )
 }
 
 const CONN_LABEL = {

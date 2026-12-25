@@ -21,7 +21,8 @@ Put `dist/` on any web server, over HTTPS: browsers give the microphone, camera 
 ## Where things are
 | Screen | File in `src/components` |
 |---|---|
-| Conversation list, search, account menu | `Sidebar.tsx` |
+| Conversation list, account menu | `Sidebar.tsx` |
+| Search: the box, filters and results | `Search.tsx` (what typed text means: `lib/search.ts`) |
 | A chat: scrolling, day marks, the header | `ChatView.tsx`, `Message.tsx`, `MessageMenu.tsx` |
 | The message box, `/` commands, `@` mentions | `Composer.tsx`, `BotTools.tsx` |
 | The details panel | `InfoPanel.tsx` |

@@ -159,6 +159,8 @@ type Message struct {
 	Interaction *InteractionRef `json:"interaction,omitempty"`
 	Private     bool            `json:"private,omitempty"`
 	Voicemail   *Voicemail      `json:"voicemail,omitempty"`
+	// Transcript: what was said in it, once this server has written it down.
+	Transcript *Transcript `json:"transcript,omitempty"`
 	// Recording: what an hcp.recording message is a recording of. Files is
 	// empty for viewers who weren't in that call.
 	Recording *RecordingRef `json:"recording,omitempty"`

@@ -154,6 +154,7 @@ export function previewText(m: Message | null | undefined): string {
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' })
+const oldDayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })
 const shortDateFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
 const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short' })
 
@@ -166,12 +167,12 @@ function startOfDay(d: Date) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 }
 
-/** "Today 14:02", "Yesterday 09:10", "Monday, Dec 7 18:30". */
+/** "Today 14:02", "Yesterday 09:10", "Monday, Dec 7 18:30", "Friday, Jan 17, 2025 14:06". */
 export function fmtSeparator(iso: string): string {
   const d = new Date(iso)
   if (isNaN(+d)) return ''
   const days = Math.round((startOfDay(new Date()) - startOfDay(d)) / 86400000)
-  const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : dayFmt.format(d)
+  const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : (d.getFullYear() === new Date().getFullYear() ? dayFmt : oldDayFmt).format(d)
   return `${day} ${timeFmt.format(d)}`
 }
 

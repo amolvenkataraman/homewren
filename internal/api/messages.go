@@ -215,11 +215,21 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
-	q := r.URL.Query()
-	msgs, err := s.st.Search(r.Context(), principal(r).User.ID, q.Get("q"), q.Get("conv"), int(limit))
+	v := r.URL.Query()
+	q := store.SearchQuery{Text: v.Get("q"), Conv: v.Get("conv"), From: v.Get("from"), Has: v.Get("has"),
+		Similar: v.Get("similar") == "true", Cursor: v.Get("cursor"), Limit: int(limit)}
+	for name, t := range map[string]*time.Time{"after": &q.After, "before": &q.Before} {
+		if x := v.Get(name); x != "" {
+			if *t, err = time.Parse(time.RFC3339, x); err != nil {
+				herr.Write(w, herr.BadRequestf(name+" is a time like 2026-12-24T00:00:00Z"))
+				return
+			}
+		}
+	}
+	res, err := s.st.Find(r.Context(), principal(r).User.ID, q)
 	if err != nil {
 		herr.Write(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"messages": msgs})
+	writeJSON(w, 200, res)
 }

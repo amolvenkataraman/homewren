@@ -31,7 +31,7 @@ import {
 } from '../lib/phone'
 import { S, avatarOf, loadLines, personName, useStore } from '../lib/store'
 import { safeMediaUrl } from '../lib/text'
-import type { AdminUser, BridgeObj, FileRef, Line, LineUse } from '../lib/types'
+import type { AdminUser, BridgeObj, FileRef, Line, LineUse, Message } from '../lib/types'
 import { Avatar, CloseButton, confirmAction, Icon, Modal, showError, Spinner, toast } from './ui'
 
 const enc = encodeURIComponent
@@ -327,10 +327,36 @@ export function TransferBar() {
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
-export function VoiceMessage({ f, seconds, voicemail, recording, mine }: { f: FileRef; seconds?: number; voicemail?: boolean; recording?: boolean; mine: boolean }) {
+export function VoiceMessage({ f, seconds, voicemail, transcript, recording, mine }: { f: FileRef; seconds?: number; voicemail?: boolean; transcript?: Message['transcript']; recording?: boolean; mine: boolean }) {
   const url = safeMediaUrl(f.url)
   if (!url) return null
-  return <AudioRow url={url} seconds={seconds ?? (f.duration_ms ? f.duration_ms / 1000 : undefined)} name={voicemail ? 'Voicemail' : recording ? 'Call recording' : f.name || 'Audio'} what={voicemail ? 'voicemail' : recording ? 'call recording' : 'audio'} mine={mine} />
+  const row = <AudioRow url={url} seconds={seconds ?? (f.duration_ms ? f.duration_ms / 1000 : undefined)} name={voicemail ? 'Voicemail' : recording ? 'Call recording' : f.name || 'Audio'} what={voicemail ? 'voicemail' : recording ? 'call recording' : 'audio'} mine={mine} />
+  if (!transcript) return row
+  return (
+    <div className="w-64 max-w-full">
+      {row}
+      <Transcript text={transcript.text} lang={transcript.lang} />
+    </div>
+  )
+}
+
+/** What was said, written down by the server: a long one a few lines at first. */
+function Transcript({ text, lang }: { text: string; lang?: string }) {
+  const [all, setAll] = useState(false)
+  const long = text.length > 320
+  return (
+    <div className="pb-1 pt-0.5 text-sm">
+      <span className="sr-only">What was said, written down automatically: </span>
+      <p lang={lang} dir="auto" className={`break-words ${long && !all ? 'line-clamp-6' : ''}`}>
+        {text}
+      </p>
+      {long && (
+        <button type="button" className="mt-1 text-xs font-medium underline" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? 'Show less' : 'Show all'}
+        </button>
+      )}
+    </div>
+  )
 }
 
 /** Play, where it is, how long. `what` names it to screen readers. */

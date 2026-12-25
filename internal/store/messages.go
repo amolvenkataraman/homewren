@@ -328,7 +328,7 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 	rows, err := q.Query(ctx, `SELECT m.id, m.conv_id, m.n, u.localpart, c.federation, m.device_id, m.sent_at, m.recv_at, m.type,
 		m.body, m.fallback, m.files, m.reply_to, m.origin, m.edited, m.deleted, m.actions, m.interaction,
 		CASE WHEN (m.sender_id = $1 OR m.device_id IN (SELECT device_id FROM bridges WHERE user_id = $1)) AND m.type NOT LIKE 'hcp.%' THEN m.txn ELSE '' END, m.call_id, m.voicemail, CASE WHEN m.sender_id = $1 THEN m.undelivered END,
-		m.recording, `+inRecordedCall+`
+		m.recording, `+inRecordedCall+`, m.transcript, coalesce(m.transcript_lang, '')
 		FROM messages m JOIN users u ON u.id = m.sender_id JOIN conversations c ON c.id = m.conv_id
 		WHERE m.id = ANY($2)`, viewerID, idList)
 	if err != nil {
@@ -340,9 +340,10 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 		var lp, fed string
 		var body, files, origin, actions, inter, voicemail, recording []byte
 		var heard bool
-		var callID *string
+		var callID, said *string
+		var lang string
 		if err := rows.Scan(&m.ID, &m.Conv, &m.N, &lp, &fed, &m.From.Device, &m.TS.Sent, &m.TS.Recv, &m.Type,
-			&body, &m.Fallback, &files, &m.ReplyTo, &origin, &m.Edited, &m.Deleted, &actions, &inter, &m.Txn, &callID, &voicemail, &m.Undelivered, &recording, &heard); err != nil {
+			&body, &m.Fallback, &files, &m.ReplyTo, &origin, &m.Edited, &m.Deleted, &actions, &inter, &m.Txn, &callID, &voicemail, &m.Undelivered, &recording, &heard, &said, &lang); err != nil {
 			return nil, err
 		}
 		if callID != nil && !m.Deleted {
@@ -367,6 +368,9 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 				if err := json.Unmarshal(voicemail, m.Voicemail); err != nil {
 					return nil, err
 				}
+			}
+			if said != nil && *said != "" {
+				m.Transcript = &Transcript{Text: *said, Lang: lang}
 			}
 			if len(body) > 0 && string(body) != "null" {
 				m.Body = &Body{}
@@ -588,7 +592,7 @@ func (s *Store) Edit(ctx context.Context, me User, msgID string, body *Body) (*M
 // revisions go, and msg.deleted is appended.
 func purgeMessage(ctx context.Context, tx pgx.Tx, conv, msgID string) (int64, error) {
 	for _, q := range []string{
-		`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, actions=NULL, interaction=NULL, voicemail=NULL, recording=NULL, undelivered=NULL, deleted=true WHERE id=$1`,
+		`UPDATE messages SET body=NULL, fallback=NULL, files='[]', call_id=NULL, actions=NULL, interaction=NULL, voicemail=NULL, transcript=NULL, transcript_lang=NULL, recording=NULL, undelivered=NULL, deleted=true WHERE id=$1`,
 		`DELETE FROM revisions WHERE message_id=$1`,
 		`DELETE FROM reactions WHERE message_id=$1`,
 		`DELETE FROM message_files WHERE message_id=$1`,
@@ -713,39 +717,6 @@ func (s *Store) MarkRead(ctx context.Context, me User, convID string, n int64) (
 		return err
 	})
 	return seq, err
-}
-
-// Search finds messages the viewer can see: full-text, or a substring match
-// (pg_trgm) for partial words and transliterated spellings. Newest first.
-func (s *Store) Search(ctx context.Context, viewerID, q, convID string, limit int) ([]*Message, error) {
-	q = strings.TrimSpace(q)
-	if q == "" {
-		return nil, herr.BadRequestf("q is required")
-	}
-	like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
-	// CacheDescribe: planned for these words each time. A prepared statement
-	// gets one plan for all words, a bad one for rare words.
-	rows, err := s.Pool.Query(ctx, `SELECT m.id FROM messages m
-		WHERE NOT m.deleted AND ($4 = '' OR m.conv_id = $4)
-		  AND (m.tsv @@ websearch_to_tsquery('simple', $2) OR (m.body->>'text') ILIKE $3 OR m.fallback ILIKE $3)
-		  AND `+visibleMsg+`
-		ORDER BY m.recv_at DESC LIMIT $5`, pgx.QueryExecModeCacheDescribe, viewerID, q, like, convID, limit)
-	if err != nil {
-		return nil, err
-	}
-	idList, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
-	ms, err := s.loadMessages(ctx, s.Pool, viewerID, idList)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*Message, 0, len(idList))
-	for _, id := range idList {
-		out = append(out, ms[id])
-	}
-	return out, nil
 }
 
 // Typing checks the viewer is a current member and returns their address in
