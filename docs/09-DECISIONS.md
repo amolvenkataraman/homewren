@@ -44,6 +44,7 @@ Each has a test that failed before.
 - **`HCP_FEDERATION=closed` means closed at once** (spec §12.1). Servers nobody paired are no longer pulled from after the change, and their keys are looked up again every hour while they are. A paired server may be at a private address only at the port you paired with, and only until you remove it.
 - **Servers nobody paired come and go** (spec §12.5). Your server keeps pulling from one only while someone here has a chat or an open request with someone there, and otherwise for 10 minutes after it was last in touch, from at most 100 at once. It remembers at most 1,000 of them. A new invitation still arrives, because inviting gets in touch again. Paired servers are always pulled from.
 - **Another server's errors can't sign you out** (spec §12.6). Only errors about what you asked for are passed on. The rest says that the other server can't be used right now. Its texts are cut short before they reach a log, the database or a screen.
+- **A message from another server is checked like one sent here** (spec §12.5): its type, texts and files. It can't claim to come from a bridge, and a person's name in a chat comes from their own server only, also in the event that adds them.
 
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.

@@ -428,7 +428,7 @@ func Unavailable(msg string) *herr.Error {
 var peerCodes = map[string]int{
 	herr.BadRequest: 400, herr.NotFound: 404, herr.Forbidden: 403, herr.PolicyRestricted: 403, herr.RateLimited: 429,
 	herr.GroupSize: 409, herr.UploadSize: 413, herr.UploadQuota: 413, herr.ConflictTxn: 409, herr.ConflictCall: 409,
-	herr.BotNotAllowed: 403,
+	herr.BotNotAllowed:    403,
 	store.CodeReachDenied: 403, store.CodeFedUnpaired: 403, store.CodePeerNotAllowed: 403,
 }
 

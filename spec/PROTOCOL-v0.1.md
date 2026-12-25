@@ -1214,6 +1214,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
   - Every change writes a local event, so apps see it.
   - A server accepts events only for conversations the sending server hosts.
   - **Names.** What a person is called comes from their own server. A name another server gives them is used only when the person isn't known here yet.
+  - **The limits of §6.5 hold here too:** the type, `body`, `fallback` (also in an edit), and the files' count, names and sizes. `origin` is dropped. The type and size of a file the server has are what it found itself, not what the host says.
   - **An event that can't be applied** (malformed, or outside the limits of §6.5) is skipped and logged, so one bad event never holds up those after it. A failure on the receiving side, such as its database being away, is retried.
 - `GET /fed/info` → `{version, features}`: the server's protocol version and the features it carries across servers (§2.1). Pulling servers fetch it when they start pulling and refresh it regularly (the reference server: every 6 hours).
 

@@ -419,7 +419,9 @@ func TestFedRefusalsAreAlike(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer res.Body.Close()
-		var eb struct{ Error struct{ Code, Message string } }
+		var eb struct {
+			Error struct{ Code, Message string }
+		}
 		json.NewDecoder(res.Body).Decode(&eb)
 		return answer{res.StatusCode, eb.Error.Code, eb.Error.Message}
 	}
@@ -618,4 +620,65 @@ func TestPeerErrorsAreOurs(t *testing.T) {
 		}
 		return true
 	})
+}
+
+// A message from another server is held to the limits of one sent here
+// (§6.5), and says nothing about bridges (§12.6).
+func TestFedMessageFields(t *testing.T) {
+	ctx := context.Background()
+	_, b, alice, bob := fedPair(t)
+	g := sharedGroup(t, alice, bob)
+	alice.must("POST", "/v1/conversations/"+g.ID+"/messages", map[string]any{"txn": "poll", "type": "org.example.poll", "fallback": "Pizza or pasta?"}, nil)
+	up := upFile(t, alice, pngBytes(t, 40, 20))
+	alice.sendFile(g.ID, "pic", up)
+	var pic store.Message
+	eventually(t, "both messages", func() bool {
+		h := bob.history(g.ID)
+		if len(h) != 2 || h[0].Fallback == nil || *h[0].Fallback != "Pizza or pasta?" {
+			return false
+		}
+		pic = h[1]
+		return true
+	})
+	if f := pic.Files[0]; f.Mime != "image/png" || f.W == nil || *f.W != 40 || f.URL == "" {
+		t.Errorf("the picture: %+v", f)
+	}
+
+	long := strings.Repeat("x", 16001)
+	negative := int64(-1)
+	send := func(change func(m *store.Message)) (store.Message, error) {
+		m := pic
+		m.ID, m.N = ids.New("m_"), pic.N+100
+		m.Files = []store.FileRef{{ID: "sha256:" + strings.Repeat("ab", 32), Mime: "text/plain", Size: 5, Name: "notes.txt"}}
+		change(&m)
+		_, err := b.st.ApplyFedEvent(ctx, "a.example", feedEvent(t, b, "a.example", "msg.new", m))
+		for _, x := range bob.history(g.ID) {
+			if x.ID == m.ID {
+				return x, err
+			}
+		}
+		return store.Message{}, err
+	}
+	m, err := send(func(m *store.Message) {
+		m.Origin = json.RawMessage(`{"net":"matrix","remote_id":"x"}`)
+		m.Files[0].Mime = "not a type"
+	})
+	if err != nil || m.ID == "" || len(m.Origin) > 0 && string(m.Origin) != "null" || m.Files[0].Mime != "application/octet-stream" || m.Files[0].Name != "notes.txt" {
+		t.Errorf("stored as %+v, origin %s: %v", m, m.Origin, err)
+	}
+	for name, change := range map[string]func(m *store.Message){
+		"a long fallback":  func(m *store.Message) { m.Fallback = &long },
+		"a long file name": func(m *store.Message) { m.Files[0].Name = long },
+		"no such type":     func(m *store.Message) { m.Type = "whatever I like" },
+		"a negative time":  func(m *store.Message) { m.Files[0].DurationMS = &negative },
+	} {
+		if m, err := send(change); err == nil || m.ID != "" {
+			t.Errorf("%s was stored", name)
+		}
+	}
+	edited := pic
+	edited.Fallback = &long
+	if _, err := b.st.ApplyFedEvent(ctx, "a.example", feedEvent(t, b, "a.example", "msg.edited", edited)); err == nil {
+		t.Error("an edit with a long fallback was stored")
+	}
 }

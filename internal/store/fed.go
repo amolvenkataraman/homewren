@@ -18,11 +18,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"mime"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -1421,7 +1423,7 @@ func (s *Store) CreateReplica(ctx context.Context, peer string, c *Conversation,
 				m.Role = "member"
 			}
 			var dom, network *string
-			if err := tx.QueryRow(ctx, `SELECT domain, network FROM users WHERE id=$1`, id).Scan(&dom, &network); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT domain, network, display_name FROM users WHERE id=$1`, id).Scan(&dom, &network, &m.DisplayName); err != nil {
 				return err
 			}
 			remote := dom != nil
@@ -1623,6 +1625,10 @@ func (s *Store) ApplyFedEvent(ctx context.Context, peer string, e Event) (*Appli
 			if d.Role != "owner" {
 				d.Role = "member"
 			}
+			if err := tx.QueryRow(ctx, `SELECT display_name FROM users WHERE id=$1`, uid).Scan(&d.DisplayName); err != nil {
+				return err
+			}
+			d.By = clipAddr(d.By)
 			before, err := s.tierOf(ctx, tx, convID)
 			if err != nil {
 				return err
@@ -1652,6 +1658,7 @@ func (s *Store) ApplyFedEvent(ctx context.Context, peer string, e Event) (*Appli
 			if member, err := isCurrent(ctx, tx, convID, uid); err != nil || !member {
 				return err
 			}
+			d.By = clipAddr(d.By)
 			before, err := s.tierOf(ctx, tx, convID)
 			if err != nil {
 				return err
@@ -1738,6 +1745,55 @@ func (s *Store) ApplyFedEvent(ctx context.Context, peer string, e Event) (*Appli
 	return res, err
 }
 
+// clipAddr drops an address longer than any can be.
+func clipAddr(a string) string {
+	if len(a) > 512 || !utf8.ValidString(a) {
+		return ""
+	}
+	return a
+}
+
+// hcpType is a message a server wrote (hcp.call, hcp.recording).
+var hcpType = regexp.MustCompile(`^hcp(\.[a-z0-9_-]+)+$`)
+
+// checkFedMessage holds a message from another server to the limits a send
+// here has (SendInput.Validate, spec §6.5). Its host checked the same, so
+// only a broken or hostile one fails. origin belongs to a server's own
+// bridges and never crosses servers.
+func checkFedMessage(m *Message) error {
+	m.Origin = nil
+	if len(m.Type) > 255 || m.Type != "msg.text" && m.Type != "msg.file" && !hcpType.MatchString(m.Type) && !extType.MatchString(m.Type) {
+		return herr.BadRequestf("bad message type")
+	}
+	if m.Body != nil {
+		if err := m.Body.Validate(); err != nil {
+			return err
+		}
+	}
+	if m.Fallback != nil && utf8.RuneCountInString(*m.Fallback) > maxText {
+		return herr.BadRequestf("fallback is too long")
+	}
+	if len(m.Files) > maxFiles {
+		return herr.BadRequestf("too many files")
+	}
+	for i := range m.Files {
+		f := &m.Files[i]
+		if !ids.ValidFile(f.ID) {
+			return herr.BadRequestf("bad file id")
+		}
+		if utf8.RuneCountInString(f.Name) > 255 {
+			return herr.BadRequestf("file name too long")
+		}
+		if _, _, err := mime.ParseMediaType(f.Mime); err != nil || len(f.Mime) > 255 {
+			f.Mime = "application/octet-stream"
+		}
+		if f.Size < 0 || f.DurationMS != nil && *f.DurationMS < 0 || f.W != nil && *f.W < 0 || f.H != nil && *f.H < 0 {
+			return herr.BadRequestf("bad file size")
+		}
+	}
+	return nil
+}
+
 func bodyJSON(b *Body) []byte {
 	if b == nil {
 		return []byte("null")
@@ -1802,10 +1858,8 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 		if bytes.Equal(bodyJSON(ob), bodyJSON(m.Body)) && sameFallback {
 			return nil
 		}
-		if m.Body != nil {
-			if err := m.Body.Validate(); err != nil {
-				return err
-			}
+		if err := checkFedMessage(m); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE messages SET body=$2, fallback=$3, edited=$4 WHERE id=$1`, m.ID, m.Body, m.Fallback, m.Edited); err != nil {
 			return err
@@ -1864,6 +1918,9 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 			m.Body, m.Fallback, m.Files, m.Reactions = nil, &text, nil, nil
 		}
 	}
+	if err := checkFedMessage(m); err != nil {
+		return err
+	}
 	sender, err := s.fedSender(ctx, tx, convID, peer, m, echo)
 	if err != nil {
 		return err
@@ -1887,31 +1944,19 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 	if err != nil {
 		return err
 	}
-	if m.Body != nil {
-		if err := m.Body.Validate(); err != nil {
-			return err
-		}
-	}
 	files, stored := []FileRef{}, []FileRef{}
-	if len(m.Files) > maxFiles {
-		return herr.BadRequestf("too many files")
-	}
-	if m.Fallback != nil && len([]rune(*m.Fallback)) > maxText {
-		return herr.BadRequestf("fallback is too long")
-	}
 	if !m.Deleted {
 		for _, f := range m.Files {
-			if !ids.ValidFile(f.ID) {
-				return herr.BadRequestf("bad file id")
-			}
-			var have bool
 			// From this host, or our own person's: that a file with this id is
 			// here for other reasons gives nobody in this conversation a right to it.
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM fed_files WHERE peer=$2 AND file_id=$1)
-				OR ($3 AND EXISTS (SELECT 1 FROM files WHERE id=$1))`, f.ID, peer, own != nil).Scan(&have); err != nil {
+			// What it is, is what this server found when it stored it.
+			ref := FileRef{ID: f.ID, Mime: f.Mime, Size: f.Size, Name: f.Name, W: f.W, H: f.H, DurationMS: f.DurationMS}
+			err := tx.QueryRow(ctx, `SELECT mime, size, width, height FROM files WHERE id=$1
+				AND ($3 OR EXISTS (SELECT 1 FROM fed_files WHERE peer=$2 AND file_id=$1))`, f.ID, peer, own != nil).Scan(&ref.Mime, &ref.Size, &ref.W, &ref.H)
+			have := err == nil
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
-			ref := FileRef{ID: f.ID, Mime: f.Mime, Size: f.Size, Name: f.Name, W: f.W, H: f.H, DurationMS: f.DurationMS}
 			files = append(files, ref)
 			if have { // otherwise its host couldn't give it (fed.fetchFile): downloading it is not_found
 				stored = append(stored, ref)
@@ -1928,10 +1973,6 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 		if ok {
 			replyTo = m.ReplyTo
 		}
-	}
-	var origin []byte
-	if len(m.Origin) > 0 && string(m.Origin) != "null" {
-		origin = m.Origin
 	}
 	body, fallback := m.Body, m.Fallback
 	if m.Deleted {
@@ -1953,10 +1994,10 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 		recv = time.Now()
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO messages (id, conv_id, n, seq, sender_id, device_id, txn, txn_hash, type, body, fallback, files,
-		reply_to, origin, edited, deleted, sent_at, recv_at, call_id, voicemail)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+		reply_to, edited, deleted, sent_at, recv_at, call_id, voicemail)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 		m.ID, convID, m.N, seq, sender, device, m.ID, h[:], m.Type, body, fallback, filesJSON,
-		replyTo, origin, m.Edited, m.Deleted, m.TS.Sent, recv, callID, voicemail); err != nil {
+		replyTo, m.Edited, m.Deleted, m.TS.Sent, recv, callID, voicemail); err != nil {
 		return err
 	}
 	for _, f := range stored {
