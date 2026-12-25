@@ -387,3 +387,71 @@ func TestFedAnswerSize(t *testing.T) {
 		t.Errorf("a 6 MB name: %+v", err)
 	}
 }
+
+// Who this server federates with, and who here has contacts there, is told
+// only to that server itself (§12.3): anyone else gets one and the same
+// refusal. A paired server's upload works, an older one's too.
+func TestFedRefusalsAreAlike(t *testing.T) {
+	a, b, alice, bob := fedPair(t)
+	sharedGroup(t, alice, bob)
+	seed, err := b.st.Secret(context.Background(), "fed_key", fed.NewSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, err := fed.IdentityFromSeed(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		Status     int
+		Code, Text string
+	}
+	upload := func(id *fed.Identity, from, as string, file []byte, older bool) answer {
+		t.Helper()
+		req, _ := http.NewRequest("POST", a.tls.URL+"/v1/fed/media", bytes.NewReader(file))
+		id.SignRequest(req, file, from, a.domain)
+		req.Header.Set(fed.HdrAs, as)
+		if older {
+			req.Header.Del(fed.HdrHash)
+		}
+		res, err := (&http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig(a.roots)}}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var eb struct{ Error struct{ Code, Message string } }
+		json.NewDecoder(res.Body).Decode(&eb)
+		return answer{res.StatusCode, eb.Error.Code, eb.Error.Message}
+	}
+	file := pngBytes(t, 12, 12)
+	stranger := newIdentity(t)
+	for _, older := range []bool{false, true} {
+		want := upload(stranger, "nobody.example", "bob", file, older)
+		if want.Status != 403 || want.Code != "federation.unpaired" {
+			t.Fatalf("a server nobody knows: %+v", want)
+		}
+		for _, as := range []string{"bob", "nobody", ""} {
+			if got := upload(stranger, "b.example", as, file, older); got != want {
+				t.Errorf("in b.example's name for %q: %+v, want %+v", as, got, want)
+			}
+		}
+		if got := upload(real, "b.example", "nobody", file, older); got.Status != 403 || got.Code != "forbidden" {
+			t.Errorf("b.example for someone unknown: %+v", got)
+		}
+		if got := upload(real, "b.example", "bob", append([]byte(nil), file[:len(file)-1]...), older); got.Status != 200 {
+			t.Errorf("b.example for bob: %+v", got)
+		}
+	}
+	// A body other than the one signed.
+	req, _ := http.NewRequest("POST", a.tls.URL+"/v1/fed/media", bytes.NewReader(file))
+	real.SignRequest(req, []byte("something else"), "b.example", a.domain)
+	req.Header.Set(fed.HdrAs, "bob")
+	res, err := (&http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig(a.roots)}}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 400 {
+		t.Errorf("another file than the signed one: %d", res.StatusCode)
+	}
+}

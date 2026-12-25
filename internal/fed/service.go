@@ -599,15 +599,31 @@ func (f *Service) openPeer(ctx context.Context, domain string) (store.FedPeer, e
 	return p, err
 }
 
+// errStranger is the one refusal for a request that names a server this one
+// doesn't know and for one that a known server didn't sign, so that nobody
+// can ask which servers those are.
+func errStranger() error {
+	return store.ErrUnpaired("this server doesn't federate with the server you name, or that server didn't sign this request")
+}
+
 // Authenticate checks an incoming server-to-server request: from a paired
 // peer with its pinned key, or (open tier) from any HCP server whose
-// published key signed it.
-func (f *Service) Authenticate(ctx context.Context, r *http.Request, body []byte) (store.FedPeer, error) {
-	p, err := f.PeerFor(ctx, r)
-	if err != nil {
-		return p, err
+// published key signed it. It needs no body: the request says what the body
+// hashes to (HCP-Fed-Hash) or has none, and the caller checks sum once the
+// body is read. An older server's request says neither: sum is "", nothing is
+// proven yet, and the caller has VerifyHash check the signature after reading.
+func (f *Service) Authenticate(ctx context.Context, r *http.Request) (p store.FedPeer, sum string, err error) {
+	if p, err = f.PeerFor(ctx, r); err != nil {
+		return p, "", err
 	}
-	return f.VerifyHash(ctx, r, p, bodyHash(body))
+	if sum = strings.ToLower(r.Header.Get(HdrHash)); sum == "" && r.ContentLength == 0 {
+		sum = bodyHash(nil)
+	}
+	if sum == "" {
+		return p, "", nil
+	}
+	p, err = f.VerifyHash(ctx, r, p, sum)
+	return p, sum, err
 }
 
 // PeerFor is the half of Authenticate that needs no body: the request is
@@ -629,7 +645,14 @@ func (f *Service) PeerFor(ctx context.Context, r *http.Request) (store.FedPeer, 
 	if !known && f.openOK() && !f.lookups.Allow(limit.IPKey(f.ClientIP(r))) {
 		return store.FedPeer{}, &herr.Error{Code: herr.RateLimited, Message: "too many servers to verify, try again shortly", RetryAfter: 10}
 	}
-	return f.usablePeer(ctx, from)
+	p, err = f.usablePeer(ctx, from)
+	if e := herr.As(err); e != nil && e.Code != store.CodeFedUnavailable {
+		if !known && f.openOK() {
+			log.Printf("federation: refused a request in the name of %s: %s", from, cleanText(e.Message, maxPeerText))
+		}
+		return p, errStranger()
+	}
+	return p, err
 }
 
 // VerifyHash is the other half: the signature over the body, given its
@@ -639,7 +662,7 @@ func (f *Service) VerifyHash(ctx context.Context, r *http.Request, p store.FedPe
 	if errors.Is(err, ErrBadSignature) && p.Trust == store.TrustOpen && f.openOK() {
 		// The open peer may have a new key: refetch once.
 		if !f.lookups.Allow(limit.IPKey(f.ClientIP(r))) {
-			return p, store.ErrUnpaired(err.Error())
+			return p, errStranger()
 		}
 		var err2 error
 		if p, err2 = f.openPeer(ctx, p.Domain); err2 == nil {
@@ -649,7 +672,7 @@ func (f *Service) VerifyHash(ctx context.Context, r *http.Request, p store.FedPe
 		}
 	}
 	if err != nil {
-		return p, store.ErrUnpaired(err.Error())
+		return p, errStranger()
 	}
 	return p, nil
 }

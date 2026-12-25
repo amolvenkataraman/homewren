@@ -39,6 +39,8 @@ Each has a test that failed before.
   - A file is asked for once from every server that sends it, even when it is here already, so nobody can test which files a server holds.
   - **What remains:** if the other server is away for more than about an hour after you accept, or this one restarts meanwhile, that request's earlier files don't come. Later ones do.
 - **Answers from other servers have a size limit** (spec §12.3, §12.5): 4 MiB, 32 MiB for a batch of events and 500 events in it. A server that answers "nothing new" at once is asked again after a second, not without a pause.
+- **A server says nothing, and stores nothing, before it knows who asks** (spec §12.3). A request from another server now names its body's hash (`HCP-Fed-Hash`, proposed; older servers ignore it), so the signature is checked first. Everyone who can't prove who they are gets the same refusal.
+  - **What remains, until every paired server is updated:** requests without the new header are still taken, and checked after the body is read (two files at a time from one address). By waiting to see whether the body is read, someone could still tell that a domain is known here.
 
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.

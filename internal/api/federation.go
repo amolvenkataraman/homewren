@@ -25,11 +25,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"hcpd/internal/fed"
 	"hcpd/internal/herr"
 	"hcpd/internal/ids"
+	"hcpd/internal/limit"
 	"hcpd/internal/media"
 
 	"hcpd/internal/store"
@@ -368,16 +370,22 @@ type fedHandler func(w http.ResponseWriter, r *http.Request, peer store.FedPeer,
 const fedBodyMax = 1 << 20
 
 // fedIn authenticates a server-to-server request: TLS always (even in test
-// mode), then HCP-Fed-From must name a usable peer before the body is read
-// (at most fedBodyMax), then a signature by a paired peer's pinned key or an
-// open peer's published one. The read deadline is set in ServeHTTP.
+// mode), then HCP-Fed-From must name a usable peer and the signature be its
+// (a paired peer's pinned key or an open peer's published one), all before
+// the body is read (at most fedBodyMax). Older servers don't say what their
+// body hashes to, so their signature is checked after. The read deadline is
+// set in ServeHTTP.
 func (s *Server) fedIn(h fedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.fedTransport(w, r) {
 			return
 		}
 		s.fedSigned(w, r, func(w http.ResponseWriter) {
-			peer, err := s.fed.PeerFor(r.Context(), r)
+			if r.ContentLength > fedBodyMax { // whoever asks
+				refuseUnread(w, &herr.Error{Code: herr.BadRequest, Message: "request too large", HTTP: http.StatusRequestEntityTooLarge})
+				return
+			}
+			peer, sum, err := s.fed.Authenticate(r.Context(), r)
 			if err != nil {
 				refuseUnread(w, err)
 				return
@@ -391,8 +399,13 @@ func (s *Server) fedIn(h fedHandler) http.HandlerFunc {
 				refuseUnread(w, &herr.Error{Code: herr.BadRequest, Message: "request too large", HTTP: http.StatusRequestEntityTooLarge})
 				return
 			}
-			if peer, err = s.fed.VerifyHash(r.Context(), r, peer, fedBodyHash(body)); err != nil {
-				herr.Write(w, err)
+			if got := fedBodyHash(body); sum == "" {
+				if peer, err = s.fed.VerifyHash(r.Context(), r, peer, got); err != nil {
+					herr.Write(w, err)
+					return
+				}
+			} else if got != sum {
+				herr.Write(w, herr.BadRequestf("the request's body isn't the one that was signed"))
 				return
 			}
 			h(w, r, peer, body)
@@ -741,35 +754,46 @@ func (s *Server) fedUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Errors are signed like every federation answer; the file streams to
-	// disk (never whole in memory) and is checked against the signature,
-	// which covers its sha256, after.
+	// disk (never whole in memory). Who sends it is known before a byte of it
+	// is read, except from an older server (Authenticate): then it is checked
+	// after, and nothing is said before.
 	s.fedSigned(w, r, func(w http.ResponseWriter) {
-		peer, err := s.fed.PeerFor(r.Context(), r)
-		if err != nil {
-			refuseUnread(w, err)
-			return
-		}
-		as := strings.ToLower(r.Header.Get(fed.HdrAs))
-		if !ids.ValidLocalpart(as) {
-			refuseUnread(w, herr.BadRequestf("HCP-Fed-As is required"))
-			return
-		}
-		u, ok, err := s.st.RemoteUser(r.Context(), as+"@"+peer.Domain)
-		if err != nil {
-			refuseUnread(w, err)
-			return
-		}
-		if !ok {
-			refuseUnread(w, herr.Forbiddenf("that user shares no conversation with this server"))
-			return
-		}
-		if r.ContentLength > s.cfg.UploadMax {
+		if r.ContentLength > s.cfg.UploadMax { // whoever asks
 			refuseUnread(w, herr.New(herr.UploadSize, "file too large"))
 			return
 		}
-		if err := s.checkQuota(r.Context(), u.ID, r.ContentLength); err != nil {
+		peer, sum, err := s.fed.Authenticate(r.Context(), r)
+		if err != nil {
 			refuseUnread(w, err)
 			return
+		}
+		sender := func() (string, error) {
+			as := strings.ToLower(r.Header.Get(fed.HdrAs))
+			if !ids.ValidLocalpart(as) {
+				return "", herr.BadRequestf("HCP-Fed-As is required")
+			}
+			u, ok, err := s.st.RemoteUser(r.Context(), as+"@"+peer.Domain)
+			if err == nil && !ok {
+				err = herr.Forbiddenf("that user shares no conversation with this server")
+			}
+			return u.ID, err
+		}
+		var uid string
+		if sum != "" {
+			if uid, err = sender(); err == nil {
+				err = s.checkQuota(r.Context(), uid, r.ContentLength)
+			}
+			if err != nil {
+				refuseUnread(w, err)
+				return
+			}
+		} else {
+			done, ok := s.unproven.take(limit.IPKey(s.clientIP(r)))
+			if !ok {
+				refuseUnread(w, fed.Unavailable("too many uploads at once, try again shortly"))
+				return
+			}
+			defer done()
 		}
 		info, err := s.disk.Save(r.Body, r.Header.Get("Content-Type"), s.cfg.UploadMax)
 		switch {
@@ -783,23 +807,57 @@ func (s *Server) fedUpload(w http.ResponseWriter, r *http.Request) {
 			herr.Write(w, err)
 			return
 		}
-		if _, err := s.fed.VerifyHash(r.Context(), r, peer, strings.TrimPrefix(info.ID, "sha256:")); err != nil {
-			s.dropUnrecorded(r.Context(), info.ID) // not what the peer signed
-			herr.Write(w, err)
-			return
+		if got := strings.TrimPrefix(info.ID, "sha256:"); sum == "" {
+			if peer, err = s.fed.VerifyHash(r.Context(), r, peer, got); err == nil {
+				uid, err = sender()
+			}
+		} else if got != sum {
+			err = herr.BadRequestf("the file isn't the one that was signed")
 		}
-		if err := s.checkQuota(r.Context(), u.ID, info.Size, info.ID); err != nil {
+		if err == nil {
+			err = s.checkQuota(r.Context(), uid, info.Size, info.ID)
+		}
+		if err != nil {
 			s.dropUnrecorded(r.Context(), info.ID)
 			herr.Write(w, err)
 			return
 		}
 		defer s.disk.Keep(info.ID)
-		if err := s.st.RecordUpload(r.Context(), u.ID, info); err != nil {
+		if err := s.st.RecordUpload(r.Context(), uid, info); err != nil {
 			herr.Write(w, err)
 			return
 		}
 		writeJSON(w, 200, info)
 	})
+}
+
+// unproven counts uploads from servers whose signature can be checked only
+// after the file is here: at most two from one address and sixteen in all.
+type unproven struct {
+	mu sync.Mutex
+	n  int
+	by map[string]int
+}
+
+func (u *unproven) take(place string) (done func(), ok bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.n >= 16 || u.by[place] >= 2 {
+		return nil, false
+	}
+	if u.by == nil {
+		u.by = map[string]int{}
+	}
+	u.n++
+	u.by[place]++
+	return func() {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		u.n--
+		if u.by[place]--; u.by[place] == 0 {
+			delete(u.by, place)
+		}
+	}, true
 }
 
 // fedDownload is GET /fed/media/{id}: a file on a message the peer's users

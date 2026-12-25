@@ -37,6 +37,7 @@ const (
 	HdrTo   = "HCP-Fed-To"   // the receiver's domain
 	HdrTime = "HCP-Fed-Time" // Unix seconds
 	HdrSig  = "HCP-Fed-Sig"  // base64url Ed25519 signature
+	HdrHash = "HCP-Fed-Hash" // the body's sha256, hex: lets the signature be checked before the body is read
 	HdrAs   = "HCP-Fed-As"   // the sender's user a media upload is for
 )
 
@@ -203,10 +204,6 @@ func bodyHash(body []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-func requestString(method, uri, from, to string, ts int64, body []byte) []byte {
-	return requestStringHash(method, uri, from, to, ts, bodyHash(body))
-}
-
 func requestStringHash(method, uri, from, to string, ts int64, sum string) []byte {
 	return []byte("HCP-FED-v1 request\n" + method + "\n" + uri + "\n" + from + "\n" + to + "\n" +
 		strconv.FormatInt(ts, 10) + "\n" + sum)
@@ -222,8 +219,9 @@ func responseStringHash(reqSig string, status int, sum string) []byte {
 
 // SignRequest adds the signature headers to an outgoing request.
 func (id *Identity) SignRequest(r *http.Request, body []byte, from, to string) string {
-	ts := time.Now().Unix()
-	sig := b64.EncodeToString(ed25519.Sign(id.Priv, requestString(r.Method, r.URL.RequestURI(), from, to, ts, body)))
+	ts, sum := time.Now().Unix(), bodyHash(body)
+	sig := b64.EncodeToString(ed25519.Sign(id.Priv, requestStringHash(r.Method, r.URL.RequestURI(), from, to, ts, sum)))
+	r.Header.Set(HdrHash, sum)
 	r.Header.Set(HdrFrom, from)
 	r.Header.Set(HdrTo, to)
 	r.Header.Set(HdrTime, strconv.FormatInt(ts, 10))

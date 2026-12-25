@@ -43,6 +43,7 @@ type Server struct {
 	limit    *limiter
 	fails    *limit.Backoff // backoff after wrong passwords, shared with XMPP (LoginBackoff)
 	places   placesNoted    // where people's sessions were used today (notePlace)
+	unproven unproven       // fed/media uploads from older servers (fedUpload)
 	fedEdits [64]sync.Mutex // edits forwarded to hosts, by message (forward)
 	mux      *http.ServeMux
 
