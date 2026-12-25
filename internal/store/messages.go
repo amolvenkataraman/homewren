@@ -89,6 +89,11 @@ func (s *Store) Send(ctx context.Context, me User, deviceID, convID string, in *
 // numbers it, moves the sender's read marker and appends msg.new.
 func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID string, in *SendInput, hash []byte, msgID string) (int64, int64, error) {
 	var seq int64
+	// Lock order: conversation row, then event_seq (inside appendEvent). The
+	// lock comes before the check, so nobody writes after their removal.
+	if _, _, err := lockConv(ctx, tx, convID); err != nil {
+		return 0, 0, err
+	}
 	if _, ok, err := memberRole(ctx, tx, convID, me.ID); err != nil {
 		return 0, 0, err
 	} else if !ok {
@@ -144,7 +149,6 @@ func (s *Store) sendTx(ctx context.Context, tx pgx.Tx, me User, deviceID, convID
 	if in.Origin != nil {
 		origin, _ = json.Marshal(in.Origin)
 	}
-	// Lock order: conversation row, then event_seq (inside appendEvent).
 	var n int64
 	var callsOnly bool
 	if err := tx.QueryRow(ctx, `UPDATE conversations SET last_n = last_n + 1 WHERE id=$1 RETURNING last_n, shared_to IS NOT NULL`, convID).Scan(&n, &callsOnly); err != nil {
@@ -470,7 +474,12 @@ func (s *Store) history(ctx context.Context, q querier, viewerID, convID string,
 }
 
 // lockMessage locks a message row the viewer can act on as a current member.
+// The conversation is locked first, as in a removal: once someone is out,
+// nothing of theirs is written any more.
 func lockMessage(ctx context.Context, tx pgx.Tx, viewerID, msgID string) (convID, senderID, typ string, deleted bool, role string, err error) {
+	if _, err = tx.Exec(ctx, `SELECT 1 FROM conversations WHERE id=(SELECT conv_id FROM messages WHERE id=$1) FOR NO KEY UPDATE`, msgID); err != nil {
+		return
+	}
 	err = tx.QueryRow(ctx, `SELECT m.conv_id, m.sender_id, m.type, m.deleted, mb.role FROM messages m
 		JOIN conversations c ON c.id = m.conv_id
 		JOIN members mb ON mb.conv_id = m.conv_id AND mb.user_id = $1 AND mb.left_seq IS NULL AND mb.hold IS NULL

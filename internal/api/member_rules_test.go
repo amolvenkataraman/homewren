@@ -4,8 +4,11 @@ package api_test
 
 import (
 	"context"
+	"net/url"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // A held or declined person is no member for anything but their request
@@ -39,5 +42,55 @@ func TestHeldPersonHasNoReadMarker(t *testing.T) {
 	fe, _, _ := a.st.FedEventsAfter(context.Background(), "d.example", mark, 500)
 	if s := eventsJSON(fe); strings.Contains(s, "alice") {
 		t.Errorf("d.example hears of alice: %s", s)
+	}
+}
+
+// What someone writes while being removed counts only if it came first.
+func TestNoWritesAfterRemoval(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.user("alice"), e.user("bob")
+	ctx := context.Background()
+	for _, what := range []string{"send", "edit", "react", "delete"} {
+		g := alice.group("G", bob)
+		m := bob.say(g.ID, "bob's own")
+		// Hold the conversation, so the removal is certain to be first in line.
+		tx, err := e.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM conversations WHERE id=$1 FOR NO KEY UPDATE`, g.ID); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			alice.must("DELETE", "/v1/conversations/"+g.ID+"/members/bob", nil, nil)
+		}()
+		time.Sleep(200 * time.Millisecond)
+		go func() {
+			defer wg.Done()
+			var err *apiErr
+			switch what {
+			case "send":
+				_, err = bob.call("POST", "/v1/conversations/"+g.ID+"/messages", J{"txn": "late", "type": "msg.text", "body": J{"text": "late"}}, nil)
+			case "edit":
+				_, err = bob.call("PATCH", "/v1/messages/"+m.ID, J{"body": J{"text": "late"}}, nil)
+			case "react":
+				_, err = bob.call("PUT", "/v1/messages/"+m.ID+"/reactions/"+url.PathEscape("👍"), nil, nil)
+			case "delete":
+				_, err = bob.call("DELETE", "/v1/messages/"+m.ID, nil, nil)
+			}
+			if err == nil || err.Code != "not_found" {
+				t.Errorf("%s while being removed: %+v, want not_found", what, err)
+			}
+		}()
+		time.Sleep(200 * time.Millisecond)
+		tx.Commit(ctx)
+		wg.Wait()
+		var after int
+		if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE conv_id=$1 AND seq > (SELECT left_seq FROM members WHERE conv_id=$1 AND user_id=$2)`, g.ID, bob.user.ID).Scan(&after); err != nil || after != 0 {
+			t.Errorf("%s: %d events after bob's removal (%v)", what, after, err)
+		}
 	}
 }
