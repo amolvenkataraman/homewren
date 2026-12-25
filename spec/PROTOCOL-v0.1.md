@@ -783,9 +783,11 @@ Design goals, so that a bridge is easy to write and hard to get wrong:
 - **One person, one address.** A bridged user is shared by every bridge for that `net` on the server. When Alice and Dave each run a Matrix bridge, `matrix/bob:matrix.org` is the same user in Alice's portals and in Dave's.
   - A bridge acts as them only in its own portals (§10.2), so Dave's bridge can't post as Bob in Alice's chats, or see them.
   - Their profile (`display_name`, `avatar`, `remote`) is shared too: the last bridge to set it wins. Setting it writes no event, so it changes nothing else in another owner's conversations.
-- `PUT /bridge/users/{addr}` `{display_name, avatar?, remote?, remote_id?}` creates (`201`) or updates (`200`) a bridged user → User.
+  - Which `remote_id` means them is **each bridge's own**. No bridge can point another owner's contact at someone else.
+  - **A bridge knows only the people it wrote down** (`PUT`), or that its owner's earlier bridge for the `net` did. Anyone else is to it as if they didn't exist, also when another owner's bridge knows them: `not_found` when it looks, `bridge.act_as` when it acts as them or puts them in a portal.
+- `PUT /bridge/users/{addr}` `{display_name, avatar?, remote?, remote_id?}` creates or updates a bridged user → User: `201` when they are new to this bridge, else `200`. A bridge puts a person before it uses them, whoever else may have.
   - `addr` is `<the bridge's net>/<id>` (`bad_request` otherwise). In a URL path its `/` is percent-encoded: `/bridge/users/matrix%2Fbob%3Amatrix.org`.
-  - `remote_id` is the stable ID on the other network, by default the `id` part as sent. It is unique per `net`: another user of the network with it is `conflict.username`.
+  - `remote_id` is the stable ID on the other network, by default the `id` part as sent. It is unique per bridge: `conflict.username` when the bridge gave it to another address.
   - `remote` is how people recognise them there, such as `+91 98765 43210` or `@bob:matrix.org`.
   - `avatar` is a file the bridge uploaded (`POST /media`).
 - `PUT /bridge/users/{addr}/presence` `{state, mobile?}` → `204` reports what the network says about a bridged person's presence (§6.12): `state` is `online`, `idle`, `dnd` or `offline`; `mobile` only with `online`. The server keeps it in memory only and forgets it (the person shows nothing again) when the bridge's feed stops or after 10 minutes without a repeat, so a bridge repeats a state it still believes every few minutes. Per-bridge rate limits apply (§10.2).
@@ -793,7 +795,7 @@ Design goals, so that a bridge is easy to write and hard to get wrong:
   - shows no time, device or status text with it;
   - shows `offline` when it stops, loses touch with the server, or gets an error;
   - never learns or shows anyone else's presence.
-- `GET /bridge/users/{addr}` → User, and `GET /bridge/users?remote_id=` → User, find one bridged user of the bridge's `net` (`not_found` otherwise). There is no list: a bridge can't learn other owners' contacts.
+- `GET /bridge/users/{addr}` → User, and `GET /bridge/users?remote_id=` → User, find one person the bridge knows (`not_found` otherwise). There is no list: a bridge can't learn other owners' contacts.
 - Bridged users have `kind: "bridged"` and `bridged: {net, remote}` (§6.1).
   - They can't sign in, and have no devices or push.
   - `GET /users` doesn't list them, and nobody but a bridge adds them to a conversation (§10.5).

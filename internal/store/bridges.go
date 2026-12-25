@@ -708,6 +708,12 @@ func (s *Store) CreateBridge(ctx context.Context, owner User, in BridgeInput, to
 		if _, err := tx.Exec(ctx, `UPDATE users SET bridge_id=$2 WHERE id=$1`, uid, id); err != nil {
 			return err
 		}
+		// The people their earlier bridges for the network knew (§10.3).
+		if _, err := tx.Exec(ctx, `INSERT INTO bridge_people (bridge_id, user_id, remote_id)
+			SELECT $1, p.user_id, p.remote_id FROM bridge_people p JOIN bridges b ON b.id = p.bridge_id
+			WHERE b.owner_id=$2 AND b.net=$3 AND b.id <> $1 ORDER BY b.created_at DESC ON CONFLICT DO NOTHING`, id, o.ID, in.Net); err != nil {
+			return err
+		}
 		if in.afterInsert != nil {
 			return in.afterInsert(ctx, tx, id)
 		}
@@ -1057,10 +1063,14 @@ func (s *Store) ActAsTarget(ctx context.Context, b *Bridge, addr string) (User, 
 	}
 	var kind string
 	var disabled bool
-	err := s.Pool.QueryRow(ctx, `SELECT id, localpart, display_name, avatar, kind, disabled_at IS NOT NULL FROM users WHERE localpart=$1 AND domain IS NULL`, lp).
-		Scan(&u.ID, &u.Addr, &u.DisplayName, &u.Avatar, &kind, &disabled)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return u, false, errActAs("no such user on the bridge's network: " + lp)
+	var known bool
+	err := s.Pool.QueryRow(ctx, `SELECT id, localpart, display_name, avatar, kind, disabled_at IS NOT NULL,
+			EXISTS (SELECT 1 FROM bridge_people WHERE bridge_id=$2 AND user_id=users.id)
+		FROM users WHERE localpart=$1 AND domain IS NULL`, lp, b.ID).
+		Scan(&u.ID, &u.Addr, &u.DisplayName, &u.Avatar, &kind, &disabled, &known)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && kind == "bridged" && NetOf(u.Addr) == b.Net && !known {
+		// Someone only another owner's bridge knows is as good as missing (§10.3).
+		return User{}, false, errActAs("no such user on the bridge's network: " + lp)
 	}
 	if err != nil {
 		return u, false, err
@@ -1171,7 +1181,9 @@ func bridgedAddr(b *Bridge, addr string) (string, string, error) {
 }
 
 // PutBridgedUser creates or updates a bridged person of the bridge's
-// network. The record is shared by every bridge for that network (§10.3).
+// network. The person and their profile are shared by every bridge for that
+// network; which remote_id means them is each bridge's own (§10.3). created
+// says whether they are new to this bridge, whoever else knows them.
 func (s *Store) PutBridgedUser(ctx context.Context, b *Bridge, addr string, in BridgedUserInput) (User, bool, error) {
 	lp, rawID, err := bridgedAddr(b, addr)
 	if err != nil {
@@ -1210,9 +1222,8 @@ func (s *Store) PutBridgedUser(ctx context.Context, b *Bridge, addr string, in B
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			id = ids.New(ids.User)
-			created = true
-			_, err = tx.Exec(ctx, `INSERT INTO users (id, localpart, display_name, password_hash, kind, bridge_id, remote_id, remote, avatar)
-				VALUES ($1, $2, $3, '!bridged', 'bridged', $4, $5, $6, NULLIF($7, ''))`, id, lp, name, b.ID, in.RemoteID, remote, in.Avatar)
+			_, err = tx.Exec(ctx, `INSERT INTO users (id, localpart, display_name, password_hash, kind, bridge_id, remote, avatar)
+				VALUES ($1, $2, $3, '!bridged', 'bridged', $4, $5, NULLIF($6, ''))`, id, lp, name, b.ID, remote, in.Avatar)
 		case err != nil:
 			return err
 		case kind != "bridged":
@@ -1220,11 +1231,16 @@ func (s *Store) PutBridgedUser(ctx context.Context, b *Bridge, addr string, in B
 		default:
 			// Shared by every bridge for the network: the last one wins, and
 			// no event is written, so other owners' conversations don't change.
-			_, err = tx.Exec(ctx, `UPDATE users SET display_name=$2, remote_id=$3, remote=$4,
-				avatar = CASE WHEN $5::text IS NULL THEN avatar ELSE NULLIF($5, '') END WHERE id=$1`, id, name, in.RemoteID, remote, in.Avatar)
+			_, err = tx.Exec(ctx, `UPDATE users SET display_name=$2, remote=$3,
+				avatar = CASE WHEN $4::text IS NULL THEN avatar ELSE NULLIF($4, '') END WHERE id=$1`, id, name, remote, in.Avatar)
 		}
-		if isUnique(err, "users_bridged_remote") {
-			return herr.New(herr.ConflictUsername, "another person on "+b.Net+" has that remote_id")
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, `INSERT INTO bridge_people (bridge_id, user_id, remote_id) VALUES ($1, $2, $3)
+			ON CONFLICT (bridge_id, user_id) DO UPDATE SET remote_id = EXCLUDED.remote_id RETURNING xmax = 0`, b.ID, id, in.RemoteID).Scan(&created)
+		if isUnique(err, "bridge_people_remote") {
+			return herr.New(herr.ConflictUsername, "another person of this bridge has that remote_id")
 		}
 		if err != nil {
 			return err
@@ -1242,25 +1258,26 @@ func (s *Store) PutBridgedUser(ctx context.Context, b *Bridge, addr string, in B
 	return u, created, err
 }
 
-// BridgedUser finds a bridged person of the bridge's network by address.
+// BridgedUser finds a person the bridge wrote down by address. Those only
+// another owner's bridge knows are not_found (§10.3).
 func (s *Store) BridgedUser(ctx context.Context, b *Bridge, addr string) (User, error) {
 	lp, _, err := bridgedAddr(b, addr)
 	if err != nil {
 		return User{}, herr.NotFoundf("no such user")
 	}
-	u, err := s.scanBridgedUser(s.Pool.QueryRow(ctx, `SELECT `+bridgedUserCols+` FROM users WHERE localpart=$1 AND domain IS NULL AND kind='bridged'`,
-		lp), b.UserID)
+	u, err := s.scanBridgedUser(s.Pool.QueryRow(ctx, `SELECT `+bridgedUserCols+` FROM users WHERE localpart=$1 AND domain IS NULL AND kind='bridged'
+		AND EXISTS (SELECT 1 FROM bridge_people WHERE bridge_id=$2 AND user_id=users.id)`, lp, b.ID), b.UserID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, herr.NotFoundf("no such user")
 	}
 	return u, err
 }
 
-// BridgedUserByRemote finds a bridged person of the bridge's network by
-// remote ID.
+// BridgedUserByRemote finds a person the bridge wrote down by the remote ID
+// it gave them.
 func (s *Store) BridgedUserByRemote(ctx context.Context, b *Bridge, remoteID string) (User, error) {
 	u, err := s.scanBridgedUser(s.Pool.QueryRow(ctx, `SELECT `+bridgedUserCols+` FROM users
-		WHERE kind='bridged' AND split_part(localpart, '/', 1) = $1 AND remote_id=$2`, b.Net, remoteID), b.UserID)
+		WHERE id = (SELECT user_id FROM bridge_people WHERE bridge_id=$1 AND remote_id=$2)`, b.ID, remoteID), b.UserID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, herr.NotFoundf("no such user")
 	}

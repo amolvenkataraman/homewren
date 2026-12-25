@@ -452,8 +452,10 @@ func (s *Store) LastBridgedMessage(ctx context.Context, b *Bridge, convID string
 // form room/nick and gets room@domain/nick.
 func (s *Store) ComponentJID(ctx context.Context, localpart string) (string, bool) {
 	var rid, dom string
-	err := s.Pool.QueryRow(ctx, `SELECT u.remote_id, c.domain FROM users u JOIN bridge_components c ON c.bridge_id = u.bridge_id
-		WHERE u.localpart=$1 AND u.kind='bridged' AND u.remote_id IS NOT NULL`, localpart).Scan(&rid, &dom)
+	err := s.Pool.QueryRow(ctx, `SELECT p.remote_id, c.domain FROM users u JOIN bridge_people p ON p.user_id = u.id
+		JOIN bridge_components c ON c.bridge_id = p.bridge_id
+		WHERE u.localpart=$1 AND u.kind='bridged' AND p.remote_id IS NOT NULL
+		ORDER BY p.bridge_id = u.bridge_id DESC, p.bridge_id LIMIT 1`, localpart).Scan(&rid, &dom)
 	if err != nil {
 		return "", false
 	}
