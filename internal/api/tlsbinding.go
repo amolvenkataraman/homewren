@@ -19,26 +19,32 @@ import (
 // (the federation key, made on first use whether or not federation is on)
 // and the operator's proxy certificates' pins.
 type tlsBinder struct {
-	once sync.Once
-	id   *fed.Identity
-	err  error
+	mu   sync.Mutex
+	id   *fed.Identity // nil until first used
 	pins tlsbind.Pins
 	warn sync.Once
 }
 
+// tlsIdentity loads the key once. The caller hanging up doesn't stop that,
+// and a failure isn't kept: the next caller tries again.
 func (s *Server) tlsIdentity(ctx context.Context) (*fed.Identity, error) {
 	if s.fed != nil {
 		return s.fed.Identity(), nil
 	}
 	b := &s.tlsBind
-	b.once.Do(func() {
-		seed, err := s.st.Secret(ctx, "fed_key", fed.NewSeed)
-		if err == nil {
-			b.id, err = fed.IdentityFromSeed(seed)
-		}
-		b.err = err
-	})
-	return b.id, b.err
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.id != nil {
+		return b.id, nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	seed, err := s.st.Secret(ctx, "fed_key", fed.NewSeed)
+	if err != nil {
+		return nil, err
+	}
+	b.id, err = fed.IdentityFromSeed(seed)
+	return b.id, err
 }
 
 // tlsBinding is GET /v1/tls-binding (spec §5.4): a statement, signed with the
