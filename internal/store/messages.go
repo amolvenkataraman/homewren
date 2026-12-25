@@ -632,7 +632,7 @@ func (s *Store) MarkRead(ctx context.Context, me User, convID string, n int64) (
 		if n > lastN {
 			n = lastN
 		}
-		tag, err := tx.Exec(ctx, `UPDATE members SET read_n=$3 WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL AND read_n < $3`, convID, me.ID, n)
+		tag, err := tx.Exec(ctx, `UPDATE members SET read_n=$3 WHERE conv_id=$1 AND user_id=$2 AND left_seq IS NULL AND hold IS NULL AND read_n < $3`, convID, me.ID, n)
 		if err != nil {
 			return err
 		}
