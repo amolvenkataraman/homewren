@@ -21,6 +21,13 @@ Each has a test that failed before.
 - **Searching for a rare word stays fast after broad searches.** Postgres kept one plan for every word; with 1.2 million messages a rare word then took about 870 ms, now about 80 (one test machine). The search is now planned for its own words each time.
 - **Huge messages come in parts.** One member could fill a group with 200 KB messages, and every app opening it made the server build answers of hundreds of MB. A batch of events or a page of history now ends at about 4 MB, `GET /sync` at 8 MB (1 MB per conversation, one message at least). Apps already ask for the rest (spec §7, §8). What is kept in memory of disappearing messages is limited to 16 MB.
 
+## 2026-12-25: more fixes from the security check
+- **Nobody's wrong guesses keep you out** (spec §5.3; migration 0089; `internal/limit`). Wrong passwords used to make everyone wait who tried that account, the owner included. Now each address waits for its own mistakes. Only when several unknown addresses guess at one account do all unknown addresses wait, and never one where you were signed in during the last 60 days (kept as salted hashes), over HTTP or XMPP.
+  - **Proposed: `known_device` at sign-in.** Behind a tunnel or NAT that hides addresses, everyone has the same one. The web app keeps a hash of its last session's token and sends it, so your browser is told apart from a stranger. The Android app doesn't send it yet.
+  - **What remains:** a new device at a new address waits (10 minutes at most) while many addresses are guessing at that account. So does a new device, or an XMPP app, behind a proxy that hides addresses. Set `HCP_TRUSTED_PROXIES` so hcpd sees the real ones.
+- **Passwords sent at the same moment count together.** Dozens could pass before the first one had failed.
+- **A wrong current password when changing it** counts and is logged like a wrong sign-in, for that session only.
+
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.
 - **A write outlives its client.** A dropped connection could cancel a request between its commit and the moment others are told, so a message was stored but nobody was nudged. Writes now run to the end.

@@ -293,3 +293,29 @@ func TestProdRevokeEndsXMPPSessions(t *testing.T) {
 		t.Fatalf("a revoked session was resumed: %s", r)
 	}
 }
+
+// Guesses made elsewhere don't stop an XMPP app from signing in again at an
+// address the person was signed in at before (spec §5).
+func TestProdSASLKnownAddress(t *testing.T) {
+	bo := limit.NewBackoff()
+	bo.Free, bo.Base = 2, time.Minute
+	e := newEnv(t, func(c *xmpp.Config) { c.Backoff = bo })
+	e.user("alice")
+	try := func() string {
+		c := e.dial(true)
+		c.open()
+		return saslFailure(c.auth("alice", "password-alice"))
+	}
+	if r := try(); r != "success" {
+		t.Fatalf("first sign-in: %s", r)
+	}
+	for i := 0; i < 6; i++ {
+		bo.Fail("alice")
+	}
+	if bo.Wait("alice") == 0 {
+		t.Fatal("other places should wait")
+	}
+	if r := try(); r != "success" {
+		t.Fatalf("reconnecting from the same address: %s", r)
+	}
+}

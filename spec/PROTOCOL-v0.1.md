@@ -170,7 +170,9 @@ Web clients run on their own origins, so servers MUST support CORS on every endp
 
 ### 5.3 Accounts and tokens
 - `POST /v1/auth/register` `{username, password, display_name?}` → `201` User. Usernames follow §3.1 (lowercased); passwords are at least 8 characters. A taken username gives `conflict.username`. A server MAY disable registration (`forbidden`).
-- `POST /v1/auth/login` `{username, password, device_name?}` → `{token, device: {id, name}, user: User}`. Servers SHOULD rate-limit by client address (`rate_limited`).
+- `POST /v1/auth/login` `{username, password, device_name?, known_device?}` → `{token, device: {id, name}, user: User}`. Servers SHOULD rate-limit by client address (`rate_limited`).
+- **Wrong passwords.** A server SHOULD make guessing slower after a few failures in a row, and MUST NOT let someone's guesses keep the account's owner out. The reference server counts failures by where they come from (a client address, or a known device), and makes only *unknown* places wait when several of them guess at one account. An address where the account was signed in during the last 60 days isn't unknown. Attempts count from the moment they arrive, not when they fail.
+- **`known_device`** is the lowercase hex SHA-256 of a token this account got on this device before, also one that has ended. It shows that the person signed in here, so the attempt is counted for this device alone; that matters where a proxy or tunnel gives everyone the same address. It isn't a credential: the password is still needed. A client MAY keep it after signing out; servers ignore one they don't recognise.
 - `POST /v1/auth/logout` revokes the current token and closes that device's connections. → `204`.
 - Tokens are opaque bearer tokens: `Authorization: Bearer <token>`. Servers store only a hash.
 - On a request that carries a token, `401` always means the token is missing, bad or revoked, so a client MAY sign out on it. Every other failure uses another status: a wrong current password on `POST /me/password` is `403` `auth.invalid` ("the current password is wrong").
