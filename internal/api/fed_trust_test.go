@@ -485,3 +485,75 @@ func TestClosedDoesNotPullOpenServers(t *testing.T) {
 	signedGet(t, v, id, "o.example", "/fed/info")
 	eventually(t, "a pull again", func() bool { return asked.Load() > from })
 }
+
+// A server nobody here shares a chat with is pulled from only for a while
+// after it was in touch (§12.5). What it has for someone here still comes,
+// because adding them gets in touch again.
+func TestPullOnlyWithAReason(t *testing.T) {
+	ctx := context.Background()
+	v, e, vic, sam, conv := openRequest(t)
+	v.acq, e.acq = 500*time.Millisecond, 500*time.Millisecond
+	v.stop()
+	v.start("both")
+	e.stop()
+	e.start("both")
+	shares := func(want bool) {
+		t.Helper()
+		if got, err := v.st.SharesConversation(ctx, "e.example"); err != nil || got != want {
+			t.Errorf("v shares a chat with e: %v %v, want %v", got, err, want)
+		}
+	}
+	shares(true)
+	sam.say(conv, "hello?")
+	caughtUp(t, v, e, conv)
+	vic.must("POST", "/v1/requests/"+conv+"/decline", nil, nil)
+	shares(false)
+	sam.must("DELETE", "/v1/conversations/"+conv+"/members/vic@v.example", nil, nil)
+	v.stop()
+	v.start("both") // nothing in common: it waits to hear from e
+	time.Sleep(3 * time.Second)
+	before, _, _ := v.st.FedPeer(ctx, "e.example")
+
+	g := sam.group("Second try")
+	sam.must("PATCH", "/v1/conversations/"+g.ID, map[string]any{"federation": "on", "federation_peers": "any"}, nil)
+	time.Sleep(2 * time.Second)
+	if p, _, _ := v.st.FedPeer(ctx, "e.example"); p.Cursor != before.Cursor {
+		t.Error("v pulled from e without a reason")
+	}
+	sam.must("POST", "/v1/conversations/"+g.ID+"/members", map[string]any{"addr": "vic@v.example"}, nil)
+	eventually(t, "the second request", func() bool {
+		var rs []store.RequestInfo
+		vic.must("GET", "/v1/requests", nil, &rs)
+		return len(rs) == 1 && rs[0].Conv.ID == g.ID
+	})
+}
+
+// Of the open-tier servers without a chat in common only the latest are
+// remembered (§12.1); one an admin paused, and any with a chat, stay.
+func TestOpenServersAreForgotten(t *testing.T) {
+	ctx := context.Background()
+	v, _, _, _, _ := openRequest(t)
+	for i := range 6 {
+		exp := time.Now().Add(time.Duration(i) * time.Minute)
+		if err := v.st.SaveFedPeer(ctx, store.FedPeer{Domain: "s" + strconv.Itoa(i) + ".example", URL: "https://s.example/v1", Key: make([]byte, 32), Trust: store.TrustOpen, KeyExpires: &exp}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := v.st.SetFedPeerStatus(ctx, "s0.example", "disabled"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.st.PruneOpenPeers(ctx, "s1.example", 3); err != nil {
+		t.Fatal(err)
+	}
+	peers, err := v.st.FedPeers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range peers {
+		got = append(got, p.Domain)
+	}
+	if want := "e.example s0.example s1.example s4.example s5.example"; strings.Join(got, " ") != want {
+		t.Errorf("left %v, want %s", got, want)
+	}
+}

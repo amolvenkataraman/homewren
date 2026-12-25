@@ -45,6 +45,7 @@ type FedOptions struct {
 	RootCAs      *x509.CertPool // extra roots for peers' TLS (nil: the system's)
 	VerifyDomain bool           // check a pairing peer's domain through its discovery document
 	DiscoveryURL func(domain string) string
+	Acquaintance time.Duration // how long an unknown open-tier server is pulled from after a contact (default 10 min)
 	PollTimeout  time.Duration
 	// OpenAllowPrivate: open-tier peers may be at private addresses (tests only).
 	OpenAllowPrivate bool
@@ -87,7 +88,7 @@ func (s *Server) EnableFederation(ctx context.Context, o FedOptions) error {
 		return err
 	}
 	f := fed.New(s.st, s.disk, id, fed.Options{Domain: s.cfg.Domain, URL: o.URL, Mode: o.Mode, RootCAs: o.RootCAs,
-		VerifyDomain: o.VerifyDomain, DiscoveryURL: o.DiscoveryURL, UploadMax: s.cfg.UploadMax, FilesMax: s.cfg.UploadQuota, PollTimeout: o.PollTimeout, OpenAllowPrivate: o.OpenAllowPrivate})
+		VerifyDomain: o.VerifyDomain, DiscoveryURL: o.DiscoveryURL, UploadMax: s.cfg.UploadMax, FilesMax: s.cfg.UploadQuota, PollTimeout: o.PollTimeout, OpenAllowPrivate: o.OpenAllowPrivate, Acquaintance: o.Acquaintance})
 	f.ClientIP = s.clientIP
 	f.OnApplied = func(res *store.Applied) { s.fedApplied(ctx, res) }
 	s.fed = f
@@ -719,7 +720,7 @@ func (s *Server) fedAction(w http.ResponseWriter, r *http.Request, peer store.Fe
 			seq, err = s.st.MarkRead(ctx, me, convID, *req.N)
 		}
 	case "add_member":
-		if _, _, err = s.fed.EnsureRemoteUser(ctx, req.Addr, me.Addr); err == nil {
+		if err = s.fed.EnsureRemoteUserFor(ctx, peer.Domain, req.Addr, me.Addr); err == nil {
 			_, seq, err = s.st.AddMember(ctx, me, convID, req.Addr)
 		}
 	case "remove_member":

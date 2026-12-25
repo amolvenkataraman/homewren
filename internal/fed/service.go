@@ -59,6 +59,9 @@ type Options struct {
 	FilesMax    int64
 	PollTimeout time.Duration // long-poll wait per pull (default 25 s)
 	OpenKeyTTL  time.Duration // how long an open peer's key is cached (default 1 h)
+	// Acquaintance is how long an open-tier server that shares no conversation
+	// with us is still pulled from after the last contact (default 10 min).
+	Acquaintance time.Duration
 	// OpenAllowPrivate lets open-tier connections reach loopback, private and
 	// link-local addresses. Off in production: an open peer is anyone with a
 	// domain, and its DNS must not steer this server into the household LAN.
@@ -98,8 +101,8 @@ type Service struct {
 	// the only ones this server will dial on a private network (see
 	// Options.OpenAllowPrivate).
 	private map[string]string
-	loops     map[string]context.CancelFunc
-	ctx       context.Context
+	loops   map[string]*pull
+	ctx     context.Context
 
 	wakeMu sync.Mutex
 	wakeCh chan struct{}
@@ -109,6 +112,9 @@ type Service struct {
 func New(st *store.Store, disk *media.Disk, id *Identity, opt Options) *Service {
 	if opt.PollTimeout == 0 {
 		opt.PollTimeout = 25 * time.Second
+	}
+	if opt.Acquaintance == 0 {
+		opt.Acquaintance = 10 * time.Minute
 	}
 	if opt.OpenKeyTTL == 0 {
 		opt.OpenKeyTTL = time.Hour
@@ -138,7 +144,7 @@ func New(st *store.Store, disk *media.Disk, id *Identity, opt Options) *Service 
 			// A signature covers one path; never follow a redirect.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		locks: map[string]*sync.Mutex{}, loops: map[string]context.CancelFunc{}, full: map[string]time.Time{}, wakeCh: make(chan struct{}),
+		locks: map[string]*sync.Mutex{}, loops: map[string]*pull{}, full: map[string]time.Time{}, wakeCh: make(chan struct{}),
 		lookups:  limit.New(20, 10*time.Second),
 		ClientIP: func(r *http.Request) string { return r.RemoteAddr }}
 	return f
@@ -250,7 +256,8 @@ func (f *Service) Mode() string { return f.opt.Mode }
 func (f *Service) closedOK() bool { return f.opt.Mode == ModeClosed || f.opt.Mode == ModeBoth }
 func (f *Service) openOK() bool   { return f.opt.Mode == ModeOpen || f.opt.Mode == ModeBoth }
 
-// Start begins pulling from every enabled peer, until ctx ends.
+// Start begins pulling from every enabled peer, until ctx ends. An open-tier
+// server that shares no conversation with us is left until it is heard from.
 func (f *Service) Start(ctx context.Context) error {
 	f.mu.Lock()
 	f.ctx = ctx
@@ -270,30 +277,105 @@ func (f *Service) Start(ctx context.Context) error {
 	return nil
 }
 
+// pull is one peer's running loop.
+type pull struct {
+	cancel context.CancelFunc
+	// For open-tier servers: when the server was last heard from or asked
+	// about, and whether it shares no conversation with us, as of the last
+	// round.
+	heard  time.Time
+	unsure bool
+}
+
+// Open-tier servers may be anyone, so pulling from them is limited: from
+// those that share a conversation with us, and for Options.Acquaintance after
+// the last contact from at most maxUnsure others, the latest first.
+const maxUnsure = 100
+
 // EnsureLoop starts the pull loop for a peer if it isn't running.
-func (f *Service) EnsureLoop(domain string) {
+func (f *Service) EnsureLoop(domain string) { f.ensure(domain, time.Time{}) }
+
+// Heard is EnsureLoop for a server that just wrote to us or that one of our
+// people is about to write to: it may have news, even if we share no
+// conversation yet.
+func (f *Service) Heard(domain string) { f.ensure(domain, time.Now()) }
+
+func (f *Service) ensure(domain string, heard time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.ctx == nil || f.loops[domain] != nil {
+	if f.ctx == nil {
 		return
 	}
+	if l := f.loops[domain]; l != nil {
+		if heard.After(l.heard) {
+			l.heard = heard
+		}
+		return
+	}
+	if !heard.IsZero() {
+		f.makeRoom()
+	}
 	ctx, cancel := context.WithCancel(f.ctx)
-	f.loops[domain] = cancel
+	l := &pull{cancel: cancel, heard: heard, unsure: !heard.IsZero()}
+	f.loops[domain] = l
 	go func() {
-		safe.Loop(ctx, "federation loop "+domain, func(ctx context.Context) { f.loop(ctx, domain) })
+		safe.Loop(ctx, "federation loop "+domain, func(ctx context.Context) { f.loop(ctx, domain, l) })
 		f.mu.Lock()
-		delete(f.loops, domain)
+		if f.loops[domain] == l {
+			delete(f.loops, domain)
+		}
 		f.mu.Unlock()
 		cancel()
 	}()
+}
+
+// makeRoom stops the loop of the server heard from longest ago among those
+// that share no conversation, when there are too many. The caller holds mu.
+func (f *Service) makeRoom() {
+	n, oldest := 0, ""
+	for d, l := range f.loops {
+		if l.unsure {
+			n++
+			if oldest == "" || l.heard.Before(f.loops[oldest].heard) {
+				oldest = d
+			}
+		}
+	}
+	if n >= maxUnsure {
+		f.loops[oldest].cancel()
+		delete(f.loops, oldest)
+	}
+}
+
+// goOn reports whether to go on pulling from a server: always from a paired
+// one, from an open-tier one while there is a reason to. When there is none,
+// its loop is gone the same moment, so the next Heard starts another.
+func (f *Service) goOn(ctx context.Context, p store.FedPeer, l *pull) bool {
+	domain, shares := p.Domain, p.Trust == store.TrustPaired
+	var err error
+	if !shares {
+		shares, err = f.st.SharesConversation(ctx, domain)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err == nil {
+		l.unsure = !shares
+	}
+	if err != nil || shares || time.Since(l.heard) < f.opt.Acquaintance {
+		return true
+	}
+	if f.loops[domain] == l {
+		delete(f.loops, domain)
+	}
+	return false
 }
 
 // StopLoop stops pulling from a peer (removed or disabled).
 func (f *Service) StopLoop(domain string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if c := f.loops[domain]; c != nil {
-		c()
+	if l := f.loops[domain]; l != nil {
+		l.cancel()
 		delete(f.loops, domain)
 	}
 }
@@ -580,6 +662,10 @@ func (f *Service) verifyDomain(ctx context.Context, domain string, key ed25519.P
 	return nil
 }
 
+// maxStrangers is how many open-tier servers without a shared conversation are
+// remembered; the ones verified longest ago are forgotten first.
+const maxStrangers = 1000
+
 // openPeer learns an open-tier peer from its discovery document (spec
 // §12.1): the key and federation URL published at
 // https://<domain>/.well-known/hcp, served with a certificate valid for the
@@ -626,10 +712,10 @@ func (f *Service) openPeer(ctx context.Context, domain string) (store.FedPeer, e
 	if err := f.st.SaveFedPeer(ctx, p); err != nil {
 		return p, err
 	}
-	p, _, err = f.st.FedPeer(ctx, domain) // a paired record wins over what we just learned
-	if err == nil && p.Status == "paired" {
-		f.EnsureLoop(domain)
+	if err := f.st.PruneOpenPeers(ctx, domain, maxStrangers); err != nil {
+		log.Printf("federation: forgetting open servers: %v", err)
 	}
+	p, _, err = f.st.FedPeer(ctx, domain) // a paired record wins over what we just learned
 	return p, err
 }
 
@@ -708,6 +794,7 @@ func (f *Service) VerifyHash(ctx context.Context, r *http.Request, p store.FedPe
 	if err != nil {
 		return p, errStranger()
 	}
+	f.Heard(p.Domain)
 	return p, nil
 }
 
@@ -980,6 +1067,9 @@ func (f *Service) EnsureRemoteUser(ctx context.Context, addr, as string) (store.
 	}
 	full, lp, dom := ref.Key, ref.LP, ref.Domain
 	if u, ok, err := f.st.RemoteUser(ctx, full); err != nil || ok {
+		if ok && ref.Network == store.NetworkHCP {
+			f.Heard(dom) // our next pull tells them we have something for them
+		}
 		return u, ok, err
 	}
 	if ref.Network == store.NetworkXMPP {
@@ -991,7 +1081,9 @@ func (f *Service) EnsureRemoteUser(ctx context.Context, addr, as string) (store.
 		return u, true, err
 	}
 	p, err := f.usablePeer(ctx, dom)
-	if err != nil {
+	if err == nil {
+		f.Heard(dom)
+	} else {
 		// No HCP server there: someone on another network (XMPP), if this
 		// server reaches one. A server that is only down is not a reason.
 		if fb := f.fallback.Load(); fb != nil && IsNotHCP(err) && !ref.Explicit {
@@ -1022,6 +1114,21 @@ func (f *Service) EnsureRemoteUser(ctx context.Context, addr, as string) (store.
 	json.Unmarshal(res.Body, &out)
 	u, err := f.st.EnsureRemoteUser(ctx, full, out.DisplayName)
 	return u, true, err
+}
+
+// EnsureRemoteUserFor is EnsureRemoteUser on behalf of a person on another
+// server (add_member, §12.6). Anyone new on a third server is a request to a
+// domain that server chose, so it can cause only so many.
+func (f *Service) EnsureRemoteUserFor(ctx context.Context, peer, addr, as string) error {
+	if ref, ok := f.st.ParseRemote(addr); ok && ref.Domain != peer {
+		if _, known, err := f.st.RemoteUser(ctx, ref.Key); err != nil {
+			return err
+		} else if !known && !f.lookups.Allow("peer "+peer) {
+			return &herr.Error{Code: herr.RateLimited, Message: "your server asked for too many new people at once, try again shortly", RetryAfter: 10}
+		}
+	}
+	_, _, err := f.EnsureRemoteUser(ctx, addr, as)
+	return err
 }
 
 // --- pulling (spec §12.5) ---
@@ -1077,7 +1184,7 @@ func (f *Service) refreshInfo(ctx context.Context, p store.FedPeer) error {
 // InfoRefresh is how often a peer's features are refreshed.
 const InfoRefresh = 6 * time.Hour
 
-func (f *Service) loop(ctx context.Context, domain string) {
+func (f *Service) loop(ctx context.Context, domain string, l *pull) {
 	backoff := time.Second
 	var lastInfo time.Time
 	for ctx.Err() == nil {
@@ -1086,6 +1193,9 @@ func (f *Service) loop(ctx context.Context, domain string) {
 			return
 		}
 		if err == nil {
+			if !f.goOn(ctx, p, l) {
+				return
+			}
 			p, err = f.usablePeer(ctx, domain) // looks an open peer's key up again when it is an hour old
 		}
 		if err == nil && time.Since(lastInfo) > InfoRefresh {
@@ -1104,10 +1214,10 @@ func (f *Service) loop(ctx context.Context, domain string) {
 			if cur, err = f.st.FedCursor(ctx, domain); err == nil {
 				var fd feed
 				if fd, err = f.fetch(ctx, p, cur, f.opt.PollTimeout); err == nil {
-					l := f.peerLock(domain)
-					l.Lock()
+					pl := f.peerLock(domain)
+					pl.Lock()
 					err = f.applyLocked(ctx, p, fd)
-					l.Unlock()
+					pl.Unlock()
 					for _, e := range fd.Events {
 						brought = brought || e.Seq > cur
 					}

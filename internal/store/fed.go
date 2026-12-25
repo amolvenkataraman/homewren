@@ -164,6 +164,38 @@ func (s *Store) DeleteFedPeer(ctx context.Context, domain string) error {
 	return err
 }
 
+// sharedWith: someone at domain d.domain is in a conversation with one of our
+// people who is in it, or was asked to be: a request counts, a declined or
+// refused one doesn't.
+const sharedWith = `EXISTS (SELECT 1 FROM users u JOIN members mb ON mb.user_id = u.id AND mb.left_seq IS NULL
+	JOIN members ours ON ours.conv_id = mb.conv_id AND ours.left_seq IS NULL AND (ours.hold IS NULL OR ours.hold = 'request')
+	JOIN users ou ON ou.id = ours.user_id AND ou.domain IS NULL
+	WHERE u.domain = d.domain AND u.network = 'hcp')`
+
+// SharesConversation reports whether someone here and someone at domain are
+// in a conversation together.
+func (s *Store) SharesConversation(ctx context.Context, domain string) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT `+sharedWith+` FROM (SELECT $1::text AS domain) d`, domain).Scan(&ok)
+	return ok, err
+}
+
+// PruneOpenPeers forgets the open-tier servers verified longest ago when more
+// than keep of them share no conversation with us (and never copied one
+// here, whose place in their feed is still needed). One an admin disabled
+// stays.
+func (s *Store) PruneOpenPeers(ctx context.Context, except string, keep int) error {
+	var n int
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM fed_peers WHERE trust='open'`).Scan(&n); err != nil || n <= keep {
+		return err
+	}
+	_, err := s.Pool.Exec(ctx, `DELETE FROM fed_peers WHERE domain IN (SELECT d.domain FROM fed_peers d
+		WHERE d.trust='open' AND d.status='paired' AND d.domain <> $1 AND NOT `+sharedWith+`
+			AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.host = d.domain)
+		ORDER BY d.key_expires DESC NULLS LAST OFFSET $2)`, except, max(keep-1, 0))
+	return err
+}
+
 // SetFedPeerInfo records a peer's protocol version and the features it
 // carries across servers (GET /fed/info, refreshed while pulling).
 // Conversations with its people whose features change get conv.updated.

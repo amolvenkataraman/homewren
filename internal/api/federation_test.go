@@ -34,6 +34,7 @@ type fedServer struct {
 	roots  *x509.CertPool
 	stop   context.CancelFunc
 	disc   map[string]string // domain -> discovery URL, for the open tier
+	acq    time.Duration     // FedOptions.Acquaintance
 }
 
 func newFedServer(t *testing.T, domain string) *fedServer {
@@ -76,7 +77,7 @@ func (f *fedServer) start(mode string) {
 		runMirror(ctx, f.api)
 	}
 	err := f.api.EnableFederation(ctx, api.FedOptions{Mode: mode, URL: f.tls.URL + "/v1", RootCAs: f.roots,
-		PollTimeout: 2 * time.Second, DiscoveryURL: func(d string) string { return f.disc[d] },
+		PollTimeout: 2 * time.Second, Acquaintance: f.acq, DiscoveryURL: func(d string) string { return f.disc[d] },
 		OpenAllowPrivate: true}) // test servers listen on 127.0.0.1
 	if err != nil {
 		f.t.Fatal(err)

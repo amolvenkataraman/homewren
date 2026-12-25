@@ -1203,6 +1203,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
 - **Pulling.** Each server pulls from each server it federates with, in a loop, and applies the events in order.
   - It stores the peer's cursor in the same transaction as each event it applies, so a restarted server resumes exactly where it stopped: nothing missed, nothing applied twice.
   - Disabled and removed peers aren't pulled.
+  - **Open-tier servers** may be anyone. A server MAY stop pulling from one that shares no conversation with it (a declined request doesn't count) some time after the last contact, and MAY forget it. The reference server: 10 minutes, at most 100 such servers pulled from at once, and 1,000 remembered. A signed request from the server, or adding one of its people, starts it again. So a server that adds someone on another server MUST also send that server a request, such as the next pull, when it already knew the person.
   - After an answer that brought nothing new, it asks again a second after the last request at the earliest.
 - **Applying.**
   - An event for a conversation it doesn't know makes the server fetch `GET /fed/conversations/{id}` (the conversation, if a current member is on the caller's domain). It creates the replica from it and writes a local `conv.created` for its members.
@@ -1245,6 +1246,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
   - Every answer takes at least a small fixed time (the reference server: 25 ms), so a missing account can't be told from a refusing one by its speed.
 - **Adding someone here from another server** (`add_member`, §12.6):
   - An account the adder can't reach gets the same `not_found` a missing user gets, with nothing written. That covers refused, out-of-reach, disabled and bridged accounts and bots.
+  - Adding people from third servers makes the host ask servers the adder chose, so the host MAY limit it (`rate_limited`; the reference server: 20 for each asking server, then one every 10 seconds).
   - A stranger's add is a held request that nobody else sees until it is accepted.
   - A conversation hosted here that stores messages only for full requests takes no more sends from other servers (`forbidden`). A server holds a stranger's first contact as a request on its side, whatever the calling server did.
 - An XMPP contact's record is keyed `xmpp:<jid>` (§3.2), separate from an HCP person with the same address.

@@ -42,6 +42,7 @@ Each has a test that failed before.
 - **A server says nothing, and stores nothing, before it knows who asks** (spec §12.3). A request from another server now names its body's hash (`HCP-Fed-Hash`, proposed; older servers ignore it), so the signature is checked first. Everyone who can't prove who they are gets the same refusal.
   - **What remains, until every paired server is updated:** requests without the new header are still taken, and checked after the body is read (two files at a time from one address). By waiting to see whether the body is read, someone could still tell that a domain is known here.
 - **`HCP_FEDERATION=closed` means closed at once** (spec §12.1). Servers nobody paired are no longer pulled from after the change, and their keys are looked up again every hour while they are. A paired server may be at a private address only at the port you paired with, and only until you remove it.
+- **Servers nobody paired come and go** (spec §12.5). Your server keeps pulling from one only while someone here has a chat or an open request with someone there, and otherwise for 10 minutes after it was last in touch, from at most 100 at once. It remembers at most 1,000 of them. A new invitation still arrives, because inviting gets in touch again. Paired servers are always pulled from.
 
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.
