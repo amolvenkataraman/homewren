@@ -383,8 +383,8 @@ func (s *Store) CreateBot(ctx context.Context, owner User, in BotInput, tokenHas
 		return nil, herr.Forbiddenf("only people on this server can make bots")
 	}
 	lp := strings.ToLower(strings.TrimSpace(in.Username))
-	if !ids.ValidLocalpart(lp) {
-		return nil, herr.BadRequestf("usernames are 1-64 characters: a-z, 0-9, dot, underscore, hyphen")
+	if !ids.ValidUsername(lp) {
+		return nil, herr.BadRequestf("usernames are 1-64 characters: a-z, 0-9, dot, underscore, hyphen, and not only dots")
 	}
 	name, err := cleanBridgeName(in.DisplayName)
 	if err != nil {

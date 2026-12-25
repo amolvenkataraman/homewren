@@ -46,7 +46,12 @@ var (
 	openRE      = regexp.MustCompile(`^o_[0-9a-f]{32}$`)
 )
 
-func ValidLocalpart(s string) bool   { return localpartRE.MatchString(s) }
+func ValidLocalpart(s string) bool { return localpartRE.MatchString(s) }
+
+// ValidUsername is ValidLocalpart for a new account: not dots only, which
+// mean another folder in a URL path (spec §3.1).
+func ValidUsername(s string) bool { return ValidLocalpart(s) && strings.Trim(s, ".") != "" }
+
 func ValidMessage(s string) bool     { return messageRE.MatchString(s) }
 func ValidConv(s string) bool        { return convRE.MatchString(s) }
 func ValidFile(s string) bool        { return fileRE.MatchString(s) }

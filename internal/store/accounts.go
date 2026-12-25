@@ -56,8 +56,8 @@ func newAccount(ctx context.Context, tx pgx.Tx, lp, name string, hash *string, a
 		return u, err
 	}
 	// Usernames never contain "/" or "*": those are bridged addresses (§3.1).
-	if !ids.ValidLocalpart(lp) {
-		return u, herr.BadRequestf("username must be 1-64 characters: a-z, 0-9, dot, underscore, hyphen")
+	if !ids.ValidUsername(lp) {
+		return u, herr.BadRequestf("username must be 1-64 characters: a-z, 0-9, dot, underscore, hyphen, and not only dots")
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO users (id, localpart, display_name, password_hash, admin)
 		VALUES ($1, $2, $3, $4, $5 OR ($6 AND NOT EXISTS (SELECT 1 FROM users)))`, u.ID, lp, name, hash, admin, firstAdmin)

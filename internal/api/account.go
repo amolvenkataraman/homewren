@@ -194,8 +194,8 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lp := strings.ToLower(strings.TrimSpace(req.Username))
-	if !ids.ValidLocalpart(lp) {
-		herr.Write(w, herr.BadRequestf("usernames are 1-64 characters: a-z, 0-9, dot, underscore, hyphen"))
+	if !ids.ValidUsername(lp) {
+		herr.Write(w, herr.BadRequestf("usernames are 1-64 characters: a-z, 0-9, dot, underscore, hyphen, and not only dots"))
 		return
 	}
 	if err := validPassword(req.Password); err != nil {

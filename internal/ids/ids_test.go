@@ -36,4 +36,9 @@ func TestLocalpart(t *testing.T) {
 			t.Errorf("%q should be invalid", bad)
 		}
 	}
+	for name, ok := range map[string]bool{".": false, "..": false, "...": false, ".a": true, "-": true} {
+		if ValidUsername(name) != ok {
+			t.Errorf("ValidUsername(%q) should be %v", name, ok)
+		}
+	}
 }

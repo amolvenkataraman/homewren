@@ -16,6 +16,7 @@ Each has a test that failed before.
 - **A disappearing message can only reply to a message of its own chat**, as every other reply (spec §6.5).
 - **Changing a password or disabling an account ends sign-ins that were under way too.** The password check takes a moment, and a login or an XMPP connection past it got a session that nothing closed. A session is now made only if the password that was checked is still the account's. XMPP connections also have 45 seconds to finish signing in.
 - **The server's key survives its first caller hanging up.** Behind a proxy with federation off, one dropped request right after a start made the phones' check of the connection fail for everyone until the next restart.
+- **Usernames made only of dots are refused** (spec §3.1). An admin couldn't disable or remove `..`, because it means something else in a URL. An account that already has such a name still signs in.
 
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.

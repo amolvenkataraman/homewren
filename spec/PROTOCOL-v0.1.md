@@ -62,7 +62,7 @@ Discovery (§4) carries the protocol `version` (`0.1`) and `features`, the featu
 ## 3. Identifiers
 
 ### 3.1 Usernames and the server domain
-- A **username** (localpart) is lowercase `[a-z0-9._-]{1,64}`. It never contains `/` or `*`: those mark bridged addresses (§3.2), which therefore can't collide with a username.
+- A **username** (localpart) is lowercase `[a-z0-9._-]{1,64}`, and not only dots (`..` means another folder in a URL path). It never contains `/` or `*`: those mark bridged addresses (§3.2), which therefore can't collide with a username.
 - The **server domain** is optional. A server without one is fully local: it works on its own, and none of its addresses carry a domain.
 - A domain is needed only to open conversations to federation (and, later, for the XMPP and Matrix front doors). It is the server's **identity**: paired servers MAY verify it when they pair, by fetching `https://<domain>/.well-known/hcp` once, and open-tier servers are known by it (§12.1). It is **not** necessarily how the server is reached: server-to-server traffic MAY run entirely over a VPN, and the domain need not resolve to the server.
 - A server MAY add, change or remove its domain only while none of its conversations has ever had federation turned on. After that the domain is fixed, because paired servers know the server and its users by it.
