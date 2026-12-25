@@ -273,6 +273,8 @@ func (p *participant) makeOffer() {
 }
 
 func (p *participant) sendOffer(sdpText string) {
+	p.room.rosterMu.Lock()
+	defer p.room.rosterMu.Unlock()
 	p.send(frame(offerFrame{Op: "call.offer", Call: p.room.id, SID: p.sid, SDP: sdpText, Tracks: p.trackMap()}))
 }
 
