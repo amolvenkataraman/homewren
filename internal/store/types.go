@@ -164,6 +164,8 @@ type Message struct {
 	Recording *RecordingRef `json:"recording,omitempty"`
 	// Undelivered: why a bridge couldn't deliver it; only for its sender.
 	Undelivered *string `json:"undelivered,omitempty"`
+
+	size int // about how many bytes it takes as JSON, for ending a page in time
 }
 
 // Call is a call in a conversation (spec §6.9).

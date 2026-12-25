@@ -348,6 +348,10 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 		if callID != nil && !m.Deleted {
 			callOf[*callID] = m.ID
 		}
+		m.size = 500 + len(body) + len(files) + len(origin) + len(actions)
+		if m.Fallback != nil {
+			m.size += len(*m.Fallback)
+		}
 		m.From.Addr = s.addr(lp, fed)
 		m.TS.Recv = m.TS.Recv.UTC()
 		if m.TS.Sent != nil {
@@ -399,6 +403,7 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 				if media.HasThumb(m.Files[i].Mime, m.Files[i].W, m.Files[i].H) {
 					m.Files[i].Thumb = s.Signer.ThumbURL(m.Files[i].ID, viewerID, time.Now())
 				}
+				m.size += len(m.Files[i].URL) + len(m.Files[i].Thumb)
 			}
 		}
 		out[m.ID] = m
@@ -434,7 +439,9 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 			if m.Reactions == nil {
 				m.Reactions = map[string][]string{}
 			}
-			m.Reactions[key] = append(m.Reactions[key], s.addr(lp, fed))
+			a := s.addr(lp, fed)
+			m.Reactions[key] = append(m.Reactions[key], a)
+			m.size += len(key) + len(a)
 		}
 	}
 	return out, rrows.Err()
@@ -456,35 +463,60 @@ func (s *Store) History(ctx context.Context, viewerID, convID string, before int
 	if !ok {
 		return nil, false, herr.NotFoundf("no such conversation")
 	}
-	return s.history(ctx, s.Pool, viewerID, convID, before, limit)
+	ms, _, more, err := s.history(ctx, s.Pool, viewerID, convID, before, limit, maxPageBytes)
+	return ms, more, err
 }
 
-func (s *Store) history(ctx context.Context, q querier, viewerID, convID string, before int64, limit int) ([]*Message, bool, error) {
+// An answer ends when it has this many bytes of messages, however few they
+// are: one member's huge messages must not make everyone else's requests
+// take up the server's memory. Clients ask for the rest as for any next page.
+const (
+	maxPageBytes = 4 << 20 // a page of history, a batch of events
+	maxSyncBytes = 8 << 20 // GET /sync altogether…
+	maxSyncConv  = 1 << 20 // …and for one conversation
+	loadChunk    = 50      // messages loaded before looking at their size
+)
+
+// history returns the newest messages before a number, oldest first, how many
+// bytes they take, and whether there are more. It ends at maxBytes, with one
+// message at least.
+func (s *Store) history(ctx context.Context, q querier, viewerID, convID string, before int64, limit, maxBytes int) ([]*Message, int, bool, error) {
 	if before <= 0 {
 		before = 1<<62 - 1
 	}
 	rows, err := q.Query(ctx, `SELECT m.id FROM messages m WHERE m.conv_id=$2 AND m.n < $3 AND `+visibleMsg+`
 		ORDER BY m.n DESC LIMIT $4`, viewerID, convID, before, limit+1)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
 	idList, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
 	more := len(idList) > limit
 	if more {
 		idList = idList[:limit]
 	}
-	ms, err := s.loadMessages(ctx, q, viewerID, idList)
-	if err != nil {
-		return nil, false, err
+	out := []*Message{} // newest first
+	size := 0
+	for i := 0; i < len(idList) && size < maxBytes; i += loadChunk {
+		part := idList[i:min(i+loadChunk, len(idList))]
+		ms, err := s.loadMessages(ctx, q, viewerID, part)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		for _, id := range part {
+			m := ms[id]
+			if len(out) > 0 && size+m.size > maxBytes {
+				size = maxBytes // full
+				break
+			}
+			out, size = append(out, m), size+m.size
+		}
 	}
-	out := make([]*Message, 0, len(idList))
-	for i := len(idList) - 1; i >= 0; i-- {
-		out = append(out, ms[idList[i]])
-	}
-	return out, more, nil
+	more = more || len(out) < len(idList)
+	slices.Reverse(out)
+	return out, size, more, nil
 }
 
 // lockMessage locks a message row the viewer can act on as a current member.

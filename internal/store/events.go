@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,8 +58,9 @@ const readableMsg = `(e.type NOT IN ('msg.edited', 'msg.deleted') OR EXISTS (SEL
 	WHERE m.id = e.data->>'id' AND ` + visibleMsg + `))`
 
 // EventsAfter returns up to limit events visible to the viewer with seq > after,
-// with msg.* events filled in with each message's current state.
-func (s *Store) EventsAfter(ctx context.Context, viewerID string, after int64, limit int) ([]Event, error) {
+// with msg.* events filled in with each message's current state. more says
+// that it ended early: at limit, or at the size of a batch (maxPageBytes).
+func (s *Store) EventsAfter(ctx context.Context, viewerID string, after int64, limit int) (evs []Event, more bool, err error) {
 	vis, bot := visibleEvent, s.BotOf(viewerID) != nil
 	if bot {
 		vis = visibleEventBot // a bot reads only what concerns it (spec §11.2)
@@ -66,12 +68,11 @@ func (s *Store) EventsAfter(ctx context.Context, viewerID string, after int64, l
 	if s.BridgeOfUser(viewerID) != nil {
 		vis = visibleEventCarrier
 	}
-	var evs []Event
 	for {
 		rows, err := s.Pool.Query(ctx, `SELECT e.seq, e.type, e.conv_id, e.created_at, e.data FROM events e
 			WHERE e.seq > $2 AND `+vis+` AND `+readableMsg+` ORDER BY e.seq LIMIT $3`, viewerID, after, limit)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		batch, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Event, error) {
 			var e Event
@@ -80,34 +81,35 @@ func (s *Store) EventsAfter(ctx context.Context, viewerID string, after int64, l
 			return e, err
 		})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		full := len(batch) == limit
+		more = len(batch) == limit
 		last := after
 		if len(batch) > 0 {
 			last = batch[len(batch)-1].Seq
 		}
 		if evs, err = s.relayFilter(ctx, viewerID, batch); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		// A whole batch an external link may not see: look further, so its
 		// cursor never sticks behind them.
-		if len(evs) > 0 || !full {
+		if len(evs) > 0 || !more {
 			break
 		}
 		after = last
 	}
 	if bot {
 		if err := s.hydrateInteractions(ctx, s.Pool, evs); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if b := s.BridgeOfUser(viewerID); b != nil {
 		if err := s.withoutNumbers(ctx, s.Pool, b, evs); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
-	return evs, s.hydrate(ctx, s.Pool, viewerID, evs)
+	n, err := s.hydrate(ctx, s.Pool, viewerID, evs)
+	return evs[:n], more || n < len(evs), err
 }
 
 // relayFilter keeps external links' feeds to what they may relay (spec
@@ -146,38 +148,37 @@ func (s *Store) relayFilter(ctx context.Context, viewerID string, evs []Event) (
 }
 
 // hydrate replaces {"id"} in msg.* events with the message's current state.
-func (s *Store) hydrate(ctx context.Context, q querier, viewerID string, evs []Event) error {
-	var want []string
-	for _, e := range evs {
-		if strings.HasPrefix(e.Type, "msg.") {
+// It stops when they reach maxPageBytes and returns how many events it did
+// (one at least); the caller leaves out the rest.
+func (s *Store) hydrate(ctx context.Context, q querier, viewerID string, evs []Event) (int, error) {
+	size := 0
+	for start := 0; start < len(evs); start += loadChunk {
+		part := evs[start:min(start+loadChunk, len(evs))]
+		refs := make([]string, len(part))
+		var want []string
+		for i, e := range part {
 			var ref msgRef
-			if json.Unmarshal(e.Data, &ref) == nil && ref.ID != "" {
+			if strings.HasPrefix(e.Type, "msg.") && json.Unmarshal(e.Data, &ref) == nil && ref.ID != "" {
+				refs[i] = ref.ID
 				want = append(want, ref.ID)
 			}
 		}
-	}
-	if len(want) == 0 {
-		return nil
-	}
-	msgs, err := s.loadMessages(ctx, q, viewerID, want)
-	if err != nil {
-		return err
-	}
-	for i, e := range evs {
-		if !strings.HasPrefix(e.Type, "msg.") {
-			continue
+		msgs, err := s.loadMessages(ctx, q, viewerID, want)
+		if err != nil {
+			return 0, err
 		}
-		var ref msgRef
-		if json.Unmarshal(e.Data, &ref) != nil {
-			continue
-		}
-		if m, ok := msgs[ref.ID]; ok {
-			if evs[i].Data, err = json.Marshal(m); err != nil {
-				return err
+		for i := range part {
+			if m, ok := msgs[refs[i]]; ok {
+				if size += m.size; size > maxPageBytes && start+i > 0 {
+					return start + i, nil
+				}
+				if part[i].Data, err = json.Marshal(m); err != nil {
+					return 0, err
+				}
 			}
 		}
 	}
-	return nil
+	return len(evs), nil
 }
 
 // SyncResult is the body of GET /v1/sync.
@@ -205,11 +206,30 @@ func (s *Store) Sync(ctx context.Context, viewerID string, perConv int) (*SyncRe
 	if res.Conversations, err = s.listConversations(ctx, tx, viewerID); err != nil {
 		return nil, err
 	}
-	for _, c := range res.Conversations {
-		msgs, _, err := s.history(ctx, tx, viewerID, c.ID, 0, perConv)
+	// The liveliest conversations first: when there is too much to send, the
+	// others get only their newest message, and the client pages for more.
+	order := make([]*Conversation, len(res.Conversations))
+	for i := range res.Conversations {
+		order[i] = &res.Conversations[i]
+	}
+	last := func(c *Conversation) time.Time {
+		if c.LastMessage == nil {
+			return time.Time{}
+		}
+		return c.LastMessage.TS.Recv
+	}
+	slices.SortStableFunc(order, func(a, b *Conversation) int { return last(b).Compare(last(a)) })
+	left := maxSyncBytes
+	for _, c := range order {
+		n := perConv
+		if left <= 0 {
+			n = 1
+		}
+		msgs, size, _, err := s.history(ctx, tx, viewerID, c.ID, 0, n, max(min(left, maxSyncConv), 1))
 		if err != nil {
 			return nil, err
 		}
+		left -= size
 		res.Messages[c.ID] = msgs
 	}
 	if res.Calls, err = s.liveCallsOf(ctx, tx, viewerID); err != nil {

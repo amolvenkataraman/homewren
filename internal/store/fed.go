@@ -1091,8 +1091,13 @@ func (s *Store) FedEventsAfter(ctx context.Context, peer string, after int64, li
 	if next < after {
 		next = after
 	}
-	if err := s.hydrate(ctx, tx, "", evs); err != nil {
+	n, err := s.hydrate(ctx, tx, "", evs)
+	if err != nil {
 		return nil, after, err
+	}
+	if n < len(evs) {
+		evs = evs[:n]
+		next = evs[n-1].Seq
 	}
 	if err := s.hydrateCalls(ctx, tx, evs); err != nil {
 		return nil, after, err

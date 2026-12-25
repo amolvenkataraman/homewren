@@ -19,6 +19,7 @@ Each has a test that failed before.
 - **Usernames made only of dots are refused** (spec §3.1). An admin couldn't disable or remove `..`, because it means something else in a URL. An account that already has such a name still signs in.
 - **Refusing one person's upload no longer deletes the same file someone else is uploading at that moment.**
 - **Searching for a rare word stays fast after broad searches.** Postgres kept one plan for every word; with 1.2 million messages a rare word then took about 870 ms, now about 80 (one test machine). The search is now planned for its own words each time.
+- **Huge messages come in parts.** One member could fill a group with 200 KB messages, and every app opening it made the server build answers of hundreds of MB. A batch of events or a page of history now ends at about 4 MB, `GET /sync` at 8 MB (1 MB per conversation, one message at least). Apps already ask for the rest (spec §7, §8). What is kept in memory of disappearing messages is limited to 16 MB.
 
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.

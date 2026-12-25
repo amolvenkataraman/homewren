@@ -100,16 +100,20 @@ func (s *Server) runPush(ctx context.Context, r store.XMPPPush) {
 		return
 	}
 	count := 0
+	more := false // the last batch wasn't all there is
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-sub.Kill:
-			return
-		case <-sub.Wake:
+		if !more {
+			select {
+			case <-ctx.Done():
+				return
+			case <-sub.Kill:
+				return
+			case <-sub.Wake:
+			}
+			time.Sleep(200 * time.Millisecond) // let a live connection take it first
 		}
-		time.Sleep(200 * time.Millisecond) // let a live connection take it first
-		evs, err := s.st.EventsAfter(ctx, r.UserID, cursor, 500)
+		var evs []store.Event
+		evs, more, err = s.st.EventsAfter(ctx, r.UserID, cursor, 500)
 		if err != nil || len(evs) == 0 {
 			continue
 		}

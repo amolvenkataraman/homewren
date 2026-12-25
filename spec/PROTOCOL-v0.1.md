@@ -600,7 +600,7 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `PUT /me/status` | `{status, until?}` | Your chosen status (§6.12) |
 | `GET /me/status-sharing` | | Where your status shows outside this server (§6.12) |
 | `PUT /me/status-sharing` | `{enabled}` | The switch for it (§6.12) |
-| `GET /sync` | `limit=50` (messages per conversation, max 200) | `{seq, now, conversations, messages: {conv: [Message]}, calls: [Call]}` (`now`: the server's clock, §8; `calls`: the calls in progress in your conversations, Calls profile) |
+| `GET /sync` | `limit=50` (messages per conversation, max 200; a server MAY give fewer, one at least, when they are large: page back for the rest) | `{seq, now, conversations, messages: {conv: [Message]}, calls: [Call]}` (`now`: the server's clock, §8; `calls`: the calls in progress in your conversations, Calls profile) |
 | `POST /conversations` | `{type, members: [addr], title?}` | `201` Conversation, or `200` with the existing direct one |
 | `GET /conversations` | | `[Conversation + last_message + unread]`, most recent activity first |
 | `GET /conversations/{id}` | | Conversation |
@@ -608,7 +608,7 @@ All under the `api` base from discovery. Bodies are JSON unless noted. Push and 
 | `POST /conversations/{id}/members` | `{addr}` | Conversation |
 | `DELETE /conversations/{id}/members/{addr}` | | Conversation, or `204` when you removed yourself |
 | `POST /conversations/{id}/messages` | `{txn, type, body?, fallback?, reply_to?, files?, persist?, sent?}` | `201` Message; `200` with the original on a retry of the same `txn` |
-| `GET /conversations/{id}/messages` | `before=n&limit=50` (max 200) | `{messages: […], more: bool}`, ascending by `n` |
+| `GET /conversations/{id}/messages` | `before=n&limit=50` (max 200) | `{messages: […], more: bool}`, ascending by `n`; fewer than `limit` when they are large (`more` is then `true`) |
 | `POST /conversations/{id}/read` | `{n}` | `204` (never decreases) |
 | `GET /messages/{id}` | | Message, if visible to you (§6.4); else `not_found`. Refreshes expired signed URLs and loads reply quotes |
 | `PATCH /messages/{id}` | `{body}` | Message |
@@ -662,7 +662,7 @@ An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "dat
 - **A position from another history:** a server restored from a backup has lost what came after it, and goes on from there. If `after` is a position from the lost part, or past the server's latest `seq`, the server answers `events.resync` (409) to the long-poll, or as an `error` frame to `sync` and then sends nothing more until the next `sync`. The client MUST then call `GET /sync`, replace what it holds, and follow from the returned `seq`.
 - **Restoring a server.** A server restored from a backup MUST NOT give a `seq` out a second time: before it serves anything it raises its counter past every `seq` it can have given out, and remembers the jump. A position inside the jump then belongs to the lost history, whichever client or server brings it, so nothing more is needed from them than the `seq` they already keep. `seq` stays below 2^53, exact in JavaScript. (The reference server jumps to the time in seconds times 2^20. It notices a restored dump by itself at start; after a disk snapshot the admin runs `hcpd new-history` once.)
 
-**Long-poll:** `GET /events?after=N&timeout=30` returns at once if events exist after N, or holds until one arrives or the timeout passes (then `events: []`). It returns at most 500 events; `next` is the `seq` to use next time (the last returned, or N when there are none).
+**Long-poll:** `GET /events?after=N&timeout=30` returns at once if events exist after N, or holds until one arrives or the timeout passes (then `events: []`). It returns at most 500 events, and MAY return fewer than there are, so that huge messages don't make a huge answer (hcpd ends a batch at about 4 MB): a client goes on from `next` until a batch is empty. A WebSocket sends such a rest at once, in further `events` frames. `next` is the `seq` to use next time (the last returned, or N when there are none).
 
 **WebSocket frames (JSON text):**
 - Client → server: `{"op":"auth","token":"…"}`, `{"op":"sync","after":N}`, `{"op":"typing","conv":"…","on":true}`, `{"op":"presence",…}` (§6.12), `{"op":"ping"}`, and the Calls profile's `call.join`, `call.answer`, `call.candidate`, `call.mute`, `call.leave` (§6.9).
@@ -1186,7 +1186,7 @@ Federation lets people on different HCP servers share conversations. It keeps th
 
 ### 12.5 The feed
 - `GET /fed/events?after=N&timeout=0..60` → `{next, events}`. A server serves another the events of conversations it hosts, written while at least one member on the caller's domain belonged (§6.4, applied to the caller's users together). An edit or deletion of a message from before the first of them joined isn't served, in a `shared` history too (§12.9). The types are `conv.created`, `conv.updated`, `member.added`, `member.removed`, `msg.new`, `msg.edited`, `msg.deleted`, `reaction.added`, `reaction.removed`, `read.updated`, `call.started`, `call.updated` and `call.ended`.
-  - It long-polls like `GET /events` and returns at most 500 events. `next` moves past events the caller can't see too.
+  - It long-polls like `GET /events` and returns at most 500 events, or fewer when they are large. `next` moves past events the caller can't see too.
   - **After a restore** (§8), a caller whose `after` is from the lost history gets `"restored": true` beside `next` and `events`, at once. A position past the host's latest `seq` gets `events.resync` (409): the host doesn't know yet that it was restored, and its admin must act.
     - The host's message numbers `n` jump too in conversations with members on other HCP servers (the reference server: by 2^20), because replicas still hold the lost messages under the numbers that came next.
     - The caller, before it applies the events, fetches `GET /fed/conversations/{id}` for each replica from that host and takes over its settings and members. It keeps messages the host lost. A conversation the host no longer has stays readable, and no longer stands in the way of a new direct conversation between the same two people.

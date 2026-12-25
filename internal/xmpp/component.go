@@ -1457,7 +1457,7 @@ var errWait = errors.New("waiting for a room")
 func (c *compConn) pump() {
 	s := c.srv
 	for {
-		evs, err := s.st.EventsAfter(c.ctx, c.b.UserID, c.cursor, 500)
+		evs, more, err := s.st.EventsAfter(c.ctx, c.b.UserID, c.cursor, 500)
 		if err != nil {
 			if c.ctx.Err() == nil {
 				logf("component %s: events: %v", c.domain, err)
@@ -1480,7 +1480,7 @@ func (c *compConn) pump() {
 				logf("component %s: cursor: %v", c.domain, err)
 			}
 		}
-		if len(evs) < 500 || done != evs[len(evs)-1].Seq {
+		if !more || done != evs[len(evs)-1].Seq {
 			return
 		}
 	}

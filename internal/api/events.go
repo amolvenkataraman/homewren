@@ -53,7 +53,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		evs, err := s.st.EventsAfter(r.Context(), p.User.ID, after, eventBatch)
+		evs, _, err := s.st.EventsAfter(r.Context(), p.User.ID, after, eventBatch)
 		if err != nil {
 			herr.Write(w, err)
 			return
@@ -251,7 +251,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		for {
-			evs, err := s.st.EventsAfter(ctx, p.User.ID, cursor, eventBatch)
+			evs, more, err := s.st.EventsAfter(ctx, p.User.ID, cursor, eventBatch)
 			if err != nil {
 				return err
 			}
@@ -270,7 +270,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			}
 			cursor = next
 			always = false
-			if len(evs) < eventBatch {
+			if !more {
 				return nil
 			}
 		}

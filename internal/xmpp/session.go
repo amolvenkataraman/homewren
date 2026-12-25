@@ -365,7 +365,7 @@ func (ss *session) pump() {
 		}
 	}
 	for {
-		evs, err := ss.srv.st.EventsAfter(ss.ctx, ss.user.ID, ss.cursor, 500)
+		evs, more, err := ss.srv.st.EventsAfter(ss.ctx, ss.user.ID, ss.cursor, 500)
 		if err != nil {
 			if ss.ctx.Err() == nil {
 				logf("events for %s: %v", ss.full, err)
@@ -381,7 +381,7 @@ func (ss *session) pump() {
 				}
 			}
 		}
-		if len(evs) < 500 {
+		if !more {
 			return
 		}
 	}

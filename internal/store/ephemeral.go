@@ -4,6 +4,7 @@ package store
 
 import (
 	"bytes"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -16,19 +17,22 @@ import (
 // instead of a second delivery to everyone.
 const (
 	ephTxnWindow = 2 * time.Minute
-	ephTxnMax    = 20000 // pairs remembered at most (oldest go first)
+	ephTxnMax    = 20000    // pairs remembered at most (oldest go first)
+	ephTxnBytes  = 16 << 20 // and this many bytes of messages
 )
 
 type ephTxn struct {
 	m    *Message
 	hash []byte
 	at   time.Time
+	size int
 }
 
 type ephTxns struct {
 	mu    sync.Mutex
 	seen  map[string]ephTxn
 	order []string // keys, oldest first
+	bytes int      // of the messages in seen
 }
 
 // recall returns the message sent earlier with this (device, txn), or a
@@ -47,6 +51,10 @@ func (t *ephTxns) recall(deviceID, txn string, hash []byte, now time.Time) (*Mes
 }
 
 func (t *ephTxns) remember(deviceID, txn string, hash []byte, m *Message, now time.Time) {
+	size := 500
+	if b, err := json.Marshal(m); err == nil {
+		size += len(b)
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.seen == nil {
@@ -56,9 +64,10 @@ func (t *ephTxns) remember(deviceID, txn string, hash []byte, m *Message, now ti
 	drop := 0
 	for drop < len(t.order) {
 		k := t.order[drop]
-		if e, ok := t.seen[k]; ok && now.Sub(e.at) <= ephTxnWindow && len(t.order)-drop < ephTxnMax {
+		if e, ok := t.seen[k]; ok && now.Sub(e.at) <= ephTxnWindow && len(t.order)-drop < ephTxnMax && t.bytes+size <= ephTxnBytes {
 			break
 		}
+		t.bytes -= t.seen[k].size
 		delete(t.seen, k)
 		drop++
 	}
@@ -67,5 +76,6 @@ func (t *ephTxns) remember(deviceID, txn string, hash []byte, m *Message, now ti
 	if _, ok := t.seen[k]; !ok {
 		t.order = append(t.order, k)
 	}
-	t.seen[k] = ephTxn{m: m, hash: hash, at: now}
+	t.bytes += size - t.seen[k].size
+	t.seen[k] = ephTxn{m: m, hash: hash, at: now, size: size}
 }
