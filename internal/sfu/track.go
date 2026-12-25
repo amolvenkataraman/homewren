@@ -4,6 +4,7 @@ package sfu
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,6 +41,29 @@ type upTrack struct {
 	dropped    atomic.Uint64
 	bucket     bucket
 	stopped    atomic.Bool
+	small      bool  // the small copy of the owner's camera (share.go)
+	in         meter // what arrives, as it is on the wire
+	heard      seqWindow
+	lossIn     lossMeter
+
+	askMu sync.Mutex // the rate asked of the publisher last
+	ask   float64
+	askAt time.Time
+}
+
+// listeners are the slots the track may go to. The small copy of a camera
+// goes to the camera's: each of them takes one of the two.
+func (u *upTrack) listeners() []*downTrack {
+	if u.small {
+		u.owner.mu.Lock()
+		main := u.owner.pub[1]
+		u.owner.mu.Unlock()
+		if main == nil {
+			return nil
+		}
+		u = main
+	}
+	return *u.subs.Load()
 }
 
 func newUpTrack(p *participant, source int, remote *webrtc.TrackRemote, recv *webrtc.RTPReceiver) *upTrack {
@@ -97,13 +121,17 @@ func (u *upTrack) readLoop() {
 			u.owner.room.rosterChanged()
 		}
 	}()
+	r := newRepairer(u.pc, u.remote, u.owner.down)
 	for {
-		pkt, _, err := u.remote.ReadRTP()
+		pkt, lost, err := r.read()
 		if err != nil {
 			return
 		}
 		if u.stopped.Load() {
 			return
+		}
+		if lost {
+			u.keyframe()
 		}
 		u.packet(pkt)
 	}
@@ -119,26 +147,94 @@ func (u *upTrack) packet(pkt *rtp.Packet) {
 		u.dropped.Add(1)
 		return // over the hard cap: never fanned out
 	}
+	u.in.add(now, n+12+wireExtra)
 	if n == 0 {
 		// Padding only (bandwidth probing). Its bare header goes on: without
 		// it subscribers would see a hole and ask for a packet we don't have.
-		for _, d := range *u.subs.Load() {
-			d.write(u, pkt)
-		}
+		u.fan(pkt)
 		return
 	}
 	u.last.Store(now.UnixNano())
+	if u.kind == webrtc.RTPCodecTypeVideo {
+		u.fan(pkt)
+		return
+	}
+	u.lossIn.add(pkt.SequenceNumber)
 	if u.levelExt != 0 {
 		if b := pkt.GetExtension(u.levelExt); len(b) > 0 {
 			u.level.add(now, b[0]&0x7f)
 		}
 	}
-	if u.source == 0 && !u.owner.mutedAudio() {
+	if pkt.PayloadType == uint8(redCodec.PayloadType) && !u.owner.who.Bridged {
+		parts, ok := redSplit(pkt.Payload)
+		if !ok {
+			return
+		}
+		for i, p := range parts[:len(parts)-1] { // what was lost on the way here comes first
+			back := len(parts) - 1 - i
+			if len(p.b) == 0 || p.pt != uint8(opusCodec.PayloadType) || parts[len(parts)-1].pt != p.pt {
+				continue
+			}
+			u.sound(&rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: p.pt,
+				SequenceNumber: pkt.SequenceNumber - uint16(back), Timestamp: pkt.Timestamp - p.back}, Payload: p.b}, now)
+		}
+		own := parts[len(parts)-1]
+		if len(own.b) == 0 {
+			return
+		}
+		pkt.PayloadType, pkt.Payload = own.pt, own.b
+	}
+	u.sound(pkt, now)
+}
+
+// sound passes on one packet of plain sound, once.
+func (u *upTrack) sound(pkt *rtp.Packet, now time.Time) {
+	if !u.heard.add(pkt.SequenceNumber) {
+		return
+	}
+	if !u.owner.mutedAudio() {
 		u.owner.room.record(u, pkt.PayloadType, pkt.SequenceNumber, pkt.Timestamp, pkt.Payload, now)
 	}
-	for _, d := range *u.subs.Load() {
+	u.fan(pkt)
+}
+
+func (u *upTrack) fan(pkt *rtp.Packet) {
+	for _, d := range u.listeners() {
 		d.write(u, pkt)
 	}
+}
+
+// lossMeter counts what's missing from a stream, before anything is repaired.
+type lossMeter struct {
+	mu   sync.Mutex
+	top  uint16
+	any  bool
+	want int
+	got  int
+	loss float64
+}
+
+func (m *lossMeter) add(seq uint16) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.got++
+	if !m.any {
+		m.any, m.top, m.want = true, seq, m.want+1
+	} else if d := int16(seq - m.top); d > 0 {
+		m.top = seq
+		m.want += int(d)
+	}
+}
+
+// tick is the share lost lately; it changes once enough packets came.
+func (m *lossMeter) tick() float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.want >= 40 {
+		m.loss += (max(0, 1-float64(m.got)/float64(m.want)) - m.loss) * 0.6
+		m.want, m.got = 0, 0
+	}
+	return m.loss
 }
 
 // keyframe asks the publisher for a keyframe (PLI), at most twice a
@@ -171,13 +267,10 @@ func (u *upTrack) keyframe() {
 
 const keyframeGap = 500 * time.Millisecond
 
-// downFactor is the worst subscriber's loss-based factor for this track (0.15–1).
-func (u *upTrack) downFactor() float64 {
-	f := 1.0
-	for _, d := range *u.subs.Load() {
-		f = min(f, d.factor())
-	}
-	return f
+func (m *lossMeter) rate() float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.loss
 }
 
 // bucket is a token bucket over bytes: rate bits/s, one second of burst.
@@ -218,31 +311,54 @@ type downTrack struct {
 	id   string
 	tx   *webrtc.RTPTransceiver
 
-	mu         sync.Mutex
-	src        *upTrack
-	bound      bool
-	ssrc       uint32
-	pt         uint8
-	ws         webrtc.TrackLocalWriter
-	started    bool // something was sent: later sources continue its numbering
-	rebase     bool
-	needKey    bool
-	lastSeq    uint16
-	lastTS     uint32
-	seqOff     uint16
-	tsOff      uint32
-	lossFactor float64
-	farFactor  float64 // on a link: what the other server asks for, for its worst subscriber
-	mark       uint16  // on a link: which track this is, in every packet (link.go)
-	markExt    uint8
-	levelExt   uint8
+	n int // its place among the subscriber's slots
+
+	mu       sync.Mutex
+	src      *upTrack // whose track it is
+	from     *upTrack // what it carries: src, the small copy, or nothing
+	next     *upTrack // what it carries from its next keyframe on
+	bound    bool
+	ssrc     uint32
+	pt       uint8
+	ws       webrtc.TrackLocalWriter
+	started  bool // something was sent: later sources continue its numbering
+	rebase   bool
+	lastSeq  uint16
+	lastTS   uint32
+	lastAt   time.Time
+	seqOff   uint16
+	tsOff    uint32
+	mark     uint16 // on a link: which track this is, in every packet (link.go)
+	markExt  uint8
+	levelExt uint8
+
+	// Weak connections (share.go).
+	lossFactor float64 // for clients that report only their losses
+	lost       float64
+	far        float64 // on a link: what the other server asks for, for its best subscriber; 0: nothing
+	allow      float64 // what the listener's link has for it; -1: not known yet
+	feed       feed
+	turn       feed
+	turnAt     time.Time
+	upAt       time.Time
+	upHold     time.Duration
+	redPT      uint8
+	red        int // how many earlier packets each one carries, or how often it is repeated
+	redAt      time.Time
+	before     [2]sentSound // the newest first
 
 	packetsOut atomic.Uint64
 	bytesOut   atomic.Uint64
 }
 
+type sentSound struct {
+	seq uint16
+	ts  uint32
+	b   []byte
+}
+
 func newDownTrack(p *participant, kind webrtc.RTPCodecType, n int) *downTrack {
-	return &downTrack{p: p, kind: kind, id: "slot" + strconv.Itoa(n), lossFactor: 1, farFactor: 1}
+	return &downTrack{p: p, kind: kind, n: n, id: "slot" + strconv.Itoa(n), lossFactor: 1, allow: -1}
 }
 
 func (d *downTrack) source() *upTrack {
@@ -257,8 +373,12 @@ func (d *downTrack) setMarked(u *upTrack, mark uint16) {
 	d.mu.Lock()
 	d.src, d.mark = u, mark
 	d.rebase = true
-	d.needKey = d.kind == webrtc.RTPCodecTypeVideo
-	d.lossFactor, d.farFactor = 1, 1
+	d.from, d.next = u, nil
+	if d.kind == webrtc.RTPCodecTypeVideo {
+		d.from, d.next = nil, u
+	}
+	d.lossFactor, d.far, d.allow = 1, 0, -1
+	d.feed, d.turnAt, d.upAt, d.upHold = feedMain, time.Time{}, time.Time{}, 0
 	bound := d.bound
 	d.mu.Unlock()
 	if u != nil && bound { // unbound: Bind asks once the subscriber can receive
@@ -266,34 +386,32 @@ func (d *downTrack) setMarked(u *upTrack, mark uint16) {
 	}
 }
 
-func (d *downTrack) factor() float64 {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return min(d.lossFactor, d.farFactor)
-}
-
-// write forwards one packet from u, if u is still this slot's source.
+// write forwards one packet from u, if u is what this slot carries.
 func (d *downTrack) write(u *upTrack, pkt *rtp.Packet) {
+	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.src != u || !d.bound {
+	if !d.bound {
 		return
 	}
-	if d.needKey {
-		if !vp8Keyframe(pkt.Payload) {
-			return
-		}
-		d.needKey = false
+	if d.next == u && u != nil && vp8Keyframe(pkt.Payload) {
+		d.from, d.next, d.rebase = u, nil, true
+	}
+	if d.from != u {
+		return
 	}
 	if d.rebase {
 		d.rebase = false
 		if d.started {
-			gap := uint32(960) // 20 ms of 48 kHz audio
+			gap, clock := uint32(960), 48.0 // 20 ms of 48 kHz audio
 			if d.kind == webrtc.RTPCodecTypeVideo {
-				gap = 3000 // a frame at 30 fps
+				gap, clock = 3000, 90 // a frame at 30 fps
 			} else if pkt.PayloadType != uint8(opusCodec.PayloadType) && d.p.who.Bridged {
-				gap = 160 // 20 ms at 8 kHz
+				gap, clock = 160, 8 // 20 ms at 8 kHz
 			}
+			// After a pause, as much time as passed: a picture stamped just
+			// after the last one would look seconds late.
+			gap = max(gap, uint32(float64(now.Sub(d.lastAt).Milliseconds())*clock))
 			d.seqOff = d.lastSeq + 1 - pkt.SequenceNumber
 			d.tsOff = d.lastTS + gap - pkt.Timestamp
 		} else {
@@ -305,10 +423,17 @@ func (d *downTrack) write(u *upTrack, pkt *rtp.Packet) {
 	if !d.started || int16(seq-d.lastSeq) > 0 {
 		d.lastSeq, d.lastTS = seq, ts
 	}
-	d.started = true
-	pt := d.pt
+	d.started, d.lastAt = true, now
+	pt, payload := d.pt, pkt.Payload
 	if d.p.who.Bridged && d.kind == webrtc.RTPCodecTypeAudio {
 		pt = pkt.PayloadType // ours in every offer, so the same on both sides, whatever codec is in use
+	} else if d.kind == webrtc.RTPCodecTypeAudio && d.redPT != 0 {
+		if d.red > 0 {
+			if b := d.withEarlier(seq, ts, payload); b != nil {
+				pt, payload = d.redPT, b
+			}
+		}
+		d.before[1], d.before[0] = d.before[0], sentSound{seq, ts, pkt.Payload}
 	}
 	h := rtp.Header{Version: 2, Marker: pkt.Marker, PayloadType: pt, SequenceNumber: seq, Timestamp: ts, SSRC: d.ssrc}
 	if d.markExt != 0 {
@@ -319,10 +444,52 @@ func (d *downTrack) write(u *upTrack, pkt *rtp.Packet) {
 			}
 		}
 	}
-	if _, err := d.ws.WriteRTP(&h, pkt.Payload); err == nil {
+	if _, err := d.ws.WriteRTP(&h, payload); err == nil {
 		d.packetsOut.Add(1)
-		d.bytesOut.Add(uint64(len(pkt.Payload) + 12))
+		d.bytesOut.Add(uint64(len(payload) + 12))
 	}
+}
+
+// withEarlier is a payload that carries the packets just before it too, nil
+// when there are none that fit.
+func (d *downTrack) withEarlier(seq uint16, ts uint32, b []byte) []byte {
+	parts := make([]redPart, 0, 3)
+	for i, e := range d.before[:min(d.red, len(d.before))] {
+		back := ts - e.ts
+		if e.b == nil || e.seq != seq-uint16(i+1) || back == 0 || back > redMaxBack || len(e.b) > redMaxLen {
+			break
+		}
+		parts = append(parts, redPart{pt: d.pt, back: back, b: e.b})
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	slices.Reverse(parts)
+	return redJoin(append(parts, redPart{pt: d.pt, b: b}))
+}
+
+// refresh starts the slot's pictures again from a keyframe: some of those on
+// the way were dropped.
+func (d *downTrack) refresh() {
+	d.mu.Lock()
+	u := d.from
+	if u != nil && d.next == nil {
+		d.from, d.next = nil, u
+	}
+	d.mu.Unlock()
+	if u != nil {
+		u.keyframe()
+	}
+}
+
+// carries is what the slot sends, or will from its next keyframe on.
+func (d *downTrack) carries() *upTrack {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.next != nil {
+		return d.next
+	}
+	return d.from
 }
 
 // readRTCP handles what a subscriber says about this slot: keyframe
@@ -336,7 +503,7 @@ func (d *downTrack) readRTCP(s *webrtc.RTPSender) {
 		for _, pkt := range pkts {
 			switch r := pkt.(type) {
 			case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
-				if u := d.source(); u != nil {
+				if u := d.carries(); u != nil {
 					u.keyframe()
 				}
 			case *rtcp.ReceiverEstimatedMaximumBitrate:
@@ -356,6 +523,7 @@ func (d *downTrack) onLoss(ssrc uint32, lost float64) {
 	if ssrc != d.ssrc {
 		return
 	}
+	d.lost += (lost - d.lost) * 0.5
 	switch {
 	case lost > 0.10:
 		d.lossFactor = max(0.15, d.lossFactor*0.85)
@@ -380,7 +548,14 @@ func (d *downTrack) Bind(ctx webrtc.TrackLocalContext) (webrtc.RTPCodecParameter
 		if strings.EqualFold(c.MimeType, want) || d.p.who.Bridged && d.kind == webrtc.RTPCodecTypeAudio {
 			d.mu.Lock()
 			d.bound, d.ssrc, d.pt, d.ws = true, uint32(ctx.SSRC()), uint8(c.PayloadType), ctx.WriteStream()
-			d.needKey = d.kind == webrtc.RTPCodecTypeVideo
+			if d.kind == webrtc.RTPCodecTypeVideo && d.from != nil {
+				d.from, d.next = nil, d.from
+			}
+			for _, r := range ctx.CodecParameters() {
+				if strings.EqualFold(r.MimeType, redCodec.MimeType) && !d.p.who.Bridged && strings.EqualFold(c.MimeType, webrtc.MimeTypeOpus) {
+					d.redPT = uint8(r.PayloadType)
+				}
+			}
 			for _, e := range ctx.HeaderExtensions() {
 				switch e.URI {
 				case markURI:

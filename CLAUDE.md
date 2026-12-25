@@ -31,6 +31,7 @@ spec/                     protocol spec and JSON Schemas (licensed separately, s
 docs/                     project docs (start with 00-HOW-IT-WORKS.md; 03 has every setting; 10 the load tests)
 internal/push             Web Push (RFC 8291 encryption, VAPID)
 internal/sfu              the calls' media server, in-process (Pion WebRTC SFU: ICE-lite, host candidates only)
+internal/sfu/share.go     what each listener's link carries (spec §6.9, Weak connections): estimate.go, downlink.go, red.go, repair.go, quality.go
 internal/sfu/link.go      calls between servers (spec §12.11): one media link per server to the call's host; internal/api/fed_calls.go keeps it
 internal/xmpp/jingle.go    calls with XMPP apps (spec §14.14); internal/sfu/app.go is their media, internal/api/xmpp_calls.go the way into calls
 internal/callrec          call recordings (spec §6.9): decode, mix, one Ogg Opus file; internal/sfu/recording.go decides when sound may reach it
@@ -38,6 +39,7 @@ internal/thirdparty       the third-party refusal list (spec §5.4), built from 
 internal/bridgehost       built-in bridges (spec §10.10): worker supervision, private socket, sealed secrets, scoped outbound dialer
 internal/bridges/<net>    built-in bridge modules (matrix); they talk to hcpd only through the §10 API (internal/bridges/hcp)
 third_party/mautrix       trimmed, patched copy of mautrix-go (goolm only, no cgo); see its HCP-PATCHES.md
+tools/calllab             calls over a bad link, between headless Chromes: what is really heard and seen
 tools/loadtest            load generator: throughput, fan-out, bandwidth, memory
 android/                  Kotlin/Compose app (texts and calls); see android/README.md
 ```

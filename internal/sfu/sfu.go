@@ -88,6 +88,10 @@ type Who struct {
 	// says so (spec §6.9, "Recording").
 	Notices bool `json:"-"`
 
+	// Small: this device can send a small copy of its camera beside it when
+	// asked (call.small), for people on weak links.
+	Small bool `json:"-"`
+
 	// Peer is the server a person in a call between servers is on, "" for
 	// this one. Their Device is their row's device here, "#" and a number:
 	// they may be in the call from several (spec §12.11).
@@ -109,6 +113,25 @@ var opusCodec = webrtc.RTPCodecParameters{
 	RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2,
 		SDPFmtpLine: "minptime=10;useinbandfec=1;usedtx=1"},
 	PayloadType: 111,
+}
+
+// redCodec carries each piece of sound again in the packets after it (RFC
+// 2198), for links that lose packets.
+var redCodec = webrtc.RTPCodecParameters{
+	RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: "audio/red", ClockRate: 48000, Channels: 2, SDPFmtpLine: "111/111"},
+	PayloadType:        63,
+}
+
+var vp8Codec = webrtc.RTPCodecParameters{
+	RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000,
+		RTCPFeedback: []webrtc.RTCPFeedback{{Type: "goog-remb"}, {Type: "ccm", Parameter: "fir"}}},
+	PayloadType: 96,
+}
+
+// rtxCodec resends lost pictures on a stream of their own (RFC 4588).
+var rtxCodec = webrtc.RTPCodecParameters{
+	RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeRTX, ClockRate: 90000, SDPFmtpLine: "apt=96"},
+	PayloadType:        97,
 }
 
 // Signal is where a session's frames go: the WebSocket that joined it.
@@ -145,12 +168,12 @@ type SFU struct {
 	v4only bool
 
 	apiMu      sync.Mutex // the engine and the addresses it announces (engine)
-	api        *webrtc.API
+	api        *engine
 	ips        []net.IP
-	bridged    *webrtc.API // for calls through a bridge: the phone codecs too
-	linked     *webrtc.API // for media links to other servers (link.go)
-	apps       *webrtc.API // for XMPP apps (app.go)
-	candidates []string    // "udp 192.168.1.10:7882", for the log and discovery
+	bridged    *engine  // for calls through a bridge: the phone codecs too
+	linked     *engine  // for media links to other servers (link.go)
+	apps       *engine  // for XMPP apps (app.go)
+	candidates []string // "udp 192.168.1.10:7882", for the log and discovery
 
 	// onPresence is called (on its own goroutine) when the set of connected
 	// devices in a call changes.
@@ -213,7 +236,7 @@ func New(cfg Config, presence func(callID string)) (*SFU, error) {
 // engine is the WebRTC engine announcing the addresses this machine has
 // now: a server that started before its network was up, or moved to another
 // one, offers the right ones to the next call.
-func (s *SFU) engine(bridged bool) *webrtc.API {
+func (s *SFU) engine(bridged bool) *engine {
 	ips, err := s.cfg.mediaIPs()
 	s.apiMu.Lock()
 	defer s.apiMu.Unlock()
@@ -285,11 +308,11 @@ func (s *SFU) build(all []net.IP) error {
 	if err != nil {
 		return err
 	}
-	api, err := newAPI(se, false)
+	api, err := newAPI(se, forBrowsers)
 	if err != nil {
 		return err
 	}
-	bridged, err := newAPI(se, true)
+	bridged, err := newAPI(se, forBridges)
 	if err != nil {
 		return err
 	}
@@ -298,11 +321,22 @@ func (s *SFU) build(all []net.IP) error {
 	return nil
 }
 
-// newAPI is a WebRTC engine on the shared ports. bridged adds the codecs of
-// calls through a bridge, which ordinary calls never offer.
-func newAPI(se webrtc.SettingEngine, bridged bool, exts ...string) (*webrtc.API, error) {
+// Who an engine is for: calls through a bridge add the phone's codecs, which
+// ordinary calls never offer; XMPP apps get none of what helps bad links but
+// isn't in their calls.
+type engineFor int
+
+const (
+	forBrowsers engineFor = iota
+	forBridges
+	forLinks
+	forApps
+)
+
+// newAPI is a WebRTC engine on the shared ports.
+func newAPI(se webrtc.SettingEngine, who engineFor, exts ...string) (*engine, error) {
 	m := &webrtc.MediaEngine{}
-	if err := registerCodecs(m); err != nil {
+	if err := registerCodecs(m, who); err != nil {
 		return nil, err
 	}
 	for _, uri := range exts {
@@ -312,7 +346,7 @@ func newAPI(se webrtc.SettingEngine, bridged bool, exts ...string) (*webrtc.API,
 			}
 		}
 	}
-	if bridged {
+	if who == forBridges {
 		for _, name := range []string{"G722", "PCMU", "PCMA"} {
 			if err := m.RegisterCodec(Codecs[name], webrtc.RTPCodecTypeAudio); err != nil {
 				return nil, err
@@ -320,11 +354,17 @@ func newAPI(se webrtc.SettingEngine, bridged bool, exts ...string) (*webrtc.API,
 		}
 	}
 	ir := &interceptor.Registry{}
-	// NACK both ways: ask publishers to resend what the uplink lost, answer
-	// subscribers' NACKs from a cache of what we sent them.
-	if err := webrtc.ConfigureNackWithOptions(m, ir, nil, nack.ResponderSize(1024)); err != nil {
+	down := &downlinks{}
+	ir.Add(down) // first: closest to the wire
+	// Answer subscribers' NACKs from a cache of what we sent them. What the
+	// uplink lost is asked for in repair.go.
+	m.RegisterFeedback(webrtc.RTCPFeedback{Type: "nack"}, webrtc.RTPCodecTypeVideo)
+	m.RegisterFeedback(webrtc.RTCPFeedback{Type: "nack", Parameter: "pli"}, webrtc.RTPCodecTypeVideo)
+	resend, err := nack.NewResponderInterceptor(nack.ResponderSize(1024))
+	if err != nil {
 		return nil, err
 	}
+	ir.Add(resend)
 	if err := webrtc.ConfigureRTCPReports(ir); err != nil {
 		return nil, err
 	}
@@ -333,21 +373,27 @@ func newAPI(se webrtc.SettingEngine, bridged bool, exts ...string) (*webrtc.API,
 	if err := webrtc.ConfigureTWCCSender(m, ir); err != nil {
 		return nil, err
 	}
-	return webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(ir), webrtc.WithSettingEngine(se)), nil
+	return &engine{webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(ir), webrtc.WithSettingEngine(se)), down}, nil
 }
 
 // registerCodecs: Opus and VP8 only, which every browser and libwebrtc
 // build supports, so every publisher's packets fit every subscriber.
-func registerCodecs(m *webrtc.MediaEngine) error {
+func registerCodecs(m *webrtc.MediaEngine, who engineFor) error {
 	if err := m.RegisterCodec(opusCodec, webrtc.RTPCodecTypeAudio); err != nil {
 		return err
 	}
-	fb := []webrtc.RTCPFeedback{{Type: "goog-remb"}, {Type: "ccm", Parameter: "fir"}}
-	if err := m.RegisterCodec(webrtc.RTPCodecParameters{
-		RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000, RTCPFeedback: fb},
-		PayloadType:        96,
-	}, webrtc.RTPCodecTypeVideo); err != nil {
+	if who == forBrowsers || who == forLinks {
+		if err := m.RegisterCodec(redCodec, webrtc.RTPCodecTypeAudio); err != nil {
+			return err
+		}
+	}
+	if err := m.RegisterCodec(vp8Codec, webrtc.RTPCodecTypeVideo); err != nil {
 		return err
+	}
+	if who != forApps {
+		if err := m.RegisterCodec(rtxCodec, webrtc.RTPCodecTypeVideo); err != nil {
+			return err
+		}
 	}
 	// Audio levels (RFC 6464) from publishers, for the active speaker.
 	if err := m.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: sdp.AudioLevelURI}, webrtc.RTPCodecTypeAudio); err != nil {

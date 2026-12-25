@@ -2,22 +2,30 @@
 const q=new URLSearchParams(location.search),id=q.get('id'),port=+q.get('port'),base=+q.get('base'),warm=+q.get('warm')||15,secs=+q.get('secs')||25
 const pc=new RTCPeerConnection({iceServers:[],bundlePolicy:'max-bundle',rtcpMuxPolicy:'require'})
 let ws,mic,cam,tracks={},quality=null
-const els=[];pc.ontrack=e=>{const v=document.createElement(e.track.kind);v.autoplay=true;v.srcObject=new MediaStream([e.track]);document.body.append(v);v.play().catch(()=>{});els.push(v)}
+const els=[];pc.ontrack=e=>{const v=document.createElement(e.track.kind);v.autoplay=true;v.srcObject=new MediaStream([e.track]);document.body.append(v);v.play().catch(()=>{});els.push(v);
+ if(e.track.kind=='video'){const f=seen[e.transceiver.mid]=[];const t=()=>{f.push(performance.now());v.requestVideoFrameCallback(t)};v.requestVideoFrameCallback(t)}}
+const seen={}
+// still: share of the time in which the picture stood for 0.4 s or longer
+const still=(mid,a,b)=>{const t=[a,...(seen[mid]||[]).filter(x=>x>a&&x<b),b];let s=0;for(let i=1;i<t.length;i++)if(t[i]-t[i-1]>400)s+=t[i]-t[i-1];return +(100*s/(b-a)).toFixed(1)}
+let smallMid,twin
+async function small(kbps){const s=pc.getTransceivers().find(t=>t.mid==smallMid).sender,p=s.getParameters()
+ if(kbps&&p.encodings.length){Object.assign(p.encodings[0],{scaleResolutionDownBy:4,maxBitrate:kbps*1000,maxFramerate:15});await s.setParameters(p)}
+ await s.replaceTrack(kbps?twin=twin||cam.clone():null)}
 async function run(){
  const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:{width:{ideal:1280},height:{ideal:720}}})
  mic=s.getAudioTracks()[0];cam=s.getVideoTracks()[0]
  ws=new WebSocket(`ws://${location.host}/ws?id=${id}`)
  let chain=Promise.resolve()
- ws.onmessage=ev=>{const m=JSON.parse(ev.data);if(m.tracks)tracks=m.tracks;if(m.op=='call.quality')(quality=m);if(m.op!='call.offer')return;chain=chain.then(async()=>{
+ ws.onmessage=ev=>{const m=JSON.parse(ev.data);if(m.tracks)tracks=m.tracks;if(m.op=='call.quality')(quality=m);if(m.op=='call.small')chain=chain.then(()=>small(m.kbps));if(m.op!='call.offer')return;smallMid=m.small;chain=chain.then(async()=>{
   await pc.setRemoteDescription({type:'offer',sdp:m.sdp.replaceAll(' '+base+' typ',' '+port+' typ')})
-  for(const t of pc.getTransceivers()){ if(t.mid=='0'&&!t.sender.track){t.direction='sendonly';await t.sender.replaceTrack(mic)} if(t.mid=='1'&&!t.sender.track){t.direction='sendonly';await t.sender.replaceTrack(cam)} }
+  for(const t of pc.getTransceivers()){ if(t.mid=='0'&&!t.sender.track){t.direction='sendonly';await t.sender.replaceTrack(mic)} if(t.mid=='1'&&!t.sender.track){t.direction='sendonly';await t.sender.replaceTrack(cam)} if(smallMid&&t.mid==smallMid)t.direction='sendonly' }
   const a=await pc.createAnswer();await pc.setLocalDescription(a);ws.send(JSON.stringify({SDP:pc.localDescription.sdp}))})}
  const snap=async()=>{const o={};(await pc.getStats()).forEach(r=>{o[r.id]=r});return o}
- await new Promise(r=>setTimeout(r,warm*1000));const a=await snap();await new Promise(r=>setTimeout(r,secs*1000));const b=await snap()
+ await new Promise(r=>setTimeout(r,warm*1000));const a=await snap(),t0=performance.now();await new Promise(r=>setTimeout(r,secs*1000));const b=await snap(),t1=performance.now()
  const out={id,quality};for(const k in b){const r=b[k],p=a[k]||{};const d=f=>(r[f]||0)-(p[f]||0)
   if(r.type=='inbound-rtp'&&r.kind=='audio')(out.audioIn=out.audioIn||[]).push({kbps:d('bytesReceived')*8/secs/1000|0,lost:d('packetsLost'),pk:d('packetsReceived'),concealedPct:+(100*(d('concealedSamples')-d('silentConcealedSamples'))/d('totalSamplesReceived')).toFixed(1),concealedAll:+(100*d('concealedSamples')/d('totalSamplesReceived')).toFixed(1),from:(tracks[r.mid]||{}).addr,fec:d('fecPacketsReceived'),jbms:Math.round(1000*d('jitterBufferDelay')/d('jitterBufferEmittedCount'))})
-  if(r.type=='inbound-rtp'&&r.kind=='video')(out.videoIn=out.videoIn||[]).push({from:(tracks[r.mid]||{}).addr,kbps:d('bytesReceived')*8/secs/1000|0,fps:+(d('framesDecoded')/secs).toFixed(1),w:r.frameWidth,h:r.frameHeight,freezes:d('freezeCount'),frozenPct:+(100*d('totalFreezesDuration')/secs).toFixed(1),nack:d('nackCount'),pli:d('pliCount'),lost:d('packetsLost'),jbms:Math.round(1000*d('jitterBufferDelay')/d('jitterBufferEmittedCount'))})
-  if(r.type=='outbound-rtp'&&r.kind=='video')out.videoOut={kbps:d('bytesSent')*8/secs/1000|0,w:r.frameWidth,h:r.frameHeight,fps:r.framesPerSecond,lim:r.qualityLimitationReason,key:d('keyFramesEncoded')}
+  if(r.type=='inbound-rtp'&&r.kind=='video')(out.videoIn=out.videoIn||[]).push({from:(tracks[r.mid]||{}).addr,kbps:d('bytesReceived')*8/secs/1000|0,fps:+(d('framesDecoded')/secs).toFixed(1),w:r.frameWidth,h:r.frameHeight,stillPct:still(r.mid,t0,t1),freezes:d('freezeCount'),frozenPct:+(100*d('totalFreezesDuration')/secs).toFixed(1),nack:d('nackCount'),pli:d('pliCount'),lost:d('packetsLost'),jbms:Math.round(1000*d('jitterBufferDelay')/d('jitterBufferEmittedCount'))})
+  if(r.type=='outbound-rtp'&&r.kind=='video')out[r.mid==smallMid?'smallOut':'videoOut']={kbps:d('bytesSent')*8/secs/1000|0,w:r.frameWidth,h:r.frameHeight,fps:r.framesPerSecond,lim:r.qualityLimitationReason,key:d('keyFramesEncoded')}
   if(r.type=='outbound-rtp'&&r.kind=='audio')out.audioOut={kbps:d('bytesSent')*8/secs/1000|0}
   if(r.type=='candidate-pair'&&r.nominated)out.pair={rtt:r.currentRoundTripTime,bwe:r.availableOutgoingBitrate/1000|0}}
  await fetch('/stats',{method:'POST',body:JSON.stringify(out)})}

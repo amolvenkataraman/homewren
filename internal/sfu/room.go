@@ -30,7 +30,8 @@ type room struct {
 	presMu           sync.Mutex // one presence callback at a time (presence)
 	presOn, presMore bool
 
-	rosterMu sync.Mutex // one round of rosters (and of an offer's tracks) at a time
+	rosterMu  sync.Mutex // one round of rosters (and of an offer's tracks) at a time
+	qualityMu sync.Mutex // one round of tellQuality at a time
 
 	tap tap // the way to the recorder (recording.go); changed under mu
 }
@@ -266,6 +267,9 @@ func (r *room) tick() {
 				}
 				if changed {
 					r.rosterChanged()
+				}
+				if n%8 == 0 {
+					r.tellQuality()
 				}
 			}
 		}

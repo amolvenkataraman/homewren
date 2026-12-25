@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"reflect"
 	"sync"
 	"time"
 
@@ -27,6 +28,16 @@ import (
 
 //go:embed page.html
 var page []byte
+
+// who joins; an app that can send a small copy of its camera, where this
+// version of the server knows of that.
+func who(id string) sfu.Who {
+	w := sfu.Who{Device: "d" + id, User: "u" + id, Addr: id}
+	if f := reflect.ValueOf(&w).Elem().FieldByName("Small"); f.IsValid() {
+		f.SetBool(true)
+	}
+	return w
+}
 
 type sink struct{ c chan []byte }
 
@@ -192,7 +203,7 @@ func main() {
 			}
 		}()
 		sid := "session-" + id
-		if err := s.Join("c1", sfu.Who{Device: "d" + id, User: "u" + id, Addr: id}, sid, sk); err != nil {
+		if err := s.Join("c1", who(id), sid, sk); err != nil {
 			log.Print(err)
 		}
 		s.Mute("c1", "d"+id, sid, true, true, false)

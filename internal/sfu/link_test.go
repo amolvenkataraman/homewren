@@ -248,7 +248,7 @@ func TestLinkKeyframeAndBitrate(t *testing.T) {
 	}
 	waitFor(t, "the latecomer sees alice", 10*time.Second, func() bool { return hears(late, "alice", 20, 60) })
 
-	// Somebody there loses packets: alice's app is asked for less.
+	// The links of everybody there carry little: alice's app is asked for less.
 	b.room(call).mu.Lock()
 	var up *upTrack
 	for _, p := range b.room(call).people {
@@ -257,14 +257,14 @@ func TestLinkKeyframeAndBitrate(t *testing.T) {
 		}
 	}
 	b.room(call).mu.Unlock()
-	for _, d := range *up.subs.Load() {
-		for range 8 {
-			d.onLoss(d.ssrc, 0.5)
-		}
-	}
 	waitFor(t, "less asked for", 5*time.Second, func() bool {
+		for _, d := range *up.subs.Load() {
+			d.p.down.est.mu.Lock()
+			d.p.down.est.bps = 300_000
+			d.p.down.est.mu.Unlock()
+		}
 		for _, u := range a.room(call).get("d_alice").published() {
-			if u.source == 1 && u.downFactor() < 0.9 {
+			if u.source == 1 && u.wanted() < 0.9*u.target() {
 				return true
 			}
 		}

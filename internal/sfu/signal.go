@@ -27,6 +27,16 @@ type offerFrame struct {
 	SID    string               `json:"sid"`
 	SDP    string               `json:"sdp"`
 	Tracks map[string]TrackInfo `json:"tracks"`
+	Small  string               `json:"small,omitempty"` // the mid for the small copy of the camera, for apps that can send one
+}
+
+// smallFrame asks an app for the small copy of its camera, at most this big;
+// 0 stops it.
+type smallFrame struct {
+	Op   string `json:"op"` // call.small
+	Call string `json:"call"`
+	SID  string `json:"sid"`
+	KBPS int    `json:"kbps"`
 }
 
 type rosterEntry struct {

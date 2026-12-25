@@ -2,6 +2,18 @@
 
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
+## 2026-12-25: calls on bad connections (proposed)
+The owner asked for improvements overnight, to choose from. Everything stays in the one binary, between a device and its own server. Spec §6.9 (Weak connections) and §12.11; `internal/sfu/{downlink,estimate,share,red,repair,quality}.go`; the lab is `tools/calllab`.
+- **Padding packets were forwarded as a hole.** Browsers probe their link with empty packets. The server dropped them but left a gap in the numbers, so every listener asked again and again for packets that never were. Their bare headers now go on.
+- **A listener could be left with an old list of whose track is whose,** when two people's tracks changed at the same moment: a silent or blank tile. Lists now leave in the order they were made. This happened in about 1 of 16 runs of `TestLeaveAndSlotReuse` on a busy machine.
+- **The server measures each link itself** from the browser's reports of what arrived when, instead of only counting losses. A queue building up means the link is full, and it sends less. Loss that sending less doesn't cure is a bad radio, and it sends repeats.
+- **Sound is repeated only while packets get lost** (RED, one or two earlier packets in each). Browsers understand it already, in both directions, so the web app needed nothing for it. It costs 32 to 64 kbit/s and is never used on a link that is full.
+- **A weak listener no longer sets the publisher's quality.** Before, one bad link lowered the picture for everyone. Now only those with room for 500 kbit/s or more count. The weak listener gets a small second copy of the camera instead, or no picture for now, with a note that says so.
+- **A second copy, not simulcast.** Pion can't ask for simulcast in an offer, and here the server always offers. An extra video line the app fills on request does the same, and costs the sender's uplink nothing while nobody needs it (at most 150 kbit/s while somebody does).
+- **Repeats of sound are the same packet to the bit.** A changed packet under a used number would break the encryption (SRTP).
+- **Proposed, the owner's to change:** the picture is given up below 50 kbit/s; from 8 in 100 packets lost, pictures go twice when both fit, which uses more of a mobile plan; everyone in a call sees who has a weak connection.
+- **Not done:** a call over the HTTPS port when the media ports can't be reached; the note in the Android app (its picture stands still, the sound goes on); telling people on another server that a picture is paused (there the camera shows as off after 3 seconds).
+
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.
 - **A write outlives its client.** A dropped connection could cancel a request between its commit and the moment others are told, so a message was stored but nobody was nudged. Writes now run to the end.

@@ -2,13 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hcp.example/schemas/0.1/call-signal.json",
   "title": "HCP call signalling frame",
-  "description": "SPDX-License-Identifier: MIT. A call.* frame on the HCP WebSocket (spec §6.9, Calls profile v2): client ops call.join, call.answer, call.candidate, call.mute, call.leave, call.dtmf (also server → bridge), call.recording_ok; server frames call.offer, call.roster, call.speakers, call.recording, call.closed. Errors use the WebSocket's error frame with call and sid added.",
+  "description": "SPDX-License-Identifier: MIT. A call.* frame on the HCP WebSocket (spec §6.9, Calls profile v2): client ops call.join, call.answer, call.candidate, call.mute, call.leave, call.dtmf (also server → bridge), call.recording_ok; server frames call.offer, call.roster, call.speakers, call.quality, call.small, call.recording, call.closed. Errors use the WebSocket's error frame with call and sid added.",
   "type": "object",
   "required": ["op", "call", "sid"],
   "properties": {
     "op": {
       "enum": ["call.join", "call.answer", "call.candidate", "call.mute", "call.leave", "call.dtmf", "call.recording_ok",
-               "call.offer", "call.roster", "call.speakers", "call.recording", "call.closed"]
+               "call.offer", "call.roster", "call.speakers", "call.quality", "call.small", "call.recording", "call.closed"]
     },
     "call": { "type": "string", "pattern": "^k_[0-9a-f]{32}$" },
     "sid": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$", "description": "The device's media session, chosen by the device." },
@@ -32,7 +32,21 @@
       "description": "This session's mids → whose track they carry now.",
       "additionalProperties": { "$ref": "#/$defs/track" }
     },
-    "people": { "type": "array", "items": { "$ref": "#/$defs/person" } },
+    "people": { "type": "array", "description": "In call.roster: persons. In call.quality: levels." },
+    "small": { "type": ["boolean", "string", "array"], "items": { "type": "string" }, "description": "In call.join: this device can send a small copy of its camera. In call.offer: the mid for it. In call.quality: the mids that carry one." },
+    "kbps": { "type": "integer", "minimum": 0, "description": "In call.small: at most this much; 0 stops it." },
+    "paused": { "type": "array", "items": { "type": "string" }, "description": "In call.quality: mids whose picture this device's connection has no room for." },
+    "you": {
+      "type": "object",
+      "required": ["level", "loss_in", "loss_out", "rtt_ms"],
+      "properties": {
+        "level": { "$ref": "#/$defs/level" },
+        "loss_in": { "type": "number", "minimum": 0, "maximum": 1 },
+        "loss_out": { "type": "number", "minimum": 0, "maximum": 1 },
+        "rtt_ms": { "type": "integer", "minimum": 0 },
+        "kbps": { "type": "integer", "minimum": 0 }
+      }
+    },
     "speakers": { "type": "array", "items": { "type": "string" }, "description": "Device ids, loudest first." },
     "notices": { "type": "array", "items": { "type": "string" }, "description": "In call.join: what this device tells its person about. Known: recording." },
     "id": { "type": "string", "pattern": "^r_[0-9a-f]{32}$", "description": "A recording of this call." },
@@ -52,13 +66,21 @@
     { "if": { "properties": { "op": { "const": "call.candidate" } } }, "then": { "required": ["candidate"] } },
     { "if": { "properties": { "op": { "const": "call.mute" } } }, "then": { "required": ["audio", "video", "screen"] } },
     { "if": { "properties": { "op": { "const": "call.dtmf" } } }, "then": { "required": ["digits"] } },
-    { "if": { "properties": { "op": { "const": "call.roster" } } }, "then": { "required": ["people", "tracks"] } },
+    { "if": { "properties": { "op": { "const": "call.roster" } } }, "then": { "required": ["people", "tracks"], "properties": { "people": { "items": { "$ref": "#/$defs/person" } } } } },
+    { "if": { "properties": { "op": { "const": "call.quality" } } }, "then": { "required": ["people", "paused", "small"], "properties": { "people": { "items": { "$ref": "#/$defs/reach" } } } } },
+    { "if": { "properties": { "op": { "const": "call.small" } } }, "then": { "required": ["kbps"] } },
     { "if": { "properties": { "op": { "const": "call.speakers" } } }, "then": { "required": ["speakers"] } },
     { "if": { "properties": { "op": { "const": "call.recording" } } }, "then": { "required": ["id", "state", "by"] } },
     { "if": { "properties": { "op": { "const": "call.recording_ok" } } }, "then": { "required": ["id"] } },
     { "if": { "properties": { "op": { "const": "call.closed" } } }, "then": { "required": ["reason"] } }
   ],
   "$defs": {
+    "level": { "enum": [1, 2, 3], "description": "3 good, 2 fair, 1 weak." },
+    "reach": {
+      "type": "object",
+      "required": ["device", "level"],
+      "properties": { "device": { "type": "string" }, "level": { "$ref": "#/$defs/level" } }
+    },
     "track": {
       "type": "object",
       "required": ["device", "addr", "source"],
