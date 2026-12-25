@@ -11,6 +11,7 @@ import (
 	"hcpd/internal/auth"
 	"hcpd/internal/herr"
 	"hcpd/internal/ids"
+	"hcpd/internal/limit"
 	"hcpd/internal/store"
 )
 
@@ -90,11 +91,24 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
-	if !s.limit.Allow("pw:" + principal(r).User.ID) {
-		herr.Write(w, &herr.Error{Code: herr.RateLimited, Message: "too many attempts, try again shortly", RetryAfter: 6})
+	// By session, never by account: someone holding a stolen session must not
+	// keep the person from changing the password. Its wrong guesses count and
+	// are logged like a sign-in's.
+	uid, lp, place := principal(r).User.ID, principal(r).User.Addr, devicePlace(principal(r).DeviceID)
+	tooMany := func(reason string, wait int) {
+		limit.LogFailure("http", s.clientIP(r), lp, reason)
+		herr.Write(w, &herr.Error{Code: herr.RateLimited, Message: "too many attempts, try again shortly", RetryAfter: wait})
+	}
+	if !s.limit.Allow("pw:" + place) {
+		tooMany("rate_limited", 6)
 		return
 	}
-	uid := principal(r).User.ID
+	try, wait := s.fails.Begin(lp, place, true)
+	if wait > 0 {
+		tooMany("backoff", limit.RetryAfter(wait))
+		return
+	}
+	defer try.Cancel()
 	hash, err := s.st.PasswordHash(r.Context(), uid)
 	if err != nil {
 		herr.Write(w, err)
@@ -106,10 +120,13 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
+		try.Fail()
+		limit.LogFailure("http", s.clientIP(r), lp, "wrong_password")
 		// 403, not 401: the session is fine, and clients treat 401 as "token gone".
 		herr.Write(w, &herr.Error{Code: herr.AuthInvalid, Message: "the current password is wrong", HTTP: http.StatusForbidden})
 		return
 	}
+	try.OK()
 	if err := validPassword(req.New); err != nil {
 		herr.Write(w, err)
 		return
