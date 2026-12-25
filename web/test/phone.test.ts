@@ -9,6 +9,12 @@ const call = (x: Partial<Call>): Call =>
 const name = (a: string) => a.charAt(0).toUpperCase() + a.slice(1)
 const line = (x: Partial<Line> = {}): Line => ({ id: 'b_1/us', net: 'tel', label: '+1 415 555 0100', owner: 'alice', own: true, available: true, people: [{ addr: 'bob', since: '' }], ...x }) as Line
 
+test('a number pasted from a link, a contact list or a web page', () => {
+  const same = ['tel:+1-416-555-0101', '\u202a+1 416 555 0101\u202c', '416\u2011555\u20110101', '\u00a0416\u00a0555\u00a00101', '\u2068(416) 555-0101\u2069', '416/555-0101']
+  for (const n of same) assert.equal(parsePhone(n), '+14165550101', JSON.stringify(n))
+  for (const n of ['tel:911', '\u202a911\u202c', '9\u20111\u20111']) assert.ok(isEmergency(n), JSON.stringify(n))
+})
+
 test('numbers as people type them', () => {
   for (const q of ['4155550123', '(415) 555-0123', '1 415 555 0123', '+1 415.555.0123', '+14155550123']) assert.equal(parsePhone(q), '+14155550123', q)
   assert.equal(parsePhone('604-555-0142'), '+16045550142')

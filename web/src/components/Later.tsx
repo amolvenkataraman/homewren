@@ -176,7 +176,7 @@ export function LaterLine({ e }: { e: Entry }) {
               {list.map((l) => (
                 <li key={l.id} className="border-t border-line px-3 py-2">
                   <p className={`text-xs ${l.state === 'failed' ? 'text-red-600 dark:text-red-400' : 'text-muted'}`}>
-                    {l.state === 'failed' ? `Not sent: ${l.error}` : l.state === 'sending' ? 'Sending…' : l.error ? `Trying again: ${l.error}` : `Sends ${fmtWhen(l.at, now)}`}
+                    {l.state === 'failed' ? `Not sent: ${l.error}` : l.state === 'sending' ? 'Sending…' : l.error ? `Waiting. ${l.error}` : `Sends ${fmtWhen(l.at, now)}`}
                   </p>
                   <p className="mt-0.5 line-clamp-3 whitespace-pre-line break-words">{text(l)}</p>
                   {l.state !== 'sending' && (

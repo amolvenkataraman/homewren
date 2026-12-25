@@ -107,6 +107,7 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 	st.SetConvsUpdated(func(ids []string) {
 		for _, id := range ids {
 			s.notify(context.Background(), id)
+			s.fedRevealed(id)
 		}
 	})
 	// fedRoute sends writes in conversations hosted elsewhere to their host (federation.go).

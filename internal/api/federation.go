@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -993,6 +994,17 @@ func (s *Server) fedAccepted(c *store.Conversation) {
 	}
 }
 
+// fedRevealed is fedAccepted for a conversation a child may see now: a
+// guardian said yes, or nobody unapproved is in it any more (spec §6.13).
+func (s *Server) fedRevealed(convID string) {
+	if s.fed == nil || !s.st.HasChildren() {
+		return
+	}
+	if host, ok, err := s.st.ConvHost(context.Background(), convID); err == nil && ok && host != nil {
+		s.fed.FetchHeld(*host, convID)
+	}
+}
+
 // ensureRemoteBody reads the body, makes sure every remote address in it
 // has a local row (asking the person's server), and restores the body.
 func (s *Server) ensureRemoteBody(w http.ResponseWriter, r *http.Request, addrs func([]byte) []string) bool {
@@ -1051,8 +1063,10 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 		herr.Write(w, err)
 		return
 	}
-	switch r.Pattern { // a child's quiet hours are this server's to keep (spec §6.13)
-	case "POST /v1/conversations/{id}/messages", "PATCH /v1/messages/{id}", "PUT /v1/messages/{id}/reactions/{key}":
+	_, card := cardOpOf(r.Pattern)
+	switch { // a child's quiet hours are this server's to keep (spec §6.13)
+	case card, slices.Contains([]string{"POST /v1/conversations/{id}/messages", "PATCH /v1/messages/{id}",
+		"PUT /v1/messages/{id}/reactions/{key}", "PUT /v1/messages/{id}/pin"}, r.Pattern):
 		if err := s.st.CheckQuiet(ctx, p.User.ID, convID); err != nil {
 			herr.Write(w, err)
 			return

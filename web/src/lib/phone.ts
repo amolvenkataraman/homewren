@@ -15,10 +15,14 @@ export const EMERGENCY_TEXT = 'Chat can’t reach 911 or other emergency service
 
 const EMERGENCY = new Set(['911', '112', '999', '000', '933', '988', '110', '118', '119', '08'])
 
-/** Only digits, keeping a leading +. Letters and other marks make it null. */
+/**
+ * Only digits, keeping a leading +. Letters and other marks make it null.
+ * What comes along when a number is copied goes: a link's tel:, the unseen
+ * marks around a number from a contact list, and its longer hyphens.
+ */
 function digits(q: string): string | null {
-  const s = q.trim()
-  if (!/^\+?[\d\s().\-–/]+$/.test(s)) return null
+  const s = q.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').trim().replace(/^tel:/i, '')
+  if (!/^\+?[\d\s().\-‐‑‒–—/]+$/.test(s)) return null
   return (s.startsWith('+') ? '+' : '') + s.replace(/\D/g, '')
 }
 

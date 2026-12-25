@@ -322,6 +322,9 @@ export function CallStage() {
       </div>
       <RecordingMark className={C.recording || C.recordingNote ? 'px-4 pt-2' : ''} />
       {C.error && <p className="px-4 pt-1 text-xs text-amber-300">{C.error}</p>}
+      {/* The keypad stands beside the people: below them, its last rows were out of reach on a laptop's screen. */}
+      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className={`grid min-h-0 flex-1 auto-rows-fr gap-2 p-3 ${cols}`}>
         {tiles.length === 0 && (
           <div className="flex items-center justify-center text-white/60">
@@ -331,7 +334,13 @@ export function CallStage() {
         {tiles.map((t) => (
           <Tile key={t.key} p={t.p} screen={t.screen} label={t.label} ringing={C.phase === 'outgoing' && !bridged} />
         ))}
-        {pad && bridged && <InCallPad onClose={() => setPad(false)} />}
+      </div>
+      </div>
+      {pad && bridged && (
+        <div className="shrink-0 overflow-y-auto px-4 py-2">
+          <InCallPad compact />
+        </div>
+      )}
       </div>
       {bridged && (
         <div className="px-4 pb-3">

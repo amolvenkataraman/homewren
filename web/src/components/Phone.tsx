@@ -53,18 +53,18 @@ const KEYS: [string, string][] = [
 /** The phone lines I may call from. */
 export const phoneLines = () => S.lines.filter((l) => l.net === TEL)
 
-function Keys({ onKey, dark }: { onKey: (k: string) => void; dark?: boolean }) {
+function Keys({ onKey, dark, compact }: { onKey: (k: string) => void; dark?: boolean; compact?: boolean }) {
   return (
-    <div className="mx-auto grid w-fit grid-cols-3 gap-x-6 gap-y-3">
+    <div className={`mx-auto grid w-fit grid-cols-3 ${compact ? 'gap-x-4 gap-y-2' : 'gap-x-6 gap-y-3'}`}>
       {KEYS.map(([k, letters]) => (
         <button
           key={k}
           type="button"
           onClick={() => onKey(k)}
           aria-label={k === '*' ? 'Star' : k === '#' ? 'Pound' : k}
-          className={`flex size-16 flex-col items-center justify-center rounded-full ${dark ? 'bg-white/10 text-white hover:bg-white/20' : 'bg-raised hover:bg-line'}`}
+          className={`flex ${compact ? 'size-12' : 'size-16'} flex-col items-center justify-center rounded-full ${dark ? 'bg-white/10 text-white hover:bg-white/20' : 'bg-raised hover:bg-line'}`}
         >
-          <span className="text-2xl font-medium leading-none">{k}</span>
+          <span className={`${compact ? 'text-lg' : 'text-2xl'} font-medium leading-none`}>{k}</span>
           <span className={`mt-0.5 h-3 text-[10px] leading-3 ${dark ? 'text-white/60' : 'text-muted'}`} aria-hidden="true">
             {letters}
           </span>
@@ -231,17 +231,19 @@ export function CallsOnlyBar({ conv }: { conv: string }) {
 // ---------------------------------------------------------------------------
 // During a call
 
-/** The dial pad over a call: menus, extensions, "press 1 for…". */
-export function InCallPad({ onClose }: { onClose: () => void }) {
+/** The dial pad in a call: menus, extensions, "press 1 for…". Compact, it stands beside the call and its button closes it. */
+export function InCallPad({ onClose, compact }: { onClose?: () => void; compact?: boolean }) {
   return (
     <div className="mx-auto w-full max-w-xs" role="group" aria-label="Keypad">
-      <p className="mb-3 min-h-8 truncate text-center text-2xl tabular-nums tracking-wide" aria-live="polite">
+      <p className={`${compact ? 'mb-1 max-w-44 min-h-7 text-xl' : 'mb-3 min-h-8 text-2xl'} mx-auto truncate text-center tabular-nums tracking-wide`} aria-live="polite">
         {C.keys}
       </p>
-      <Keys dark onKey={pressKey} />
-      <button type="button" className="mx-auto mt-4 block min-h-10 rounded-full px-4 text-sm font-medium text-white/80 hover:bg-white/10" onClick={onClose}>
-        Hide keypad
-      </button>
+      <Keys dark compact={compact} onKey={pressKey} />
+      {onClose && (
+        <button type="button" className="mx-auto mt-4 block min-h-10 rounded-full px-4 text-sm font-medium text-white/80 hover:bg-white/10" onClick={onClose}>
+          Hide keypad
+        </button>
+      )}
     </div>
   )
 }
