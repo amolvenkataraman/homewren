@@ -55,6 +55,8 @@ const (
 	CodeApproval = "approval.needed"
 	// CodeQuiet: a child's quiet hours.
 	CodeQuiet = "quiet.hours"
+	// CodeCalls: the guardians don't allow the child this call.
+	CodeCalls = "calls.not_allowed"
 
 	maxAsks     = 50             // open questions about one child
 	maxTrusted  = 2              // trusted adults per child
@@ -68,7 +70,16 @@ type ChildRules struct {
 	GroupPeople bool   `json:"group_people"`
 	Paired      bool   `json:"paired"`
 	Links       bool   `json:"links"`
+	Calls       string `json:"calls"` // everyone | close | off
 }
+
+// Who a child may have calls with (ChildRules.Calls). Guardians and the
+// trusted adult always.
+const (
+	CallsEveryone = "everyone" // whoever they may write to
+	CallsClose    = "close"    // people at home, and those marked "always"
+	CallsOff      = "off"
+)
 
 // Quiet are quiet hours: "HH:MM" in the household's time zone.
 type Quiet struct {
@@ -87,13 +98,13 @@ type QuietAt struct {
 func stageDefaults(stage string) (ChildRules, *Quiet, bool) {
 	switch stage {
 	case StageFamily:
-		return ChildRules{NewPeople: NewNobody}, &Quiet{From: "20:00", To: "07:00"}, true
+		return ChildRules{NewPeople: NewNobody, Calls: CallsClose}, &Quiet{From: "20:00", To: "07:00"}, true
 	case StageApproved:
-		return ChildRules{NewPeople: NewGuardians}, &Quiet{From: "21:00", To: "07:00"}, true
+		return ChildRules{NewPeople: NewGuardians, Calls: CallsEveryone}, &Quiet{From: "21:00", To: "07:00"}, true
 	case StageGroups:
-		return ChildRules{NewPeople: NewGuardians, GroupPeople: true}, &Quiet{From: "22:00", To: "07:00"}, true
+		return ChildRules{NewPeople: NewGuardians, GroupPeople: true, Calls: CallsEveryone}, &Quiet{From: "22:00", To: "07:00"}, true
 	case StageNearAdult:
-		return ChildRules{NewPeople: NewChild, GroupPeople: true, Paired: true, Links: true}, nil, true
+		return ChildRules{NewPeople: NewChild, GroupPeople: true, Paired: true, Links: true, Calls: CallsEveryone}, nil, true
 	}
 	return ChildRules{}, nil, false
 }
@@ -166,8 +177,8 @@ func (s *Store) childPolicyOf(ctx context.Context, q querier, userID string) (*c
 	if _, ok := q.(pgx.Tx); ok {
 		lock = " FOR SHARE"
 	}
-	err := q.QueryRow(ctx, `SELECT stage, new_people, group_people, paired, links, quiet_from, quiet_to, weekend_from, weekend_to, quiet_off_until
-		FROM children WHERE user_id=$1`+lock, userID).Scan(&p.stage, &p.NewPeople, &p.GroupPeople, &p.Paired, &p.Links,
+	err := q.QueryRow(ctx, `SELECT stage, new_people, group_people, paired, links, calls, quiet_from, quiet_to, weekend_from, weekend_to, quiet_off_until
+		FROM children WHERE user_id=$1`+lock, userID).Scan(&p.stage, &p.NewPeople, &p.GroupPeople, &p.Paired, &p.Links, &p.Calls,
 		&p.quiet.from, &p.quiet.to, &p.quiet.wfrom, &p.quiet.wto, &p.quiet.offUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

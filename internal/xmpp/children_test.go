@@ -37,7 +37,7 @@ func TestKD2XMPPStranger(t *testing.T) {
 	cb, cl := eb.login("bob", "laptop"), ea.login("leo", "phone")
 
 	cb.send(`<message type="chat" to="leo@kd2a.test" id="s1"><body>hello leo</body></message>`)
-	waitTrue(t, "Meera's approval", func() bool { l := meera.approvals(); return len(l) == 1 && l[0].Count == 1 })
+	waitTrue(t, "Meera's approval", func() bool { l := meera.approvals(); return len(l) == 1 })
 	a := meera.approvals()[0]
 	if a.People[0].Addr != "xmpp:bob@kd2b.test" || a.Kind != "person" || len(leo.requests()) != 0 || leo.listed(a.Conv) {
 		t.Fatalf("approval %+v, the child's requests %+v", a, leo.requests())
@@ -113,4 +113,63 @@ func TestKD3XMPPOut(t *testing.T) {
 	}
 	cl.send(`<presence to="bob@kd3b.test"/>`)
 	cb.quiet(time.Second, func(el *xmpp.Element) bool { return fromLeo(el) && el.Name() == "message" })
+}
+
+// KD11 with XMPP apps: the calls setting holds for the child's own app and
+// for a contact's, on another server.
+func TestKD11XMPPCalls(t *testing.T) {
+	ea, eb, _ := pair(t, "kd11a.test", "kd11b.test")
+	ea.callsOn()
+	eb.callsOn()
+	root, meera, leo := ea.user("root"), ea.user("meera"), ea.user("leo")
+	eb.user("bob").allow("xmpp", "leo@kd11a.test")
+	root.must(t, "PUT", "/v1/children/leo", map[string]any{"stage": "approved", "guardians": []string{"meera"}, "time_zone": "UTC"})
+	person := func(always bool) {
+		t.Helper()
+		meera.must(t, "PUT", "/v1/children/leo/people", map[string]any{"addr": "bob@kd11b.test", "state": "approved", "always": always})
+	}
+	person(false)
+	meera.must(t, "PATCH", "/v1/children/leo", map[string]any{"quiet": nil, "calls": "close"})
+	l, b := ea.phone("leo", "l1", conversations, false, false), eb.phone("bob", "b1", conversations, false, false)
+	l.send(`<message type='chat' to='bob@kd11b.test' id='h1'><body>hi</body></message>`)
+	b.expect("hi", isMsg("hi"))
+	rings := func(el *xmpp.Element) bool { return el.Child(jmiNS, "propose") != nil }
+
+	l.sid = "call-out-1"
+	l.propose("bob@kd11b.test")
+	l.hear("reject")
+	b.quiet(time.Second, rings)
+	b.sid = "call-in-1"
+	b.propose("leo@kd11a.test")
+	l.quiet(time.Second, rings)
+	// Nor app to app in a room elsewhere, where this server isn't in the call.
+	meera.must(t, "PUT", "/v1/children/leo/people", map[string]any{"addr": "band@conference.kd11b.test", "state": "approved"})
+	l.send(`<presence to="band@conference.kd11b.test/leo"><x xmlns="http://jabber.org/protocol/muc"/></presence>`)
+	raw := `<jingle xmlns='` + jinNS + `' action='session-initiate' sid='raw-1'/>`
+	if e := l.iq("set", "band@conference.kd11b.test/bob", raw); !strings.Contains(e.String(), "Your guardians limit your calls") {
+		t.Fatalf("a call past the server: %s", e)
+	}
+	meera.must(t, "PATCH", "/v1/children/leo", map[string]any{"calls": "everyone"})
+	if e := l.iq("set", "band@conference.kd11b.test/bob", raw); strings.Contains(e.String(), "guardians") {
+		t.Fatalf("calls for everyone: %s", e)
+	}
+	meera.must(t, "PATCH", "/v1/children/leo", map[string]any{"calls": "close"})
+
+	person(true)
+	l.sid = "call-out-2"
+	l.propose("bob@kd11b.test")
+	b.sid = ""
+	b.hear("propose")
+	l.say("bob@kd11b.test", "retract")
+
+	// A guardian's call rings in the child's XMPP app, whatever the setting.
+	meera.must(t, "PATCH", "/v1/children/leo", map[string]any{"calls": "off"})
+	var c store.Conversation
+	if code := meera.call("POST", "/v1/conversations", map[string]any{"type": "direct", "members": []string{"leo"}}, &c); code >= 300 {
+		t.Fatalf("a chat with leo: %d", code)
+	}
+	meera.must(t, "POST", "/v1/conversations/"+c.ID+"/call", map[string]any{"kind": "audio"})
+	l.sid = ""
+	l.hear("propose")
+	_ = leo
 }

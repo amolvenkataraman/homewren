@@ -207,7 +207,7 @@ func TestKD2StrangerIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	dave.say(c.ID, "want some sweets?")
-	eventually(t, "Meera is asked", func() bool { l := h.meera.approvals(); return len(l) == 1 && l[0].Count == 1 })
+	eventually(t, "Meera is asked", func() bool { l := h.meera.approvals(); return len(l) == 1 })
 	ap := h.meera.approvals()[0]
 	if ap.Kind != "person" || ap.Conv != c.ID || ap.Child.Addr != "leo" || len(ap.People) != 1 || ap.People[0].Addr != "dave@d.example" || ap.AskedBy != nil {
 		t.Fatalf("approval: %+v", ap)
@@ -498,7 +498,7 @@ func TestKD6BridgesAndBots(t *testing.T) {
 	}
 	b.sendAs("matrix/bob:home.example", p.ID, "$1", "psst")
 	l := meera.approvals()
-	if len(l) != 1 || l[0].People[0].Addr != "matrix/bob:home.example" || l[0].Count != 1 {
+	if len(l) != 1 || l[0].People[0].Addr != "matrix/bob:home.example" {
 		t.Fatalf("approvals: %+v", l)
 	}
 	e.sound()
@@ -926,4 +926,213 @@ func TestKD10PhoneLine(t *testing.T) {
 	l.alice.decide(map[string]any{"child": "bob", "addr": friend, "decision": "approve"})
 	l.open(l.bob)
 	l.sound()
+}
+
+// call tries to start a call.
+func (c *client) tryCall(conv string) (store.Call, *apiErr) {
+	var r callResp
+	_, err := c.call("POST", "/v1/conversations/"+conv+"/call", map[string]string{"kind": "audio"}, &r)
+	return r.Call, err
+}
+
+func (c *client) hangUp(id string) {
+	c.e.t.Helper()
+	c.must("POST", "/v1/calls/"+id+"/end", nil, nil)
+}
+
+// KD11: who a child may have calls with: everyone, people at home and those
+// marked "always", or nobody. Guardians and the trusted adult always.
+func TestKD11Calls(t *testing.T) {
+	e, _, pushed := callEnv(t)
+	root, meera, arjun, leo, paati := e.user("root"), e.user("meera"), e.user("arjun"), e.user("leo"), e.user("paati")
+	root.kid(leo, "approved", meera)
+	if c := meera.patchKid(leo, map[string]any{"quiet": nil}); c.Rules.Calls != "everyone" {
+		t.Fatalf("calls start as %q", c.Rules.Calls)
+	}
+	_, err := meera.call("PATCH", "/v1/children/leo", map[string]any{"calls": "sometimes"}, nil)
+	errCode(t, err, "bad_request")
+	if err := meera.person(leo, map[string]any{"addr": "paati", "state": "approved", "trusted": true}); err != nil {
+		t.Fatal(err)
+	}
+	subscribe(t, leo, arjun)
+	withA, withM, withP := leo.direct(arjun), leo.direct(meera), leo.direct(paati)
+	g := arjun.group("Family", leo, meera)
+	rings := func() int {
+		pushed.mu.Lock()
+		defer pushed.mu.Unlock()
+		return len(endpointsOf(pushed.calls, "call"))
+	}
+
+	for _, stage := range []string{"everyone", "close"} { // Arjun lives here
+		meera.patchKid(leo, map[string]any{"calls": stage})
+		for _, x := range []struct {
+			by   *client
+			conv string
+		}{{leo, withA.ID}, {arjun, withA.ID}, {leo, g.ID}, {arjun, g.ID}} {
+			k, err := x.by.tryCall(x.conv)
+			if err != nil {
+				t.Fatalf("%s, %s calling: %+v", stage, x.by.user.Addr, err)
+			}
+			x.by.hangUp(k.ID)
+		}
+	}
+
+	c := meera.patchKid(leo, map[string]any{"calls": "off"})
+	if c.Rules.Calls != "off" || c.Log[0].What != "rules" || !strings.Contains(string(c.Log[0].Data), `"calls":"off"`) {
+		t.Fatalf("rules %+v, log %s", c.Rules, c.Log[0].Data)
+	}
+	_, err = leo.tryCall(withA.ID)
+	errCode(t, err, "calls.not_allowed")
+	_, err = leo.tryCall(g.ID)
+	errCode(t, err, "calls.not_allowed")
+	_, err = arjun.tryCall(withA.ID)
+	errCode(t, err, "calls.not_allowed")
+	if !strings.Contains(err.Msg, "Leo") && !strings.Contains(err.Msg, "leo") {
+		t.Fatalf("someone at home reads %q", err.Msg)
+	}
+	leo.say(withA.ID, "I can still write") // messages are another matter
+	arjun.say(withA.ID, "so can I")
+
+	// In a group the others ring.
+	time.Sleep(200 * time.Millisecond)
+	before, seq := rings(), leo.seq()
+	k, err := arjun.tryCall(g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := rings(); n != before {
+		t.Fatalf("%d pushes rang the child", n-before)
+	}
+	if ts := eventTypes(leo, seq); slices.Contains(ts, "call.started") {
+		t.Fatalf("the call reached the child: %v", ts)
+	}
+	_, err = leo.call("POST", "/v1/calls/"+k.ID+"/join", nil, nil)
+	errCode(t, err, "calls.not_allowed")
+	_, err = leo.tryCall(g.ID) // starting is joining when there is one
+	errCode(t, err, "calls.not_allowed")
+	arjun.hangUp(k.ID)
+
+	// Guardians and the trusted adult, both ways, alone or in a group.
+	for _, x := range []struct {
+		by, to *client
+		conv   string
+	}{{meera, leo, withM.ID}, {leo, meera, withM.ID}, {paati, leo, withP.ID}, {leo, paati, withP.ID}, {meera, leo, g.ID}} {
+		seq := x.to.seq()
+		k, err := x.by.tryCall(x.conv)
+		if err != nil {
+			t.Fatalf("%s calling %s: %+v", x.by.user.Addr, x.to.user.Addr, err)
+		}
+		if !slices.Contains(eventTypes(x.to, seq), "call.started") {
+			t.Fatalf("%s calling %s: no ring", x.by.user.Addr, x.to.user.Addr)
+		}
+		x.to.joinCall(k.ID)
+		x.by.hangUp(k.ID)
+	}
+	if got := root.kid(leo, "family", meera); got.Rules.Calls != "close" {
+		t.Fatalf("family only: calls %q", got.Rules.Calls)
+	}
+}
+
+// KD11 across servers: a chat hosted here and one hosted there.
+func TestKD11CallsAcrossServers(t *testing.T) {
+	a, _, _, bob := callPair(t)
+	root := a.login("root", "root-2")
+	meera, leo := a.user("meera"), a.user("leo")
+	root.kid(leo, "approved", meera)
+	person := func(always bool) {
+		t.Helper()
+		if err := meera.person(leo, map[string]any{"addr": "bob@b.example", "state": "approved", "always": always}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	person(false)
+	meera.quietNow(leo, false)
+	hosted, err := directTo(leo, "bob@b.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	far := bob.group("Band")
+	bob.must("PATCH", "/v1/conversations/"+far.ID, map[string]any{"federation": "on"}, nil)
+	bob.must("POST", "/v1/conversations/"+far.ID+"/members", map[string]any{"addr": "leo@a.example"}, nil)
+	eventually(t, "the band", func() bool { return listed(leo, far.ID) })
+	callsOffered(t, hosted.ID, leo, bob)
+	callsOffered(t, far.ID, leo, bob)
+
+	for _, rule := range []string{"close", "off"} {
+		meera.patchKid(leo, map[string]any{"calls": rule})
+		for _, conv := range []string{hosted.ID, far.ID} {
+			_, err := leo.tryCall(conv)
+			errCode(t, err, "calls.not_allowed")
+			leo.say(conv, "writing is fine, "+rule)
+		}
+		_, e := bob.tryCall(hosted.ID)
+		if e == nil || !strings.Contains(e.Msg, "They can't take calls right now") {
+			t.Fatalf("bob calling: %+v", e)
+		}
+		seq := leo.seq()
+		k := bob.startCall(far.ID, "audio").Call
+		time.Sleep(time.Second)
+		if ts := eventTypes(leo, seq); slices.Contains(ts, "call.started") {
+			t.Fatalf("a call from elsewhere rang: %v", ts)
+		}
+		_, err := leo.call("POST", "/v1/calls/"+k.ID+"/join", nil, nil)
+		errCode(t, err, "calls.not_allowed")
+		bob.hangUp(k.ID)
+	}
+
+	// Someone the child can always reach.
+	meera.patchKid(leo, map[string]any{"calls": "close"})
+	person(true)
+	for _, conv := range []string{hosted.ID, far.ID} {
+		for _, x := range [][2]*client{{leo, bob}, {bob, leo}} {
+			seq := x[1].seq()
+			var k store.Call
+			eventually(t, "a call", func() bool { c, err := x[0].tryCall(conv); k = c; return err == nil }) // once the last one is over there too
+			eventually(t, "a ring", func() bool { return slices.Contains(eventTypes(x[1], seq), "call.started") })
+			x[1].joinCall(k.ID)
+			x[0].hangUp(k.ID)
+		}
+	}
+}
+
+// KD11 on a phone line: calls out, passed on and coming in.
+func TestKD11PhoneLine(t *testing.T) {
+	l := newLineEnv(t)
+	dan := l.user("dan")
+	l.alice.kid(l.bob, "approved", l.charlie)
+	l.charlie.quietNow(l.bob, false)
+	l.allow(l.bob, 0)
+	if err := l.charlie.person(l.bob, map[string]any{"addr": friend, "state": "approved"}); err != nil {
+		t.Fatal(err)
+	}
+	conv := l.open(l.bob)
+	l.charlie.patchKid(l.bob, map[string]any{"calls": "close"})
+	_, err := l.bob.tryCall(conv.ID)
+	errCode(t, err, "calls.not_allowed")
+	k := l.answered()
+	_, err = l.alice.call("POST", "/v1/calls/"+k.ID+"/transfer", map[string]string{"to": "bob", "mode": "now"}, nil)
+	errCode(t, err, "calls.not_allowed")
+	l.alice.hangUp(k.ID)
+	if err := l.charlie.person(l.bob, map[string]any{"addr": friend, "state": "approved", "always": true}); err != nil {
+		t.Fatal(err)
+	}
+	if k, err = l.bob.tryCall(conv.ID); err != nil {
+		t.Fatalf("calling an always number: %+v", err)
+	}
+	l.bob.hangUp(k.ID)
+
+	// A child's own line: nobody rings, and voicemail can take it.
+	l.alice.must("PATCH", "/v1/admin/users/dan", map[string]any{"admin": true}, nil)
+	dan.must("PATCH", "/v1/admin/users/alice", map[string]any{"admin": false}, nil)
+	dan.kid(l.alice, "near_adult", l.charlie)
+	if k := l.incoming(); k.State != "ringing" {
+		t.Fatalf("before: %+v", k)
+	} else {
+		l.alice.must("POST", "/v1/calls/"+k.ID+"/decline", nil, nil)
+	}
+	l.charlie.patchKid(l.alice, map[string]any{"calls": "off"})
+	if k := l.incoming(); k.State != "ended" || k.EndReason == nil || *k.EndReason != "missed" {
+		t.Fatalf("with calls off: %+v", k)
+	}
 }

@@ -35,7 +35,7 @@ type ChildPerson struct {
 	Trusted   bool       `json:"trusted,omitempty"`
 	AskedBy   *Person    `json:"asked_by,omitempty"`
 	DecidedBy *Person    `json:"decided_by,omitempty"`
-	At        *time.Time `json:"at,omitempty"`
+	At        *time.Time `json:"at,omitempty"` // when a guardian decided
 }
 
 // ChildGroup is a group the guardians decided about.
@@ -98,7 +98,8 @@ type TrustRemoved struct {
 	At time.Time `json:"at"`
 }
 
-// Approval is one question for a child's guardians.
+// Approval is one question for a child's guardians: who, never what was
+// written, how much or when.
 type Approval struct {
 	Child   Person        `json:"child"`
 	Kind    string        `json:"kind"` // person | group | paused | trusted
@@ -106,8 +107,7 @@ type Approval struct {
 	Title   *string       `json:"title,omitempty"`
 	People  []RequestFrom `json:"people"`             // who has to be approved
 	AskedBy *Person       `json:"asked_by,omitempty"` // someone here who asked; absent: they wrote themselves
-	Count   int           `json:"count,omitempty"`    // messages waiting
-	At      time.Time     `json:"at"`
+	at      time.Time     // only to sort by
 }
 
 // maySee: a child's guardian, or an admin (who can read everything anyway).
@@ -249,9 +249,9 @@ func (s *Store) MarkChild(ctx context.Context, admin User, childAddr string, in 
 		return err
 	}
 	return s.policyTx(ctx, child.ID, child.Addr, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `INSERT INTO children (user_id, stage, new_people, group_people, paired, links, quiet_from, quiet_to, prior_reach)
-			SELECT id, $2, $3, $4, $5, $6, $7, $8, reach FROM users WHERE id=$1 ON CONFLICT DO NOTHING`,
-			child.ID, in.Stage, rules.NewPeople, rules.GroupPeople, rules.Paired, rules.Links, q.from, q.to)
+		tag, err := tx.Exec(ctx, `INSERT INTO children (user_id, stage, new_people, group_people, paired, links, calls, quiet_from, quiet_to, prior_reach)
+			SELECT id, $2, $3, $4, $5, $6, $7, $8, $9, reach FROM users WHERE id=$1 ON CONFLICT DO NOTHING`,
+			child.ID, in.Stage, rules.NewPeople, rules.GroupPeople, rules.Paired, rules.Links, rules.Calls, q.from, q.to)
 		if err != nil {
 			return err
 		}
@@ -319,8 +319,8 @@ func (s *Store) setStage(ctx context.Context, tx pgx.Tx, childID, by, stage stri
 	if !ok {
 		return herr.BadRequestf("stage is family, approved, groups or near_adult")
 	}
-	if _, err := tx.Exec(ctx, `UPDATE children SET stage=$2, new_people=$3, group_people=$4, paired=$5, links=$6 WHERE user_id=$1`,
-		childID, stage, rules.NewPeople, rules.GroupPeople, rules.Paired, rules.Links); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE children SET stage=$2, new_people=$3, group_people=$4, paired=$5, links=$6, calls=$7 WHERE user_id=$1`,
+		childID, stage, rules.NewPeople, rules.GroupPeople, rules.Paired, rules.Links, rules.Calls); err != nil {
 		return err
 	}
 	if _, was, _ := stageDefaults(old); sameQuiet(was, q.show()) {
@@ -358,6 +358,7 @@ type ChildUpdate struct {
 	GroupPeople *bool           `json:"group_people"`
 	Paired      *bool           `json:"paired"`
 	Links       *bool           `json:"links"`
+	Calls       *string         `json:"calls"`
 	Quiet       json.RawMessage `json:"quiet"`   // hours, or null for none
 	StayUp      *bool           `json:"stay_up"` // lift quiet hours until tonight's end
 	TimeZone    string          `json:"time_zone"`
@@ -372,6 +373,9 @@ func (s *Store) UpdateChild(ctx context.Context, by User, childAddr string, u Ch
 	if u.NewPeople != nil && !slices.Contains([]string{NewNobody, NewGuardians, NewChild}, *u.NewPeople) {
 		return herr.BadRequestf("new_people is nobody, guardians or child")
 	}
+	if u.Calls != nil && !slices.Contains([]string{CallsEveryone, CallsClose, CallsOff}, *u.Calls) {
+		return herr.BadRequestf("calls is everyone, close or off")
+	}
 	if err := s.keepTimeZone(ctx, u.TimeZone); err != nil {
 		return err
 	}
@@ -381,10 +385,12 @@ func (s *Store) UpdateChild(ctx context.Context, by User, childAddr string, u Ch
 				return err
 			}
 		}
-		if u.NewPeople != nil || u.GroupPeople != nil || u.Paired != nil || u.Links != nil {
+		if u.NewPeople != nil || u.GroupPeople != nil || u.Paired != nil || u.Links != nil || u.Calls != nil {
 			tag, err := tx.Exec(ctx, `UPDATE children SET new_people=coalesce($2, new_people), group_people=coalesce($3, group_people),
-				paired=coalesce($4, paired), links=coalesce($5, links) WHERE user_id=$1 AND (new_people, group_people, paired, links) IS DISTINCT FROM
-				(coalesce($2, new_people), coalesce($3, group_people), coalesce($4, paired), coalesce($5, links))`, id, u.NewPeople, u.GroupPeople, u.Paired, u.Links)
+				paired=coalesce($4, paired), links=coalesce($5, links), calls=coalesce($6, calls)
+				WHERE user_id=$1 AND (new_people, group_people, paired, links, calls) IS DISTINCT FROM
+				(coalesce($2, new_people), coalesce($3, group_people), coalesce($4, paired), coalesce($5, links), coalesce($6, calls))`,
+				id, u.NewPeople, u.GroupPeople, u.Paired, u.Links, u.Calls)
 			if err != nil {
 				return err
 			}
@@ -397,6 +403,9 @@ func (s *Store) UpdateChild(ctx context.Context, by User, childAddr string, u Ch
 				}
 				if u.NewPeople != nil {
 					data["new_people"] = *u.NewPeople
+				}
+				if u.Calls != nil {
+					data["calls"] = *u.Calls
 				}
 				if err := writeLog(ctx, tx, id, by.ID, "rules", data); err != nil {
 					return err
@@ -931,7 +940,7 @@ func (s *Store) childView(ctx context.Context, id, viewerID string) (*Child, err
 		ChildPerson
 		asked, decided *string
 	}
-	if rows, err = s.Pool.Query(ctx, `SELECT addr, name, network, state, always, trusted, asked_by, decided_by, coalesce(decided_at, asked_at) FROM child_people
+	if rows, err = s.Pool.Query(ctx, `SELECT addr, name, network, state, always, trusted, asked_by, decided_by, decided_at FROM child_people
 		WHERE child_id=$1 ORDER BY trusted DESC, lower(coalesce(nullif(name, ''), addr))`, id); err != nil {
 		return nil, err
 	}
@@ -1062,7 +1071,7 @@ func (s *Store) Approvals(ctx context.Context, viewer User) ([]Approval, error) 
 		}
 		out = append(out, list...)
 	}
-	slices.SortStableFunc(out, func(a, b Approval) int { return b.At.Compare(a.At) })
+	slices.SortStableFunc(out, func(a, b Approval) int { return b.at.Compare(a.at) })
 	return out, nil
 }
 
@@ -1072,8 +1081,7 @@ func (s *Store) approvalsOf(ctx context.Context, childID string) ([]Approval, er
 		return nil, err
 	}
 	child := *personOf(ctx, s.Pool, &childID)
-	rows, err := s.Pool.Query(ctx, `SELECT c.id, c.type, c.title, mb.guarded, mb.held_at, coalesce(mb.held_by, ''),
-		(SELECT count(*) FROM messages m WHERE m.conv_id = c.id AND m.seq >= mb.joined_seq AND NOT m.deleted AND mb.guarded='first')
+	rows, err := s.Pool.Query(ctx, `SELECT c.id, c.type, c.title, mb.guarded, mb.held_at, coalesce(mb.held_by, '')
 		FROM members mb JOIN conversations c ON c.id = mb.conv_id
 		WHERE mb.user_id=$1 AND mb.left_seq IS NULL AND mb.hold='request' AND mb.guarded IS NOT NULL ORDER BY mb.held_at DESC`, childID)
 	if err != nil {
@@ -1085,8 +1093,7 @@ func (s *Store) approvalsOf(ctx context.Context, childID string) ([]Approval, er
 	}
 	held, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
 		var x row
-		err := r.Scan(&x.Conv, &x.typ, &x.Title, &x.guarded, &x.At, &x.by, &x.Count)
-		x.At = x.At.UTC()
+		err := r.Scan(&x.Conv, &x.typ, &x.Title, &x.guarded, &x.at, &x.by)
 		return x, err
 	})
 	if err != nil {
@@ -1153,7 +1160,7 @@ func (s *Store) approvalsOf(ctx context.Context, childID string) ([]Approval, er
 	}
 	for _, x := range asks {
 		if !listed[x.f.Addr] {
-			out = append(out, Approval{Child: child, Kind: "person", People: []RequestFrom{x.f}, AskedBy: localOnly(personOf(ctx, s.Pool, x.by)), At: x.at.UTC()})
+			out = append(out, Approval{Child: child, Kind: "person", People: []RequestFrom{x.f}, AskedBy: localOnly(personOf(ctx, s.Pool, x.by)), at: x.at})
 		}
 	}
 	rows, err = s.Pool.Query(ctx, `SELECT addr, name, network, asked_at FROM child_trust_asks WHERE child_id=$1 AND refused_at IS NULL ORDER BY asked_at DESC`, childID)
@@ -1169,7 +1176,7 @@ func (s *Store) approvalsOf(ctx context.Context, childID string) ([]Approval, er
 		return nil, err
 	}
 	for _, x := range trust {
-		out = append(out, Approval{Child: child, Kind: "trusted", People: []RequestFrom{x.f}, AskedBy: &child, At: x.at.UTC()})
+		out = append(out, Approval{Child: child, Kind: "trusted", People: []RequestFrom{x.f}, AskedBy: &child, at: x.at})
 	}
 	return out, nil
 }

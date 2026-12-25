@@ -513,6 +513,10 @@ func (ss *session) toRemoteMessage(el *Element, to jid) {
 		ss.msgErr(el, "cancel", "not-allowed", reachClosedText)
 		return
 	}
+	if el.ChildNS(nsJMI) != nil && !s.st.CallsOpen(ss.ctx, ss.user.ID) { // a call past this server (spec §6.13)
+		ss.msgErr(el, "cancel", "not-allowed", callsClosedText)
+		return
+	}
 	ss.noteRemote(to)
 	if !direct {
 		s.sendRemote(el)

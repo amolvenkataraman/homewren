@@ -16,7 +16,7 @@ export interface Person {
 
 export interface ChildPerson extends Person {
   state: 'asked' | 'approved' | 'later' | 'blocked'
-  /** Quiet hours don't stop them. */
+  /** Always reachable: quiet hours don't stop them, and calls stay open to them unless calls are off. */
   always?: boolean
   /** Quiet hours, stages and blocks don't touch them; a guardian can only take them away openly. */
   trusted?: boolean
@@ -30,7 +30,11 @@ export interface ChildRules {
   group_people: boolean
   paired: boolean
   links: boolean
+  /** Who they may have calls with; guardians and trusted adults always. */
+  calls: CallRule
 }
+
+export type CallRule = 'everyone' | 'close' | 'off'
 
 export interface QuietTimes {
   from: string
@@ -74,8 +78,6 @@ export interface Approval {
   title?: string | null
   people: Person[]
   asked_by?: Person
-  count?: number
-  at: string
 }
 
 export const STAGES: { stage: Stage; name: string; text: string }[] = [
@@ -83,6 +85,12 @@ export const STAGES: { stage: Stage; name: string; text: string }[] = [
   { stage: 'approved', name: 'Approved contacts', text: 'Everyone new waits for a guardian.' },
   { stage: 'groups', name: 'Friends of approved groups', text: 'Also people from groups you approved.' },
   { stage: 'near_adult', name: 'Near-adult', text: 'They decide for themselves. No quiet hours.' },
+]
+
+export const CALLS: { calls: CallRule; name: string }[] = [
+  { calls: 'everyone', name: 'Everyone they can write to' },
+  { calls: 'close', name: 'Home and always reachable' },
+  { calls: 'off', name: 'Off' },
 ]
 
 export const stageName = (s: Stage | string) => STAGES.find((x) => x.stage === s)?.name || s
@@ -130,6 +138,20 @@ export function quietStops(c: Child | null, others: string[]): boolean {
 }
 const bare = (a: string) => displayAddr(a.toLowerCase())
 
+/** A member as the child's settings write them: people at home by their name alone. */
+export const memberKey = (m: CallMember) => (atHome(m) ? bare(m.addr).split('@')[0] : bare(m.addr))
+type CallMember = { addr: string; network?: string; bridged?: unknown; kind?: string }
+const atHome = (m: CallMember) => !m.network && !m.bridged
+
+/** May the child start a call with these others? The server decides; this only picks what to show. */
+export function callsStop(c: Child | null, others: CallMember[]): boolean {
+  if (!c || c.rules.calls === 'everyone') return false
+  const close = c.rules.calls === 'close'
+  const free = new Set(c.guardians.map((p) => bare(p.addr)))
+  for (const p of c.people) if (p.trusted || (close && p.always)) free.add(bare(p.addr))
+  return others.some((m) => m.kind !== 'bot' && !(close && atHome(m)) && !free.has(memberKey(m)))
+}
+
 /** What an approval asks, in one line. */
 export function approvalText(a: Approval): string {
   const child = nameOf(a.child)
@@ -140,8 +162,7 @@ export function approvalText(a: Approval): string {
   if (a.kind === 'paused') return `${some} joined ${a.title || 'a group'} that ${child} is in. It's hidden from ${child} until you answer.`
   if (a.asked_by && a.asked_by.addr !== a.child.addr) return `${nameOf(a.asked_by)} wants to add ${some} to a group with ${child}`
   if (a.asked_by) return `${child} wants to chat with ${some}`
-  const n = a.count || 0
-  return `${some} wants to chat with ${child}` + (n ? ` and sent ${n === 1 ? 'a message' : n + ' messages'}` : '')
+  return `${some} wants to chat with ${child}`
 }
 
 /** The rules a stage or a guardian set, as the child reads them. */
@@ -155,6 +176,8 @@ export function ruleLines(c: Child): string[] {
     if (c.rules.group_people) out.push(`People from groups ${g} approved can write to you.`)
     if (c.rules.paired) out.push('People on servers paired with ours can write to you.')
   }
+  if (c.rules.calls === 'close') out.push('You can have calls with people at home and people you can always reach.')
+  if (c.rules.calls === 'off') out.push(`Calls are off, except with ${orList([...c.guardians, ...c.people.filter((p) => p.trusted)].map(nameOf), 'and')}.`)
   out.push(c.rules.links ? 'You can connect bots and other networks.' : 'Bots and other networks are off for your account.')
   return out
 }
@@ -184,6 +207,7 @@ export function logText(l: ChildLog): string {
       if ('group_people' in d) out.push(`people from approved groups ${d.group_people ? 'allowed' : 'not allowed'}`)
       if ('paired' in d) out.push(`paired servers ${d.paired ? 'allowed' : 'not allowed'}`)
       if ('links' in d) out.push(`bots and other networks ${d.links ? 'allowed' : 'not allowed'}`)
+      if (d.calls) out.push(({ everyone: 'calls with everyone they can write to', close: 'calls only at home and with people always reachable', off: 'calls off' } as Record<string, string>)[s(d.calls)] || '')
       return `changed the rules: ${out.join(', ')}`
     }
     case 'group':
@@ -195,7 +219,7 @@ export function logText(l: ChildLog): string {
     case 'person':
       if (d.state === 'forgotten') return `removed ${who}`
       if (d.trusted) return `added ${who} as a trusted adult`
-      return `${verdict(s(d.state))} ${who}` + (d.always ? ', also in quiet hours' : '')
+      return `${verdict(s(d.state))} ${who}` + (d.always ? ', always reachable' : '')
   }
   return l.what
 }

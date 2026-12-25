@@ -83,6 +83,10 @@ func (ss *session) handleIQ(iq *Element) {
 			ss.iqErr(iq, "cancel", "not-allowed", reachClosedText)
 			return
 		}
+		if q.NS() == nsJingle && !s.st.CallsOpen(ss.ctx, ss.user.ID) { // app to app, past this server (spec §6.13)
+			ss.iqErr(iq, "cancel", "not-allowed", callsClosedText)
+			return
+		}
 		ss.noteRemote(to)
 		s.sendRemote(iq)
 		return

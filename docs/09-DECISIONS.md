@@ -3,11 +3,12 @@
 Changes to the original handoff, with the reason for each. Newest first. The feasibility review is at https://claude.ai/artifact/7igV76qfR4GV5e3FSG9vQC (private until shared).
 
 ## 2026-12-25: children's accounts (proposed)
-Built overnight from the roadmap's "Next", for the owner to look at. Spec §6.13; migrations 0050 and 0051; `internal/store/children.go` (the policy), `quiet.go`, `guardians.go`; `web/src/components/Children.tsx`. Tests KD1 to KD10.
+Built overnight from the roadmap's "Next", for the owner to look at. Spec §6.13; migrations 0050 to 0052; `internal/store/children.go` (the policy), `quiet.go`, `guardians.go`; `web/src/components/Children.tsx`. Tests KD1 to KD11.
 - **One place decides.** The policy sits where reach already was (`partyOf.judge` in the store), so every network goes through it. Someone new waits as a held membership, like a request, but only the guardians see it.
 - **Only one address leaves the house after a yes.** The child's server asks no other server about someone until a guardian approved them.
 - **A group on another server can add someone we can't stop.** It is hidden from the child until the guardians answer, instead of left for good.
 - **Approvals never show what was written.** Who and what are separate things, and a stranger's name is the most a child or guardian needs.
+- **Restrictions, never logging or monitoring** (the rule of 2026-12-15). Checked against it: guardians see no message, no time and no count. Approvals used to say "sent 2 messages" and when someone wrote; both are gone from the API too. Nothing about the child's activity is recorded: the log holds changes to the settings, and the child reads the same one.
 - **"Emergencies" are people, not numbers.** The server can't call emergency numbers (spec §10.11), so quiet hours never stop guardians, the trusted adult and people marked "always", and a guardian can lift them for the night.
 - **Quiet hours use the household's time zone,** a new server setting taken from the first guardian's browser.
 
@@ -20,6 +21,7 @@ Choices for the owner (**proposed**, each easy to change):
   - K6. The stages' hours (20:00, 21:00, 22:00, none) are guesses.
   - K7. Marking an account hides its chats with people from outside until they are approved. Nothing is deleted.
   - K8. A grown-up's bot that reaches no other host is allowed; others need approval.
+  - K9. Calls have a setting of their own: everyone the child may write to, home and always reachable people, or off. Guardians and the trusted adult always get through. It starts at "home and always reachable" for family only, and at "everyone" for the other stages. A group call is judged by everyone in the group, as anyone in it may join, unless a guardian or the trusted adult started it.
 - **Not covered:** what a child writes in another network's own app (a bridge relays it after it was sent); a second account on someone else's server; the Android app, which shows the refusals as text but has no screens for this. The spec artifact wasn't republished.
 
 ## 2026-12-24: full review of the web app and the server (owner)

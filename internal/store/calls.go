@@ -454,13 +454,13 @@ func (s *Store) StartCall(ctx context.Context, me User, deviceID, convID, kind, 
 		if err == nil {
 			return s.updateCall(ctx, tx, live, res, func(k *callRow) error {
 				res.Addr = s.addr(me.Addr, k.Fed)
-				if err := s.joinQuiet(ctx, tx, me.ID, k.Conv, k.ID, k.CallerID); err != nil {
+				if err := s.childJoins(ctx, tx, me.ID, k.Conv, k.ID, k.CallerID); err != nil {
 					return err
 				}
 				return joinCall(k, me.ID, res)
 			})
 		}
-		if err := s.checkQuiet(ctx, tx, me.ID, convID); err != nil { // spec §6.13
+		if err := s.checkCall(ctx, tx, me.ID, convID); err != nil { // spec §6.13
 			return err
 		}
 		var br *bridgeCall
@@ -541,7 +541,7 @@ func joinCall(k *callRow, userID string, res *CallResult) error {
 func (s *Store) JoinCall(ctx context.Context, me User, callID string) (*CallResult, error) {
 	return s.withCall(ctx, callID, me.ID, func(tx pgx.Tx, k *callRow, _ string, res *CallResult) error {
 		res.Addr = s.addr(me.Addr, k.Fed)
-		if err := s.joinQuiet(ctx, tx, me.ID, k.Conv, k.ID, k.CallerID); err != nil {
+		if err := s.childJoins(ctx, tx, me.ID, k.Conv, k.ID, k.CallerID); err != nil {
 			return err
 		}
 		return joinCall(k, me.ID, res)

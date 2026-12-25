@@ -3,7 +3,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { alwaysReachable, approvalText, clock, logText, orList, quietStops, quietText, ruleLines, type Approval, type Child } from '../src/lib/children.ts'
+import { alwaysReachable, approvalText, callsStop, clock, logText, orList, quietStops, quietText, ruleLines, type Approval, type Child } from '../src/lib/children.ts'
 
 const meera = { addr: 'meera', display_name: 'Meera' }
 const leo = { addr: 'leo', display_name: 'Leo' }
@@ -11,7 +11,7 @@ const dave = { addr: 'dave@d.example', display_name: 'Dave', network: 'hcp' }
 const child = (extra: Partial<Child> = {}): Child => ({
   ...leo,
   stage: 'approved',
-  rules: { new_people: 'guardians', group_people: false, paired: false, links: false },
+  rules: { new_people: 'guardians', group_people: false, paired: false, links: false, calls: 'everyone' },
   quiet: { hours: { from: '21:00', to: '07:00' }, time_zone: 'UTC', now: true, until: '2026-12-25T07:00:00Z' },
   guardians: [meera],
   mine: true,
@@ -21,7 +21,7 @@ const child = (extra: Partial<Child> = {}): Child => ({
   log: [],
   ...extra,
 })
-const ask = (extra: Partial<Approval>): Approval => ({ child: leo, kind: 'person', people: [dave], at: '2026-12-25T07:00:00Z', ...extra })
+const ask = (extra: Partial<Approval>): Approval => ({ child: leo, kind: 'person', people: [dave], ...extra })
 
 test('names in a sentence', () => {
   assert.equal(orList([]), 'an admin')
@@ -47,8 +47,31 @@ test('quiet hours stop a chat unless everyone in it is always reachable', () => 
   assert.equal(quietStops(null, ['arjun']), false)
 })
 
+test('calls: everyone, people close to the child, or nobody; guardians and trusted adults always', () => {
+  const kid = (calls: Child['rules']['calls']) =>
+    child({
+      rules: { ...child().rules, calls },
+      people: [
+        { ...dave, state: 'approved' },
+        { addr: 'aunt@x.example', display_name: 'Aunt', state: 'approved', always: true },
+        { addr: 'coach@x.example', display_name: 'Coach', state: 'approved', trusted: true },
+      ],
+    })
+  const at = (addr: string, network = 'hcp') => ({ addr, network })
+  const home = [{ addr: 'meera@a.example' }, { addr: 'arjun' }]
+  assert.equal(callsStop(null, [at(dave.addr)]), false)
+  assert.equal(callsStop(kid('everyone'), [at(dave.addr)]), false)
+  assert.equal(callsStop(kid('close'), [at(dave.addr)]), true)
+  assert.equal(callsStop(kid('close'), [...home, at('xmpp:aunt@x.example', 'xmpp')]), false)
+  assert.equal(callsStop(kid('close'), [...home, at(dave.addr)]), true)
+  assert.equal(callsStop(kid('off'), home), true)
+  assert.equal(callsStop(kid('off'), [at('aunt@x.example')]), true)
+  assert.equal(callsStop(kid('off'), [home[0], at('coach@x.example'), { addr: 'helper', kind: 'bot' }]), false)
+  assert.ok(ruleLines(kid('off')).includes('Calls are off, except with Meera and Coach.'))
+})
+
 test('approvals say who asks and never what was written', () => {
-  assert.equal(approvalText(ask({ count: 2 })), 'Dave wants to chat with Leo and sent 2 messages')
+  assert.equal(approvalText(ask({})), 'Dave wants to chat with Leo')
   assert.equal(approvalText(ask({ asked_by: leo })), 'Leo wants to chat with Dave')
   assert.equal(approvalText(ask({ asked_by: { addr: 'arjun', display_name: 'Arjun' } })), 'Arjun wants to add Dave to a group with Leo')
   assert.equal(approvalText(ask({ kind: 'group', title: 'Chess' })), 'Leo was added to Chess with Dave')
@@ -58,17 +81,18 @@ test('approvals say who asks and never what was written', () => {
 
 test('the child reads who decides', () => {
   assert.ok(ruleLines(child()).some((x) => x.includes('Meera has to say yes')))
-  assert.ok(ruleLines(child({ rules: { new_people: 'child', group_people: true, paired: true, links: true } })).includes('You decide yourself who from outside can write to you.'))
+  assert.ok(ruleLines(child({ rules: { new_people: 'child', group_people: true, paired: true, links: true, calls: 'everyone' } })).includes('You decide yourself who from outside can write to you.'))
 })
 
 test('the log in words', () => {
   const l = (what: string, data: Record<string, unknown>) => logText({ at: '', by: meera, what, data })
   assert.equal(l('stage', { stage: 'groups' }), 'chose Friends of approved groups')
   assert.equal(l('person', { addr: 'xmpp:dave@d.example', name: '', state: 'blocked' }), 'blocked dave@d.example')
-  assert.equal(l('person', { addr: 'arjun', name: 'Arjun', state: 'approved', always: true }), 'approved Arjun, also in quiet hours')
+  assert.equal(l('person', { addr: 'arjun', name: 'Arjun', state: 'approved', always: true }), 'approved Arjun, always reachable')
   assert.equal(l('person', { state: 'later' }), 'said not now to someone')
   assert.equal(l('quiet', { quiet: null }), 'turned quiet hours off')
   assert.equal(l('untrusted', { addr: 'anu@d.example', name: 'Anu', state: 'blocked' }), 'removed Anu as a trusted adult, and blocked them')
   assert.equal(l('untrusted', { addr: 'paati', name: 'Paati' }), 'removed Paati as a trusted adult')
+  assert.equal(l('rules', { calls: 'off' }), 'changed the rules: calls off')
   assert.equal(l('something_new', {}), 'something_new')
 })

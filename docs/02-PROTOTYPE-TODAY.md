@@ -245,6 +245,7 @@ Children's accounts (spec §6.13; `internal/api/children_test.go`, `internal/xmp
 - **KD8. Trusted adult:** no ordinary setting blocks or silences them, by any route; a guardian or admin removes them at once by a separate request; the child is told who and when, whatever changes later, and can ask for someone else.
 - **KD9. Existing chats** are hidden, asked about and come back whole.
 - **KD10. A shared phone line:** a child calls, and is passed, only approved numbers.
+- **KD11. Calls** with everyone, only home and always reachable people, or off: starting, ringing and joining, here, across servers, over XMPP and on a phone line. Guardians and the trusted adult always get through, and messages aren't affected.
 
 ## Definition of done
 All acceptance tests pass, `go vet` and `go test ./...` are clean, `docker compose up` (or `podman-compose up` on the dev laptop) starts a working server from scratch, and the README says how to run it.

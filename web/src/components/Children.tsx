@@ -10,6 +10,7 @@ import { api } from '../lib/api'
 import { S, refreshChildren, useStore } from '../lib/store'
 import {
   STAGES,
+  CALLS,
   alwaysReachable,
   approvalText,
   clock,
@@ -100,7 +101,6 @@ function ApprovalRow({ a }: { a: Approval }) {
               </li>
             ))}
           </ul>
-          <p className="mt-0.5 text-xs text-muted">{fmtListTime(a.at)}</p>
         </div>
       </div>
       <div className="mt-3 flex flex-wrap justify-end gap-2">
@@ -187,7 +187,6 @@ function ChildSettings({ c }: { c: Child }) {
     }
   }
   const patch = (body: Record<string, unknown>) => send('PATCH', '', body)
-  const custom = c.rules.new_people !== 'child' || c.stage === 'near_adult'
   return (
     <>
       {waiting.length > 0 && (
@@ -209,17 +208,28 @@ function ChildSettings({ c }: { c: Child }) {
             </label>
           ))}
         </div>
-        {custom && (
-          <div className="mt-3 divide-y divide-line rounded-xl border border-line">
-            {c.stage !== 'near_adult' && (
-              <Toggle on={c.rules.group_people} disabled={busy} onChange={(v) => patch({ group_people: v })} label="People from groups you approved" text="They can write, and new people in those groups are fine." />
-            )}
-            {c.stage !== 'near_adult' && (
-              <Toggle on={c.rules.paired} disabled={busy} onChange={(v) => patch({ paired: v })} label="Everyone on paired servers" text="Servers your admin paired with this one." />
-            )}
-            <Toggle on={c.rules.links} disabled={busy} onChange={(v) => patch({ links: v })} label="Bots and other networks" text={`Let ${name} connect Matrix and others. New people there still follow the rules above.`} />
-          </div>
-        )}
+        <div className="mt-3 divide-y divide-line rounded-xl border border-line">
+          {c.stage !== 'near_adult' && (
+            <Toggle on={c.rules.group_people} disabled={busy} onChange={(v) => patch({ group_people: v })} label="People from groups you approved" text="They can write, and new people in those groups are fine." />
+          )}
+          {c.stage !== 'near_adult' && (
+            <Toggle on={c.rules.paired} disabled={busy} onChange={(v) => patch({ paired: v })} label="Everyone on paired servers" text="Servers your admin paired with this one." />
+          )}
+          <Toggle on={c.rules.links} disabled={busy} onChange={(v) => patch({ links: v })} label="Bots and other networks" text={`Let ${name} connect Matrix and others. New people there still follow the rules above.`} />
+          <label className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+            <span className="min-w-0 flex-1 basis-48">
+              <span className="block text-sm font-medium">Calls</span>
+              <span className="block text-xs text-muted">Guardians and the trusted adult can always call.</span>
+            </span>
+            <select className="ml-auto min-h-10 max-w-full rounded-lg border border-line bg-bg px-2 !text-sm text-fg" value={c.rules.calls} disabled={busy} onChange={(e) => patch({ calls: e.target.value })}>
+              {CALLS.map((x) => (
+                <option key={x.calls} value={x.calls}>
+                  {x.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </Section>
       <Section title="Quiet hours">
         <QuietHours c={c} busy={busy} patch={patch} />
@@ -433,7 +443,7 @@ function PersonRow({ p, busy, send, child }: { p: ChildPerson; busy: boolean; se
         >
           {p.state === 'later' && <option value="later">{STATE_TEXT.later}</option>}
           {!home && <option value="approved">{STATE_TEXT.approved}</option>}
-          <option value="always">Also in quiet hours</option>
+          <option value="always">Always reachable</option>
           {!home && <option value="blocked">{STATE_TEXT.blocked}</option>}
           <option value="forget">Remove from list</option>
         </select>
@@ -642,7 +652,7 @@ function MyRules({ c }: { c: Child }) {
           <div className="text-sm">{c.quiet.hours ? <QuietLines q={c.quiet.hours} /> : 'You have none.'}</div>
           {c.quiet.hours && (
             <p className="mt-1 text-sm text-muted">
-              {c.quiet.off_until ? `Lifted until ${clock(c.quiet.off_until, c.quiet.time_zone)}. ` : ''}
+              {c.quiet.off_until ? `Lifted until ${clock(c.quiet.off_until, c.quiet.time_zone).replace(/\.$/, '')}. ` : ''}
               You can't send then and nothing rings. Messages wait for you. You can always reach {orList(alwaysReachable(c).map(nameOf), 'and')}.
             </p>
           )}

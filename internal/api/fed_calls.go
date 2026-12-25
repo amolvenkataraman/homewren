@@ -324,14 +324,14 @@ func (s *Server) forwardCall(w http.ResponseWriter, r *http.Request, host, convI
 			fail(err)
 			return
 		}
-		if err := s.st.CheckQuiet(ctx, p.User.ID, convID); err != nil { // spec §6.13
+		if err := s.st.CheckCall(ctx, p.User.ID, convID); err != nil { // spec §6.13
 			fail(err)
 			return
 		}
 		s.st.ExpectFedCall(convID, p.User.ID)
 		req.Op, req.Kind, req.Call = "call_start", in.Kind, ""
 	case "POST /v1/calls/{id}/join":
-		if err := s.st.JoinQuiet(ctx, p.User.ID, req.Call); err != nil {
+		if err := s.st.ChildJoins(ctx, p.User.ID, req.Call); err != nil {
 			fail(err)
 			return
 		}

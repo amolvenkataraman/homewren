@@ -83,4 +83,6 @@ func (s *Server) farOK(ctx context.Context, userID string, to jid) bool {
 	return err == nil && ok && to.local != ""
 }
 
+const callsClosedText = "Your guardians limit your calls, so they only work inside your own server's conversations."
+
 const reachClosedText = "Your account can only talk to people on this server or on paired servers."

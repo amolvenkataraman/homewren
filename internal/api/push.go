@@ -28,6 +28,7 @@ type pushJob struct {
 	conv    string
 	users   []string // instead of conv: these people (children.go)
 	by      string   // who it is from: a child's quiet hours let some people through
+	call    bool     // a call's, not a message's
 	filter  store.PushFilter
 	payload []byte
 	opts    push.Options
@@ -53,7 +54,7 @@ func (s *Server) queueCallPush(c *store.Call, typ, caller string, f store.PushFi
 		p["kind"] = c.Kind
 	}
 	payload, _ := json.Marshal(p)
-	s.queuePush(pushJob{conv: c.Conv, by: caller, filter: f, payload: payload,
+	s.queuePush(pushJob{conv: c.Conv, by: caller, call: true, filter: f, payload: payload,
 		opts: push.Options{Topic: push.Topic(c.ID), TTL: callRingTTL, Urgency: "high"}})
 }
 
@@ -104,12 +105,13 @@ func (s *Server) deliver(ctx context.Context, j pushJob) {
 		return
 	}
 	if j.conv != "" && s.st.HasChildren() {
-		// A child's phone stays asleep in quiet hours (spec §6.13).
+		// A child's phone stays asleep in quiet hours, and for calls
+		// that aren't for them (spec §6.13).
 		var who []string
 		for _, t := range ts {
 			who = append(who, t.UserID)
 		}
-		hushed := s.st.Hushed(ctx, j.conv, j.by, who)
+		hushed := s.st.Hushed(ctx, j.conv, j.by, j.call, who)
 		ts = slices.DeleteFunc(ts, func(t store.PushTarget) bool { return slices.Contains(hushed, t.UserID) })
 	}
 	var wg sync.WaitGroup

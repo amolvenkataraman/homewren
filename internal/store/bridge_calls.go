@@ -676,10 +676,10 @@ func (s *Store) BridgeStartCall(ctx context.Context, b *Bridge, convID, line str
 	if remote == "" {
 		return nil, herr.BadRequestf("a bridge carries calls only in its direct portals")
 	}
-	if _, quiet, err := s.quietFor(ctx, s.Pool, b.OwnerID, convID, remote); err != nil {
+	if x, err := s.callStopFor(ctx, s.Pool, b.OwnerID, convID, remote); err != nil {
 		return nil, err
-	} else if quiet {
-		missed = true // a child's quiet hours: logged, and voicemail takes it
+	} else if x.yes() {
+		missed = true // a child's quiet hours or calls setting: voicemail takes it
 	}
 	var res *CallResult
 	err = s.inConvTx(ctx, convID, "", func(tx pgx.Tx, _ string) error {
