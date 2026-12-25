@@ -8,6 +8,7 @@ Each has a test that failed before.
   - **No history id in the protocol.** The counter jumps past everything it can have given out and the jump is remembered, so the position apps and servers already send says which history it is from. Apps and paired servers that aren't updated benefit too.
   - **A restored dump is noticed by itself:** the database notes which tables it lives in, and a dump put back lives in new ones. A disk snapshot looks unchanged from inside, so there an admin runs `hcpd new-history`. Until then both servers show and log the error.
   - **Proposed: a paired server keeps the messages its partner lost.** They may be the only copy. The alternative is to delete them there too, so both sides look the same.
+- **`docker compose up` builds the server again.** The Dockerfile didn't copy `third_party/` and `spec/`; a test now compares it with what the build needs. `/data` also belongs to hcpd's own user there.
 
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.
