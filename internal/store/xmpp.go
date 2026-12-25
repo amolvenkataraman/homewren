@@ -21,34 +21,47 @@ import (
 // React like any other client's.
 
 // XMPPDevice returns the HCP device of a user's XMPP resource, creating it on
-// first use (or again after it was revoked). tokenHash is stored for the new
-// device; XMPP sessions never use it, but devices need one.
-func (s *Store) XMPPDevice(ctx context.Context, userID, resource string, tokenHash []byte) (string, error) {
+// first use (or again after it was revoked). hash is the password hash the
+// connection signed in against, as for CreateDevice. tokenHash is stored for
+// the new device; XMPP sessions never use it, but devices need one.
+func (s *Store) XMPPDevice(ctx context.Context, userID, hash, resource string, tokenHash []byte) (string, error) {
 	var dev string
-	err := s.Pool.QueryRow(ctx, `SELECT d.id FROM xmpp_resources x JOIN devices d ON d.id = x.device_id
-		WHERE x.user_id=$1 AND x.resource=$2 AND d.revoked_at IS NULL`, userID, resource).Scan(&dev)
-	if err == nil {
-		_, err = s.Pool.Exec(ctx, `UPDATE devices SET last_seen=now() WHERE id=$1`, dev)
-		return dev, err
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", err
-	}
-	name := "XMPP: " + resource
-	if utf8.RuneCountInString(name) > 100 {
-		name = string([]rune(name)[:100])
-	}
-	dev = ids.New(ids.Device)
-	err = s.inTx(ctx, func(tx pgx.Tx) error {
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if err := stillValid(ctx, tx, userID, hash); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `SELECT d.id FROM xmpp_resources x JOIN devices d ON d.id = x.device_id
+			WHERE x.user_id=$1 AND x.resource=$2 AND d.revoked_at IS NULL`, userID, resource).Scan(&dev)
+		if err == nil {
+			_, err = tx.Exec(ctx, `UPDATE devices SET last_seen=now() WHERE id=$1`, dev)
+			return err
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		name := "XMPP: " + resource
+		if utf8.RuneCountInString(name) > 100 {
+			name = string([]rune(name)[:100])
+		}
+		dev = ids.New(ids.Device)
 		if _, err := tx.Exec(ctx, `INSERT INTO devices (id, user_id, name, token_hash, last_seen) VALUES ($1, $2, $3, $4, now())`,
 			dev, userID, name, tokenHash); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO xmpp_resources (user_id, resource, device_id) VALUES ($1, $2, $3)
+		_, err = tx.Exec(ctx, `INSERT INTO xmpp_resources (user_id, resource, device_id) VALUES ($1, $2, $3)
 			ON CONFLICT (user_id, resource) DO UPDATE SET device_id = EXCLUDED.device_id`, userID, resource, dev)
 		return err
 	})
 	return dev, err
+}
+
+// SignInValid reports whether a password check against hash still stands.
+func (s *Store) SignInValid(ctx context.Context, userID, hash string) (bool, error) {
+	err := s.inTx(ctx, func(tx pgx.Tx) error { return stillValid(ctx, tx, userID, hash) })
+	if herr.As(err) != nil {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // DeviceActive reports whether a device exists and is not revoked.

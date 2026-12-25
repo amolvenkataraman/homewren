@@ -145,7 +145,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, err)
 		return
 	}
-	dev, err := s.st.CreateDevice(r.Context(), u.ID, name, th, req.Platform)
+	dev, err := s.st.CreateDevice(r.Context(), u.ID, hash, name, th, req.Platform)
 	if err != nil {
 		herr.Write(w, err)
 		return

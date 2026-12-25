@@ -30,11 +30,12 @@ type xconn struct {
 	wmu    sync.Mutex
 	closed bool
 	user   *store.User // after SASL
+	hash   string      // the password hash it signed in against
 
 	peerID   string   // outgoing server streams: the peer's stream id (for dialback)
 	features *Element // and its features
 
-	deadline time.Time // before authentication: when the connection's time is up (Config.PreAuthTime)
+	deadline time.Time // before a session: when the connection's time is up (Config.PreAuthTime)
 }
 
 // preAuth starts the connection's pre-authentication budget: it must
@@ -115,7 +116,7 @@ func (c *xconn) next() (*Element, error) {
 		case errors.Is(err, errTooBig):
 			c.streamError("policy-violation", "stanza too large")
 		case pre && errors.As(err, &ne) && ne.Timeout():
-			c.streamError("connection-timeout", "authenticate sooner")
+			c.streamError("connection-timeout", "sign in sooner")
 		}
 	}
 	return el, err
@@ -253,13 +254,18 @@ func (c *xconn) negotiate(ctx context.Context) error {
 			if ss == nil {
 				continue
 			}
+			c.authed()
 			ss.serve(c)
 			return nil
 		case el.NS() == nsSM && el.Name() == "resume":
-			ss := c.resume(el)
+			ss, err := c.resume(ctx, el)
+			if err != nil {
+				return err
+			}
 			if ss == nil {
 				continue
 			}
+			c.authed()
 			ss.serve(c)
 			return nil
 		case el.NS() == nsSM && el.Name() == "enable":
@@ -358,8 +364,8 @@ func (c *xconn) sasl(ctx context.Context, el *Element) (bool, error) {
 		return fail("account-disabled", "this account is disabled")
 	}
 	s.backoff.Success(lp)
-	c.user = &u
-	c.authed()
+	c.user, c.hash = &u, hash
+	c.preAuth() // the same time again to bind or resume: nothing can revoke it until then
 	return true, c.writeString(`<success xmlns="` + nsSASL + `"/>`)
 }
 
@@ -373,7 +379,10 @@ func (c *xconn) bind(ctx context.Context, el *Element) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	dev, err := c.srv.st.XMPPDevice(ctx, c.user.ID, res, th)
+	dev, err := c.srv.st.XMPPDevice(ctx, c.user.ID, c.hash, res, th)
+	if herr.As(err) != nil {
+		return nil, c.signedOut()
+	}
 	if err != nil {
 		c.write(iqError(el, "wait", "internal-server-error", "").Bytes())
 		return nil, nil
@@ -390,24 +399,43 @@ func (c *xconn) bind(ctx context.Context, el *Element) (*session, error) {
 		return nil, err
 	}
 	ss.start(ctx, c)
+	// Revoked between the device and its subscription: nothing would close it.
+	if ok, err := c.srv.st.DeviceActive(ctx, dev); err == nil && !ok {
+		ss.end("not-authorized", "this session was signed out")
+		return nil, errSignedOut
+	}
 	return ss, nil
 }
 
+var errSignedOut = errors.New("the account changed after the password was checked")
+
+// signedOut ends a connection whose password was right when it was checked,
+// but was changed since, or whose account was disabled.
+func (c *xconn) signedOut() error {
+	c.streamError("not-authorized", "sign in again")
+	return errSignedOut
+}
+
 // resume reattaches a stream-management session (XEP-0198).
-func (c *xconn) resume(el *Element) *session {
+func (c *xconn) resume(ctx context.Context, el *Element) (*session, error) {
 	s := c.srv
+	if ok, err := s.st.SignInValid(ctx, c.user.ID, c.hash); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, c.signedOut()
+	}
 	s.mu.Lock()
 	ss := s.smIDs[el.Get("previd")]
 	s.mu.Unlock()
 	if ss == nil || ss.user.ID != c.user.ID {
 		c.writeString(`<failed xmlns="` + nsSM + `"><item-not-found xmlns="` + nsStanzas + `"/></failed>`)
-		return nil
+		return nil, nil
 	}
 	if !ss.reattach(c, parseH(el.Get("h"))) {
 		c.writeString(`<failed xmlns="` + nsSM + `"><item-not-found xmlns="` + nsStanzas + `"/></failed>`)
-		return nil
+		return nil, nil
 	}
-	return ss
+	return ss, nil
 }
 
 // iqError builds an error reply to an iq.

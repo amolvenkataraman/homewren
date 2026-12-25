@@ -49,15 +49,40 @@ func (s *Store) Credentials(ctx context.Context, localpart string) (User, string
 	return u, *hash, disabled, nil
 }
 
-// CreateDevice records a login; the bearer token is stored only as its hash.
-func (s *Store) CreateDevice(ctx context.Context, userID, name string, tokenHash []byte, platform ...string) (string, error) {
+// stillValid locks an account against a password change or disabling while a
+// session is made for it, and checks that neither happened since the password
+// was checked against hash. Checking takes a tenth of a second or more, and a
+// session made after the change would outlive it: nobody would revoke it.
+func stillValid(ctx context.Context, tx pgx.Tx, userID, hash string) error {
+	var same, disabled bool
+	err := tx.QueryRow(ctx, `SELECT coalesce(password_hash = $2, false), disabled_at IS NOT NULL FROM users WHERE id=$1 FOR SHARE`, userID, hash).Scan(&same, &disabled)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows) || (err == nil && !same):
+		return herr.New(herr.AuthInvalid, "wrong username or password")
+	case err != nil:
+		return err
+	case disabled:
+		return herr.New(herr.AuthDisabled, "this account is disabled")
+	}
+	return nil
+}
+
+// CreateDevice records a login, if the password hash it was checked against
+// is still the account's; the bearer token is stored only as its hash.
+func (s *Store) CreateDevice(ctx context.Context, userID, hash, name string, tokenHash []byte, platform ...string) (string, error) {
 	id := ids.New(ids.Device)
 	var pf *string // what kind of device (spec §6.12): mobile, desktop or web
 	if len(platform) > 0 && platform[0] != "" {
 		pf = &platform[0]
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO devices (id, user_id, name, token_hash, last_seen, platform) VALUES ($1, $2, $3, $4, now(), $5)`,
-		id, userID, name, tokenHash, pf)
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if err := stillValid(ctx, tx, userID, hash); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO devices (id, user_id, name, token_hash, last_seen, platform) VALUES ($1, $2, $3, $4, now(), $5)`,
+			id, userID, name, tokenHash, pf)
+		return err
+	})
 	return id, err
 }
 

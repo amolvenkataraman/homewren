@@ -14,6 +14,7 @@ Each has a test that failed before.
 - **Nothing is written in the name of someone after their removal.** A send, edit, reaction or deletion at the same moment could slip in behind it.
 - **One person puts at most 20 different reactions on a message** (spec §7; proposed number). There was no limit, and one member could make a message grow for everyone.
 - **A disappearing message can only reply to a message of its own chat**, as every other reply (spec §6.5).
+- **Changing a password or disabling an account ends sign-ins that were under way too.** The password check takes a moment, and a login or an XMPP connection past it got a session that nothing closed. A session is now made only if the password that was checked is still the account's. XMPP connections also have 45 seconds to finish signing in.
 
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.
