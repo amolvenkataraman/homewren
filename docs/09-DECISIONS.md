@@ -32,6 +32,8 @@ Each has a test that failed before.
   - **Still shared, for the owner to decide:** the name, picture and handle. The last bridge to set them wins, so one member's bridge can rename a contact both have. The alternative is a profile per owner, with more to store and two names for one person in the house.
 - **The pairing code protects both servers** (spec §12.2). Both servers now add a random number to it, and the inviting one promises its number before it sees the other's, so matching codes mean both admins paired with each other and nobody in between.
   - **Proposed: how older servers pair.** `POST /fed/pair` now takes two requests. A server that knows only the old form can still pair, if its domain publishes its key. One without a public address (LAN or VPN only) has to be updated first. Servers paired already notice nothing.
+- **Your words stay yours in a chat hosted elsewhere** (spec §12.5). Your server keeps what you wrote as you sent or edited it there, whatever the other server's copy says. That server can still delete a message.
+  - **As before, for the owner to know:** the hosting server also says who reacted, who has read what and who added whom, also for people here.
 
 ## 2026-12-24: full review of the web app and the server (owner)
 The owner asked for a check of the whole web app and server for odd behaviour, elegance and security, and for docs that explain how it works. Tests: `internal/api/audit_test.go`, `audit_fed_test.go`.

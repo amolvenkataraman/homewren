@@ -126,7 +126,9 @@ func fedCallEcho(convID, userID string) string { return "call:" + convID + "|" +
 
 // ExpectFedCall notes that one of our people is starting a call in a
 // conversation hosted elsewhere, so its host may say they did.
-func (s *Store) ExpectFedCall(convID, userID string) { s.ExpectFedEcho(fedCallEcho(convID, userID)) }
+func (s *Store) ExpectFedCall(convID, userID string) {
+	s.expectEcho(fedCallEcho(convID, userID), fedEcho{})
+}
 
 // ApplyFedCall brings the copy of a call up to what its host says.
 func (s *Store) ApplyFedCall(ctx context.Context, peer, convID string, c *Call) (*Applied, error) {

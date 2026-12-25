@@ -1204,8 +1204,9 @@ Federation lets people on different HCP servers share conversations. It keeps th
 - **Applying.**
   - An event for a conversation it doesn't know makes the server fetch `GET /fed/conversations/{id}` (the conversation, if a current member is on the caller's domain). It creates the replica from it and writes a local `conv.created` for its members.
   - **Senders.** A new message's sender must be on the host's server. It may be one of the receiving server's own people only for a message that server forwarded (§12.6). In a group, a current member on a third server may also send. Anything else is forged and dropped.
+  - **Own people's words.** What one of the receiving server's own people said is what they sent and edited there, not what the host repeats. Their new message is stored with the host's id, `n` and `ts.recv`, and its type, body, `fallback`, reply and files as they sent them. An `msg.edited` for a message of theirs changes it only when that server forwarded that very edit. The host may still delete the message, and says which reactions and read markers there are.
   - **Requests.** A replica whose local members are all held stores at most 20 messages per request (§6.10). Declined and refused ones store none.
-  - Messages are upserted by id. `msg.new` stores the message with the host's `n` (a tombstone if it is already deleted). `msg.edited` replaces the body. `msg.deleted` purges the body, files, reactions and revisions. Membership, reactions and read markers are mirrored.
+  - Messages are upserted by id. `msg.new` stores the message with the host's `n` (a tombstone if it is already deleted). `msg.edited` replaces the body, except of a message by one of the receiving server's own people (next item). `msg.deleted` purges the body, files, reactions and revisions. Membership, reactions and read markers are mirrored.
   - Every change writes a local event, so apps see it.
   - A server accepts events only for conversations the sending server hosts.
   - **Names.** What a person is called comes from their own server. A name another server gives them is used only when the person isn't known here yet.

@@ -35,15 +35,16 @@ import (
 var Version = "0.1.0"
 
 type Server struct {
-	cfg    config.Config
-	st     *store.Store
-	hub    *hub.Hub
-	disk   *media.Disk
-	recs   recordings
-	limit  *limiter
-	fails  *limit.Backoff // backoff after wrong passwords, shared with XMPP (LoginBackoff)
-	places placesNoted    // where people's sessions were used today (notePlace)
-	mux    *http.ServeMux
+	cfg      config.Config
+	st       *store.Store
+	hub      *hub.Hub
+	disk     *media.Disk
+	recs     recordings
+	limit    *limiter
+	fails    *limit.Backoff // backoff after wrong passwords, shared with XMPP (LoginBackoff)
+	places   placesNoted    // where people's sessions were used today (notePlace)
+	fedEdits [64]sync.Mutex // edits forwarded to hosts, by message (forward)
+	mux      *http.ServeMux
 
 	// OnCallLeft hears that someone hung up, not just dropped off (xmpp.Server.CallLeft).
 	OnCallLeft func(call, user string)

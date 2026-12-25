@@ -42,6 +42,7 @@ type Store struct {
 	opens        opens                                      // Bridges profile: open-chat requests waiting for bridges (bridges_open.go)
 	bots         atomic.Pointer[botReg]                     // Bots profile: every bot, by user id and username (bots.go)
 	fedEchoes    sync.Map                                   // message ids our people sent to a host, expected back in its feed (fed.go)
+	fedEdits     sync.Map                                   // edits our people sent to a host whose answer isn't known (fed.go)
 	bridgeLive   atomic.Pointer[func(userID string) bool]   // SetBridgeLive
 	shareHook    atomic.Pointer[func()]                     // SetShareChanged (mirror.go)
 	ephTxns      ephTxns                                    // persist:false sends seen lately, by (device, txn) (ephemeral.go)

@@ -11,8 +11,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"hcpd/internal/fed"
+	"hcpd/internal/ids"
+	"hcpd/internal/store"
 )
 
 // oldServer is another HCP server that knows only the first form of pairing
@@ -131,5 +134,82 @@ func TestPairOlderServerJoins(t *testing.T) {
 	}
 	if _, ok, _ := a.st.FedPeer(context.Background(), "old.example"); !ok {
 		t.Fatal("not paired")
+	}
+}
+
+// feedEvent is an event of a's feed about m, as b would pull it next.
+func feedEvent(t *testing.T, b *fedServer, host, typ string, m store.Message) store.Event {
+	t.Helper()
+	cur, err := b.st.FedCursor(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store.Event{Seq: cur + 1, Type: typ, Conv: &m.Conv, At: time.Now(), Data: data}
+}
+
+// What one of our people said is what they sent and edited here, whatever
+// the conversation's host says (§12.5). Other people's edits arrive.
+func TestOwnWordsStayOwn(t *testing.T) {
+	ctx := context.Background()
+	_, b, alice, bob := fedPair(t)
+	g := sharedGroup(t, alice, bob)
+	mine := bob.say(g.ID, "see you at seven")
+	hers := alice.say(g.ID, "bring bread")
+	last := func(c *client, id string) store.Message {
+		for _, m := range c.history(g.ID) {
+			if m.ID == id {
+				return m
+			}
+		}
+		return store.Message{}
+	}
+	eventually(t, "alice's message on B", func() bool { return last(bob, hers.ID).Body != nil })
+
+	alice.must("PATCH", "/v1/messages/"+hers.ID, map[string]any{"body": map[string]any{"text": "bring two loaves"}}, nil)
+	eventually(t, "alice's edit on B", func() bool { return last(bob, hers.ID).Body.Text == "bring two loaves" })
+	var got store.Message
+	bob.must("PATCH", "/v1/messages/"+mine.ID, map[string]any{"body": map[string]any{"text": "see you at eight"}}, &got)
+	if got.Body.Text != "see you at eight" || !got.Edited || last(alice, mine.ID).Body.Text != "see you at eight" {
+		t.Fatalf("bob's edit: %+v on B, %+v on A", got.Body, last(alice, mine.ID).Body)
+	}
+	if _, err := bob.call("PATCH", "/v1/messages/"+hers.ID, map[string]any{"body": map[string]any{"text": "x"}}, nil); err == nil || err.Code != "forbidden" {
+		t.Fatalf("bob edits alice's message: %+v", err)
+	}
+
+	other := last(bob, mine.ID)
+	other.Body = &store.Body{Text: "I'm not coming"}
+	if _, err := b.st.ApplyFedEvent(ctx, "a.example", feedEvent(t, b, "a.example", "msg.edited", other)); err == nil {
+		t.Error("an edit nobody here made was taken")
+	}
+	if m := last(bob, mine.ID); m.Body.Text != "see you at eight" {
+		t.Errorf("bob's message now says %q", m.Body.Text)
+	}
+	// An edit whose answer was lost still arrives with the feed.
+	b.st.ExpectFedEdit(mine.ID, other.Body)
+	if _, err := b.st.ApplyFedEvent(ctx, "a.example", feedEvent(t, b, "a.example", "msg.edited", other)); err != nil {
+		t.Error(err)
+	}
+	if m := last(bob, mine.ID); m.Body.Text != "I'm not coming" {
+		t.Errorf("bob's own late edit is missing: %q", m.Body.Text)
+	}
+
+	// A new message is stored as it was sent, not as the host repeats it.
+	var uid string
+	if err := b.pool.QueryRow(ctx, `SELECT id FROM users WHERE localpart='bob'`).Scan(&uid); err != nil {
+		t.Fatal(err)
+	}
+	sent := last(bob, mine.ID)
+	sent.ID, sent.N = ids.New("m_"), sent.N+10
+	sent.Body = &store.Body{Text: "changed on the way"}
+	b.st.ExpectFedEcho(sent.ID, store.User{ID: uid, Addr: "bob"}, &store.SendInput{Txn: "t1", Type: "msg.text", Body: &store.Body{Text: "as I wrote it"}})
+	if _, err := b.st.ApplyFedEvent(ctx, "a.example", feedEvent(t, b, "a.example", "msg.new", sent)); err != nil {
+		t.Fatal(err)
+	}
+	if m := last(bob, sent.ID); m.Body == nil || m.Body.Text != "as I wrote it" {
+		t.Errorf("bob's new message says %+v", m.Body)
 	}
 }

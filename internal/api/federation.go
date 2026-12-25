@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"log"
 	"net/http"
@@ -1000,10 +1001,24 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 		req.Op, req.Message = "update", ""
 		req.Title, req.Federation, req.History, req.FederationPeers = up.Title, up.Federation, up.History, up.FederationPeers
 	}
+	if req.Op == "edit" {
+		if err := s.st.CheckFedEdit(ctx, p.User, req.Message, req.Body); err != nil {
+			herr.Write(w, err)
+			return
+		}
+		// One edit of a message at a time, so the last one the host took is
+		// also the last one kept here.
+		l := &s.fedEdits[crc32.ChecksumIEEE([]byte(req.Message))%uint32(len(s.fedEdits))]
+		l.Lock()
+		defer l.Unlock()
+		s.st.ExpectFedEdit(req.Message, req.Body)
+	}
 	body, _ := json.Marshal(req)
 	res, err := s.fed.Forward(ctx, host, "POST", "/fed/conversations/"+convID+"/actions", body, nil)
 	if err == nil {
-		err = res.Err()
+		if err = res.Err(); err != nil && req.Op == "edit" {
+			s.st.DropFedEdit(req.Message)
+		}
 	}
 	if err != nil {
 		herr.Write(w, err)
@@ -1011,6 +1026,16 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, local http.Hand
 	}
 	var out fedWriteResp
 	json.Unmarshal(res.Body, &out)
+	if req.Op == "edit" {
+		applied, err := s.st.ClaimFedEdit(ctx, host, convID, p.User, req.Message, req.Body)
+		if err != nil {
+			herr.Write(w, err)
+			return
+		}
+		if applied.Changed && s.fed.OnApplied != nil {
+			s.fed.OnApplied(applied)
+		}
+	}
 	if err := s.fed.CatchUp(ctx, host, out.Seq); err != nil {
 		log.Printf("federation: catching up with %s: %v", host, err)
 	}
@@ -1118,7 +1143,7 @@ func (s *Server) forwardSend(w http.ResponseWriter, r *http.Request, local http.
 		herr.Write(w, fed.Unavailable(host+" gave a bad answer"))
 		return
 	}
-	s.st.ExpectFedEcho(out.Message.ID) // the feed brings it back as p.User's (spec §12.6)
+	s.st.ExpectFedEcho(out.Message.ID, p.User, &in) // the feed brings it back as p.User's (spec §12.6)
 	if err := s.fed.CatchUp(ctx, host, out.Seq); err != nil {
 		log.Printf("federation: catching up with %s: %v", host, err)
 	}

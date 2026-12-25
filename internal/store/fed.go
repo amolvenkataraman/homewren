@@ -1571,7 +1571,7 @@ func (s *Store) ApplyFedEvent(ctx context.Context, peer string, e Event) (*Appli
 			if m.Conv != convID || !ids.ValidMessage(m.ID) {
 				return herr.BadRequestf("bad message")
 			}
-			return s.applyFedMessage(ctx, tx, convID, peer, &m, res, "")
+			return s.applyFedMessage(ctx, tx, convID, peer, &m, res, "", nil)
 		case "reaction.added", "reaction.removed":
 			var d reactionChange
 			if err := json.Unmarshal(e.Data, &d); err != nil {
@@ -1648,12 +1648,17 @@ func bodyJSON(b *Body) []byte {
 // seen for the first time is stored with the host's n (as a tombstone if it
 // is already deleted); a known one is edited or purged if it changed.
 // Deleted means gone on replicas too: body, files, reactions all go.
-func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer string, m *Message, res *Applied, echo string) error {
+//
+// What one of our own people said is never the host's to word: a message of
+// theirs is stored as they sent it (own), and changes only by an edit this
+// server forwarded for them (ExpectFedEdit, ClaimFedEdit).
+func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer string, m *Message, res *Applied, echo string, own *SendInput) error {
 	var oldBody []byte
 	var oldFallback *string
-	var oldDeleted, isCall bool
-	err := tx.QueryRow(ctx, `SELECT body, fallback, deleted, call_id IS NOT NULL FROM messages WHERE id=$1 AND conv_id=$2`, m.ID, convID).
-		Scan(&oldBody, &oldFallback, &oldDeleted, &isCall)
+	var oldDeleted, isCall, ours bool
+	err := tx.QueryRow(ctx, `SELECT m.body, m.fallback, m.deleted, m.call_id IS NOT NULL, u.domain IS NULL
+		FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id=$1 AND m.conv_id=$2`, m.ID, convID).
+		Scan(&oldBody, &oldFallback, &oldDeleted, &isCall, &ours)
 	if err == nil {
 		switch {
 		case oldDeleted:
@@ -1682,6 +1687,15 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 				return err
 			}
 		}
+		if ours {
+			if own != nil || bytes.Equal(bodyJSON(ob), bodyJSON(m.Body)) {
+				return nil
+			}
+			if !s.fedEditExpected(m.ID, m.Body) {
+				return herr.Forbiddenf(peer + " can't change what one of our people said in " + m.ID)
+			}
+			m.Fallback = oldFallback
+		}
 		sameFallback := (oldFallback == nil && m.Fallback == nil) || (oldFallback != nil && m.Fallback != nil && *oldFallback == *m.Fallback)
 		if bytes.Equal(bodyJSON(ob), bodyJSON(m.Body)) && sameFallback {
 			return nil
@@ -1708,6 +1722,16 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 	}
 	if m.N < 1 {
 		return herr.BadRequestf("bad n")
+	}
+	if e, ok := s.fedEchoes.Load(m.ID); ok && own == nil {
+		if e := e.(fedEcho); e.own != nil && e.addr == strings.ToLower(strings.TrimSpace(m.From.Addr)) {
+			own, echo = e.own, e.user
+		}
+	}
+	if own != nil && !m.Deleted {
+		if err := s.asSent(ctx, tx, m, echo, own); err != nil {
+			return err
+		}
 	}
 	// A call's log entry: we know the call, so its caller may be one of ours.
 	var callID *string
@@ -1858,22 +1882,114 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 	return nil
 }
 
-// ExpectFedEcho notes a message one of our people sent to the host of a
-// replica (the id the host gave it), so the host's feed may bring it back
-// with our person as its sender (fedSender).
-func (s *Store) ExpectFedEcho(msgID string) {
-	s.fedEchoes.Store(msgID, time.Now())
+// fedEcho is something one of our people did at the host of a replica, which
+// its feed will bring back in their name.
+type fedEcho struct {
+	at         time.Time
+	user, addr string     // a message: who sent it, and their qualified address
+	own        *SendInput // and what they sent
+}
+
+func (s *Store) expectEcho(key string, e fedEcho) {
+	e.at = time.Now()
+	s.fedEchoes.Store(key, e)
 	s.fedEchoes.Range(func(k, v any) bool { // forget stale ones
-		if time.Since(v.(time.Time)) > 10*time.Minute {
+		if time.Since(v.(fedEcho).at) > 10*time.Minute {
 			s.fedEchoes.Delete(k)
 		}
 		return true
 	})
 }
 
+// ExpectFedEcho notes a message one of our people sent to the host of a
+// replica (the id the host gave it), so the host's feed may bring it back
+// with our person as its sender (fedSender), saying what they sent.
+func (s *Store) ExpectFedEcho(msgID string, me User, in *SendInput) {
+	s.expectEcho(msgID, fedEcho{user: me.ID, addr: me.Addr + "@" + s.Domain, own: in})
+}
+
+// asSent puts what our person sent in place of the host's version of it. The
+// host decides the id, n, times and reactions; the words and files are theirs.
+func (s *Store) asSent(ctx context.Context, tx pgx.Tx, m *Message, userID string, in *SendInput) error {
+	files, err := s.resolveFiles(ctx, tx, userID, "", in.Files)
+	if err != nil {
+		return err
+	}
+	m.Type, m.Body, m.Fallback, m.ReplyTo, m.Voicemail, m.Files = in.Type, in.Body, in.Fallback, in.ReplyTo, in.Voicemail, files
+	m.Call, m.Origin, m.Edited, m.TS.Sent = nil, nil, false, in.Sent
+	return nil
+}
+
+// fedEdit is an edit forwarded to a host whose answer hasn't come, or was
+// lost: if it did take it, its feed says so.
+type fedEdit struct {
+	at   time.Time
+	body string
+}
+
+// ExpectFedEdit notes an edit before it is forwarded.
+func (s *Store) ExpectFedEdit(msgID string, body *Body) {
+	s.fedEdits.Store(msgID, fedEdit{at: time.Now(), body: string(bodyJSON(body))})
+	s.fedEdits.Range(func(k, v any) bool {
+		if time.Since(v.(fedEdit).at) > 24*time.Hour {
+			s.fedEdits.Delete(k)
+		}
+		return true
+	})
+}
+
+// DropFedEdit forgets an edit the host refused.
+func (s *Store) DropFedEdit(msgID string) { s.fedEdits.Delete(msgID) }
+
+func (s *Store) fedEditExpected(msgID string, body *Body) bool {
+	e, ok := s.fedEdits.Load(msgID)
+	return ok && e.(fedEdit).body == string(bodyJSON(body))
+}
+
+// CheckFedEdit is Edit's checks for a message in a replica, before the edit
+// is forwarded: the host is asked only for edits this server will keep.
+func (s *Store) CheckFedEdit(ctx context.Context, me User, msgID string, body *Body) error {
+	if body == nil {
+		return herr.BadRequestf("body is required")
+	}
+	if err := body.Validate(); err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		_, sender, typ, deleted, _, err := lockMessage(ctx, tx, me.ID, msgID)
+		if err != nil {
+			return err
+		}
+		return editable(sender == me.ID, typ, deleted, body)
+	})
+}
+
+// ClaimFedEdit runs after the host accepted an edit one of our people made:
+// the replica takes their words from here, not from the host.
+func (s *Store) ClaimFedEdit(ctx context.Context, peer, convID string, me User, msgID string, body *Body) (*Applied, error) {
+	res := &Applied{Conv: convID}
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := lockReplica(ctx, tx, convID, peer); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE messages SET body=$3, edited=true WHERE id=$1 AND sender_id=$2 AND conv_id=$4 AND NOT deleted
+			AND (NOT edited OR body IS DISTINCT FROM $3)`, msgID, me.ID, body, convID)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		_, err = appendEvent(ctx, tx, &convID, nil, "msg.edited", msgRef{ID: msgID})
+		res.Changed = err == nil
+		return err
+	})
+	if err == nil {
+		s.DropFedEdit(msgID)
+	}
+	return res, err
+}
+
 // fedSender is the sender of a message a host's feed brings: someone on the
-// host's server; one of our people only when we sent that very message
-// (echo, or an id ExpectFedEcho noted); or, in a group, someone on a third
+// host's server; one of our people only when they sent that very message
+// (echo); or, in a group, someone on a third
 // server who is a member here. Anything else is forged.
 func (s *Store) fedSender(ctx context.Context, tx pgx.Tx, convID, peer string, m *Message, echo string) (string, error) {
 	addr := strings.ToLower(strings.TrimSpace(m.From.Addr))
@@ -1898,7 +2014,8 @@ func (s *Store) fedSender(ctx context.Context, tx pgx.Tx, convID, peer string, m
 	}
 	switch {
 	case dom == nil:
-		if _, sent := s.fedEchoes.LoadAndDelete(m.ID); sent || id == echo {
+		s.fedEchoes.Delete(m.ID)
+		if id == echo {
 			return id, nil
 		}
 		return "", forged
@@ -1930,7 +2047,7 @@ func (s *Store) replicaKeeps(ctx context.Context, tx pgx.Tx, convID string) (boo
 
 // ClaimFedSend runs after the host accepted a message one of this server's
 // users sent to a conversation hosted elsewhere: it makes sure the replica
-// holds it (applying the host's copy if the feed hasn't delivered it yet) and
+// holds it as they sent it (if the feed hasn't delivered it yet) and
 // files it under the sender's device and txn, so their retries replay it and
 // their apps see their txn.
 func (s *Store) ClaimFedSend(ctx context.Context, peer string, m *Message, me User, deviceID string, in *SendInput) (*Applied, error) {
@@ -1942,7 +2059,7 @@ func (s *Store) ClaimFedSend(ctx context.Context, peer string, m *Message, me Us
 		if m.From.Addr != me.Addr+"@"+s.Domain {
 			return herr.Forbiddenf(peer + " answered with someone else's message")
 		}
-		if err := s.applyFedMessage(ctx, tx, m.Conv, peer, m, res, me.ID); err != nil {
+		if err := s.applyFedMessage(ctx, tx, m.Conv, peer, m, res, me.ID, in); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE messages SET device_id=$2, txn=$3, txn_hash=$4 WHERE id=$1 AND sender_id=$5`,
