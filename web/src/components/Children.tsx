@@ -123,28 +123,37 @@ export function ChildrenDialog({ open, onClose, start }: { open: boolean; onClos
   const [addr, setAddr] = useState(start || '')
   const child = S.children.find((c) => c.addr === addr) || S.children[0]
   return (
-    <Modal open={open} onClose={onClose} label="Children" size="lg">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Children</h2>
-        <CloseButton />
-      </div>
-      {S.children.length > 1 && (
-        <div role="tablist" aria-label="Children" className="mt-4 inline-flex flex-wrap gap-1 rounded-xl bg-raised p-1">
-          {S.children.map((c) => (
-            <button
-              key={c.addr}
-              type="button"
-              role="tab"
-              aria-selected={c.addr === child?.addr}
-              onClick={() => setAddr(c.addr)}
-              className={`min-h-10 rounded-lg px-4 text-sm font-medium transition-colors ${c.addr === child?.addr ? 'bg-panel text-fg shadow-sm' : 'text-muted hover:text-fg'}`}
-            >
-              {nameOf(c)}
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="mt-4 max-h-[calc(100dvh-13rem)] space-y-7 overflow-y-auto pr-1">
+    <Modal
+      open={open}
+      onClose={onClose}
+      label="Children"
+      size="lg"
+      head={
+        <>
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold">Children</h2>
+            <CloseButton />
+          </div>
+          {S.children.length > 1 && (
+            <div role="tablist" aria-label="Children" className="mt-4 inline-flex flex-wrap gap-1 rounded-xl bg-raised p-1">
+              {S.children.map((c) => (
+                <button
+                  key={c.addr}
+                  type="button"
+                  role="tab"
+                  aria-selected={c.addr === child?.addr}
+                  onClick={() => setAddr(c.addr)}
+                  className={`min-h-10 rounded-lg px-4 text-sm font-medium transition-colors ${c.addr === child?.addr ? 'bg-panel text-fg shadow-sm' : 'text-muted hover:text-fg'}`}
+                >
+                  {nameOf(c)}
+                </button>
+              ))}
+            </div>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-7">
         {child ? <ChildSettings key={child.addr} c={child} /> : <p className="py-6 text-center text-sm text-muted">No child's account. An admin makes one under Server administration.</p>}
       </div>
     </Modal>
@@ -600,7 +609,17 @@ export function MyRulesButton() {
         <span className="flex-1 font-medium">Your rules</span>
         <span className="text-xs text-muted">{c.quiet.now ? `Quiet until ${clock(c.quiet.until, c.quiet.time_zone)}` : ''}</span>
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} label="Your rules">
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        label="Your rules"
+        head={
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold">Your rules</h2>
+            <CloseButton />
+          </div>
+        }
+      >
         <MyRules c={c} />
       </Modal>
     </>
@@ -629,14 +648,10 @@ function MyRules({ c }: { c: Child }) {
   }
   return (
     <>
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Your rules</h2>
-        <CloseButton />
-      </div>
-      <p className="mt-1 text-sm text-muted">
+      <p className="text-sm text-muted">
         {g} set these for you: {stageName(c.stage)}. If something seems wrong, ask them.
       </p>
-      <div className="mt-4 max-h-[calc(100dvh-13rem)] space-y-6 overflow-y-auto pr-1">
+      <div className="mt-4 space-y-6">
         <Section title="Who you can talk to">
           <ul className="list-disc space-y-1.5 pl-4 text-sm marker:text-muted">
             {ruleLines(c).map((l) => (

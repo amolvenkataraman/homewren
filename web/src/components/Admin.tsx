@@ -27,29 +27,36 @@ const enc = encodeURIComponent
 export default function AdminDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [tab, setTab] = useState<'people' | 'settings' | 'blocked' | 'federation' | 'agents'>('people')
   return (
-    <Modal open={open} onClose={onClose} label="Server administration" size="xl">
-      <div className="flex items-center gap-3">
-        <Icon name="shield" className="size-5 text-muted" />
-        <h2 className="flex-1 text-lg font-semibold">Server administration</h2>
-        <CloseButton />
-      </div>
-      <div role="tablist" aria-label="Administration" className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-raised p-1 max-[18rem]:grid-cols-1 sm:flex sm:w-fit sm:flex-wrap">
-        {(['people', 'settings', 'blocked', 'federation', 'agents'] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-            className={`min-h-10 rounded-lg px-4 text-sm font-medium max-sm:last:odd:col-span-full ${tab === t ? 'bg-panel text-fg shadow-sm' : 'text-muted hover:text-fg'}`}
-          >
-            {t === 'people' ? 'People' : t === 'settings' ? 'Settings' : t === 'blocked' ? 'Blocked hosts' : t === 'federation' ? 'Federation' : 'Bridges and bots'}
-          </button>
-        ))}
-      </div>
-      <div className="mt-4 max-h-[calc(100dvh-12rem)] overflow-y-auto">
-        {tab === 'people' ? <People onLostAdmin={onClose} onBridges={() => setTab('agents')} /> : tab === 'settings' ? <Settings /> : tab === 'blocked' ? <BlockedHosts /> : tab === 'federation' ? <Federation /> : <AdminAgents />}
-      </div>
+    <Modal
+      open={open}
+      onClose={onClose}
+      label="Server administration"
+      size="xl"
+      head={
+        <>
+          <div className="flex items-center gap-3">
+            <Icon name="shield" className="size-5 text-muted" />
+            <h2 className="flex-1 text-lg font-semibold">Server administration</h2>
+            <CloseButton />
+          </div>
+          <div role="tablist" aria-label="Administration" className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-raised p-1 max-[18rem]:grid-cols-1 sm:flex sm:w-fit sm:flex-wrap">
+            {(['people', 'settings', 'blocked', 'federation', 'agents'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={tab === t}
+                onClick={() => setTab(t)}
+                className={`min-h-10 rounded-lg px-4 text-sm font-medium max-sm:last:odd:col-span-full ${tab === t ? 'bg-panel text-fg shadow-sm' : 'text-muted hover:text-fg'}`}
+              >
+                {t === 'people' ? 'People' : t === 'settings' ? 'Settings' : t === 'blocked' ? 'Blocked hosts' : t === 'federation' ? 'Federation' : 'Bridges and bots'}
+              </button>
+            ))}
+          </div>
+        </>
+      }
+    >
+      {tab === 'people' ? <People onLostAdmin={onClose} onBridges={() => setTab('agents')} /> : tab === 'settings' ? <Settings /> : tab === 'blocked' ? <BlockedHosts /> : tab === 'federation' ? <Federation /> : <AdminAgents />}
     </Modal>
   )
 }

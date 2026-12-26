@@ -192,7 +192,7 @@ function Pairing({ url, serverKey }: { url: string; serverKey: string }) {
       </svg>
       <div className="min-w-0 flex-1">
         <p>On the phone, scan this with the camera and compare your server’s code below, or copy this one and paste it as the server address. Then sign in as usual.</p>
-        <p className="mt-2 max-h-24 select-all overflow-y-auto break-all rounded-lg bg-raised px-2.5 py-2 font-mono text-xs">{text}</p>
+        <p className="mt-2 select-all break-all rounded-lg bg-raised px-2.5 py-2 font-mono text-xs">{text}</p>
         <button type="button" className="btn-secondary mt-2" onClick={copy}>
           <Icon name="copy" className="size-4" /> Copy
         </button>

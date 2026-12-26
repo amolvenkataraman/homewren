@@ -33,6 +33,7 @@
   --c-pres-dnd: #0f1115;
   --c-pres-offline: #5b6270;
   color-scheme: light;
+  scrollbar-color: color-mix(in srgb, var(--c-muted) 55%, transparent) transparent;
 }
 @media (prefers-color-scheme: dark) {
   :root {

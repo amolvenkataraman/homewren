@@ -169,6 +169,7 @@ export function Modal({
   className = '',
   size = 'md',
   center,
+  head,
 }: {
   open: boolean
   onClose: () => void
@@ -176,6 +177,8 @@ export function Modal({
   children: ReactNode
   className?: string
   size?: 'md' | 'lg' | 'xl'
+  /** Title, X and tabs: stays while the rest scrolls. */
+  head?: ReactNode
   /** In the middle, for a short question. Others hang from the top, so they don't jump when their content grows. */
   center?: boolean
 }) {
@@ -219,9 +222,12 @@ export function Modal({
         // A click on the backdrop, not the end of selecting text inside.
         if (e.target === ref.current && downOutside.current) void tryClose.current()
       }}
-      className={`${center ? 'm-auto max-h-[calc(100dvh-1.5rem)]' : 'mx-auto mb-auto mt-3 max-h-[calc(100dvh-1.5rem)] sm:mt-[8dvh] sm:max-h-[84dvh]'} ${width} rounded-2xl border border-line bg-panel p-0 text-fg shadow-2xl backdrop:bg-black/50 motion-safe:animate-[pop_160ms_ease-out] ${className}`}
+      className={`${center ? 'm-auto max-h-[calc(100dvh-1.5rem)]' : 'mx-auto mb-auto mt-3 max-h-[calc(100dvh-1.5rem)] sm:mt-[8dvh] sm:max-h-[84dvh]'} ${width} flex-col overflow-hidden rounded-2xl border border-line bg-panel p-0 text-fg shadow-2xl backdrop:bg-black/50 open:flex motion-safe:animate-[pop_160ms_ease-out] ${className}`}
     >
-      {open && <div className="p-5">{children}</div>}
+      {open && head && <div className="shrink-0 px-5 pt-5 pb-4">{head}</div>}
+      {/* The one thing that scrolls: what is inside sets no heights of its own.
+          relative: else hidden labels inside it count towards the dialog's height. */}
+      {open && <div className={`relative min-h-0 overflow-y-auto overscroll-contain px-5 pb-5 ${head ? 'pt-0.5' : 'pt-5'}`}>{children}</div>}
     </dialog>
   )
 }

@@ -39,12 +39,19 @@ export default function AccountDialog({
     if (open && section) requestAnimationFrame(() => document.getElementById(`settings-${section}`)?.scrollIntoView({ block: 'start' }))
   }, [open, section])
   return (
-    <Modal open={open} onClose={onClose} label="Account settings" size="lg">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Account</h2>
-        <CloseButton />
-      </div>
-      <div className="mt-4 max-h-[calc(100dvh-9rem)] space-y-7 overflow-y-auto pr-1">
+    <Modal
+      open={open}
+      onClose={onClose}
+      label="Account settings"
+      size="lg"
+      head={
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Account</h2>
+          <CloseButton />
+        </div>
+      }
+    >
+      <div className="space-y-7">
         <Profile />
         <Section title="Your status">
           <StatusSharing />

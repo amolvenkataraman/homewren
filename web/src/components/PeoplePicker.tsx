@@ -111,7 +111,7 @@ export default function PeoplePicker({
       )}
       {viaBridge && <BridgedTarget q={bq} group={bridged === 'group'} onOpened={(id) => onOpened?.(id)} onSettings={() => onSettings?.()} />}
       {remote && !viaBridge && <ProtocolPicker q={q.trim()} selected={selected} exclude={exclude} onPick={onPick} />}
-      <ul className="mt-2 max-h-56 space-y-0.5 overflow-y-auto" aria-label="People" hidden={remote || viaBridge || emergency}>
+      <ul className="mt-2 max-h-[clamp(7rem,calc(100dvh-31rem),14rem)] space-y-0.5 overflow-y-auto" aria-label="People" hidden={remote || viaBridge || emergency}>
         {busy && !shown.length && (
           <li className="flex justify-center py-4 text-muted">
             <Spinner />

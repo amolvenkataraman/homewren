@@ -249,7 +249,7 @@ function BuiltinNetCard({ n, people, onSaved }: { n: BuiltinNet; people: AdminUs
           {!people ? (
             <Spinner className="size-4" />
           ) : (
-            <ul className="max-h-56 space-y-0.5 overflow-y-auto rounded-xl border border-line p-1" aria-label={`People who can connect ${n.name}`}>
+            <ul className="space-y-0.5 rounded-xl border border-line p-1" aria-label={`People who can connect ${n.name}`}>
               {rows.map((u) => (
                 <li key={u.addr}>
                   <label className="flex min-h-10 cursor-pointer items-center gap-2.5 rounded-lg px-2 hover:bg-raised">
