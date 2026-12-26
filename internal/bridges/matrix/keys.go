@@ -31,7 +31,7 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
-	"hcpd/internal/bridges/hcp"
+	"homewren/internal/bridges/hfcp"
 )
 
 type keyWait struct {
@@ -216,12 +216,12 @@ func (g *Gateway) postUndecryptable(ctx context.Context, a *account, p *Portal, 
 	if err != nil || !ok {
 		return err
 	}
-	_, err = g.sendIn(ctx, p, who, hcp.SendRequest{
+	_, err = g.sendIn(ctx, p, who, hfcp.SendRequest{
 		Txn:    "mx:" + evt.ID.String(),
 		Type:   "msg.text",
-		Body:   &hcp.Body{Text: undecryptable},
-		Sent:   hcp.FormatTime(evt.Timestamp),
-		Origin: &hcp.Origin{Net: Net, RemoteID: evt.ID.String(), RemoteFrom: evt.Sender.String()},
+		Body:   &hfcp.Body{Text: undecryptable},
+		Sent:   hfcp.FormatTime(evt.Timestamp),
+		Origin: &hfcp.Origin{Net: Net, RemoteID: evt.ID.String(), RemoteFrom: evt.Sender.String()},
 	})
 	return err
 }

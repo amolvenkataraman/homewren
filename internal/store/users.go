@@ -12,8 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
 )
 
 // CreateUser registers a local account (the first one on a server is an admin).
@@ -233,8 +233,8 @@ func (s *Store) userIDsByAddr(ctx context.Context, q querier, addrs []string) (m
 				return nil, nil, herr.BadRequestf("unknown or remote address: " + a)
 			}
 			lp = r.Key
-			if r.Network == NetworkHCP && !r.Explicit {
-				// A plain address: HCP first, else whom the XMPP fallback reached.
+			if r.Network == NetworkHFCP && !r.Explicit {
+				// A plain address: HFCP first, else whom the XMPP fallback reached.
 				if alt, err := plainOrXMPP(ctx, q, r.Key); err != nil {
 					return nil, nil, err
 				} else {

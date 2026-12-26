@@ -13,7 +13,7 @@ test('limits in words', () => {
 
 test('what a rule stops', () => {
   const home = [{ addr: 'bob' }]
-  const out = [...home, { addr: 'charlie@b.example', network: 'hcp' }]
+  const out = [...home, { addr: 'charlie@b.example', network: 'hfcp' }]
   assert.equal(limitStops(undefined, out), false)
   assert.equal(limitStops('home', home), false)
   assert.equal(limitStops('home', out), true)

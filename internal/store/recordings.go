@@ -12,9 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/media"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/media"
 )
 
 // Recording a call (spec §6.9). internal/sfu makes sure everyone was told;
@@ -33,7 +33,7 @@ type CallRecording struct {
 	Since time.Time `json:"since"`
 }
 
-// RecordingRef is what an hcp.recording message is a recording of.
+// RecordingRef is what an hfcp.recording message is a recording of.
 type RecordingRef struct {
 	Call    string `json:"call"`
 	Seconds int    `json:"seconds"`
@@ -109,7 +109,7 @@ func (s *Store) RecordingOver(ctx context.Context, callID, recID string) (*CallR
 
 func (k *callRow) clearRecording() { k.RecID, k.RecBy, k.RecSince = "", "", nil }
 
-// PostedRecording is the hcp.recording message that was written.
+// PostedRecording is the hfcp.recording message that was written.
 type PostedRecording struct {
 	Conv, MsgID, By string
 	N               int64
@@ -163,10 +163,10 @@ func (s *Store) PostRecording(ctx context.Context, recID string, f media.Info, l
 		if err != nil {
 			return err
 		}
-		txn := "hcp.recording:" + recID
+		txn := "hfcp.recording:" + recID
 		hash := sha256.Sum256([]byte(txn))
 		if _, err := tx.Exec(ctx, `INSERT INTO messages (id, conv_id, n, seq, sender_id, device_id, txn, txn_hash, type, body, fallback, files, recording, recording_people)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'hcp.recording', NULL, $9, $10, $11, $12)`,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'hfcp.recording', NULL, $9, $10, $11, $12)`,
 			p.MsgID, p.Conv, p.N, seq, p.By, device, txn, hash[:], "Call recording · "+FormatCallDuration(length), files, ref, people); err != nil {
 			return err
 		}

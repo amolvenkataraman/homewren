@@ -6,11 +6,11 @@ import (
 	"context"
 	"fmt"
 
-	"hcpd/internal/herr"
+	"homewren/internal/herr"
 )
 
 // checkQuota refuses an upload of size bytes that would take the account
-// past HCP_UPLOAD_QUOTA. fileID is the file being stored, once saved: one the
+// past HOMEWREN_UPLOAD_QUOTA. fileID is the file being stored, once saved: one the
 // account already holds costs nothing more. Without it (before the body is
 // read) only an account already at its quota is refused.
 func (s *Server) checkQuota(ctx context.Context, userID string, size int64, fileID ...string) error {

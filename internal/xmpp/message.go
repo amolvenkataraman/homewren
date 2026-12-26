@@ -7,9 +7,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/store"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/store"
 )
 
 // handleMessage maps an incoming message onto the conversation it addresses:
@@ -96,7 +96,7 @@ func (ss *session) mayWrite(lp string) error {
 	// answer is the same whether anyone here knows them.
 	if ids.IsBridgedForm(lp) {
 		if id, err := s.st.ExistingDirect(ss.ctx, ss.user, lp); err != nil || id == "" {
-			return &herr.Error{Code: "not_allowed", HTTP: 403, Message: "open the chat with " + lp + " from an HCP app first (New chat)"}
+			return &herr.Error{Code: "not_allowed", HTTP: 403, Message: "open the chat with " + lp + " from an HFCP app first (New chat)"}
 		}
 		return nil
 	}

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 func (admin *client) limit(c *client, limits map[string]any) store.AdminUser {

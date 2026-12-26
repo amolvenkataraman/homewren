@@ -15,11 +15,11 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/callrec"
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/sfu"
-	"hcpd/internal/store"
+	"homewren/internal/callrec"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/sfu"
+	"homewren/internal/store"
 )
 
 // Recording a call (spec §6.9). The order is the promise: ask every device

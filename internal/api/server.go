@@ -15,23 +15,23 @@ import (
 	"sync/atomic"
 	"time"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/bridgehost"
-	"hcpd/internal/config"
-	"hcpd/internal/fed"
-	"hcpd/internal/herr"
-	"hcpd/internal/hub"
-	"hcpd/internal/limit"
-	"hcpd/internal/localaccess"
-	"hcpd/internal/media"
-	"hcpd/internal/mirror"
-	"hcpd/internal/push"
-	"hcpd/internal/store"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/auth"
+	"homewren/internal/bridgehost"
+	"homewren/internal/config"
+	"homewren/internal/fed"
+	"homewren/internal/herr"
+	"homewren/internal/hub"
+	"homewren/internal/limit"
+	"homewren/internal/localaccess"
+	"homewren/internal/media"
+	"homewren/internal/mirror"
+	"homewren/internal/push"
+	"homewren/internal/store"
+	"homewren/internal/thirdparty"
 )
 
 // Version is the server version in discovery: the release, plus the build's
-// commit when known (cmd/hcpd sets it from -ldflags or the Go build info).
+// commit when known (cmd/homewren sets it from -ldflags or the Go build info).
 var Version = "0.1.0"
 
 type Server struct {
@@ -111,14 +111,14 @@ func New(cfg config.Config, st *store.Store, h *hub.Hub, disk *media.Disk) *Serv
 		}
 	})
 	// fedRoute sends writes in conversations hosted elsewhere to their host (federation.go).
-	// bridgeAct resolves bridges' HCP-Act-As (bridges.go); botGate keeps
+	// bridgeAct resolves bridges' HFCP-Act-As (bridges.go); botGate keeps
 	// bots' tokens to what bots may do (bots.go).
 	a := func(fn http.HandlerFunc) http.HandlerFunc {
 		return auth.Middleware(st, s.notePlace(s.noteProxy(s.bridgeAct(s.botGate(s.fedRoute(fn))))))
 	}
 	m := s.mux
 	m.HandleFunc("GET /healthz", s.healthz)
-	m.HandleFunc("GET /.well-known/hcp", s.discovery)
+	m.HandleFunc("GET /.well-known/hfcp", s.discovery)
 	m.HandleFunc("POST /v1/auth/register", s.register)
 	m.HandleFunc("POST /v1/auth/login", s.login)
 	m.HandleFunc("POST /v1/auth/logout", a(s.logout))
@@ -288,7 +288,7 @@ func (s *Server) cors(w http.ResponseWriter, r *http.Request) bool {
 	h.Set("Access-Control-Allow-Origin", allow)
 	if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
-		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Filename, HCP-Act-As")
+		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Filename, HFCP-Act-As")
 		h.Set("Access-Control-Max-Age", "600")
 		w.WriteHeader(http.StatusNoContent)
 		return true
@@ -396,7 +396,7 @@ func (s *Server) trusted(a netip.Addr) bool {
 // or to a trusted reverse proxy that says so. The proxy-to-server hop may be
 // plain HTTP; it must be local.
 func (s *Server) secure(r *http.Request) bool {
-	if r.TLS != nil || bridgehost.IsPrivate(r) { // TLS, or hcpd's own private socket (§10.10)
+	if r.TLS != nil || bridgehost.IsPrivate(r) { // TLS, or homewren's own private socket (§10.10)
 		return true
 	}
 	a, ok := remoteAddr(r)
@@ -513,9 +513,9 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		domain = &s.cfg.Domain
 	}
 	d := map[string]any{
-		"hcp":    "0.1",
+		"hfcp":   "0.1",
 		"api":    s.apiFor(r),
-		"server": map[string]string{"name": "hcpd", "version": Version},
+		"server": map[string]string{"name": "homewren", "version": Version},
 		"domain": domain,
 		"limits": map[string]any{"group_size": s.st.Settings().GroupLimit, "upload_bytes": s.cfg.UploadMax, "upload_quota_bytes": s.cfg.UploadQuota},
 	}
@@ -530,7 +530,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.media != nil {
 		profiles = append(profiles, "calls")
-		d["calls"] = s.callsDiscovery() // v2: media through hcpd itself, negotiated on the WebSocket
+		d["calls"] = s.callsDiscovery() // v2: media through homewren itself, negotiated on the WebSocket
 	}
 	if x := s.xmppDiscovery(); x != nil {
 		profiles = append(profiles, "xmpp")

@@ -26,9 +26,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/thirdparty"
 )
 
 // bridgeSeesMsg and bridgeSeesEvent are the SQL condition that the viewer ($1) is a bridge's own
@@ -83,7 +83,7 @@ type Bridge struct {
 	// "xmpp-component" (XEP-0114, spec §14.13), with Component set.
 	Transport string           `json:"transport"`
 	Component *BridgeComponent `json:"component,omitempty"`
-	// Builtin: hcpd runs this bridge itself (spec §10.10, builtin.go).
+	// Builtin: homewren runs this bridge itself (spec §10.10, builtin.go).
 	Builtin *BuiltinInfo `json:"builtin,omitempty"`
 	// Connected: the bridge has a live feed or connection now (its own
 	// user's presence, spec §6.12). Filled in when served (Store.Live).
@@ -1055,7 +1055,7 @@ func (s *Store) retierBridge(ctx context.Context, bridgeID string, change func(t
 
 func errActAs(msg string) *herr.Error { return herr.New(herr.BridgeActAs, msg) }
 
-// ActAsTarget resolves the HCP-Act-As address for a bridge: its owner
+// ActAsTarget resolves the HFCP-Act-As address for a bridge: its owner
 // (person=true) or a bridged user of its network (person=false). Anything
 // else is bridge.act_as. Where it may act is BridgeMayAct's question.
 func (s *Store) ActAsTarget(ctx context.Context, b *Bridge, addr string) (User, bool, error) {

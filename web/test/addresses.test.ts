@@ -82,7 +82,7 @@ test('the certificate changed: nobody compared the new one', () => {
 
 test('signed in at an address the server doesn’t list', () => {
   const list = { key: 'k', public: 'https://chat.home.example', api: 'https://chat.home.example/v1', addresses: [lan] }
-  const at = 'https://hcp.lan:8443'
+  const at = 'https://homewren.lan:8443'
   const from = (origin: string) => ({ origin, api: origin + '/v1', local: { key: '', routes: [] as LocalAddress[], accepted: { [origin]: { cert: '', compared: true } } as Record<string, { cert: string; compared: boolean }> } })
   const got = adopt(from(at), list)
   assert.equal(got.origin, 'https://chat.home.example') // or it would be cut off away from home
@@ -140,9 +140,9 @@ test('file URLs move only for the server’s own prefix', () => {
 
 test('pairing codes and home addresses', () => {
   const code = pairingCode(lan.url, 'ed25519:abc')
-  assert.deepEqual(JSON.parse(Buffer.from(code.slice('hcppair1:'.length), 'base64url').toString()), { url: lan.url, key: 'ed25519:abc' })
+  assert.deepEqual(JSON.parse(Buffer.from(code.slice('hfcppair1:'.length), 'base64url').toString()), { url: lan.url, key: 'ed25519:abc' })
   assert.ok(!code.includes('='))
-  for (const h of ['192.168.1.10', '[fd00::5]', 'hcp.lan', 'nas', 'chat.home.arpa']) assert.ok(homeHost(h), h)
+  for (const h of ['192.168.1.10', '[fd00::5]', 'homewren.lan', 'nas', 'chat.home.arpa']) assert.ok(homeHost(h), h)
   for (const h of ['chat.home.example', 'localhost', 'example.com']) assert.ok(!homeHost(h), h)
 })
 

@@ -1,4 +1,4 @@
-// The HCP client, shared: models, the API client, sync and the store, the call state rules, call-log wording and
+// The HFCP client, shared: models, the API client, sync and the store, the call state rules, call-log wording and
 // formatting. Kotlin Multiplatform for Android. What needs a JVM but not Android (OkHttp,
 // TLS checks, reaching the server, the cache's files) is in src/jvmCommonMain. An iOS port adds `iosArm64()` and
 // `iosSimulatorArm64()` below and writes the `actual`s for iOS (see android/README.md, "Kotlin Multiplatform and an
@@ -45,22 +45,22 @@ kotlin {
 }
 
 // Spec §5.4: the built-in list of third-party hosts the app refuses, copied from the spec at build time so it can't
-// drift from it. It ships as a resource (hcp/third-party-hosts.json, read by builtInThirdPartyJson()); the repository's
+// drift from it. It ships as a resource (hfcp/third-party-hosts.json, read by builtInThirdPartyJson()); the repository's
 // tools/check-third-party.py knows that file and ignores the list's own entries inside it.
 val thirdPartyList = rootProject.projectDir.resolve("../spec/third-party-hosts.json")
 val copyThirdPartyList by tasks.registering(Copy::class) {
     from(thirdPartyList)
-    into(layout.buildDirectory.dir("generated/thirdParty/resources/hcp"))
+    into(layout.buildDirectory.dir("generated/thirdParty/resources/hfcp"))
 }
 
 android {
-    namespace = "com.amolven.hcp.core"
+    namespace = "com.amolven.homewren.core"
     sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("generated/thirdParty/resources").get().asFile)
     // The Android plugin doesn't look in the shared JVM source set for the unit tests' files.
     sourceSets["test"].resources.srcDir("src/jvmCommonTest/resources")
     testOptions.unitTests.all {
         // The live check reads this; pass it through and rerun when it changes.
-        it.inputs.property("HCP_TEST_SERVER", System.getenv("HCP_TEST_SERVER") ?: "")
+        it.inputs.property("HOMEWREN_TEST_SERVER", System.getenv("HOMEWREN_TEST_SERVER") ?: "")
     }
 }
 

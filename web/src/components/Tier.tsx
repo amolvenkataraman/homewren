@@ -45,12 +45,12 @@ function FeatureList({ list, wide }: { list: Feature[]; wide?: boolean }) {
 /** Why features are missing, when we can tell. */
 function reason(e: Entry): string {
   if (isExternal(e.info)) return `Someone here is on ${networkSummary(entryNetworks(e)).replace(/^Another network$/, 'another network')}, which doesn’t support these.`
-  // An HCP chat without them: another HCP server in it (an older version, or
+  // An HFCP chat without them: another HFCP server in it (an older version, or
   // a feature not yet carried between servers).
   return 'Another server in this chat doesn’t support these yet.'
 }
 
-const NOTICE_KEY = 'hcp.featureNotice'
+const NOTICE_KEY = 'homewren.featureNotice'
 function seenNotices(): Record<string, string> {
   try {
     return JSON.parse(localStorage.getItem(NOTICE_KEY) || '{}') || {}

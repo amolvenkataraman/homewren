@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"hcpd/internal/store"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/store"
+	"homewren/internal/thirdparty"
 )
 
 // handle dispatches one stanza from the client.
@@ -164,14 +164,14 @@ func (ss *session) handleIQ(iq *Element) {
 			ss.result(iq, ss.srv.addressServices(q.Get("type")))
 		}
 	case nsVersion + " query":
-		ss.result(iq, E(nsVersion, "query").Add(E(nsVersion, "name").T("hcpd")))
+		ss.result(iq, E(nsVersion, "query").Add(E(nsVersion, "name").T("homewren")))
 	case nsBlocking + " blocklist", nsBlocking + " block", nsBlocking + " unblock":
 		ss.blockingIQ(iq, q)
 	case nsVCard + " vCard":
 		if !account {
 			ss.iqErr(iq, "cancel", "service-unavailable", "")
 		} else if iq.Get("type") == "set" {
-			ss.result(iq) // the name is set in HCP apps; avatars aren't kept
+			ss.result(iq) // the name is set in HFCP apps; avatars aren't kept
 		} else {
 			ss.result(iq, vcard(ss.user))
 		}
@@ -231,7 +231,7 @@ func features(q *Element, vars ...string) *Element {
 // serverInfo advertises exactly what is implemented (spec §14).
 // With server-to-server XMPP it adds blocking (XEP-0191) and vCards.
 func serverInfo(s2s bool) *Element {
-	q := E(nsDiscoI, "query").Add(identity("server", "im", "hcpd"))
+	q := E(nsDiscoI, "query").Add(identity("server", "im", "homewren"))
 	if s2s {
 		return features(q, nsDiscoI, nsDiscoIt, nsPing, nsCarbons, nsPrivate, nsVersion, nsVCard, nsBlocking)
 	}
@@ -274,7 +274,7 @@ func (ss *session) rosterIQ(iq, q *Element) {
 }
 
 // privateIQ is private XML storage (XEP-0049), used only for bookmarks
-// (XEP-0048): the user's HCP groups, set to autojoin. Bookmarks are derived
+// (XEP-0048): the user's HFCP groups, set to autojoin. Bookmarks are derived
 // from membership, so stores are accepted and ignored.
 func (ss *session) privateIQ(iq, q *Element) {
 	if iq.Get("type") == "set" {
@@ -326,7 +326,7 @@ func (ss *session) pushIQ(iq, q *Element) {
 		return
 	}
 	if !s.cfg.S2S {
-		ss.iqErr(iq, "cancel", "feature-not-implemented", "push to XMPP app servers needs server-to-server XMPP (HCP_FEDERATION open or both)")
+		ss.iqErr(iq, "cancel", "feature-not-implemented", "push to XMPP app servers needs server-to-server XMPP (HOMEWREN_FEDERATION open or both)")
 		return
 	}
 	if host == "" || s.ours(host) || q.Get("node") == "" {

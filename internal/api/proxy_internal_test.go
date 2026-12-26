@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/thirdparty"
+	"homewren/internal/thirdparty"
 )
 
 // TestSEC2_ProxyRepeatedPattern (M8): one device counts only when it keeps

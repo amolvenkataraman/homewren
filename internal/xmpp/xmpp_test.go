@@ -14,8 +14,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"hcpd/internal/store"
-	"hcpd/internal/xmpp"
+	"homewren/internal/store"
+	"homewren/internal/xmpp"
 )
 
 // A50: TLS is required. Plain connections must upgrade before SASL; direct
@@ -47,7 +47,7 @@ func TestA50TLSRequired(t *testing.T) {
 }
 
 // A51: SASL PLAIN against the account password; each bound resource is an
-// HCP device; ping.
+// HFCP device; ping.
 func TestA51AuthBind(t *testing.T) {
 	e := newEnv(t)
 	alice := e.user("alice")
@@ -138,25 +138,25 @@ func TestA52RosterDiscoPresence(t *testing.T) {
 		t.Fatalf("items: %s", items)
 	}
 	// Presence: bob comes online after alice and each sees the other's
-	// combined presence (every device, spec §6.12), from the resource "hcp".
+	// combined presence (every device, spec §6.12), from the resource "hfcp".
 	a.send(`<presence/>`)
 	b := e.login("bob", "b")
 	b.send(`<presence><show>away</show></presence>`)
 	b.expect("alice's presence", func(el *xmpp.Element) bool {
-		return el.Name() == "presence" && el.Get("from") == "alice@"+domain+"/hcp" && el.Get("type") == ""
+		return el.Name() == "presence" && el.Get("from") == "alice@"+domain+"/hfcp" && el.Get("type") == ""
 	})
 	a.expect("bob's presence", func(el *xmpp.Element) bool {
-		return el.Name() == "presence" && el.Get("from") == "bob@"+domain+"/hcp" && el.ChildText("", "show") == "away"
+		return el.Name() == "presence" && el.Get("from") == "bob@"+domain+"/hfcp" && el.ChildText("", "show") == "away"
 	})
 	b.send(`<presence type='unavailable'/>`)
 	a.expect("bob offline", func(el *xmpp.Element) bool {
-		return el.Name() == "presence" && el.Get("type") == "unavailable" && el.Get("from") == "bob@"+domain+"/hcp"
+		return el.Name() == "presence" && el.Get("type") == "unavailable" && el.Get("from") == "bob@"+domain+"/hfcp"
 	})
 }
 
-// A52b: presence both ways between XMPP apps and HCP apps (spec §6.12,
+// A52b: presence both ways between XMPP apps and HFCP apps (spec §6.12,
 // §14.3): an XMPP session is a device; show away/xa is idle, dnd is dnd, CSI
-// inactive is idle, unavailable while connected hides it; HCP apps' state
+// inactive is idle, unavailable while connected hides it; HFCP apps' state
 // and chosen status reach XMPP apps as the combined presence.
 func TestA52bPresenceMapping(t *testing.T) {
 	e := newEnv(t)
@@ -166,11 +166,11 @@ func TestA52bPresenceMapping(t *testing.T) {
 	b.send(`<presence/>`)
 	from := func(who, typ, show string) func(*xmpp.Element) bool {
 		return func(el *xmpp.Element) bool {
-			return el.Name() == "presence" && el.Get("from") == who+"@"+domain+"/hcp" && el.Get("type") == typ && el.ChildText("", "show") == show
+			return el.Name() == "presence" && el.Get("from") == who+"@"+domain+"/hfcp" && el.Get("type") == typ && el.ChildText("", "show") == show
 		}
 	}
 
-	// Alice's HCP app connects and watches.
+	// Alice's HFCP app connects and watches.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/v1/ws", nil)
@@ -225,7 +225,7 @@ func TestA52bPresenceMapping(t *testing.T) {
 	bobIs("online")
 	b.expect("alice online", from("alice", "", ""))
 
-	// XMPP → HCP.
+	// XMPP → HFCP.
 	b.send(`<presence><show>xa</show></presence>`)
 	bobIs("idle")
 	b.send(`<presence><show>dnd</show></presence>`)
@@ -237,7 +237,7 @@ func TestA52bPresenceMapping(t *testing.T) {
 	b.send(`<active xmlns='urn:xmpp:csi:0'/>`)
 	bobIs("online")
 
-	// HCP → XMPP: activity and the chosen status.
+	// HFCP → XMPP: activity and the chosen status.
 	wsSend(map[string]any{"op": "presence", "active": false})
 	b.expect("alice idle", from("alice", "", "away"))
 	alice.call("PUT", "/v1/me/status", map[string]any{"status": "dnd"}, nil)
@@ -251,12 +251,12 @@ func TestA52bPresenceMapping(t *testing.T) {
 	b.send(`<presence type='probe' to='alice@` + domain + `'/>`)
 	b.expect("probe answer", from("alice", "", "away"))
 
-	// Unavailable while connected: bob is offline to HCP apps.
+	// Unavailable while connected: bob is offline to HFCP apps.
 	b.send(`<presence type='unavailable'/>`)
 	bobIs("offline")
 }
 
-// A53: a 1:1 message both ways between an XMPP client and an HCP app, through
+// A53: a 1:1 message both ways between an XMPP client and an HFCP app, through
 // the same direct conversation; retries are idempotent; ciphertext is refused.
 func TestA53DirectBothWays(t *testing.T) {
 	e := newEnv(t)
@@ -266,7 +266,7 @@ func TestA53DirectBothWays(t *testing.T) {
 	a.send(`<presence/>`)
 	a.send(`<message type='chat' to='bob@` + domain + `' id='hello-1'><body>Hi Bob, from Gajim</body><origin-id xmlns='urn:xmpp:sid:0' id='hello-1'/></message>`)
 	conv := bob.direct("alice")
-	waitFor(t, "message in HCP", func() bool { return len(bob.history(conv.ID)) == 1 })
+	waitFor(t, "message in HFCP", func() bool { return len(bob.history(conv.ID)) == 1 })
 	m := bob.history(conv.ID)[0]
 	if m.Body == nil || m.Body.Text != "Hi Bob, from Gajim" || m.From.Addr != "alice" || m.Type != "msg.text" {
 		t.Fatalf("stored: %+v", m)
@@ -277,7 +277,7 @@ func TestA53DirectBothWays(t *testing.T) {
 	if n := len(bob.history(conv.ID)); n != 1 {
 		t.Fatalf("retry duplicated: %d", n)
 	}
-	// HCP app -> XMPP.
+	// HFCP app -> XMPP.
 	sent := bob.say(conv.ID, "Hello Alice, from the web app")
 	got := a.expect("bob's message", isMsg("Hello Alice, from the web app"))
 	if got.Get("type") != "chat" || got.Get("from") != "bob@"+domain {
@@ -295,7 +295,7 @@ func TestA53DirectBothWays(t *testing.T) {
 	if n := len(bob.history(conv.ID)); n != 2 {
 		t.Fatalf("history after OMEMO attempt: %d", n)
 	}
-	// Typing: XMPP chat state -> HCP typing is ephemeral; HCP -> XMPP is covered by the hub path.
+	// Typing: XMPP chat state -> HFCP typing is ephemeral; HFCP -> XMPP is covered by the hub path.
 }
 
 // A54: corrections, retractions and reactions map onto edit, delete and
@@ -322,7 +322,7 @@ func TestA54CorrectRetractReact(t *testing.T) {
 	if rx.Get("id") != "m1" || rx.ChildText("", "reaction") != "👍" || r.Get("from") != "bob@"+domain {
 		t.Fatalf("reaction out: %s", r)
 	}
-	// Alice reacts from XMPP (full set) -> HCP reactions.
+	// Alice reacts from XMPP (full set) -> HFCP reactions.
 	a.send(`<message type='chat' to='bob@` + domain + `' id='r1'><reactions xmlns='urn:xmpp:reactions:0' id='m1'><reaction>❤️</reaction></reactions></message>`)
 	waitFor(t, "reaction in", func() bool {
 		h := bob.history(conv.ID)
@@ -353,7 +353,7 @@ func TestA54CorrectRetractReact(t *testing.T) {
 	}
 }
 
-// A55: HCP groups are members-only MUC rooms; bookmarks list them; messages
+// A55: HFCP groups are members-only MUC rooms; bookmarks list them; messages
 // flow both ways.
 func TestA55Groups(t *testing.T) {
 	e := newEnv(t)
@@ -388,11 +388,11 @@ func TestA55Groups(t *testing.T) {
 	if echo.Get("from") != room+"/Alice" || echo.Get("id") != "g1" || echo.Child("urn:xmpp:sid:0", "stanza-id").Get("by") != room {
 		t.Fatalf("reflection: %s", echo)
 	}
-	waitFor(t, "group message in HCP", func() bool {
+	waitFor(t, "group message in HFCP", func() bool {
 		h := bob.history(g.ID)
 		return len(h) == 1 && h[0].Body.Text == "Hello family"
 	})
-	// HCP -> group.
+	// HFCP -> group.
 	bob.say(g.ID, "Hi Alice")
 	in := a.expect("bob's group message", isMsg("Hi Alice"))
 	if in.Get("type") != "groupchat" || in.Get("from") != room+"/Bob" {
@@ -477,7 +477,7 @@ func TestA56MAM(t *testing.T) {
 
 const urnDelay = "urn:xmpp:delay"
 
-// A57: carbons: a message sent from one XMPP session, or from an HCP app,
+// A57: carbons: a message sent from one XMPP session, or from an HFCP app,
 // appears on the user's other XMPP sessions.
 func TestA57Carbons(t *testing.T) {
 	e := newEnv(t)
@@ -497,7 +497,7 @@ func TestA57Carbons(t *testing.T) {
 		t.Fatalf("carbon: %s", sent)
 	}
 	a1.quiet(300*time.Millisecond, func(el *xmpp.Element) bool { return el.Child("urn:xmpp:carbons:2", "sent") != nil })
-	// From the HCP app: both XMPP sessions get it.
+	// From the HFCP app: both XMPP sessions get it.
 	conv := alice.direct("bob")
 	alice.say(conv.ID, "from the web app")
 	for _, c := range []*xc{a1, a2} {
@@ -561,7 +561,7 @@ func TestA58StreamResume(t *testing.T) {
 	}
 }
 
-// A59: HTTP upload ends up as an HCP file message, HCP files reach XMPP as
+// A59: HTTP upload ends up as an HFCP file message, HFCP files reach XMPP as
 // OOB links, and push to a refused app server is refused.
 func TestA59UploadAndPush(t *testing.T) {
 	e := newEnv(t)
@@ -596,7 +596,7 @@ func TestA59UploadAndPush(t *testing.T) {
 		h := bob.history(conv.ID)
 		return len(h) == 1 && h[0].Type == "msg.file" && len(h[0].Files) == 1 && h[0].Files[0].Mime == "image/png" && h[0].Body == nil
 	})
-	// An HCP file message reaches XMPP as a link with OOB.
+	// An HFCP file message reaches XMPP as a link with OOB.
 	fileID := bob.history(conv.ID)[0].Files[0].ID
 	bob.call("POST", "/v1/conversations/"+conv.ID+"/messages", map[string]any{"txn": "file-back", "type": "msg.file",
 		"files": []map[string]string{{"id": fileID, "name": "same.png"}}}, nil)

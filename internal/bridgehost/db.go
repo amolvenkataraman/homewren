@@ -26,11 +26,11 @@ type DBAccess struct {
 
 var schemaRe = regexp.MustCompile(`^bridge_[a-z0-9_]{1,32}$`)
 
-// PrepareDB gives a worker its database access. Where hcpd's database user
+// PrepareDB gives a worker its database access. Where homewren's database user
 // may create roles, the worker gets its own role, which owns its schema and
-// nothing else, with a fresh password each time hcpd starts it: a bug in
-// the bridge's libraries can't read or change hcpd's tables. Otherwise it
-// uses hcpd's own user with its schema first on the search path (and the
+// nothing else, with a fresh password each time homewren starts it: a bug in
+// the bridge's libraries can't read or change homewren's tables. Otherwise it
+// uses homewren's own user with its schema first on the search path (and the
 // reason is logged).
 func PrepareDB(ctx context.Context, pool *pgxpool.Pool, dsn, schema string) (DBAccess, error) {
 	if !schemaRe.MatchString(schema) {
@@ -49,10 +49,10 @@ func PrepareDB(ctx context.Context, pool *pgxpool.Pool, dsn, schema string) (DBA
 		return DBAccess{}, err
 	}
 	if !super && !createRole {
-		return shared("hcpd's database user can't create roles, so the worker uses it (with its own schema first on the search path)")
+		return shared("homewren's database user can't create roles, so the worker uses it (with its own schema first on the search path)")
 	}
 	if _, err := url.Parse(dsn); err != nil || !strings.Contains(dsn, "://") {
-		return shared("DATABASE_URL isn't a URL, so the worker uses hcpd's user")
+		return shared("DATABASE_URL isn't a URL, so the worker uses homewren's user")
 	}
 	role := roleName(db, schema)
 	pw := make([]byte, 24)
@@ -83,7 +83,7 @@ func PrepareDB(ctx context.Context, pool *pgxpool.Pool, dsn, schema string) (DBA
 			`GRANT CONNECT ON DATABASE ` + pgx.Identifier{db}.Sanitize() + ` TO ` + qrole,
 		}
 		if !super {
-			stmts = append(stmts, `GRANT `+qrole+` TO current_user`) // so hcpd keeps rights over the schema
+			stmts = append(stmts, `GRANT `+qrole+` TO current_user`) // so homewren keeps rights over the schema
 		}
 		for _, s := range stmts {
 			if _, err := tx.Exec(ctx, s); err != nil {
@@ -96,7 +96,7 @@ func PrepareDB(ctx context.Context, pool *pgxpool.Pool, dsn, schema string) (DBA
 		return tx.Commit(ctx)
 	}()
 	if err != nil {
-		return shared("couldn't set up the worker's role (" + err.Error() + "), so it uses hcpd's user")
+		return shared("couldn't set up the worker's role (" + err.Error() + "), so it uses homewren's user")
 	}
 	wdsn, err := withParams(dsn, role, pass, schema)
 	if err != nil {
@@ -106,7 +106,7 @@ func PrepareDB(ctx context.Context, pool *pgxpool.Pool, dsn, schema string) (DBA
 	defer cancel()
 	c, err := pgx.Connect(cctx, wdsn)
 	if err != nil {
-		return shared("the worker's role can't log in (" + strings.ReplaceAll(err.Error(), pass, "…") + "; check pg_hba.conf), so it uses hcpd's user")
+		return shared("the worker's role can't log in (" + strings.ReplaceAll(err.Error(), pass, "…") + "; check pg_hba.conf), so it uses homewren's user")
 	}
 	c.Close(ctx)
 	return DBAccess{DSN: wdsn, Role: role, Restricted: true}, nil
@@ -132,7 +132,7 @@ func roleName(db, schema string) string {
 	return r
 }
 
-// OwnerDSN is dsn (hcpd's own user) with schema as the search path, for the
+// OwnerDSN is dsn (homewren's own user) with schema as the search path, for the
 // commands that work on a worker's schema themselves.
 func OwnerDSN(dsn, schema string) (string, error) { return withParams(dsn, "", "", schema) }
 

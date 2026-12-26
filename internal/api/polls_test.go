@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // Polls (spec §6.5).

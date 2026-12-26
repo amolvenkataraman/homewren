@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package thirdparty enforces spec §5.4: HCP is a secure channel, not a
+// Package thirdparty enforces spec §5.4: HFCP is a secure channel, not a
 // wiretap. Each category on the list has an action. "refuse" (vendor push,
 // hosted messaging, public STUN/TURN and hosted media, telemetry, code CDNs,
 // AI APIs, big-tech services) is enforced like plaintext and never
-// configurable away: hcpd won't connect to those hosts, run on them, or accept
+// configurable away: homewren won't connect to those hosts, run on them, or accept
 // web clients they serve. "warn" (tunnels, app hosting, cloud
 // infrastructure, and third-party proxies detected from request headers) is
 // allowed but reported, so clients can show people who is in the path.
@@ -41,7 +41,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"hcpd/spec"
+	"homewren/spec"
 )
 
 // Actions.
@@ -58,7 +58,7 @@ const (
 	Compromised = "compromised"
 )
 
-// Category is a kind of third party and what HCP does about it.
+// Category is a kind of third party and what HFCP does about it.
 type Category struct {
 	Action string `json:"action"`
 	Level  string `json:"level"`
@@ -400,7 +400,7 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	return fmt.Sprintf("refused to %s %s: a third party (%s, listed as %s). HCP is a secure channel, not a wiretap (spec §5.4)",
+	return fmt.Sprintf("refused to %s %s: a third party (%s, listed as %s). HFCP is a secure channel, not a wiretap (spec §5.4)",
 		e.What, e.Host, categoryLabel(e.Entry.Category), e.Entry.Host)
 }
 

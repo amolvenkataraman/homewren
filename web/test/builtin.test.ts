@@ -30,7 +30,7 @@ const st = (state: BuiltinState['state'], more: Partial<BuiltinState> = {}): Bui
   module: 'matrix',
   account: '@alice:example.org',
   server: 'https://matrix.example.org',
-  device: state === 'running' ? 'HCPABCDEF' : null,
+  device: state === 'running' ? 'HFCPABCDEF' : null,
   state,
   verified: false,
   ...more,

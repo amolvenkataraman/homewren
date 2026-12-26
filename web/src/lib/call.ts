@@ -2,10 +2,10 @@
 //
 // call.ts: voice and video calls (spec §6.9, Calls profile v2).
 //
-// Signalling is plain HCP: call.started / call.updated / call.ended events
-// and a few REST calls. Media goes through the HCP server itself, which is
-// the call's media server (an SFU inside hcpd): one browser-native
-// RTCPeerConnection with no ICE servers at all, negotiated over our HCP
+// Signalling is plain HFCP: call.started / call.updated / call.ended events
+// and a few REST calls. Media goes through the HFCP server itself, which is
+// the call's media server (an SFU inside homewren): one browser-native
+// RTCPeerConnection with no ICE servers at all, negotiated over our HFCP
 // WebSocket (call.* frames, sync.ts). The server always offers; mids 0, 1
 // and 2 carry what we send (microphone, camera, screen), the rest carry
 // everyone else, and `tracks` says whose is which.
@@ -352,10 +352,10 @@ let attempt = 0
 
 /** A hidden box for remote audio elements (they play wherever they are). */
 function audioBox(): HTMLElement {
-  let el = document.getElementById('hcp-call-audio')
+  let el = document.getElementById('homewren-call-audio')
   if (!el) {
     el = document.createElement('div')
-    el.id = 'hcp-call-audio'
+    el.id = 'homewren-call-audio'
     el.hidden = true
     document.body.append(el)
   }
@@ -521,7 +521,7 @@ function reset() {
   C.audioBlocked = false
   C.cameras = 0
   C.error = ''
-  document.getElementById('hcp-call-audio')?.replaceChildren()
+  document.getElementById('homewren-call-audio')?.replaceChildren()
   emit()
   // Someone called meanwhile and still waits: now it rings.
   const next = C.quietCall

@@ -2,7 +2,7 @@
 
 package store
 
-// Built-in bridges (spec §10.10). hcpd runs some bridges itself, in a
+// Built-in bridges (spec §10.10). homewren runs some bridges itself, in a
 // worker it starts from its own binary (internal/bridgehost). Each is still
 // an ordinary §10 bridge with one owner; this file holds what is extra:
 // the admin's per-network switch (off, on for everyone, on for chosen
@@ -18,7 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
+	"homewren/internal/herr"
 )
 
 // Built-in network modes.
@@ -238,7 +238,7 @@ func (s *Store) decorateBuiltin(ctx context.Context, q querier, list []*Bridge) 
 func (b *Bridge) BuiltinOff() bool { return b.builtinOff }
 
 // CreateBuiltinBridge sets up a person's built-in bridge (not yet logged
-// in). Its device gets an unusable token until hcpd mints one for the
+// in). Its device gets an unusable token until homewren mints one for the
 // worker.
 func (s *Store) CreateBuiltinBridge(ctx context.Context, owner User, in BridgeInput, module, account, server string, approve bool) (*Bridge, error) {
 	in.afterInsert = func(ctx context.Context, tx pgx.Tx, id string) error {
@@ -320,7 +320,7 @@ func (s *Store) BuiltinBridges(module string) []*Bridge {
 	return out
 }
 
-// SetBuiltinReaches replaces a built-in bridge's hosts (hcpd computes them
+// SetBuiltinReaches replaces a built-in bridge's hosts (homewren computes them
 // from the account; the owner can't edit them). approve keeps or sets the
 // admin's approval of refused hosts.
 func (s *Store) SetBuiltinReaches(ctx context.Context, id string, reaches []string, approve bool) (*Bridge, error) {

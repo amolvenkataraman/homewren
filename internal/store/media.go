@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/media"
+	"homewren/internal/media"
 )
 
 // RecordUpload stores file metadata and marks the user as an uploader. A

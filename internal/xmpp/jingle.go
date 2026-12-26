@@ -12,17 +12,17 @@ import (
 	"strings"
 	"time"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/safe"
-	"hcpd/internal/sfu"
-	"hcpd/internal/store"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/safe"
+	"homewren/internal/sfu"
+	"homewren/internal/store"
 )
 
 // Calls for XMPP apps (spec §14.14). An app only ever calls, or is called
-// by, this server: the other person's end is <them>@<domain>/hcp, and what
-// happens there (which app they answer in, HCP or XMPP, here or on another
-// HCP server) is the ordinary call of §6.9. Sound and picture go to the
+// by, this server: the other person's end is <them>@<domain>/hfcp, and what
+// happens there (which app they answer in, HFCP or XMPP, here or on another
+// HFCP server) is the ordinary call of §6.9. Sound and picture go to the
 // server's media port like everyone's.
 //
 // Ringing is Jingle Message Initiation (XEP-0353), the session itself Jingle
@@ -35,9 +35,9 @@ const (
 	nsHints    = "urn:xmpp:hints"
 	nsCaps     = "http://jabber.org/protocol/caps"
 
-	maxEarly = 32               // candidates, and mutes, kept until the session is up
-	capsNode = "urn:hcp:hcpd"   // an identifier, not an address
-	ringMax  = 60 * time.Second // an event older than this no longer rings
+	maxEarly = 32                  // candidates, and mutes, kept until the session is up
+	capsNode = "urn:hfcp:homewren" // an identifier, not an address
+	ringMax  = 60 * time.Second    // an event older than this no longer rings
 )
 
 // Calls is the server's call system, for the person and device of an app
@@ -103,7 +103,7 @@ type jcall struct {
 func (ss *session) callsOK() bool { return ss.srv.Calls != nil && (ss.local() || ss.remote) }
 
 // callable: a person of this server's own, who a call can reach. Phones and
-// people on other servers need an HCP app.
+// people on other servers need an HFCP app.
 func (s *Server) callable(to jid) bool {
 	return to.domain == s.cfg.Domain && to.local != "" && !ids.IsBridgedForm(to.user()) && !strings.ContainsAny(to.user(), "@/:")
 }
@@ -252,7 +252,7 @@ func (s *Server) callFromRemote(ctx context.Context, el, m *Element, lu store.Us
 
 // callInfo is disco#info of the resource calls come from and go to.
 func callInfo() *Element {
-	return features(E(nsDiscoI, "query").Add(identity("client", "pc", "HCP")), nsDiscoI, nsJingle, nsJMI, nsJICE, nsJRTP,
+	return features(E(nsDiscoI, "query").Add(identity("client", "pc", "HFCP")), nsDiscoI, nsJingle, nsJMI, nsJICE, nsJRTP,
 		"urn:xmpp:jingle:apps:rtp:audio", "urn:xmpp:jingle:apps:rtp:video", nsJDTLS, nsJExt, nsJFB, "urn:ietf:rfc:5888", "urn:ietf:rfc:5576")
 }
 
@@ -586,7 +586,7 @@ func (ss *session) begin(k *jcall, to jid) error {
 	case ss.local() && ss.srv.farContact(to):
 		conv, err = ss.directFar(to)
 	default:
-		return herr.Forbiddenf("calls to a phone or another HCP server need an HCP app")
+		return herr.Forbiddenf("calls to a phone or another HFCP server need an HFCP app")
 	}
 	if err != nil {
 		return err
@@ -652,8 +652,8 @@ func (ss *session) directFar(to jid) (string, error) {
 	}
 	if n, err := s.st.RemoteNetwork(ss.ctx, to.bare()); err != nil {
 		return "", err
-	} else if n == store.NetworkHCP {
-		return "", herr.Forbiddenf("calls to someone on another HCP server need an HCP app")
+	} else if n == store.NetworkHFCP {
+		return "", herr.Forbiddenf("calls to someone on another HFCP server need an HFCP app")
 	}
 	if !s.reachOpen(ss.ctx, ss.user.ID) {
 		return "", herr.Forbiddenf(reachClosedText)
@@ -1094,7 +1094,7 @@ func (ss *session) ring(c *store.Call) {
 	from := parseJID(s.userJID(by))
 	far := ss.local() && strings.HasPrefix(c.By, "xmpp:") && s.farContact(from)
 	if ss.callsDone || callSID(c.ID) == "" || ids.IsBridgedForm(by) || !far && !s.callable(from) {
-		return // a phone's call, or one from another HCP server, needs an HCP app
+		return // a phone's call, or one from another HFCP server, needs an HFCP app
 	}
 	if ss.remote {
 		if u, err := s.st.UserByLocalpart(ss.ctx, by); err != nil || s.blocked(ss.ctx, u.ID, parseJID(ss.bare)) {

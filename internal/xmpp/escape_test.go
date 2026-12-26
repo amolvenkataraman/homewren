@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"hcpd/internal/store"
-	"hcpd/internal/xmpp"
+	"homewren/internal/store"
+	"homewren/internal/xmpp"
 )
 
 // bridgeCall is a bridge token's API call, acting as actAs when given.
@@ -22,7 +22,7 @@ func (e *env) bridgeCall(token, actAs, method, path string, in, out any) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	if actAs != "" {
-		req.Header.Set("HCP-Act-As", actAs)
+		req.Header.Set("HFCP-Act-As", actAs)
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {

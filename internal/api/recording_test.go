@@ -17,11 +17,11 @@ import (
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 
-	"hcpd/internal/api"
-	"hcpd/internal/callrec/callrectest"
-	"hcpd/internal/config"
-	"hcpd/internal/sfu"
-	"hcpd/internal/store"
+	"homewren/internal/api"
+	"homewren/internal/callrec/callrectest"
+	"homewren/internal/config"
+	"homewren/internal/sfu"
+	"homewren/internal/store"
 )
 
 // Call recording end to end (spec §6.9): real clients, real Opus, and the
@@ -124,7 +124,7 @@ func (r *recRig) path() string { return "/v1/calls/" + r.call + "/recording" }
 func (c *client) recording(convID string) *store.Message {
 	h := c.history(convID)
 	for i := len(h) - 1; i >= 0; i-- {
-		if h[i].Type == "hcp.recording" {
+		if h[i].Type == "hfcp.recording" {
 			return &h[i]
 		}
 	}
@@ -336,7 +336,7 @@ func TestRecordingSurvives(t *testing.T) {
 	r = recCall(t, e, m, r.conv, alice, bob)
 	alice.must("POST", r.path(), nil, nil)
 	time.Sleep(3200 * time.Millisecond)
-	// Another hcpd starts on the same data, as after a crash: it never heard
+	// Another homewren starts on the same data, as after a crash: it never heard
 	// of this recording, and only finds its file and row.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

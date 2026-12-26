@@ -5,7 +5,7 @@ package store
 // Children's accounts (spec §6.13). A guardian decides who a child may talk
 // to and when. The rule sits in the one place that every way in already
 // passes: reach (§6.10). party() loads a child's policy, partyOf.judge
-// applies it, and the checks and holds of reach.go do the rest, so HCP,
+// applies it, and the checks and holds of reach.go do the rest, so HFCP,
 // other servers, XMPP, bridges, bots and calls can't differ.
 
 import (
@@ -18,7 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
+	"homewren/internal/herr"
 )
 
 // Stages, from the closest to nearly an adult's account.
@@ -132,7 +132,7 @@ type childPolicy struct {
 }
 
 // childKey is how a person is written in child_people: their address
-// without its scheme. The same address on HCP and XMPP is one entry: a
+// without its scheme. The same address on HFCP and XMPP is one entry: a
 // child can't tell which one answers, and neither can their guardians.
 func childKey(localpart string) string { return StripScheme(localpart) }
 
@@ -281,7 +281,7 @@ func (me partyOf) judge(o partyOf, convID string) verdict {
 		return judgeOK // a room on another network is approved as a whole
 	case c.GroupPeople && c.inGroups[o.id]:
 		return judgeOK
-	case c.Paired && o.network == NetworkHCP && o.trust == TrustPaired && o.peerPaired:
+	case c.Paired && o.network == NetworkHFCP && o.trust == TrustPaired && o.peerPaired:
 		return judgeOK
 	}
 	if c.NewPeople == NewChild {
@@ -384,7 +384,7 @@ func (s *Store) notAdmitted(ctx context.Context, q querier, me, o partyOf, actor
 
 func networkOr(n string) string {
 	if n == "" {
-		return NetworkHCP
+		return NetworkHFCP
 	}
 	return n
 }
@@ -452,7 +452,7 @@ func (s *Store) partyAt(ctx context.Context, addr string) (partyOf, bool) {
 	if id, err := remoteID(ctx, s.Pool, r.Key); err == nil && id != "" {
 		p.id = id
 	}
-	if peer, known, err := s.FedPeer(ctx, r.Domain); err == nil && known && r.Network == NetworkHCP && peer.Trust == TrustPaired && peer.Status == "paired" {
+	if peer, known, err := s.FedPeer(ctx, r.Domain); err == nil && known && r.Network == NetworkHFCP && peer.Trust == TrustPaired && peer.Status == "paired" {
 		p.trust, p.peerPaired = TrustPaired, true
 	}
 	return p, true

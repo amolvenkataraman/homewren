@@ -214,7 +214,7 @@ export default function Login({ note, onDone }: { note: string; onDone: () => vo
                   <p className="font-medium">No answer from this address yet</p>
                   <p className="mt-1 text-muted">
                     A server’s home address usually has its own certificate, which the browser has to accept once.{' '}
-                    <a className="font-medium text-accent underline dark:text-[#8db4ff]" href={typedOrigin + '/.well-known/hcp'} target="_blank" rel="noreferrer noopener">
+                    <a className="font-medium text-accent underline dark:text-[#8db4ff]" href={typedOrigin + '/.well-known/hfcp'} target="_blank" rel="noreferrer noopener">
                       Open it in a tab
                     </a>
                     , compare the certificate’s SHA-256 fingerprint with the one in the server’s log or on a device that’s signed in (Account, Works without internet), accept

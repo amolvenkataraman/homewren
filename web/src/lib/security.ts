@@ -7,7 +7,7 @@
 //   local        dark green  "Local only": everyone is on your server.
 //   secure       green       "Secure": only servers you've verified.
 //   platform     yellow      "Another network": XMPP, Matrix, a bridge, or
-//                            an HCP server you haven't paired ("Unverified server").
+//                            an HFCP server you haven't paired ("Unverified server").
 //   middleman    amber       "Third party in the path": a tunnel or cloud host
 //                            that keeps TLS end to end (sees who and when).
 //   compromised  red         "Not secure": no encryption, a refused host, or a
@@ -152,10 +152,10 @@ export function effectiveLevel(c: ConvLike | null | undefined, account: 'green' 
   return worst(convLevel(c), fromAccount(account))
 }
 
-/** Unpaired HCP servers are "Unverified server", other platforms "Another network". */
+/** Unpaired HFCP servers are "Unverified server", other platforms "Another network". */
 export function platformLabel(parties: SecurityParty[] = []): string {
   const p = parties.filter((x) => x.level === 'platform')
-  const unverified = (x: SecurityParty) => /^(hcp|server|unverified|unverified_server)$/i.test(x.kind || '')
+  const unverified = (x: SecurityParty) => /^(hfcp|server|unverified|unverified_server)$/i.test(x.kind || '')
   return p.length > 0 && p.every(unverified) ? 'Unverified server' : 'Another network'
 }
 

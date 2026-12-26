@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/herr"
+	"homewren/internal/thirdparty"
 )
 
 // checkThirdParty refuses a request from a web client served by a refused

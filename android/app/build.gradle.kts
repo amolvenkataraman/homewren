@@ -13,37 +13,37 @@ plugins {
 fun releaseSetting(name: String): String? =
     (findProperty(name) as String?)?.takeIf { it.isNotBlank() } ?: System.getenv(name)?.takeIf { it.isNotBlank() }
 
-val releaseSigning = listOf("HCP_RELEASE_STORE_FILE", "HCP_RELEASE_STORE_PASSWORD", "HCP_RELEASE_KEY_ALIAS", "HCP_RELEASE_KEY_PASSWORD")
+val releaseSigning = listOf("HOMEWREN_RELEASE_STORE_FILE", "HOMEWREN_RELEASE_STORE_PASSWORD", "HOMEWREN_RELEASE_KEY_ALIAS", "HOMEWREN_RELEASE_KEY_PASSWORD")
     .associateWith(::releaseSetting)
 
-// versionCode must rise with every release a phone installs over the last: HCP_VERSION_CODE (a property or the
+// versionCode must rise with every release a phone installs over the last: HOMEWREN_VERSION_CODE (a property or the
 // environment) wins; otherwise the number of commits on HEAD; 1 outside a git checkout.
-val hcpVersionCode: Int = releaseSetting("HCP_VERSION_CODE")?.toInt()
+val hfcpVersionCode: Int = releaseSetting("HOMEWREN_VERSION_CODE")?.toInt()
     ?: runCatching {
         providers.exec { commandLine("git", "rev-list", "--count", "HEAD"); isIgnoreExitValue = true }
             .standardOutput.asText.get().trim().toInt()
     }.getOrDefault(1)
 
 android {
-    namespace = "com.amolven.hcp"
+    namespace = "com.amolven.homewren"
 
     defaultConfig {
         // "Chat" is a working name; the app ID stays when it is renamed.
-        applicationId = "com.amolven.hcp"
+        applicationId = "com.amolven.homewren"
         targetSdk = 34
-        versionCode = hcpVersionCode
+        versionCode = hfcpVersionCode
         versionName = "0.1.0"
-        // Phones only: WebRTC's native library is large. -Phcp.abi=x86_64 builds for an emulator instead (see
+        // Phones only: WebRTC's native library is large. -Phfcp.abi=x86_64 builds for an emulator instead (see
         // TESTING_ON_PHONE.md); never ship that one.
-        ndk { abiFilters += (findProperty("hcp.abi") as String?)?.split(",") ?: listOf("arm64-v8a", "armeabi-v7a") }
+        ndk { abiFilters += (findProperty("homewren.abi") as String?)?.split(",") ?: listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     if (releaseSigning.values.all { it != null }) {
         val release = signingConfigs.create("release") {
-            storeFile = file(releaseSigning.getValue("HCP_RELEASE_STORE_FILE")!!)
-            storePassword = releaseSigning["HCP_RELEASE_STORE_PASSWORD"]
-            keyAlias = releaseSigning["HCP_RELEASE_KEY_ALIAS"]
-            keyPassword = releaseSigning["HCP_RELEASE_KEY_PASSWORD"]
+            storeFile = file(releaseSigning.getValue("HOMEWREN_RELEASE_STORE_FILE")!!)
+            storePassword = releaseSigning["HOMEWREN_RELEASE_STORE_PASSWORD"]
+            keyAlias = releaseSigning["HOMEWREN_RELEASE_KEY_ALIAS"]
+            keyPassword = releaseSigning["HOMEWREN_RELEASE_KEY_PASSWORD"]
         }
         buildTypes.getByName("release").signingConfig = release
     }
@@ -52,9 +52,9 @@ android {
     // Screens rendered on the computer (Robolectric's native graphics): app/src/test/.../shots/ScreenshotsTest.kt.
     testOptions.unitTests.isIncludeAndroidResources = true
     testOptions.unitTests.all { test ->
-        val shots = System.getenv("HCP_SHOTS_DIR")
-        if (shots != null) test.systemProperty("hcp.shots.dir", shots) else test.exclude("**/shots/**")
-        test.inputs.property("hcpShotsDir", System.getenv("HCP_SHOTS_DIR") ?: "")
+        val shots = System.getenv("HOMEWREN_SHOTS_DIR")
+        if (shots != null) test.systemProperty("homewren.shots.dir", shots) else test.exclude("**/shots/**")
+        test.inputs.property("hfcpShotsDir", System.getenv("HOMEWREN_SHOTS_DIR") ?: "")
     }
 
     lint {
@@ -107,7 +107,7 @@ val archiveMapping by tasks.registering(Copy::class) {
     description = "Copies the release build's R8 mapping to build/mappings/<versionCode>.txt."
     from(layout.buildDirectory.file("outputs/mapping/release/mapping.txt"))
     into(layout.buildDirectory.dir("mappings"))
-    rename { "$hcpVersionCode.txt" }
+    rename { "$hfcpVersionCode.txt" }
 }
 
 tasks.matching { it.name == "assembleRelease" }.configureEach {
@@ -115,12 +115,12 @@ tasks.matching { it.name == "assembleRelease" }.configureEach {
     doLast {
         if (releaseSigning.values.any { it == null }) {
             logger.lifecycle(
-                "Release APK is UNSIGNED (app-release-unsigned.apk): set HCP_RELEASE_STORE_FILE, HCP_RELEASE_STORE_PASSWORD, " +
-                    "HCP_RELEASE_KEY_ALIAS and HCP_RELEASE_KEY_PASSWORD in ~/.gradle/gradle.properties or the environment to " +
-                    "sign it, or sign it with apksigner. versionCode $hcpVersionCode.",
+                "Release APK is UNSIGNED (app-release-unsigned.apk): set HOMEWREN_RELEASE_STORE_FILE, HOMEWREN_RELEASE_STORE_PASSWORD, " +
+                    "HOMEWREN_RELEASE_KEY_ALIAS and HOMEWREN_RELEASE_KEY_PASSWORD in ~/.gradle/gradle.properties or the environment to " +
+                    "sign it, or sign it with apksigner. versionCode $hfcpVersionCode.",
             )
         } else {
-            logger.lifecycle("Release APK signed with ${releaseSigning["HCP_RELEASE_KEY_ALIAS"]} from ${releaseSigning["HCP_RELEASE_STORE_FILE"]}. versionCode $hcpVersionCode.")
+            logger.lifecycle("Release APK signed with ${releaseSigning["HOMEWREN_RELEASE_KEY_ALIAS"]} from ${releaseSigning["HOMEWREN_RELEASE_STORE_FILE"]}. versionCode $hfcpVersionCode.")
         }
     }
 }
@@ -136,7 +136,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.telephoto.coil3)
-    implementation(libs.webrtc.android) // calls: PeerConnection to hcpd's own media server (no STUN, no TURN)
+    implementation(libs.webrtc.android) // calls: PeerConnection to homewren's own media server (no STUN, no TURN)
 
     testImplementation(kotlin("test"))
     testImplementation(libs.junit)

@@ -20,7 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
+	"homewren/internal/herr"
 )
 
 // CodeLimited: an admin limited the account, and this is outside it.

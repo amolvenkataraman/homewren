@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
+	"homewren/internal/herr"
 )
 
 // Settings are the server settings an admin can change (§6.8). The

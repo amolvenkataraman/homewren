@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/safe"
+	"homewren/internal/safe"
 )
 
 // Recording a call (spec §6.9): nobody's sound reaches the recorder unless

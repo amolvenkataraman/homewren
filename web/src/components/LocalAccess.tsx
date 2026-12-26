@@ -141,7 +141,7 @@ function Pinned({ route, accepted }: { route: LocalAddress; accepted?: { cert: s
         <ol className="mt-3 list-decimal space-y-3 border-t border-line pl-5 pt-3">
           <li>
             Open{' '}
-            <a className="font-medium text-accent underline dark:text-[#8db4ff]" href={route.url + '/.well-known/hcp'} target="_blank" rel="noreferrer noopener">
+            <a className="font-medium text-accent underline dark:text-[#8db4ff]" href={route.url + '/.well-known/hfcp'} target="_blank" rel="noreferrer noopener">
               {host}
             </a>{' '}
             in a new tab. The browser warns, because the certificate is your server’s own.

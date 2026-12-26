@@ -64,7 +64,7 @@ func newOgg(w io.Writer, serial uint32) (*oggWriter, error) {
 	if err := o.flush(flagFirst); err != nil {
 		return nil, err
 	}
-	o.put([]byte("OpusTags\x04\x00\x00\x00hcpd\x00\x00\x00\x00"))
+	o.put([]byte("OpusTags\x04\x00\x00\x00homewren\x00\x00\x00\x00"))
 	return o, o.flush(0)
 }
 

@@ -11,8 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
 )
 
 // Send later (spec §7.1): a message written now that the server sends at a

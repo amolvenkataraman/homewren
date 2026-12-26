@@ -18,7 +18,7 @@
 import { api, apiBase, ApiError, getSession, NetworkError, refreshBlockedHosts, triggerUnauthorized } from './api'
 import { S, applyEphemeral, applyEvents, bootstrap, changed, loadPresence, setConn } from './store'
 import { Activity } from './presence'
-import type { HcpEvent } from './types'
+import type { HfcpEvent } from './types'
 import { reportServerRefused } from './guard'
 import { findWay, refreshAddresses } from './routes'
 
@@ -196,7 +196,7 @@ function connectWS() {
     }
     switch (f?.op) {
       case 'events':
-        applyEvents(f.events as HcpEvent[], f.next, f.now)
+        applyEvents(f.events as HfcpEvent[], f.next, f.now)
         if (!wsLive) {
           wsLive = true
           wsFails = 0
@@ -308,7 +308,7 @@ async function startPolling() {
     }
     pollAbort = new AbortController()
     try {
-      const r = await api<{ next: number; now?: string; events: HcpEvent[] }>('GET', '/events', {
+      const r = await api<{ next: number; now?: string; events: HfcpEvent[] }>('GET', '/events', {
         query: { after: S.lastSeq, timeout: down ? 0 : 30 }, // after an outage: just ask whether it is back
         signal: pollAbort.signal,
       })

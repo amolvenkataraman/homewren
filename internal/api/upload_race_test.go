@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"hcpd/internal/config"
-	"hcpd/internal/media"
+	"homewren/internal/config"
+	"homewren/internal/media"
 )
 
 // Two people upload the same bytes at once, and one of them is over their

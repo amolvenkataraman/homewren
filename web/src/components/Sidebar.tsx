@@ -170,8 +170,8 @@ function AccountMenu({ onLogout, onOpen }: { onLogout: () => void; onOpen: (id: 
       setSection(String((ev as CustomEvent).detail || ''))
       setDialog('account')
     }
-    window.addEventListener('hcp:settings', go)
-    return () => window.removeEventListener('hcp:settings', go)
+    window.addEventListener('homewren:settings', go)
+    return () => window.removeEventListener('homewren:settings', go)
   }, [])
   const me = S.me
   const session = getSession()

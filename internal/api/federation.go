@@ -29,14 +29,14 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/fed"
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/limit"
-	"hcpd/internal/media"
+	"homewren/internal/fed"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/limit"
+	"homewren/internal/media"
 
-	"hcpd/internal/store"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/store"
+	"homewren/internal/thirdparty"
 )
 
 // FedOptions configure EnableFederation.
@@ -52,7 +52,7 @@ type FedOptions struct {
 	OpenAllowPrivate bool
 }
 
-// SetFederationFallback lets addresses on domains without an HCP server be
+// SetFederationFallback lets addresses on domains without an HFCP server be
 // reached another way (XMPP server to server). A no-op when federation is off.
 func (s *Server) SetFederationFallback(fn fed.FallbackFunc) {
 	if s.fed != nil {
@@ -64,7 +64,7 @@ func (s *Server) SetFederationFallback(fn fed.FallbackFunc) {
 // server's federation key and starts pulling from every peer until ctx ends.
 func (s *Server) EnableFederation(ctx context.Context, o FedOptions) error {
 	if s.cfg.Domain == "" {
-		return errors.New("federation needs a server domain (HCP_DOMAIN)")
+		return errors.New("federation needs a server domain (HOMEWREN_DOMAIN)")
 	}
 	switch o.Mode {
 	case fed.ModeClosed, fed.ModeOpen, fed.ModeBoth:
@@ -93,7 +93,7 @@ func (s *Server) EnableFederation(ctx context.Context, o FedOptions) error {
 	f.ClientIP = s.clientIP
 	f.OnApplied = func(res *store.Applied) { s.fedApplied(ctx, res) }
 	s.fed = f
-	s.mirror.SetSender(store.ShareHCP, s.sendFedPresence) // mirror.go
+	s.mirror.SetSender(store.ShareHFCP, s.sendFedPresence) // mirror.go
 	return f.Start(ctx)
 }
 
@@ -108,7 +108,7 @@ func (s *Server) fedOff() error {
 	if s.cfg.Domain == "" {
 		return herr.New(herr.FederationNoDomain, "this server has no domain; federation needs one")
 	}
-	return herr.Forbiddenf("federation is off on this server (HCP_FEDERATION)")
+	return herr.Forbiddenf("federation is off on this server (HOMEWREN_FEDERATION)")
 }
 
 // setFeatures records what this server implements (spec §2.1): the base
@@ -219,7 +219,7 @@ func (s *Server) fedCreateInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.fed.Mode() == fed.ModeOpen {
-		herr.Write(w, herr.Forbiddenf("pairing is off: HCP_FEDERATION is open"))
+		herr.Write(w, herr.Forbiddenf("pairing is off: HOMEWREN_FEDERATION is open"))
 		return
 	}
 	inv, exp, err := s.fed.CreateInvite(r.Context(), principal(r).User.ID)
@@ -371,11 +371,11 @@ func (s *Server) fedSigned(w http.ResponseWriter, r *http.Request, h func(w http
 type fedHandler func(w http.ResponseWriter, r *http.Request, peer store.FedPeer, body []byte)
 
 // fedBodyMax caps the body of every server-to-server request but file
-// uploads (fedUpload streams those, up to HCP_UPLOAD_MAX).
+// uploads (fedUpload streams those, up to HOMEWREN_UPLOAD_MAX).
 const fedBodyMax = 1 << 20
 
 // fedIn authenticates a server-to-server request: TLS always (even in test
-// mode), then HCP-Fed-From must name a usable peer and the signature be its
+// mode), then HFCP-Fed-From must name a usable peer and the signature be its
 // (a paired peer's pinned key or an open peer's published one), all before
 // the body is read (at most fedBodyMax). Older servers don't say what their
 // body hashes to, so their signature is checked after. The read deadline is
@@ -479,7 +479,7 @@ func (s *Server) fedUser(w http.ResponseWriter, r *http.Request, peer store.FedP
 			time.Sleep(d)
 		}
 	}(time.Now())
-	// as is a plain HCP address on the asking server: never xmpp: or any
+	// as is a plain HFCP address on the asking server: never xmpp: or any
 	// other scheme, which would name a different person (spec §3.2).
 	if strings.Contains(r.URL.Query().Get("as"), ":") {
 		herr.Write(w, herr.BadRequestf("as is an address on the asking server, without a scheme"))
@@ -540,12 +540,12 @@ func (s *Server) fedEvents(w http.ResponseWriter, r *http.Request, peer store.Fe
 			return
 		}
 		if pos == store.PositionAhead {
-			// Nobody told hcpd about the restore, so message numbers may repeat:
+			// Nobody told homewren about the restore, so message numbers may repeat:
 			// say so on both sides instead of sending nothing, for ever.
 			if _, told := s.fedAhead.LoadOrStore(peer.Domain, true); !told {
-				log.Printf("ERROR: %s has events of this server up to %d, but the database ends at %d. It was restored from an older copy: stop hcpd, run \"hcpd new-history\" once and start it again. Until then %s gets no new messages.", peer.Domain, from, cur, peer.Domain)
+				log.Printf("ERROR: %s has events of this server up to %d, but the database ends at %d. It was restored from an older copy: stop homewren, run \"homewren new-history\" once and start it again. Until then %s gets no new messages.", peer.Domain, from, cur, peer.Domain)
 			}
-			herr.Write(w, herr.New(herr.EventsResync, fmt.Sprintf("this server's events end at %d, before your position %d: it was restored from a backup, and its admin has to run \"hcpd new-history\"", cur, from)))
+			herr.Write(w, herr.New(herr.EventsResync, fmt.Sprintf("this server's events end at %d, before your position %d: it was restored from a backup, and its admin has to run \"homewren new-history\"", cur, from)))
 			return
 		}
 		restored := pos == store.PositionLost
@@ -765,7 +765,7 @@ func (s *Server) fedAction(w http.ResponseWriter, r *http.Request, peer store.Fe
 }
 
 // fedUpload is POST /fed/media: a file a peer's user is about to send in a
-// conversation hosted here (raw bytes; HCP-Fed-As names the user).
+// conversation hosted here (raw bytes; HFCP-Fed-As names the user).
 func (s *Server) fedUpload(w http.ResponseWriter, r *http.Request) {
 	if !s.fedTransport(w, r) {
 		return
@@ -787,7 +787,7 @@ func (s *Server) fedUpload(w http.ResponseWriter, r *http.Request) {
 		sender := func() (string, error) {
 			as := strings.ToLower(r.Header.Get(fed.HdrAs))
 			if !ids.ValidLocalpart(as) {
-				return "", herr.BadRequestf("HCP-Fed-As is required")
+				return "", herr.BadRequestf("HFCP-Fed-As is required")
 			}
 			u, ok, err := s.st.RemoteUser(r.Context(), as+"@"+peer.Domain)
 			if err == nil && !ok {

@@ -14,13 +14,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 func emptyDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	ctx := context.Background()
-	name := fmt.Sprintf("hcp_test_mig_%d_%d", os.Getpid(), dbSeq.Add(1))
+	name := fmt.Sprintf("homewren_test_mig_%d_%d", os.Getpid(), dbSeq.Add(1))
 	admin, err := pgxpool.New(ctx, adminURL)
 	if err != nil {
 		t.Fatal(err)

@@ -39,7 +39,7 @@ test('parseBridged: `net/…` names a network; other input does not', () => {
   assert.deepEqual(parseBridged('whatsapp/+15551234567'), { net: 'whatsapp', text: '+15551234567' })
   assert.deepEqual(parseBridged('matrix/'), { net: 'matrix', text: '' })
   // The id may itself hold a `/`.
-  assert.deepEqual(parseBridged('irc/libera/#hcp'), { net: 'irc', text: 'libera/#hcp' })
+  assert.deepEqual(parseBridged('irc/libera/#hfcp'), { net: 'irc', text: 'libera/#hfcp' })
   for (const q of ['bob', 'bob@example.com', 'xmpp:bob@jabber.org', '/bob', '*discord/alice', 'my net/x', 'Ünï/x', '']) assert.equal(parseBridged(q), null, q)
 })
 
@@ -75,7 +75,7 @@ test('an address in a URL path is one percent-encoded segment (§3.2)', () => {
   assert.equal(addrSegment('alice'), 'alice')
   assert.equal(memberPath('c_1', 'matrix/bob:matrix.org'), '/conversations/c_1/members/matrix%2Fbob%3Amatrix.org')
   // Every segment decodes back to the address, so the server sees exactly one.
-  for (const a of ['matrix/bob:matrix.org', 'irc/libera/#hcp', '*discord/alice', 'tel/+1 555 0100']) {
+  for (const a of ['matrix/bob:matrix.org', 'irc/libera/#hfcp', '*discord/alice', 'tel/+1 555 0100']) {
     const seg = addrSegment(a)
     assert.ok(!seg.includes('/'), seg)
     assert.equal(decodeURIComponent(seg), a)
@@ -148,7 +148,7 @@ test('lookup: the one option for `net/…` becomes one row', () => {
   assert.equal(denied.line, 'Your account can only talk to people here.')
   // The server's wording for its own codes is replaced by ours, the same on every app.
   assert.equal(bridgeRow({ ...ok, available: false, code: 'bridge.none', why: 'You have no bridge for matrix. Set one up first.' }, label).line, 'You haven’t connected Matrix. Add a Matrix bridge in Settings › Bridges.')
-  assert.equal(bridgeRow({ ...ok, why: 'Through your Matrix bridge: messages leave HCP for matrix.' }, label).line, 'Through your Matrix bridge.')
+  assert.equal(bridgeRow({ ...ok, why: 'Through your Matrix bridge: messages leave HFCP for matrix.' }, label).line, 'Through your Matrix bridge.')
   assert.ok(!denied.settings)
   // An unknown level fails to "another network", never to secure.
   assert.equal(bridgeRow({ ...ok, level: 'weird' }, label).level, 'platform')
@@ -197,11 +197,11 @@ test('Add bridge helpers: hosts, homeserver, run command', () => {
   assert.equal(homeserverHost('https://Matrix.Example.org:8448/_matrix'), 'matrix.example.org')
   assert.equal(homeserverHost('matrix.home.example'), 'matrix.home.example')
   assert.equal(homeserverHost('[::1]:8008'), '[::1]')
-  assert.match(runCommand('discord', 'https://chat.home.example/v1', 'hcp_bridge_x'), /^HCP_BRIDGE_TOKEN=hcp_bridge_x DISCORD_BOT_TOKEN=… \.\/hcp-discord -config discord-bridge\.json$/)
-  assert.equal(configNote('discord', 'https://chat.home.example/v1'), 'In discord-bridge.json, set "hcp_url": "https://chat.home.example/v1".')
+  assert.match(runCommand('discord', 'https://chat.home.example/v1', 'hfcp_bridge_x'), /^HOMEWREN_BRIDGE_TOKEN=hfcp_bridge_x DISCORD_BOT_TOKEN=… \.\/homewren-discord -config discord-bridge\.json$/)
+  assert.equal(configNote('discord', 'https://chat.home.example/v1'), 'In discord-bridge.json, set "hfcp_url": "https://chat.home.example/v1".')
   assert.equal(configNote('matrix', 'https://chat.home.example/v1'), '')
-  assert.match(runCommand('matrix', 'https://chat.home.example/v1', 'hcp_bridge_x'), /HCPM_HCP_API=https:\/\/chat\.home\.example\/v1 HCPM_HCP_TOKEN=hcp_bridge_x .*hcp-matrix run/)
-  assert.match(runCommand('signal', 'https://chat.home.example/v1', 'hcp_bridge_x'), /HCP_URL=.* HCP_BRIDGE_TOKEN=hcp_bridge_x/)
+  assert.match(runCommand('matrix', 'https://chat.home.example/v1', 'hfcp_bridge_x'), /HCPM_HCP_API=https:\/\/chat\.home\.example\/v1 HCPM_HCP_TOKEN=hfcp_bridge_x .*hcp-matrix run/)
+  assert.match(runCommand('signal', 'https://chat.home.example/v1', 'hfcp_bridge_x'), /HOMEWREN_URL=.* HOMEWREN_BRIDGE_TOKEN=hfcp_bridge_x/)
 })
 
 test('household members in a portal: owner only, when the bridge relays them (§10.6)', () => {

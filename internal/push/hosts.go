@@ -9,12 +9,12 @@ import (
 	"net/url"
 	"strings"
 
-	"hcpd/internal/thirdparty"
+	"homewren/internal/thirdparty"
 )
 
 // Hosts are the push services this server may send to: the operator's own
 // UnifiedPush distributor (for example ntfy on the home server), never a
-// vendor's. HCP is a secure channel, not a wiretap: nothing inside the
+// vendor's. HFCP is a secure channel, not a wiretap: nothing inside the
 // protocol may route through a third party, and browser Web Push always goes
 // through the browser vendor (Google, Mozilla, Apple, Microsoft). An empty
 // Hosts means the Push profile is off.

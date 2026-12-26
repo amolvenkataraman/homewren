@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // A held or declined person is no member for anything but their request

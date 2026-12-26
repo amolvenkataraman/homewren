@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/api"
-	"hcpd/internal/store"
-	"hcpd/internal/xmpp"
+	"homewren/internal/api"
+	"homewren/internal/store"
+	"homewren/internal/xmpp"
 )
 
 func stanzaErr(el *xmpp.Element) string {
@@ -35,14 +35,14 @@ func errorFor(id string) func(*xmpp.Element) bool {
 	return func(el *xmpp.Element) bool { return el.Get("type") == "error" && el.Get("id") == id }
 }
 
-func (h *hcp) requests() []store.RequestInfo {
+func (h *hfcp) requests() []store.RequestInfo {
 	h.e.t.Helper()
 	var rs []store.RequestInfo
 	h.call("GET", "/v1/requests", nil, &rs)
 	return rs
 }
 
-func (h *hcp) listed(convID string) bool {
+func (h *hfcp) listed(convID string) bool {
 	var cs []store.Conversation
 	h.call("GET", "/v1/conversations", nil, &cs)
 	for _, c := range cs {
@@ -59,7 +59,7 @@ func (e *env) storedMessages(convID string) int {
 	return n
 }
 
-func setReach(t *testing.T, admin *hcp, addr, reach string) {
+func setReach(t *testing.T, admin *hfcp, addr, reach string) {
 	t.Helper()
 	if code := admin.call("PATCH", "/v1/admin/users/"+addr, map[string]any{"reach": reach}, nil); code != 200 {
 		t.Fatalf("reach %s: %d", addr, code)
@@ -206,7 +206,7 @@ func TestRQ3XMPPRules(t *testing.T) {
 	}
 }
 
-// RE2: a domain running both an HCP server and XMPP: the person picks the
+// RE2: a domain running both an HFCP server and XMPP: the person picks the
 // protocol, and the two chats are separate.
 func TestRE2PickProtocol(t *testing.T) {
 	ea, eb, _ := pair(t, "re2a.test", "re2b.test")
@@ -223,7 +223,7 @@ func TestRE2PickProtocol(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
 		if err := e.api.EnableFederation(ctx, api.FedOptions{Mode: "both", URL: urls[e.domain] + "/v1", OpenAllowPrivate: true, RootCAs: roots,
-			PollTimeout: time.Second, DiscoveryURL: func(d string) string { return urls[d] + "/.well-known/hcp" }}); err != nil {
+			PollTimeout: time.Second, DiscoveryURL: func(d string) string { return urls[d] + "/.well-known/hfcp" }}); err != nil {
 			t.Fatal(err)
 		}
 		e.api.SetFederationFallback(e.xs.EnsureContact)
@@ -231,7 +231,7 @@ func TestRE2PickProtocol(t *testing.T) {
 	}
 	alice := ea.user("alice")
 	bob := eb.user("bob")
-	bob.allow("hcp", "alice@re2a.test")
+	bob.allow("hfcp", "alice@re2a.test")
 	bob.allow("xmpp", "alice@re2a.test")
 
 	var lk struct {
@@ -241,7 +241,7 @@ func TestRE2PickProtocol(t *testing.T) {
 		}
 	}
 	alice.call("GET", "/v1/lookup?addr=bob@re2b.test", nil, &lk)
-	if len(lk.Options) != 2 || !lk.Options[0].Available || !lk.Options[0].Preferred || lk.Options[0].Network != "hcp" ||
+	if len(lk.Options) != 2 || !lk.Options[0].Available || !lk.Options[0].Preferred || lk.Options[0].Network != "hfcp" ||
 		!lk.Options[1].Available || lk.Options[1].Addr != "xmpp:bob@re2b.test" {
 		t.Fatalf("lookup: %+v", lk)
 	}
@@ -258,10 +258,10 @@ func TestRE2PickProtocol(t *testing.T) {
 		}
 		return ""
 	}
-	if nets(h) != "hcp bob@re2b.test" || nets(x) != "xmpp xmpp:bob@re2b.test" {
+	if nets(h) != "hfcp bob@re2b.test" || nets(x) != "xmpp xmpp:bob@re2b.test" {
 		t.Fatalf("members: %q / %q", nets(h), nets(x))
 	}
-	alice.say(h.ID, "over hcp")
+	alice.say(h.ID, "over hfcp")
 	alice.say(x.ID, "over xmpp")
 	// On re2b.test bob has two chats with alice: one per network.
 	waitTrue(t, "bob's two chats", func() bool {
@@ -275,10 +275,10 @@ func TestRE2PickProtocol(t *testing.T) {
 				}
 			}
 		}
-		return seen["hcp alice@re2a.test"] && seen["xmpp xmpp:alice@re2a.test"]
+		return seen["hfcp alice@re2a.test"] && seen["xmpp xmpp:alice@re2a.test"]
 	})
-	// hcp: never falls back to XMPP.
-	req, _ := http.NewRequest("POST", ea.srv.URL+"/v1/conversations", strings.NewReader(`{"type":"direct","members":["hcp:nobody@re2b.test"]}`))
+	// hfcp: never falls back to XMPP.
+	req, _ := http.NewRequest("POST", ea.srv.URL+"/v1/conversations", strings.NewReader(`{"type":"direct","members":["hfcp:nobody@re2b.test"]}`))
 	req.Header.Set("Authorization", "Bearer "+alice.token)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
@@ -287,6 +287,6 @@ func TestRE2PickProtocol(t *testing.T) {
 	}
 	res.Body.Close()
 	if res.StatusCode != 404 {
-		t.Fatalf("hcp:nobody: %d", res.StatusCode)
+		t.Fatalf("hfcp:nobody: %d", res.StatusCode)
 	}
 }

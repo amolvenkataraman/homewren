@@ -11,7 +11,7 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// HCP_MEDIA_IPS may name only a public address; the LAN addresses of local
+// HOMEWREN_MEDIA_IPS may name only a public address; the LAN addresses of local
 // access are offered beside it, as they are when a call starts.
 func TestLocalMediaAddresses(t *testing.T) {
 	local := []net.IP{net.ParseIP("192.168.1.10")}

@@ -16,7 +16,7 @@ import (
 	"sync"
 )
 
-// KeyFileName is the sealing key's file in hcpd's data directory: 32 random
+// KeyFileName is the sealing key's file in homewren's data directory: 32 random
 // bytes in hex, mode 0600, made on first use. It never enters the database,
 // so a database dump alone opens no account (spec §10.10).
 const KeyFileName = "bridges.key"

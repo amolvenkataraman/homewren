@@ -20,8 +20,8 @@ package xmpp
 // any bridge's (so nothing is lost while the gateway is down).
 //
 // For rooms, the server is the member's MUC client: it joins each room on
-// the gateway as <person>@<domain>/hcpd-gateway, and people's XMPP apps
-// see the group as an ordinary HCP group on groups.<domain>.
+// the gateway as <person>@<domain>/homewren-gateway, and people's XMPP apps
+// see the group as an ordinary HFCP group on groups.<domain>.
 
 import (
 	"context"
@@ -38,12 +38,12 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/hub"
-	"hcpd/internal/ids"
-	"hcpd/internal/limit"
-	"hcpd/internal/store"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/herr"
+	"homewren/internal/hub"
+	"homewren/internal/ids"
+	"homewren/internal/limit"
+	"homewren/internal/store"
+	"homewren/internal/thirdparty"
 )
 
 const (
@@ -56,7 +56,7 @@ const (
 
 	// compResource is the resource the server joins gateway rooms with,
 	// as the member's MUC client.
-	compResource = "hcpd-gateway"
+	compResource = "homewren-gateway"
 )
 
 // --- the listener ---
@@ -125,7 +125,7 @@ func (s *Server) serveComponent(ctx context.Context, nc net.Conn) {
 	defer nc.Close()
 	host, _, _ := net.SplitHostPort(nc.RemoteAddr().String())
 	if !s.cfg.ComponentAnyAddress && !localPeer(nc.RemoteAddr(), s.cfg.ComponentLAN) {
-		logf("component connection from %s refused: not the loopback (or the LAN, with HCP_XMPP_COMPONENT_LAN=on)", host)
+		logf("component connection from %s refused: not the loopback (or the LAN, with HOMEWREN_XMPP_COMPONENT_LAN=on)", host)
 		return
 	}
 	x := &xconn{srv: s, nc: nc, rd: NewReader(nc)}
@@ -319,7 +319,7 @@ func (c *compConn) send(el *Element) { c.write(el.BytesIn(nsComponent)) }
 
 // advertise tells the gateway what it may do for people (XEP-0356): send
 // messages as them, so what they write in the network's own app appears
-// as theirs. hcpd still accepts that only for people who allowed the
+// as theirs. homewren still accepts that only for people who allowed the
 // bridge. No roster or PEP permissions: the roster is derived here.
 func (c *compConn) advertise() {
 	c.send(E(nsClient, "message", "from", c.srv.cfg.Domain, "to", c.domain, "id", randID(9)).Add(
@@ -1850,7 +1850,7 @@ func (s *Server) componentRoute(ss *session, el *Element) bool {
 			fail("cancel", "not-allowed", reachClosedText)
 			return true
 		case err != nil || !ok:
-			fail("auth", "forbidden", "Allow "+b.Name+" first: Networks in the HCP app. It lets the gateway act for you.")
+			fail("auth", "forbidden", "Allow "+b.Name+" first: Networks in the HFCP app. It lets the gateway act for you.")
 			return true
 		}
 	}
@@ -1858,7 +1858,7 @@ func (s *Server) componentRoute(ss *session, el *Element) bool {
 	switch name {
 	case "message":
 		if typ == "groupchat" {
-			fail("modify", "not-acceptable", "This group is an HCP group here: write in it from your bookmarks (groups."+s.cfg.Domain+").")
+			fail("modify", "not-acceptable", "This group is an HFCP group here: write in it from your bookmarks (groups."+s.cfg.Domain+").")
 			return true
 		}
 		if to.local != "" && hasContent(el) && (c == nil || c.room(ss.user, to.bare(), false) == nil) {
@@ -1883,13 +1883,13 @@ func (s *Server) componentRoute(ss *session, el *Element) bool {
 	case "presence":
 		if to.local != "" && to.resource != "" && typ == "" && el.Child(nsMUC, "x") != nil {
 			// Joining a gateway room from an XMPP app: the server joins it
-			// for the person, and the group appears as an HCP group.
+			// for the person, and the group appears as an HFCP group.
 			if c == nil {
 				fail("wait", "remote-server-timeout", b.Name+" isn't connected")
 				return true
 			}
 			c.goJoin(ss.user, to.bare(), "")
-			fail("modify", "not-acceptable", "This group is mirrored as an HCP group: an invitation to it follows.")
+			fail("modify", "not-acceptable", "This group is mirrored as an HFCP group: an invitation to it follows.")
 			return true
 		}
 	}

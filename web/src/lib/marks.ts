@@ -74,7 +74,7 @@ export function mineToneClass(t: BubbleTone | undefined): string {
 
 /**
  * The network to badge on a member's avatar, or null: you never get one,
- * and neither does anyone on HCP (local or a native HCP server, paired or
+ * and neither does anyone on HFCP (local or a native HFCP server, paired or
  * not). Only in chats the server calls external, like lib/features.ts.
  */
 export function badgeNet(c: MarkConv, m: Member, isMe: IsMe): string | null {
@@ -176,7 +176,7 @@ export function headerSubtitle(c: MarkConv, isMe: IsMe, list?: NetworkInfo[]): s
 
 const bridgeName = (x: Partial<Conversation>, net: string) => (x.bridges || []).find((b) => b.net?.toLowerCase() === net)?.name
 
-/** What a list preview starts with: "XMPP · ", "2 networks · ", or nothing for HCP chats. */
+/** What a list preview starts with: "XMPP · ", "2 networks · ", or nothing for HFCP chats. */
 export function previewPrefix(c: MarkConv, list?: NetworkInfo[]): string {
   const x = unwrap(c)
   if (!x || !isExternal(x)) return ''
@@ -198,7 +198,7 @@ export function sendLabel(c: MarkConv, list?: NetworkInfo[]): string {
   return `Send over ${joinAnd(nets.map((n) => inSentence(n.label)))}`
 }
 
-/** The send button's badge: the chat's one network, the generic glyph for several, none for HCP chats. */
+/** The send button's badge: the chat's one network, the generic glyph for several, none for HFCP chats. */
 export function sendGlyph(c: MarkConv, list?: NetworkInfo[]): Glyph | null {
   const x = unwrap(c)
   if (!x || !isExternal(x)) return null

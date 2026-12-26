@@ -9,9 +9,9 @@ import (
 	"net/http"
 	"time"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/herr"
-	"hcpd/internal/hub"
+	"homewren/internal/auth"
+	"homewren/internal/herr"
+	"homewren/internal/hub"
 )
 
 // Presence (spec §6.12): online, idle, do not disturb or offline, among the

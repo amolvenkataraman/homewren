@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Make a self-signed certificate for running hcpd with TLS on localhost:
-#   tools/dev-cert.sh && HCP_TLS_CERT=cert.pem HCP_TLS_KEY=key.pem go run ./cmd/hcpd
+# Make a self-signed certificate for running homewren with TLS on localhost:
+#   tools/dev-cert.sh && HOMEWREN_TLS_CERT=cert.pem HOMEWREN_TLS_KEY=key.pem go run ./cmd/homewren
 set -e
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
   -keyout key.pem -out cert.pem -days 30 -subj /CN=localhost \

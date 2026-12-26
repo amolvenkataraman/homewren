@@ -14,7 +14,7 @@ import (
 // household members who share a portal with that person (the audience the
 // API computes) and the bridge's owner. A report expires to offline after
 // a TTL unless refreshed, and when the bridge's own feed goes offline,
-// because networks miss "went offline" events. People on other HCP servers
+// because networks miss "went offline" events. People on other HFCP servers
 // (§12.10) work the same way, with their server as the reporter. What goes
 // out is internal/mirror's business, not this file's.
 

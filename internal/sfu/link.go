@@ -20,7 +20,7 @@ import (
 	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
 
-	"hcpd/internal/safe"
+	"homewren/internal/safe"
 )
 
 // Calls between servers (spec §12.11). Everyone in the call is connected to
@@ -41,7 +41,7 @@ import (
 // never pass one person's sound off as another's.
 
 const (
-	markURI = "urn:hcp:params:rtp-hdrext:track"
+	markURI = "urn:hfcp:params:rtp-hdrext:track"
 
 	linkAudio     = 12 // slots each way
 	linkVideo     = 16
@@ -226,7 +226,7 @@ func (s *SFU) OfferLink(callID string, opt LinkOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dc, err := l.pc.CreateDataChannel("hcp", nil)
+	dc, err := l.pc.CreateDataChannel("hfcp", nil)
 	if err != nil {
 		l.pc.Close()
 		return "", err

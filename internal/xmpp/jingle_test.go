@@ -13,9 +13,9 @@ import (
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 
-	"hcpd/internal/sfu"
-	"hcpd/internal/store"
-	"hcpd/internal/xmpp"
+	"homewren/internal/sfu"
+	"homewren/internal/store"
+	"homewren/internal/xmpp"
 )
 
 // Calls with XMPP apps (spec §14.14). The apps are real XMPP connections
@@ -260,7 +260,7 @@ func (p *phone) pickUp(peer string) {
 
 func (p *phone) hears() bool { return p.audioIn.Load() > 50 && (!p.video || p.videoIn.Load() > 50) }
 
-func (h *hcp) lastCall(conv string) *store.Call {
+func (h *hfcp) lastCall(conv string) *store.Call {
 	h.e.t.Helper()
 	ms := h.history(conv)
 	for i := len(ms) - 1; i >= 0; i-- {
@@ -271,7 +271,7 @@ func (h *hcp) lastCall(conv string) *store.Call {
 	return nil
 }
 
-func (h *hcp) convs() []store.Conversation {
+func (h *hfcp) convs() []store.Conversation {
 	h.e.t.Helper()
 	var out struct {
 		Conversations []store.Conversation `json:"conversations"`
@@ -282,7 +282,7 @@ func (h *hcp) convs() []store.Conversation {
 	return out.Conversations
 }
 
-func (h *hcp) current(conv string) *store.Call {
+func (h *hfcp) current(conv string) *store.Call {
 	var c *store.Call
 	h.call("GET", "/v1/conversations/"+conv+"/call", nil, &c)
 	return c
@@ -315,11 +315,11 @@ func TestJingleCall(t *testing.T) {
 			b2 := e.phone("bob", "b2", "https://conversations.im", x.video, false)
 			a.sid = callID
 			a.propose("bob@" + domain)
-			if m := a.hear("ringing"); m.Get("from") != "bob@"+domain+"/hcp" || m.Get("to") != a.jid {
+			if m := a.hear("ringing"); m.Get("from") != "bob@"+domain+"/hfcp" || m.Get("to") != a.jid {
 				t.Fatalf("ringing: %s", m)
 			}
 			in := b.hear("propose")
-			if in.Get("from") != "alice@"+domain+"/hcp" {
+			if in.Get("from") != "alice@"+domain+"/hfcp" {
 				t.Fatalf("rings from %s", in)
 			}
 			if n := strings.Count(in.String(), "<description"); n != map[bool]int{false: 1, true: 2}[x.video] {
@@ -328,22 +328,22 @@ func TestJingleCall(t *testing.T) {
 			b.sid = in.Child(jmiNS, "propose").Get("id")
 			b2.sid = b.sid
 			b2.hear("propose")
-			b.pickUp("alice@" + domain + "/hcp")
+			b.pickUp("alice@" + domain + "/hfcp")
 			// Bob's other app hears that he answered, as a carbon of his own message.
 			b2.expect("answered elsewhere", func(el *xmpp.Element) bool {
 				return el.Child("urn:xmpp:carbons:2", "sent") != nil && strings.Contains(el.String(), "<proceed")
 			})
-			if m := a.hear("proceed"); m.Get("from") != "bob@"+domain+"/hcp" {
+			if m := a.hear("proceed"); m.Get("from") != "bob@"+domain+"/hfcp" {
 				t.Fatalf("proceed: %s", m)
 			}
-			a.start("bob@" + domain + "/hcp")
+			a.start("bob@" + domain + "/hfcp")
 			waitFor(t, "sound and picture both ways", func() bool { return a.hears() && b.hears() })
 			waitFor(t, "both in the call", func() bool {
 				c := alice.current(conv)
 				return c != nil && c.State == "active" && len(c.Participants) == 2
 			})
 			// One hangs up: the other app is told, and the call is over.
-			a.jingle("bob@"+domain+"/hcp", "session-terminate", `<reason><success/></reason>`)
+			a.jingle("bob@"+domain+"/hfcp", "session-terminate", `<reason><success/></reason>`)
 			b.jin("session-terminate")
 			waitFor(t, "the log entry", func() bool {
 				c := alice.lastCall(conv)
@@ -353,14 +353,14 @@ func TestJingleCall(t *testing.T) {
 	}
 }
 
-// XMPP and HCP apps ring each other; declining, giving up and answering in
+// XMPP and HFCP apps ring each other; declining, giving up and answering in
 // another app reach the XMPP app.
-func TestJingleWithHCPApps(t *testing.T) {
+func TestJingleWithHFCPApps(t *testing.T) {
 	e := newCallEnv(t)
 	alice, bob := e.user("alice"), e.user("bob")
 	conv := alice.direct("bob").ID
 	a := e.phone("alice", "a1", "https://conversations.im", false, false)
-	call := func(h *hcp, verb string) {
+	call := func(h *hfcp, verb string) {
 		t.Helper()
 		c := h.current(conv)
 		if c == nil {
@@ -378,7 +378,7 @@ func TestJingleWithHCPApps(t *testing.T) {
 		})
 	}
 
-	// Bob declines in an HCP app.
+	// Bob declines in an HFCP app.
 	a.sid = "call-0001"
 	a.propose("bob@" + domain)
 	a.hear("ringing")
@@ -403,7 +403,7 @@ func TestJingleWithHCPApps(t *testing.T) {
 	a.hear("finish")
 	ended("hangup")
 
-	// Bob calls from an HCP app: Alice declines, then he gives up, then she answers in an HCP app.
+	// Bob calls from an HFCP app: Alice declines, then he gives up, then she answers in an HFCP app.
 	ring := func() {
 		t.Helper()
 		a.sid = ""
@@ -413,7 +413,7 @@ func TestJingleWithHCPApps(t *testing.T) {
 		a.sid = a.hear("propose").Child(jmiNS, "propose").Get("id")
 	}
 	ring()
-	a.say("bob@"+domain+"/hcp", "reject")
+	a.say("bob@"+domain+"/hfcp", "reject")
 	ended("declined")
 	ring()
 	call(bob, "end")
@@ -442,7 +442,7 @@ func TestJingleRefused(t *testing.T) {
 	e.user("alice")
 	e.user("bob")
 	a := e.phone("alice", "a1", "https://conversations.im", false, false)
-	peer := "bob@" + domain + "/hcp"
+	peer := "bob@" + domain + "/hfcp"
 	if q := a.iq("get", peer, `<query xmlns='http://jabber.org/protocol/disco#info'/>`); !strings.Contains(q.String(), jinNS) || !strings.Contains(q.String(), jmiNS) {
 		t.Errorf("features: %s", q)
 	}
@@ -471,7 +471,7 @@ func TestJingleAlone(t *testing.T) {
 	alice, bob := e.user("alice"), e.user("bob")
 	conv := alice.direct("bob").ID
 	a := e.phone("alice", "a1", "https://conversations.im", false, false)
-	peer := "bob@" + domain + "/hcp"
+	peer := "bob@" + domain + "/hfcp"
 	over := func() {
 		t.Helper()
 		waitFor(t, "the end", func() bool { return alice.current(conv) == nil })
@@ -483,7 +483,7 @@ func TestJingleAlone(t *testing.T) {
 		}
 	}
 
-	// Bob answers in an HCP app that never connects.
+	// Bob answers in an HFCP app that never connects.
 	a.sid = "call-0001"
 	a.propose("bob@" + domain)
 	a.hear("ringing")
@@ -531,21 +531,21 @@ func TestJingleReach(t *testing.T) {
 	b := e.phone("bob", "b1", "https://conversations.im", false, false)
 	_ = b
 	p := a.expect("bob's presence", func(el *xmpp.Element) bool {
-		return el.Name() == "presence" && el.Get("from") == "bob@"+domain+"/hcp" && el.Get("type") == ""
+		return el.Name() == "presence" && el.Get("from") == "bob@"+domain+"/hfcp" && el.Get("type") == ""
 	})
 	c := p.Child("http://jabber.org/protocol/caps", "c")
 	if c == nil || c.Get("ver") == "" || c.Get("hash") != "sha-1" {
 		t.Fatalf("capabilities: %s", p)
 	}
 	node := c.Get("node") + "#" + c.Get("ver")
-	if q := a.iq("get", "bob@"+domain+"/hcp", `<query xmlns='http://jabber.org/protocol/disco#info' node='`+node+`'/>`); !strings.Contains(q.String(), node) || !strings.Contains(q.String(), jinNS) {
+	if q := a.iq("get", "bob@"+domain+"/hfcp", `<query xmlns='http://jabber.org/protocol/disco#info' node='`+node+`'/>`); !strings.Contains(q.String(), node) || !strings.Contains(q.String(), jinNS) {
 		t.Errorf("features: %s", q)
 	}
 	for i, to := range []string{`tel\2f+14155550123`, `carol\40other.test`} {
 		a.sid = "call-000" + string(rune('1'+i))
 		a.propose(to + "@" + domain)
 		a.hear("reject")
-		if q := a.iq("get", to+"@"+domain+"/hcp", `<query xmlns='http://jabber.org/protocol/disco#info'/>`); strings.Contains(q.String(), jinNS) {
+		if q := a.iq("get", to+"@"+domain+"/hfcp", `<query xmlns='http://jabber.org/protocol/disco#info'/>`); strings.Contains(q.String(), jinNS) {
 			t.Errorf("%s offers calls: %s", to, q)
 		}
 	}
@@ -553,7 +553,7 @@ func TestJingleReach(t *testing.T) {
 }
 
 // Calls with a contact on another XMPP server: here, two of these servers
-// that know each other only over XMPP. Every mix of apps, and HCP apps too.
+// that know each other only over XMPP. Every mix of apps, and HFCP apps too.
 func TestJingleAcrossServers(t *testing.T) {
 	ea, eb, _ := pair(t, "a.test", "b.test")
 	ea.callsOn()
@@ -562,12 +562,12 @@ func TestJingleAcrossServers(t *testing.T) {
 	a, b := ea.phone("alice", "a1", "https://conversations.im", true, false), eb.phone("bob", "b1", "https://dino.im", true, true)
 	alice.allow("xmpp", "b.test")
 	bob.allow("xmpp", "a.test")
-	// They have a conversation, so an HCP app can call from it.
+	// They have a conversation, so an HFCP app can call from it.
 	a.send(`<message type='chat' to='bob@b.test' id='h1'><body>hi</body></message>`)
 	b.expect("hi", func(el *xmpp.Element) bool { return el.ChildText("", "body") == "hi" })
 	b.send(`<message type='chat' to='alice@a.test' id='h2'><body>hey</body></message>`)
 	a.expect("hey", func(el *xmpp.Element) bool { return el.ChildText("", "body") == "hey" })
-	conv := func(h *hcp) string {
+	conv := func(h *hfcp) string {
 		t.Helper()
 		for _, c := range h.convs() {
 			if c.Type == "direct" {
@@ -583,7 +583,7 @@ func TestJingleAcrossServers(t *testing.T) {
 	ca, cb := conv(alice), conv(bob)
 	ended := func(reason string) {
 		t.Helper()
-		for h, c := range map[*hcp]string{alice: ca, bob: cb} {
+		for h, c := range map[*hfcp]string{alice: ca, bob: cb} {
 			waitFor(t, "ended "+reason, func() bool {
 				k := h.lastCall(c)
 				return h.current(c) == nil && k != nil && *k.EndReason == reason
@@ -596,15 +596,15 @@ func TestJingleAcrossServers(t *testing.T) {
 	a.propose("bob@b.test")
 	a.hear("ringing")
 	in := b.hear("propose")
-	if in.Get("from") != "alice@a.test/hcp" {
+	if in.Get("from") != "alice@a.test/hfcp" {
 		t.Fatalf("rings from %s", in)
 	}
 	b.sid = in.Child(jmiNS, "propose").Get("id")
-	b.pickUp("alice@a.test/hcp")
+	b.pickUp("alice@a.test/hfcp")
 	a.hear("proceed")
-	a.start("bob@b.test/hcp")
+	a.start("bob@b.test/hfcp")
 	waitFor(t, "sound and picture both ways", func() bool { return a.hears() && b.hears() })
-	b.jingle("alice@a.test/hcp", "session-terminate", `<reason><success/></reason>`)
+	b.jingle("alice@a.test/hfcp", "session-terminate", `<reason><success/></reason>`)
 	a.jin("session-terminate")
 	ended("hangup")
 	for _, m := range bob.history(cb) { // one log entry, ours; not the other server's as text
@@ -613,13 +613,13 @@ func TestJingleAcrossServers(t *testing.T) {
 		}
 	}
 
-	// From an HCP app; Bob declines.
+	// From an HFCP app; Bob declines.
 	if code := alice.call("POST", "/v1/conversations/"+ca+"/call", map[string]string{"kind": "audio"}, nil); code != 200 {
 		t.Fatalf("start: %d", code)
 	}
 	b.sid = ""
 	b.sid = b.hear("propose").Child(jmiNS, "propose").Get("id")
-	b.say("alice@a.test/hcp", "reject")
+	b.say("alice@a.test/hfcp", "reject")
 	ended("declined")
 
 	// Alice gives up.
@@ -642,7 +642,7 @@ func TestJingleAcrossServers(t *testing.T) {
 }
 
 // linked is two servers whose Alice and Bob let each other in.
-func linked(t *testing.T) (ea, eb *env, alice, bob *hcp) {
+func linked(t *testing.T) (ea, eb *env, alice, bob *hfcp) {
 	ea, eb, _ = pair(t, "a.test", "b.test")
 	ea.callsOn()
 	eb.callsOn()
@@ -666,7 +666,7 @@ func TestJingleNoDirect(t *testing.T) {
 	if m := b.expect("a ring", func(el *xmpp.Element) bool { return el.Child(jmiNS, "propose") != nil }); direct(m) {
 		t.Errorf("told where alice is: %s", m)
 	}
-	b.say("alice@a.test/hcp", "ringing")
+	b.say("alice@a.test/hfcp", "ringing")
 	a.say("bob@b.test/b1", "retract")
 	b.hear("retract")
 	// What belongs to no call goes nowhere either.
@@ -690,8 +690,8 @@ func TestJingleBothCall(t *testing.T) {
 	a.hear("proceed")
 	b.hear("proceed")
 	done := make(chan struct{})
-	go func() { defer close(done); a.start("bob@b.test/hcp") }()
-	b.start("alice@a.test/hcp")
+	go func() { defer close(done); a.start("bob@b.test/hfcp") }()
+	b.start("alice@a.test/hfcp")
 	<-done
 	waitFor(t, "sound both ways", func() bool { return a.hears() && b.hears() })
 	if c := alice.current(conv); c == nil || c.State != "active" {

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/herr"
+	"homewren/internal/herr"
 )
 
 func TestPassword(t *testing.T) {

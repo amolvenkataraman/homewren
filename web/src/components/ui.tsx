@@ -78,7 +78,7 @@ const PATHS = {
   chevronDown: 'M6 9l6 6 6-6',
   chevronRight: 'M9 6l6 6-6 6',
   minimize: 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7',
-  // Another network: two nodes joined (the chat leaves HCP for XMPP, Matrix, a bridge).
+  // Another network: two nodes joined (the chat leaves HFCP for XMPP, Matrix, a bridge).
   net: circle(5.5, 12, 2.5) + circle(18.5, 12, 2.5) + 'M8 12h8',
   bot: 'M5 9h14v10H5zM12 5v4M9 13.5h.01M15 13.5h.01M9.5 16.5h5',
   poll: 'M4 6h9M4 12h16M4 18h6',

@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"hcpd/internal/config"
+	"homewren/internal/config"
 )
 
 // Fix-soon (upload quota): an account's stored uploads are capped; the same
@@ -28,7 +28,7 @@ func TestUploadQuota(t *testing.T) {
 	var d struct {
 		Limits map[string]int64 `json:"limits"`
 	}
-	e.call("GET", "/.well-known/hcp", "", nil, &d)
+	e.call("GET", "/.well-known/hfcp", "", nil, &d)
 	if d.Limits["upload_quota_bytes"] != 100 {
 		t.Fatalf("discovery limits: %v", d.Limits)
 	}

@@ -17,13 +17,13 @@ import (
 	"strings"
 	"time"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/herr"
-	"hcpd/internal/store"
+	"homewren/internal/auth"
+	"homewren/internal/herr"
+	"homewren/internal/store"
 )
 
 // botTokenPrefix lets secret scanners spot bot tokens (spec §11.1).
-const botTokenPrefix = "hcp_bot_"
+const botTokenPrefix = "hfcp_bot_"
 
 func newSecret(prefix string) (string, []byte, error) {
 	b := make([]byte, 32)

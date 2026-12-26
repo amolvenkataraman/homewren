@@ -2,10 +2,10 @@
 
 package matrix
 
-// The bridge's own state, in hcpd's Postgres, schema bridge_matrix (spec
+// The bridge's own state, in homewren's Postgres, schema bridge_matrix (spec
 // §10.10; migrations/0018_bridge_matrix.sql). Every row is keyed by the
-// HCP bridge id, so each person's account, portals and message links are
-// their own, and the worker reaches these tables only (never hcpd's).
+// HFCP bridge id, so each person's account, portals and message links are
+// their own, and the worker reaches these tables only (never homewren's).
 //
 // Small things (the account, portals, bridged users, the feed position) are
 // kept in memory and written through, row by row. Large things (message
@@ -13,11 +13,11 @@ package matrix
 // marks and links noted while handling a batch wait in memory (and answer
 // lookups) until the batch's position is saved with them in one
 // transaction. A crash before that replays the batch, which is safe:
-// every write is keyed by a Matrix event ID, an HCP message ID or a seq.
+// every write is keyed by a Matrix event ID, an HFCP message ID or a seq.
 //
 // Old links are pruned: a message older than linkKeep can no longer be
 // usefully edited, replied to or reacted to from the other side, so its
-// mapping goes (hcpd still finds a Matrix message by its remote_id).
+// mapping goes (homewren still finds a Matrix message by its remote_id).
 
 import (
 	"context"
@@ -38,7 +38,7 @@ const (
 )
 
 // Account is the owner's Matrix account, run as an ordinary client device.
-// The access token and pickle key are never stored here: hcpd keeps them
+// The access token and pickle key are never stored here: homewren keeps them
 // sealed with bridges.key and hands them to the worker (spec §10.10).
 type Account struct {
 	UserID     string
@@ -50,7 +50,7 @@ type Account struct {
 	SyncedAt   int64 // Unix ms of the last /sync handled
 }
 
-// Portal is an HCP conversation that mirrors a Matrix room.
+// Portal is an HFCP conversation that mirrors a Matrix room.
 //
 // The JSON names are the external gateway's state file's (importer.go).
 type Portal struct {
@@ -61,31 +61,31 @@ type Portal struct {
 	Encrypted bool     `json:"encrypted,omitempty"`
 	Title     string   `json:"title,omitempty"`
 	Servers   []string `json:"servers,omitempty"`
-	// ReportedEncrypted is the encryption last reported to hcpd with
+	// ReportedEncrypted is the encryption last reported to homewren with
 	// Servers (nil: never reported).
 	ReportedEncrypted *bool           `json:"reported_encrypted,omitempty"`
-	Members           map[string]bool `json:"members,omitempty"` // HCP addresses
+	Members           map[string]bool `json:"members,omitempty"` // HFCP addresses
 	Created           int64           `json:"created"`           // Unix ms; older Matrix messages aren't copied in
 	// Request is "pending" while the owner hasn't accepted the invitation
-	// in HCP (spec §10.4, invited_by) and "declined" once they refused it.
+	// in HFCP (spec §10.4, invited_by) and "declined" once they refused it.
 	Request string `json:"request,omitempty"`
 }
 
-// Link ties an HCP message to the Matrix event(s) that carry it.
+// Link ties an HFCP message to the Matrix event(s) that carry it.
 type Link struct {
-	EventID string   `json:"event_id"`
-	RoomID  string   `json:"room_id"`
-	ConvID  string   `json:"conv_id"`
-	MsgID   string   `json:"msg_id"`
-	N       int64    `json:"n,omitempty"`
-	Sender  string   `json:"sender"`          // Matrix user ID
-	Label   string   `json:"label,omitempty"` // the household member's name, for a message relayed labelled (§10.6)
-	Extra   []string `json:"extra,omitempty"` // more events of the same message (further files)
-	Edits   []string `json:"edits,omitempty"` // m.replace events
-	FromHCP bool     `json:"from_hcp,omitempty"`
+	EventID  string   `json:"event_id"`
+	RoomID   string   `json:"room_id"`
+	ConvID   string   `json:"conv_id"`
+	MsgID    string   `json:"msg_id"`
+	N        int64    `json:"n,omitempty"`
+	Sender   string   `json:"sender"`          // Matrix user ID
+	Label    string   `json:"label,omitempty"` // the household member's name, for a message relayed labelled (§10.6)
+	Extra    []string `json:"extra,omitempty"` // more events of the same message (further files)
+	Edits    []string `json:"edits,omitempty"` // m.replace events
+	FromHFCP bool     `json:"from_hfcp,omitempty"`
 }
 
-// Reaction ties an HCP reaction to its m.reaction event.
+// Reaction ties an HFCP reaction to its m.reaction event.
 type Reaction struct {
 	EventID string `json:"event_id"`
 	RoomID  string `json:"room_id"`
@@ -95,7 +95,7 @@ type Reaction struct {
 	Sender  string `json:"sender"`
 }
 
-// Ghost is a remote Matrix user provisioned in HCP as a bridged user.
+// Ghost is a remote Matrix user provisioned in HFCP as a bridged user.
 type Ghost struct {
 	UserID      string
 	Addr        string // matrix/<id> (§10.3)
@@ -108,8 +108,8 @@ const (
 	markCmd    = "cmd"    // an owner's command answered
 	markInvite = "invite" // an invitation the owner's rules refused (kept)
 	markJoin   = "join"   // an accepted invitation whose room isn't joined and read yet
-	markEcho   = "echo"   // a change made in hcpd, to skip when it comes back
-	markPart   = "part"   // an HCP message with some of its files sent
+	markEcho   = "echo"   // a change made in homewren, to skip when it comes back
+	markPart   = "part"   // an HFCP message with some of its files sent
 	markRan    = "ran"    // the bridge has run as this device here (kept)
 )
 
@@ -123,7 +123,7 @@ type Store struct {
 	acct     *Account
 	cursor   int64
 	started  bool
-	device   string // the bridge's device on hcpd
+	device   string // the bridge's device on homewren
 	ownerDM  string // the bridge's direct conversation with its owner
 	portals  map[string]*Portal
 	convRoom map[string]string
@@ -278,14 +278,14 @@ func (s *Store) SetProblem(ctx context.Context, deviceID, problem string) error 
 
 // --- positions ---
 
-// Cursor is hcpd's feed position, and whether it was ever set.
+// Cursor is homewren's feed position, and whether it was ever set.
 func (s *Store) Cursor() (int64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.cursor, s.started
 }
 
-// BridgeDevice is the bridge's own device on hcpd.
+// BridgeDevice is the bridge's own device on homewren.
 func (s *Store) BridgeDevice() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -321,7 +321,7 @@ func (s *Store) SetOwnerDM(ctx context.Context, conv string) error {
 	return err
 }
 
-// SaveFeed saves hcpd's feed position, with everything noted so far.
+// SaveFeed saves homewren's feed position, with everything noted so far.
 func (s *Store) SaveFeed(ctx context.Context, cursor int64) error {
 	return s.flush(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE bridges SET cursor=$2, started=true WHERE bridge_id=$1`, s.bridge, cursor)
@@ -493,7 +493,7 @@ func (s *Store) Ghost(userID string) *Ghost {
 	return nil
 }
 
-// GhostByAddr finds a bridged user by HCP address.
+// GhostByAddr finds a bridged user by HFCP address.
 func (s *Store) GhostByAddr(addr string) *Ghost {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -609,12 +609,12 @@ func (s *Store) Seen(ctx context.Context, ev string) (bool, error) {
 
 // --- links ---
 
-const linkCols = `event_id, room_id, conv_id, msg_id, n, sender, label, extra, edits, from_hcp`
+const linkCols = `event_id, room_id, conv_id, msg_id, n, sender, label, extra, edits, from_hfcp`
 
 func scanLink(row interface{ Scan(...any) error }) (*Link, error) {
 	l := &Link{}
 	var extra, edits []byte
-	if err := row.Scan(&l.EventID, &l.RoomID, &l.ConvID, &l.MsgID, &l.N, &l.Sender, &l.Label, &extra, &edits, &l.FromHCP); err != nil {
+	if err := row.Scan(&l.EventID, &l.RoomID, &l.ConvID, &l.MsgID, &l.N, &l.Sender, &l.Label, &extra, &edits, &l.FromHFCP); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -630,7 +630,7 @@ func putLink(ctx context.Context, tx *sql.Tx, bridge string, l *Link) error {
 	edits, _ := json.Marshal(nonNilStrings(l.Edits))
 	if _, err := tx.ExecContext(ctx, `INSERT INTO links (bridge_id, `+linkCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (bridge_id, event_id) DO UPDATE SET msg_id=$5, n=$6, extra=$9, edits=$10`,
-		bridge, l.EventID, l.RoomID, l.ConvID, l.MsgID, l.N, l.Sender, l.Label, string(extra), string(edits), l.FromHCP); err != nil {
+		bridge, l.EventID, l.RoomID, l.ConvID, l.MsgID, l.N, l.Sender, l.Label, string(extra), string(edits), l.FromHFCP); err != nil {
 		return err
 	}
 	for _, e := range append(append([]string{}, l.Extra...), l.Edits...) {
@@ -698,7 +698,7 @@ func (s *Store) LinkByEvent(ctx context.Context, ev string) (*Link, error) {
 	return scanLink(s.q().QueryRowContext(ctx, `SELECT `+linkCols+` FROM links WHERE bridge_id=$1 AND event_id=$2`, s.bridge, ev))
 }
 
-// LinkByMsg finds a link by HCP message ID.
+// LinkByMsg finds a link by HFCP message ID.
 func (s *Store) LinkByMsg(ctx context.Context, msg string) (*Link, error) {
 	s.mu.Lock()
 	if ev, ok := s.pMsg[msg]; ok {

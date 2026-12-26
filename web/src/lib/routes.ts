@@ -27,7 +27,7 @@ export function onMoved(fn: () => void, call: () => boolean) {
   inCall = call
 }
 
-/** Asks who answers there. Null: nothing did; an empty statement: something else than an HCP server. */
+/** Asks who answers there. Null: nothing did; an empty statement: something else than an HFCP server. */
 async function statement(base: string, nonce: string): Promise<Statement | null> {
   const ctl = new AbortController()
   const t = setTimeout(() => ctl.abort(), PROBE_MS)

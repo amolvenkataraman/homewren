@@ -18,9 +18,9 @@ import (
 	"time"
 )
 
-// The model runs in a process of its own (hcpd speech-worker <folder>), which
+// The model runs in a process of its own (homewren speech-worker <folder>), which
 // is there only while there is something to write down: it takes hundreds of
-// megabytes, and hcpd must neither slow down nor end because of it. It gets
+// megabytes, and homewren must neither slow down nor end because of it. It gets
 // samples on stdin (their number, then 16 bits each) and answers each job
 // with a line of JSON on stdout, after a first one when it is ready.
 
@@ -80,10 +80,10 @@ type Worker struct {
 // ErrBadModel: the model can't be used; trying again won't help.
 var ErrBadModel = errors.New("speech model")
 
-// Start starts one, from hcpd's own binary. It ends with ctx.
+// Start starts one, from homewren's own binary. It ends with ctx.
 func Start(ctx context.Context, exe, dir string) (*Worker, error) {
 	cmd := exec.CommandContext(ctx, exe, "speech-worker", dir)
-	cmd.Env = []string{} // nothing of hcpd's, such as the database's password
+	cmd.Env = []string{} // nothing of homewren's, such as the database's password
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {

@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/api"
-	"hcpd/internal/push"
-	"hcpd/internal/sfu"
-	"hcpd/internal/store"
+	"homewren/internal/api"
+	"homewren/internal/push"
+	"homewren/internal/sfu"
+	"homewren/internal/store"
 )
 
-// Calls between two servers (spec §12.11): two whole hcpds with their own
+// Calls between two servers (spec §12.11): two whole homewrens with their own
 // databases and media servers, and real media between Pion clients that each
 // talk only to their own.
 
@@ -129,7 +129,7 @@ func TestFedCallMedia(t *testing.T) {
 			for _, c := range []*client{alice, bob} {
 				eventually(t, "the log entry", func() bool {
 					m := c.newest(conv)
-					return m.Type == "hcp.call" && m.Call != nil && m.Call.ID == k.ID && m.Call.State == "ended" && *m.Call.EndReason == "hangup" && m.From.Addr == x.fromAt
+					return m.Type == "hfcp.call" && m.Call != nil && m.Call.ID == k.ID && m.Call.State == "ended" && *m.Call.EndReason == "hangup" && m.From.Addr == x.fromAt
 				})
 				if !c.noCall(conv) || c.unread(conv) != 0 {
 					t.Errorf("%s: still a call, or %d unread", c.device, c.unread(conv))

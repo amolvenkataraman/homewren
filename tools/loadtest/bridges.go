@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Bridge scenarios: the Discord bridge and the Matrix gateway (hcp-bridges)
-// between hcpd and fake networks, all on loopback. The fakes are separate
-// processes (hcp-bridges/discord/cmd/fakediscord, hcp-bridges/matrix/fakehs)
+// Bridge scenarios: the Discord bridge and the Matrix gateway (homewren-bridges)
+// between homewren and fake networks, all on loopback. The fakes are separate
+// processes (homewren-bridges/discord/cmd/fakediscord, homewren-bridges/matrix/fakehs)
 // pinned to other cores; this tool starts the bridges itself, pinned with
 // taskset to -bridge-cpus and GOMAXPROCS=1, so it can kill and restart them.
 // Every message carries "t=<unix ns> k=<id>": latency is measured from the
@@ -39,10 +39,10 @@ import (
 var (
 	fakeDiscord = flag.String("fakediscord", "http://127.0.0.1:18501", "fakediscord control URL")
 	fakeHS      = flag.String("fakehs", "http://127.0.0.1:18502", "fakehs control URL")
-	binDir      = flag.String("bin", ".", "directory with hcp-discord and hcp-matrix")
+	binDir      = flag.String("bin", ".", "directory with homewren-discord and hcp-matrix")
 	bridgeCPUs  = flag.String("bridge-cpus", "", "taskset CPU list for the bridges (empty: unpinned)")
 	workDir     = flag.String("work", "", "directory for the bridges' state and logs")
-	caCert      = flag.String("cacert", "", "hcpd's certificate, trusted by the bridges (SSL_CERT_FILE)")
+	caCert      = flag.String("cacert", "", "homewren's certificate, trusted by the bridges (SSL_CERT_FILE)")
 	cryptoDB    = flag.String("crypto-db", "", "Matrix crypto store URL with %s for the owner (empty: none, so encrypted rooms aren't bridged)")
 	owners      = flag.Int("owners", 1, "household members who each run their own bridges")
 	nets        = flag.String("nets", "discord,matrix", "bridges each owner runs (none: no bridges, for baselines)")
@@ -55,7 +55,7 @@ var (
 	idleFor     = flag.Duration("idle-for", 60*time.Second, "how long bridge-owners measures idle")
 	killNet     = flag.String("kill", "discord", "bridge-recovery: which bridge to kill -9")
 	downFor     = flag.Duration("down", 5*time.Second, "bridge-recovery: how long it stays down")
-	builtinMx   = flag.Bool("builtin-matrix", false, "use hcpd's built-in Matrix bridge (one worker, hcpd's child) instead of hcp-matrix processes; hcpd needs -insecure-plaintext-for-testing for the loopback fakehs")
+	builtinMx   = flag.Bool("builtin-matrix", false, "use homewren's built-in Matrix bridge (one worker, homewren's child) instead of hcp-matrix processes; homewren needs -insecure-plaintext-for-testing for the loopback fakehs")
 )
 
 var household = []string{"alice", "bob", "charlie", "dave", "eve", "frank", "grace", "heidi", "ivan"}
@@ -205,12 +205,12 @@ type bproc struct {
 	cmd        *exec.Cmd
 	log        *os.File
 	exited     chan struct{}
-	// builtin: hcpd's Matrix worker, hcpd's child (-builtin-matrix); hcpd
+	// builtin: homewren's Matrix worker, homewren's child (-builtin-matrix); homewren
 	// starts and restarts it, this tool only finds and kills it.
 	builtin bool
 }
 
-// workerPID finds hcpd's bridge worker (hcpd's only child process).
+// workerPID finds homewren's bridge worker (homewren's only child process).
 func workerPID() int {
 	b, _ := exec.Command("ps", "-o", "pid=", "--ppid", strconv.Itoa(*pid)).Output()
 	for _, f := range strings.Fields(string(b)) {
@@ -225,13 +225,13 @@ func (b *bproc) name() string { return b.net + "-" + b.owner }
 
 func (b *bproc) start() {
 	if b.builtin {
-		// hcpd restarts its worker itself: wait for it.
+		// homewren restarts its worker itself: wait for it.
 		for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 			if workerPID() != 0 {
 				return
 			}
 		}
-		panic("hcpd's bridge worker didn't come back")
+		panic("homewren's bridge worker didn't come back")
 	}
 	argv := b.args
 	if *bridgeCPUs != "" {
@@ -260,7 +260,7 @@ func (b *bproc) pid() int {
 func (b *bproc) kill9() {
 	if b.builtin {
 		if p := workerPID(); p != 0 {
-			syscall.Kill(p, syscall.SIGKILL) // hcpd's child, which hcpd restarts
+			syscall.Kill(p, syscall.SIGKILL) // homewren's child, which homewren restarts
 			for workerPID() == p {
 				time.Sleep(10 * time.Millisecond)
 			}
@@ -273,7 +273,7 @@ func (b *bproc) kill9() {
 
 func (b *bproc) stop() {
 	if b.builtin {
-		return // hcpd stops its worker
+		return // homewren stops its worker
 	}
 	b.cmd.Process.Signal(syscall.SIGTERM)
 	select {
@@ -326,7 +326,7 @@ func newRig() *rig {
 		r.people[name] = registerPerson(name)
 	}
 	if *workDir == "" {
-		*workDir, _ = os.MkdirTemp("", "hcp-bridge-load-")
+		*workDir, _ = os.MkdirTemp("", "homewren-bridge-load-")
 	}
 	if strings.Contains(*nets, "matrix") {
 		var info struct{ URL string }
@@ -406,11 +406,11 @@ func (r *rig) addDiscord(owner string) {
 	for _, c := range f.Channels {
 		links = append(links, map[string]string{"channel": c})
 	}
-	cfg, _ := json.Marshal(map[string]any{"hcp_url": *base + "/v1", "discord_api": f.API, "discord_gateway": f.Gateway,
+	cfg, _ := json.Marshal(map[string]any{"hfcp_url": *base + "/v1", "discord_api": f.API, "discord_gateway": f.Gateway,
 		"discord_cdn": []string{f.CDN}, "state": filepath.Join(dir, "discord-state.json"), "links": links})
 	must(os.WriteFile(filepath.Join(dir, "discord-bridge.json"), cfg, 0o600))
-	b := r.newProc("discord", owner, []string{filepath.Join(*binDir, "hcp-discord"), "-config", filepath.Join(dir, "discord-bridge.json")},
-		[]string{"HCP_BRIDGE_TOKEN=" + tok, "DISCORD_BOT_TOKEN=" + f.Token})
+	b := r.newProc("discord", owner, []string{filepath.Join(*binDir, "homewren-discord"), "-config", filepath.Join(dir, "discord-bridge.json")},
+		[]string{"HOMEWREN_BRIDGE_TOKEN=" + tok, "DISCORD_BOT_TOKEN=" + f.Token})
 	b.start()
 	// The bridge links its channels at start: wait for the portals.
 	for i, c := range f.Channels {
@@ -855,7 +855,7 @@ func (r *rig) cpuLine(u pusage, msgs map[string]int64) string {
 		return fmt.Sprintf("%.2f ms/msg", cpu*1000/float64(n))
 	}
 	if *pid != 0 {
-		parts = append(parts, fmt.Sprintf("hcpd %.0f%% %s RSS %.0f/%.0f MB", 100*u.cpu[*pid]/u.wall, per(u.cpu[*pid], total), u.peakMB[*pid], u.endMB[*pid]))
+		parts = append(parts, fmt.Sprintf("homewren %.0f%% %s RSS %.0f/%.0f MB", 100*u.cpu[*pid]/u.wall, per(u.cpu[*pid], total), u.peakMB[*pid], u.endMB[*pid]))
 	}
 	// Sum the bridges per net; show each one when there are few.
 	type agg struct {
@@ -995,7 +995,7 @@ func bridgeScenario(name string) {
 	r := newRig()
 	defer r.stopAll()
 	r.listen()
-	time.Sleep(6 * time.Second) // hcpd returns the logins' argon2 memory after 5 s
+	time.Sleep(6 * time.Second) // homewren returns the logins' argon2 memory after 5 s
 	enc := ""
 	if *encrypted {
 		enc = " e2ee"
@@ -1120,7 +1120,7 @@ func (r *rig) mixed() {
 	<-done
 	u := m.done()
 	bg.Wait()
-	// Then the bridges' backlog drains, with hcpd to themselves.
+	// Then the bridges' backlog drains, with homewren to themselves.
 	t0 := time.Now()
 	drain(r.unique, sentIn, 15*time.Second, 180*time.Second)
 	drain(func() int64 { c.mu.Lock(); defer c.mu.Unlock(); return int64(len(c.seen)) }, sentOut, 15*time.Second, 180*time.Second)

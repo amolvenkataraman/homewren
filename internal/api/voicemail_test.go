@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // Voicemail for calls inside the app (spec §6.9): an audio message the

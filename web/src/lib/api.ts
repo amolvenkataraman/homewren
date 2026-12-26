@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// api.ts: talking to an HCP server.
+// api.ts: talking to an HFCP server.
 //
 // The client is a standalone app, like a webmail client: the user names a
-// server on the login screen, we fetch <origin>/.well-known/hcp and use its
+// server on the login screen, we fetch <origin>/.well-known/hfcp and use its
 // `api` value as the base URL for every call. All calls are cross-origin
 // fetches with a bearer token (no cookies). The server, API base and token
 // are kept in localStorage (prototype); logging out forgets the token but
@@ -49,8 +49,8 @@ export interface Session {
   local?: LocalAccess
 }
 
-const SESSION_KEY = 'hcp.session'
-const SERVER_KEY = 'hcp.lastServer'
+const SESSION_KEY = 'homewren.session'
+const SERVER_KEY = 'homewren.lastServer'
 
 let session: Session | null = loadSession()
 let unauthorized: (err: ApiError) => void = () => {}
@@ -154,7 +154,7 @@ export async function discover(origin: string, signal?: AbortSignal): Promise<Di
   trustPending(origin)
   let res: Response
   try {
-    res = await fetch(origin + '/.well-known/hcp', { cache: 'no-store', signal, credentials: 'omit' })
+    res = await fetch(origin + '/.well-known/hfcp', { cache: 'no-store', signal, credentials: 'omit' })
   } catch (e) {
     if ((e as Error).name === 'AbortError' || e instanceof RefusedError || e instanceof ThirdPartyError) throw e
     throw new NetworkError(`Couldn’t reach ${origin}. Check the address and that the server is running.`)
@@ -162,15 +162,15 @@ export async function discover(origin: string, signal?: AbortSignal): Promise<Di
   if (!res.ok) {
     const err = await res.json().catch(() => null)
     if (err?.error?.code) throw new ApiError(res.status, err.error.code, err.error.message || `${origin} answered ${res.status}.`)
-    throw new Error(`${origin} answered ${res.status}: is it an HCP server?`)
+    throw new Error(`${origin} answered ${res.status}: is it an HFCP server?`)
   }
   let d: Discovery
   try {
     d = await res.json()
   } catch {
-    throw new Error(`${origin} isn’t an HCP server (no discovery document).`)
+    throw new Error(`${origin} isn’t an HFCP server (no discovery document).`)
   }
-  if (!d || typeof d.hcp !== 'string') throw new Error(`${origin} isn’t an HCP server.`)
+  if (!d || typeof d.hfcp !== 'string') throw new Error(`${origin} isn’t an HFCP server.`)
   // `api` is normally absolute; resolve a relative one against the origin.
   d.api = new URL(d.api || '/v1', origin + '/').href.replace(/\/+$/, '')
   if (new URL(origin).protocol === 'https:' && new URL(d.api).protocol !== 'https:') {

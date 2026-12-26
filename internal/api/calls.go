@@ -7,18 +7,18 @@ import (
 	"net/http"
 	"time"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/herr"
-	"hcpd/internal/sfu"
-	"hcpd/internal/store"
+	"homewren/internal/auth"
+	"homewren/internal/herr"
+	"homewren/internal/sfu"
+	"homewren/internal/store"
 )
 
-// Calls profile v2 (spec §6.9). hcpd signals calls and is their media
+// Calls profile v2 (spec §6.9). homewren signals calls and is their media
 // server too (internal/sfu; WebSocket signalling and presence in
 // calls_v2.go), with clients' join and leave hints applied at once.
 
 // callMedia tells a client how to set up media for one call: Calls profile
-// v2, negotiated on its HCP WebSocket, with no ICE servers at all.
+// v2, negotiated on its HFCP WebSocket, with no ICE servers at all.
 type callMedia struct {
 	V          int   `json:"v"`
 	ICEServers []any `json:"ice_servers"`

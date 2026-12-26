@@ -2,10 +2,10 @@
 
 // Package xmpp is the XMPP front door (spec §14): existing XMPP apps
 // (Conversations, Monal, Gajim, Dino) sign in as clients of this server's
-// users and chat through the same core as HCP apps. It is a hand-rolled
+// users and chat through the same core as HFCP apps. It is a hand-rolled
 // RFC 6120/6121 server on encoding/xml (see docs/09-DECISIONS.md): every
 // message goes through internal/store and the hub, so XMPP sessions are
-// devices like any other, and each XMPP identifier maps onto an HCP one.
+// devices like any other, and each XMPP identifier maps onto an HFCP one.
 //
 // There is no server-to-server XMPP and no end-to-end encryption (OMEMO) in
 // this phase, and no XEP-0357 push: the usual app servers relay to Google or
@@ -31,11 +31,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"hcpd/internal/hub"
-	"hcpd/internal/limit"
-	"hcpd/internal/media"
-	"hcpd/internal/mirror"
-	"hcpd/internal/store"
+	"homewren/internal/hub"
+	"homewren/internal/limit"
+	"homewren/internal/media"
+	"homewren/internal/mirror"
+	"homewren/internal/store"
 )
 
 // Config is the XMPP listener's configuration.
@@ -66,7 +66,7 @@ type Config struct {
 	MaxConns      int // default 4096
 
 	// Server-to-server XMPP (spec §14.10): on when the server federates openly
-	// (HCP_FEDERATION open or both). Peers authenticate with certificates
+	// (HOMEWREN_FEDERATION open or both). Peers authenticate with certificates
 	// (SASL EXTERNAL) or dialback (XEP-0220); every dial and every peer
 	// domain goes through the third-party checks (§5.4).
 	S2S             bool
@@ -82,8 +82,8 @@ type Config struct {
 	// Components (XEP-0114, spec §14.13): gateways registered as bridges.
 	ComponentAddr       string  // the component port (5347); "" = off (the default)
 	ComponentKeyFile    string  // the key components' secrets derive from (outside the database)
-	ComponentLAN        bool    // accept components from the LAN too, not just the loopback (HCP_XMPP_COMPONENT_LAN)
-	ComponentAnyAddress bool    // accept components from anywhere (HCP_XMPP_COMPONENT_ANY_ADDRESS)
+	ComponentLAN        bool    // accept components from the LAN too, not just the loopback (HOMEWREN_XMPP_COMPONENT_LAN)
+	ComponentAnyAddress bool    // accept components from anywhere (HOMEWREN_XMPP_COMPONENT_ANY_ADDRESS)
 	ComponentBurst      int     // a component's stanza budget (default 300)
 	ComponentRate       float64 // and refill per second (default 50)
 }
@@ -95,7 +95,7 @@ type Target struct {
 }
 
 // OnMessage is called after an XMPP client stored a new message, to queue
-// HCP push wake-ups for the other members' devices.
+// HFCP push wake-ups for the other members' devices.
 type OnMessage func(convID, msgID, senderID string, n int64)
 
 // Server accepts XMPP client connections.
@@ -297,7 +297,7 @@ const (
 
 // accept serves connections on l until ctx ends or l is closed. Any other
 // Accept error (EMFILE when out of file descriptors, ECONNABORTED, …) is
-// logged and retried after a growing pause: it must never stop hcpd.
+// logged and retried after a growing pause: it must never stop homewren.
 func (s *Server) accept(ctx context.Context, l net.Listener, serve func(net.Conn)) error {
 	go func() { <-ctx.Done(); l.Close() }()
 	var pause time.Duration
@@ -371,7 +371,7 @@ func (s *Server) Conns() int {
 }
 
 // catch is deferred at the top of a goroutine: a panic there is logged with
-// its stack and the goroutine ends, but hcpd keeps running. then, if set,
+// its stack and the goroutine ends, but homewren keeps running. then, if set,
 // cleans up after a panic.
 func catch(what string, then func()) {
 	v := recover()
@@ -424,7 +424,7 @@ func (j jid) bare() string {
 	return j.local + "@" + j.domain
 }
 
-// user is the localpart as an HCP username or bridged address: JID
+// user is the localpart as an HFCP username or bridged address: JID
 // escaping undone (XEP-0106), for JIDs on this server's domain.
 func (j jid) user() string { return unescapeLocal(j.local) }
 
@@ -499,7 +499,7 @@ func unescapeLocal(lp string) string {
 
 func (s *Server) roomJID(convID string) string { return convID + "@" + s.cfg.MUCDomain }
 
-// localpartOfAddr maps an HCP address (bare, or qualified with this server's
+// localpartOfAddr maps an HFCP address (bare, or qualified with this server's
 // domain) to a localpart; remote addresses come back unchanged.
 func (s *Server) localpartOfAddr(addr string) string {
 	if lp, dom, ok := strings.Cut(addr, "@"); ok && (dom == s.st.Domain || dom == s.cfg.Domain) {

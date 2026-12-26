@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package matrix is hcpd's built-in Matrix bridge (spec §10.10). For each
+// Package matrix is homewren's built-in Matrix bridge (spec §10.10). For each
 // person who set it up, it runs their ordinary Matrix account as a client
-// device and connects their Matrix rooms to HCP portals through the same
+// device and connects their Matrix rooms to HFCP portals through the same
 // Bridges API an external bridge uses (spec §10): every request goes to
-// hcpd with that person's bridge token, never to hcpd's database. A bridge
+// homewren with that person's bridge token, never to homewren's database. A bridge
 // has exactly one owner (§10.1): other household members in the owner's
 // portals are relayed through the owner's account, labelled (§10.6).
 //
-// It runs inside the bridge worker (worker.go), a process hcpd starts from
+// It runs inside the bridge worker (worker.go), a process homewren starts from
 // its own binary, with one Gateway per person. The worker shares the HTTP
 // connection pools, the database pool and the room-state store between
 // them; each Gateway has its own Matrix client, Olm machine, sync loop,
@@ -45,25 +45,25 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
-	"hcpd/internal/bridges/hcp"
-	"hcpd/internal/bridges/matrix/mxid"
+	"homewren/internal/bridges/hfcp"
+	"homewren/internal/bridges/matrix/mxid"
 )
 
 // Net is the network name in origin.net (spec §10.1).
 const Net = "matrix"
 
 // Features are what the bridge carries to Matrix (spec §10.1): everything
-// HCP's defaults name, read markers included.
+// HFCP's defaults name, read markers included.
 var Features = []string{"edit", "delete", "reactions", "replies", "read", "files"}
 
 // Config configures one person's Gateway.
 type Config struct {
-	BridgeID    string        // the HCP bridge (the crypto store's account id)
+	BridgeID    string        // the HFCP bridge (the crypto store's account id)
 	DeviceName  string        // shown in the person's Matrix device list
 	Crypto      *Crypto       // the account's end-to-end encryption; required to Start
 	HTTPClient  *http.Client  // for Matrix requests: scoped to this person's hosts (bridgehost.Scope)
 	SyncTimeout time.Duration // long-poll time for /sync and /events
-	TestMode    bool          // hcpd runs in test mode: an http:// loopback homeserver is allowed
+	TestMode    bool          // homewren runs in test mode: an http:// loopback homeserver is allowed
 	Log         *slog.Logger
 	// KeyWait is how long the /sync position is held for an event whose
 	// room key hasn't arrived (default 10 minutes).
@@ -74,13 +74,13 @@ type Config struct {
 	CatchupMaxAge time.Duration
 	Backfill      int
 	NoCatchup     bool
-	// OnState hears the account's state changes (the worker tells hcpd).
+	// OnState hears the account's state changes (the worker tells homewren).
 	OnState func(state, note string)
 
 	testStep func(loop string) // tests: runs before each step of a loop
 }
 
-// Account states reported to hcpd (spec §10.10).
+// Account states reported to homewren (spec §10.10).
 const (
 	StateRunning = "running"
 	StateError   = "error"
@@ -101,34 +101,34 @@ func (g *Gateway) notifyState(state string) {
 // is retrying more slowly (clean.go).
 func (g *Gateway) notifyFault() {
 	if g.cfg.OnState != nil {
-		g.cfg.OnState(StateError, "The bridge met an internal error handling what Matrix sent, and keeps retrying. An admin can see the error in hcpd's log.")
+		g.cfg.OnState(StateError, "The bridge met an internal error handling what Matrix sent, and keeps retrying. An admin can see the error in homewren's log.")
 	}
 }
 
-// Creds are an account's secrets, which hcpd keeps sealed (spec §10.10)
+// Creds are an account's secrets, which homewren keeps sealed (spec §10.10)
 // and hands to the worker: never stored by the bridge itself.
 type Creds struct {
 	AccessToken string
 	PickleKey   []byte
 }
 
-// Gateway connects one person's Matrix account and HCP.
+// Gateway connects one person's Matrix account and HFCP.
 type Gateway struct {
-	cfg Config
-	hcp *hcp.Client
-	st  *Store
-	log *slog.Logger
+	cfg  Config
+	hfcp *hfcp.Client
+	st   *Store
+	log  *slog.Logger
 
 	mu       sync.Mutex // creating portals, commands, logging in and out
 	rooms    sync.Map   // room ID → *sync.Mutex: work in one portal, in order
 	idMu     sync.Mutex
-	owner    string // the owner's HCP address (GET /bridge)
+	owner    string // the owner's HFCP address (GET /bridge)
 	botUser  string // the bridge's own user, *matrix/<owner>
 	acctMu   sync.RWMutex
 	acct     *account // the owner's Matrix account, once started
 	botMu    sync.Mutex
 	botChats map[string]bool // conversation → it is the owner's chat with botUser
-	blocked  *hcp.BlockedList
+	blocked  *hfcp.BlockedList
 	pres     presenceCache // bridged people's presence (presence.go)
 	show     ownerShow     // the owner's, on Matrix (presence_out.go)
 }
@@ -144,9 +144,9 @@ type account struct {
 }
 
 // New makes a Gateway over a bridge's store. Call Hello, then Start.
-func New(cfg Config, h *hcp.Client, st *Store) *Gateway {
+func New(cfg Config, h *hfcp.Client, st *Store) *Gateway {
 	if cfg.DeviceName == "" {
-		cfg.DeviceName = "HCP (built in)"
+		cfg.DeviceName = "HFCP (built in)"
 	}
 	if cfg.SyncTimeout == 0 {
 		cfg.SyncTimeout = 30 * time.Second
@@ -163,7 +163,7 @@ func New(cfg Config, h *hcp.Client, st *Store) *Gateway {
 	if cfg.CatchupMaxAge == 0 {
 		cfg.CatchupMaxAge = 72 * time.Hour
 	}
-	return &Gateway{cfg: cfg, hcp: h, st: st, log: cfg.Log, botChats: map[string]bool{}}
+	return &Gateway{cfg: cfg, hfcp: h, st: st, log: cfg.Log, botChats: map[string]bool{}}
 }
 
 // roomLock returns the lock for work in one portal.
@@ -175,22 +175,22 @@ func (g *Gateway) roomLock(room string) *sync.Mutex {
 // Hello learns the bridge's own registration (GET /bridge): its owner, its
 // own user and its device. It checks that the token belongs to a Matrix
 // bridge and declares what the bridge carries (PATCH /bridge).
-func (g *Gateway) Hello(ctx context.Context) (*hcp.Bridge, error) {
-	b, err := g.hcp.Self(ctx)
+func (g *Gateway) Hello(ctx context.Context) (*hfcp.Bridge, error) {
+	b, err := g.hfcp.Self(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if b.Net != Net {
-		return nil, fmt.Errorf("this HCP bridge is registered for %q, not %q", b.Net, Net)
+		return nil, fmt.Errorf("this HFCP bridge is registered for %q, not %q", b.Net, Net)
 	}
 	if b.Owner == "" {
-		return nil, errors.New("this HCP bridge has no owner: an admin must name one (PATCH /admin/bridges/{id} {owner})")
+		return nil, errors.New("this HFCP bridge has no owner: an admin must name one (PATCH /admin/bridges/{id} {owner})")
 	}
 	g.idMu.Lock()
-	g.owner, g.botUser = hcp.Bare(b.Owner), hcp.Bare(b.User)
+	g.owner, g.botUser = hfcp.Bare(b.Owner), hfcp.Bare(b.User)
 	g.idMu.Unlock()
 	if !equalStrings(b.Features, Features) || !b.RelaysHousehold {
-		if b, err = g.hcp.Declare(ctx, Features, true); err != nil {
+		if b, err = g.hfcp.Declare(ctx, Features, true); err != nil {
 			return nil, fmt.Errorf("declaring features: %w", err)
 		}
 	}
@@ -200,7 +200,7 @@ func (g *Gateway) Hello(ctx context.Context) (*hcp.Bridge, error) {
 	return b, err
 }
 
-// Owner returns the owner's HCP address, known after Hello.
+// Owner returns the owner's HFCP address, known after Hello.
 func (g *Gateway) Owner() string {
 	g.idMu.Lock()
 	defer g.idMu.Unlock()
@@ -213,10 +213,10 @@ func (g *Gateway) bot() string {
 	return g.botUser
 }
 
-// LoadRefused fetches hcpd's third-party list, which decides where
+// LoadRefused fetches homewren's third-party list, which decides where
 // accounts may live (see hostRefused).
 func (g *Gateway) LoadRefused(ctx context.Context) error {
-	l, err := g.hcp.BlockedHosts(ctx)
+	l, err := g.hfcp.BlockedHosts(ctx)
 	if err != nil {
 		return err
 	}
@@ -229,11 +229,11 @@ func (g *Gateway) LoadRefused(ctx context.Context) error {
 // chats are end-to-end encrypted (level middleman, platforms-e2ee: the
 // owner's rule of 2026-12-15 puts matrix.org there). Every other refused
 // host and any entry whose category the list doesn't describe stays
-// refused (fail closed). hcpd's approval of the bridge is checked again by
+// refused (fail closed). homewren's approval of the bridge is checked again by
 // the scoped transport (spec §10.10).
-func (g *Gateway) hostRefused(host string) *hcp.BlockedHost {
+func (g *Gateway) hostRefused(host string) *hfcp.BlockedHost {
 	if g.blocked == nil {
-		return &hcp.BlockedHost{Host: host, Category: "unknown", Action: "refuse"} // no list: fail closed
+		return &hfcp.BlockedHost{Host: host, Category: "unknown", Action: "refuse"} // no list: fail closed
 	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	for i, e := range g.blocked.Hosts {
@@ -257,7 +257,7 @@ func (g *Gateway) hostRefused(host string) *hcp.BlockedHost {
 }
 
 // CheckHomeserverURL is the rule for a homeserver's client API URL (review
-// finding 4): https only; plain http only for a loopback host while hcpd
+// finding 4): https only; plain http only for a loopback host while homewren
 // runs in test mode.
 func CheckHomeserverURL(raw string, testMode bool) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -299,7 +299,7 @@ func (g *Gateway) checkHomeserver(hsURL, userID string) error {
 			continue
 		}
 		if e := g.hostRefused(h); e != nil {
-			return fmt.Errorf("%s is on HCP's refused list as %s (%s, spec §5.4): an account there would show that company everything", h, e.Host, e.Category)
+			return fmt.Errorf("%s is on HFCP's refused list as %s (%s, spec §5.4): an account there would show that company everything", h, e.Host, e.Category)
 		}
 	}
 	return nil
@@ -315,7 +315,7 @@ func (g *Gateway) newClient(hsURL string, userID id.UserID, token string) (*maut
 	}
 	cli.Client = g.cfg.HTTPClient
 	cli.ExternalClient = g.cfg.HTTPClient // never mautrix's http.DefaultClient fallback
-	cli.UserAgent = "hcpd-matrix/0.1"
+	cli.UserAgent = "homewren-matrix/0.1"
 	cli.ResponseSizeLimit = maxAnswer
 	return cli, nil
 }
@@ -343,7 +343,7 @@ type LoginResult struct {
 }
 
 // Register creates a new Matrix account for the owner with a registration
-// token, using their HCP username as the localpart (tests and the owner's
+// token, using their HFCP username as the localpart (tests and the owner's
 // own Tuwunel). The random password is discarded.
 func (g *Gateway) Register(ctx context.Context, hsURL, regToken string) (*LoginResult, error) {
 	addr := g.Owner()
@@ -415,7 +415,7 @@ func nextStage(uia *mautrix.RespUserInteractive) string {
 }
 
 // Login logs the owner's existing Matrix account in as a new device. The
-// password is used once and never stored; the caller (hcpd) seals the
+// password is used once and never stored; the caller (homewren) seals the
 // access token.
 func (g *Gateway) Login(ctx context.Context, hsURL, userID, password string) (*LoginResult, error) {
 	if g.Owner() == "" {
@@ -731,17 +731,17 @@ func (g *Gateway) dispatchOne(ctx context.Context, a *account, roomID id.RoomID,
 // feedBatch is how many feed events are relayed at once.
 const feedBatch = 100
 
-// PollHCP reads one batch of hcpd's event feed and relays it to Matrix:
+// PollHFCP reads one batch of homewren's event feed and relays it to Matrix:
 // events of one conversation in order, conversations in parallel (load
 // test finding: serial relaying capped a bridge near 100 messages a
 // second). The position is saved once per batch, with the batch's links.
 // A transient error saves nothing new: the batch replays, safely, because
 // every write is keyed (message ID, feed seq).
-func (g *Gateway) PollHCP(ctx context.Context, timeout int) error {
+func (g *Gateway) PollHFCP(ctx context.Context, timeout int) error {
 	cursor, started := g.st.Cursor()
 	if !started {
 		// A new bridge starts at the current position, not at seq 0 (spec §8).
-		seq, err := g.hcp.SyncSeq(ctx)
+		seq, err := g.hfcp.SyncSeq(ctx)
 		if err != nil {
 			return err
 		}
@@ -750,16 +750,16 @@ func (g *Gateway) PollHCP(ctx context.Context, timeout int) error {
 		}
 		cursor = seq
 	}
-	events, next, err := g.hcp.Events(ctx, cursor, timeout)
-	if hcp.IsCode(err, "events.resync") {
-		// hcpd's events end before our position (it was restored from a
+	events, next, err := g.hfcp.Events(ctx, cursor, timeout)
+	if hfcp.IsCode(err, "events.resync") {
+		// homewren's events end before our position (it was restored from a
 		// backup, spec §8): follow again from its current seq. Nothing
 		// between exists there any more.
-		seq, serr := g.hcp.SyncSeq(ctx)
+		seq, serr := g.hfcp.SyncSeq(ctx)
 		if serr != nil {
 			return serr
 		}
-		g.log.Warn("hcpd's event feed is behind the bridge's position (restored from a backup?): following again from its current seq", "was", cursor, "now", seq)
+		g.log.Warn("homewren's event feed is behind the bridge's position (restored from a backup?): following again from its current seq", "was", cursor, "now", seq)
 		return g.st.SaveFeed(ctx, seq)
 	}
 	if err != nil {
@@ -773,7 +773,7 @@ func (g *Gateway) PollHCP(ctx context.Context, timeout int) error {
 	}
 	// Group by conversation, keeping order; events about no portal (open
 	// requests, the owner's chat) form one group of their own.
-	groups := map[string][]hcp.Event{}
+	groups := map[string][]hfcp.Event{}
 	var order []string
 	for _, ev := range events {
 		k := ev.Conv
@@ -806,7 +806,7 @@ func (g *Gateway) PollHCP(ctx context.Context, timeout int) error {
 				}
 			}()
 			for _, ev := range evs {
-				if err := g.guard("relaying an HCP event ("+ev.Type+")", func() error { return g.handleHCP(ctx, ev) }); err != nil {
+				if err := g.guard("relaying an HFCP event ("+ev.Type+")", func() error { return g.handleHFCP(ctx, ev) }); err != nil {
 					if transient(err) {
 						emu.Lock()
 						if firstErr == nil {
@@ -815,9 +815,9 @@ func (g *Gateway) PollHCP(ctx context.Context, timeout int) error {
 						emu.Unlock()
 						return
 					}
-					g.log.Warn("relaying an HCP event failed", "seq", ev.Seq, "type", ev.Type, "err", err)
+					g.log.Warn("relaying an HFCP event failed", "seq", ev.Seq, "type", ev.Type, "err", err)
 					if pe := (*panicError)(nil); ev.Type == "msg.new" && errors.As(err, &pe) {
-						var m hcp.Message
+						var m hfcp.Message
 						if json.Unmarshal(ev.Data, &m) == nil && m.ID != "" {
 							g.status(ctx, m.ID, "failed", "The bridge met an internal error sending this to Matrix.")
 						}
@@ -837,12 +837,12 @@ func (g *Gateway) PollHCP(ctx context.Context, timeout int) error {
 	return g.st.SaveFeed(ctx, last)
 }
 
-// Run syncs the owner's Matrix account and the HCP feed until ctx ends. The
+// Run syncs the owner's Matrix account and the HFCP feed until ctx ends. The
 // Matrix side waits while there is no account.
 func (g *Gateway) Run(ctx context.Context) error {
 	if g.Owner() == "" {
 		if _, err := g.Hello(ctx); err != nil {
-			return fmt.Errorf("hcp: %w", err)
+			return fmt.Errorf("hfcp: %w", err)
 		}
 	}
 	var wg sync.WaitGroup
@@ -893,7 +893,7 @@ func (g *Gateway) Run(ctx context.Context) error {
 	wg.Add(4)
 	go loop("owner status", func() error { return g.ShowOwner(ctx, int(g.cfg.SyncTimeout.Seconds())) })
 	go loop("matrix", func() error { return g.SyncOnce(ctx, g.cfg.SyncTimeout) })
-	go loop("hcp", func() error { return g.PollHCP(ctx, int(g.cfg.SyncTimeout.Seconds())) })
+	go loop("hfcp", func() error { return g.PollHFCP(ctx, int(g.cfg.SyncTimeout.Seconds())) })
 	go func() {
 		defer wg.Done()
 		t := time.NewTicker(6 * time.Hour)
@@ -932,7 +932,7 @@ var errRetry = errors.New("trying again later")
 
 // transient reports whether an error may go away on retry.
 func transient(err error) bool {
-	var he *hcp.Error
+	var he *hfcp.Error
 	if errors.As(err, &he) {
 		return he.Transient()
 	}
@@ -959,7 +959,7 @@ func shortHash(parts ...string) string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// matrixID returns the Matrix user ID behind an HCP member address: a
+// matrixID returns the Matrix user ID behind an HFCP member address: a
 // bridged user's, or the owner's own account.
 func (g *Gateway) matrixID(addr string) string {
 	if isGhost(addr) {
@@ -1000,7 +1000,7 @@ func (g *Gateway) refreshServers(ctx context.Context, p *Portal) error {
 	if equalStrings(servers, p.Servers) && p.ReportedEncrypted != nil && *p.ReportedEncrypted == enc {
 		return nil
 	}
-	if _, err := g.hcp.PutServers(ctx, p.ConvID, servers, enc); err != nil {
+	if _, err := g.hfcp.PutServers(ctx, p.ConvID, servers, enc); err != nil {
 		return err
 	}
 	p.Servers, p.ReportedEncrypted = servers, &enc

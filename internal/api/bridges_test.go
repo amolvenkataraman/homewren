@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/config"
-	"hcpd/internal/store"
+	"homewren/internal/config"
+	"homewren/internal/store"
 )
 
 type fakeBridge struct {
@@ -102,12 +102,12 @@ func (e *env) myBridge(owner *client, body map[string]any) *fakeBridge {
 	return &fakeBridge{e: e, token: out.Token, bridge: out.Bridge}
 }
 
-// call acts as the bridge itself, or as addr with HCP-Act-As.
+// call acts as the bridge itself, or as addr with HFCP-Act-As.
 func (b *fakeBridge) call(method, path, actAs string, in, out any) (int, *apiErr) {
 	b.e.t.Helper()
 	h := map[string]string{}
 	if actAs != "" {
-		h["HCP-Act-As"] = actAs
+		h["HFCP-Act-As"] = actAs
 	}
 	st, _, err := b.e.callH(method, path, b.token, h, in, out)
 	return st, err
@@ -192,7 +192,7 @@ func TestB1BridgeRegistration(t *testing.T) {
 	charlie := e.user("charlie")
 
 	b := discordBridge(e, alice)
-	if !strings.HasPrefix(b.token, "hcp_bridge_") {
+	if !strings.HasPrefix(b.token, "hfcp_bridge_") {
 		t.Fatalf("token %q", b.token)
 	}
 	br := b.bridge
@@ -265,7 +265,7 @@ func TestB1BridgeRegistration(t *testing.T) {
 
 	// Discovery names the profile only: bridges are private to their owners.
 	var d map[string]any
-	e.call("GET", "/.well-known/hcp", "", nil, &d)
+	e.call("GET", "/.well-known/hfcp", "", nil, &d)
 	if _, ok := d["bridges"]; ok || !strings.Contains(fmt.Sprint(d["profiles"]), "bridges") {
 		t.Fatalf("discovery %+v", d)
 	}
@@ -456,7 +456,7 @@ func TestB2BridgedUserRace(t *testing.T) {
 	}
 }
 
-// B3. HCP-Act-As: the owner and the network's people, only in the
+// B3. HFCP-Act-As: the owner and the network's people, only in the
 // bridge's portals with its owner in them (§10.2).
 func TestB3ActAs(t *testing.T) {
 	e := newEnv(t)
@@ -474,7 +474,7 @@ func TestB3ActAs(t *testing.T) {
 	_, err = b.call("GET", "/v1/me", "nobody", nil, nil)
 	errCode(t, err, "bridge.act_as")
 	// Only bridges act as others.
-	_, _, err = e.callH("GET", "/v1/me", bob.token, map[string]string{"HCP-Act-As": "alice"}, nil, nil)
+	_, _, err = e.callH("GET", "/v1/me", bob.token, map[string]string{"HFCP-Act-As": "alice"}, nil, nil)
 	errCode(t, err, "bridge.act_as")
 	// Endpoints a bridge never uses, and no people directory or lookup.
 	for _, ep := range [][2]string{{"GET", "/v1/me/devices"}, {"POST", "/v1/me/password"}, {"GET", "/v1/admin/users"}, {"GET", "/v1/users"},
@@ -648,7 +648,7 @@ func TestB4Portals(t *testing.T) {
 	}
 	// A local conversation is untouched.
 	l := alice.group("Home", bob)
-	if l.Tier != "hcp" || l.Security.Level != "local" || len(l.Bridges) != 0 {
+	if l.Tier != "hfcp" || l.Security.Level != "local" || len(l.Bridges) != 0 {
 		t.Fatalf("local conv %+v", l)
 	}
 }
@@ -1048,7 +1048,7 @@ func TestB12LockLevels(t *testing.T) {
 	// A bridge reached through a host that decrypts the traffic (ngrok HTTP) is red.
 	tun := e.registerBridge(alice, map[string]any{"net": "irc", "name": "IRC", "federated": true, "reaches": []string{"*.ngrok-free.app"}})
 	tun.putUser("irc/kit", "Kit", "kit")
-	ip := tun.portal("group", "#hcp", "alice", "#hcp", "irc/kit")
+	ip := tun.portal("group", "#hfcp", "alice", "#hfcp", "irc/kit")
 	if ip.Security.Level != "compromised" || ip.Security.Parties[0].Host != "*.ngrok-free.app" {
 		t.Fatalf("decrypting tunnel %+v", ip.Security)
 	}

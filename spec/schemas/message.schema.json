@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://hcp.example/schemas/0.1/message.json",
-  "title": "HCP Message",
+  "$id": "https://homewren.example/schemas/0.1/message.json",
+  "title": "HFCP Message",
   "description": "SPDX-License-Identifier: MIT",
   "type": "object",
   "required": [
@@ -66,12 +66,12 @@
     },
     "type": {
       "type": "string",
-      "pattern": "^(msg\\.[a-z0-9-]+|hcp\\.[a-z0-9-]+(\\.[a-z0-9-]+)*|[a-z0-9-]+(\\.[a-z0-9-]+){2,})$",
-      "description": "hcp.* types (hcp.call, hcp.recording) are written by the server only; clients can't send them."
+      "pattern": "^(msg\\.[a-z0-9-]+|hfcp\\.[a-z0-9-]+(\\.[a-z0-9-]+)*|[a-z0-9-]+(\\.[a-z0-9-]+){2,})$",
+      "description": "hfcp.* types (hfcp.call, hfcp.recording) are written by the server only; clients can't send them."
     },
     "body": {
       "$ref": "body.schema.json",
-      "description": "Absent on tombstones, and on hcp.call and hcp.recording messages."
+      "description": "Absent on tombstones, and on hfcp.call and hfcp.recording messages."
     },
     "fallback": {
       "type": "string",
@@ -138,11 +138,11 @@
     "txn": {
       "type": "string",
       "maxLength": 128,
-      "description": "Only on the viewer's own messages: the txn the sending device chose. Never on hcp.* messages."
+      "description": "Only on the viewer's own messages: the txn the sending device chose. Never on hfcp.* messages."
     },
     "call": {
       "$ref": "call.schema.json",
-      "description": "On hcp.call messages (spec §6.9): the call as it ended. Absent on tombstones."
+      "description": "On hfcp.call messages (spec §6.9): the call as it ended. Absent on tombstones."
     },
     "actions": {
       "type": "array",
@@ -341,7 +341,7 @@
     },
     "recording": {
       "type": "object",
-      "description": "On hcp.recording messages: the call it is a recording of (§6.9). files is absent for people who weren't in that call.",
+      "description": "On hfcp.recording messages: the call it is a recording of (§6.9). files is absent for people who weren't in that call.",
       "required": [
         "call",
         "seconds"

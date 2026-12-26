@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/fed"
-	"hcpd/internal/ids"
-	"hcpd/internal/store"
+	"homewren/internal/fed"
+	"homewren/internal/ids"
+	"homewren/internal/store"
 )
 
 // sameAsMissing fails unless err is exactly the answer for a missing user
@@ -219,7 +219,7 @@ func TestSEC1H4RemoteAddLooksLikeNobody(t *testing.T) {
 	shy := a.user("shy")
 	a.user("gone")
 	setReach(t, root, "kid", "local")
-	shy.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hcp": map[string]any{"strangers": "refuse"}}}, nil)
+	shy.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hfcp": map[string]any{"strangers": "refuse"}}}, nil)
 	root.must("PATCH", "/v1/admin/users/gone", map[string]any{"disabled": true}, nil)
 	add := func(addr string) *apiErr {
 		_, err := dave.call("POST", "/v1/conversations/"+g.ID+"/members", map[string]any{"addr": addr}, nil)
@@ -279,7 +279,7 @@ func TestSEC1M2HeldGetNoTypingOrCalls(t *testing.T) {
 	}
 }
 
-// SEC1 M4: a request holds at most 20 messages over HCP federation too.
+// SEC1 M4: a request holds at most 20 messages over HFCP federation too.
 func TestSEC1M4RequestCapOverFederation(t *testing.T) {
 	a, _, d, _ := reachTrio(t)
 	alice, dave := a.user("alice"), d.user("dave")
@@ -338,11 +338,11 @@ func TestSEC1_ExternalRelay(t *testing.T) {
 	br := discordBridge(a.env, root)
 	br.putUser("discord/friend", "Friend", "r1")
 	friend := userOf(t, a.env, "discord/friend")
-	dave, err := a.st.UpsertRemoteUser(ctx, store.RemoteUser{Addr: "dave@d.example", Network: store.NetworkHCP, Trust: store.TrustOpen})
+	dave, err := a.st.UpsertRemoteUser(ctx, store.RemoteUser{Addr: "dave@d.example", Network: store.NetworkHFCP, Trust: store.TrustOpen})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.st.UpsertRemoteUser(ctx, store.RemoteUser{Addr: "bob@b.example", Network: store.NetworkHCP, Trust: store.TrustPaired}); err != nil {
+	if _, err := a.st.UpsertRemoteUser(ctx, store.RemoteUser{Addr: "bob@b.example", Network: store.NetworkHFCP, Trust: store.TrustPaired}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.st.UpsertRemoteUser(ctx, store.RemoteUser{Addr: "erin@x.example", Network: store.NetworkXMPP, Trust: store.TrustOpen}); err != nil {

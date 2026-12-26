@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"hcpd/internal/herr"
+	"homewren/internal/herr"
 )
 
 // Shared lists (spec §6.5): a card (cards.go) whose items everyone in the

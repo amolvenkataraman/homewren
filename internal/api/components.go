@@ -13,9 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hcpd/internal/config"
-	"hcpd/internal/herr"
-	"hcpd/internal/store"
+	"homewren/internal/config"
+	"homewren/internal/herr"
+	"homewren/internal/store"
 )
 
 // ComponentKeyFile is where the key components' secrets derive from is
@@ -50,7 +50,7 @@ func (s *Server) createComponentBridge(w http.ResponseWriter, r *http.Request, o
 		return true
 	}
 	if !s.cfg.XMPP {
-		herr.Write(w, herr.BadRequestf("XMPP components need the XMPP profile (HCP_XMPP=on)"))
+		herr.Write(w, herr.BadRequestf("XMPP components need the XMPP profile (HOMEWREN_XMPP=on)"))
 		return true
 	}
 	dom := strings.ToLower(strings.TrimSpace(req.Domain))

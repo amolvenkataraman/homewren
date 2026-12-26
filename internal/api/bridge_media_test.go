@@ -14,8 +14,8 @@ import (
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 
-	"hcpd/internal/config"
-	"hcpd/internal/store"
+	"homewren/internal/config"
+	"homewren/internal/store"
 )
 
 // rawPeer is one side of a bridge's call that sends and receives raw

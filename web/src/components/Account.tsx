@@ -264,7 +264,7 @@ function Password() {
       setNext('')
       setAgain('')
       toast('Password changed. Your other devices were signed out.', 'info')
-      window.dispatchEvent(new Event('hcp:devices'))
+      window.dispatchEvent(new Event('homewren:devices'))
     } catch (err) {
       showError(err)
     } finally {
@@ -314,8 +314,8 @@ function Devices({ onLogout }: { onLogout: () => void }) {
   useEffect(() => {
     void load()
     const again = () => void load()
-    window.addEventListener('hcp:devices', again) // a new password signed the others out
-    return () => window.removeEventListener('hcp:devices', again)
+    window.addEventListener('homewren:devices', again) // a new password signed the others out
+    return () => window.removeEventListener('homewren:devices', again)
   }, [])
   async function revoke(d: Device) {
     const ok = await confirmAction({

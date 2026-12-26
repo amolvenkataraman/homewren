@@ -1,11 +1,11 @@
 # Chat for Android
 
-The Android app for HCP servers (working name "Chat", package `com.amolven.hcp`). Kotlin Multiplatform and Compose
+The Android app for HFCP servers (working name "Chat", package `com.amolven.homewren`). Kotlin Multiplatform and Compose
 (Multiplatform), in the look of the Nilaya apps. No Google services, no SMS, no push through Google: it is sideloaded
 and keeps its own connection to your server, and it talks to nobody else (see "No third party" below). It runs on
 de-Googled phones (GrapheneOS, /e/OS, LineageOS without gapps).
 
-Texts and calls. Calls go through the HCP server itself (hcpd is its own media server), with the plain WebRTC library
+Texts and calls. Calls go through the HFCP server itself (homewren is its own media server), with the plain WebRTC library
 (`io.github.webrtc-sdk:android`, BSD-3, no dependencies) and nothing else in between.
 
 ## Build
@@ -19,7 +19,7 @@ nice -n 10 ./gradlew :core:testDebugUnitTest :app:testDebugUnitTest :app:assembl
 nice -n 10 ./gradlew :app:assembleRelease       # also runs ../tools/check-third-party.py and checkCallPath on the APK; fails on a finding
 tools/check-no-google.sh                        # fails if a Google service or tracker gets in (and rechecks the APK)
 nice -n 10 ./gradlew :app:lintDebug             # about a minute
-HCP_SHOTS_DIR=/tmp/shots nice -n 10 ./gradlew :app:testDebugUnitTest --tests '*ScreenshotsTest*'   # renders screens as PNGs
+HOMEWREN_SHOTS_DIR=/tmp/shots nice -n 10 ./gradlew :app:testDebugUnitTest --tests '*ScreenshotsTest*'   # renders screens as PNGs
 ```
 
 The app needs Android 10 (API 29) or later: TLS 1.3 on every connection. The TLS exporter the lock's own check reads
@@ -33,7 +33,7 @@ scrim, drawn as Android draws it), font scale 0.85, 1.15 and 1.3, 320 dp wide, t
 Each overlay window (dialog, sheet, photo viewer) is laid out in the frame the window manager would give it, dimmed
 as its flags ask, and its own system-bar colours and icons are drawn when it covers the screen. Renders go through the app's
 own entry path, so they can't drift from the phone: the manifest's window theme, `showApp`/`showCall` in
-`ui/Windows.kt` (edge to edge, the system bar icons; MainActivity and CallActivity use the same functions), `HcpApp`
+`ui/Windows.kt` (edge to edge, the system bar icons; MainActivity and CallActivity use the same functions), `HomewrenApp`
 for whole screens, the bundled font, and a phone's status and navigation bar insets, with the bars drawn in the
 colours the window asked for. That covers sign-in, the chat list (full, empty, loading, offline), a chat (full and
 empty), the lock's sheets, the amber sign-in dialog, the refusal screen, an incoming call, a video call (controls
@@ -41,16 +41,16 @@ shown and hidden), a voice call (also in a light-mode phone), the audio route pi
 moment and the call bar over a chat; also the message actions, delete and emoji dialogs, the photo viewer, the
 account, search and group info screens. Video frames are placeholders, since live video can't render on the JVM. All
 renders run in one test: Compose's main dispatcher is made once per JVM, so a second Robolectric test would never run
-its effects. Without `HCP_SHOTS_DIR` the normal test run skips these renders. The call UI is drawn by stateless
+its effects. Without `HOMEWREN_SHOTS_DIR` the normal test run skips these renders. The call UI is drawn by stateless
 layouts (`IncomingLayout`, `OneToOneLayout`, `GroupCallLayout`, `CallEndedLayout`, `AudioRoutes`, `TileFrame` in
-`calls/CallScreen.kt`; `CallBarLayout` in `ui/HcpApp.kt`), which the real screen fills from the call's media (`calls/CallMedia.kt`) and the renders
+`calls/CallScreen.kt`; `CallBarLayout` in `ui/HomewrenApp.kt`), which the real screen fills from the call's media (`calls/CallMedia.kt`) and the renders
 fill with demo data. `Chat.showForReview` shows a demo session without connecting; the app never calls it.
 
 The font is Roboto 2.138 from AOSP (Apache-2.0), bundled in `ui/src/androidMain/res/font` (regular, medium, bold;
 about 900 KB): text looks the same on every phone whatever its maker sets as the system font, and the same as in the
 renders. Nothing downloads fonts.
 
-The look follows the design spec (`SPEC.md` and the screens of the "HCP mobile app design" canvas): its colour
+The look follows the design spec (`SPEC.md` and the screens of the "HFCP mobile app design" canvas): its colour
 tokens, type scale and radii are Nilaya's (`ui/NilayaTokens.kt`, `ui/NilayaTheme.kt`), its icons are vectors made from
 the spec's SVGs (`ui/Icons.kt`; no icon library), and its components are in `ui/` (`NLockPill`, `NLockDot`,
 `NSearchField`, `NFab`, `NSkeleton`, `NSwitch`, `NRadio`, `NCheckbox`, the full-pill `NButton` styles). The lock's
@@ -88,17 +88,17 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 `-r` keeps the sign-in and cache across updates. Phone checks are in [TESTING_ON_PHONE.md](TESTING_ON_PHONE.md),
 with four ways to reach a test server, self-hosted first: the same Wi-Fi (LAN test mode), your own WireGuard, a
 public domain with a reverse proxy and a public-CA certificate, or Tailscale/Cloudflare Tunnel (works, but the
-provider is in the path and the app shows a warning). Calls need the phone to reach hcpd's media ports directly (UDP
-7882, or ICE over TCP 7881, at the addresses in `HCP_MEDIA_IPS`): there is no STUN or TURN.
+provider is in the path and the app shows a warning). Calls need the phone to reach homewren's media ports directly (UDP
+7882, or ICE over TCP 7881, at the addresses in `HOMEWREN_MEDIA_IPS`): there is no STUN or TURN.
 
-Core tests against a real server: start hcpd in test mode on 127.0.0.1:8090 (see the top-level README) and run
-`HCP_TEST_SERVER=http://127.0.0.1:8090 ./gradlew :core:testDebugUnitTest` (with `HCP_TEST_ADMIN=name:password` also
+Core tests against a real server: start homewren in test mode on 127.0.0.1:8090 (see the top-level README) and run
+`HOMEWREN_TEST_SERVER=http://127.0.0.1:8090 ./gradlew :core:testDebugUnitTest` (with `HOMEWREN_TEST_ADMIN=name:password` also
 cards, a child's account and limits); without the variable the live test is
 skipped.
 
 ## What it does
 
-- **Sign in** to any HCP server: address (a bare address means https; plain http only when typed, for a test
+- **Sign in** to any HFCP server: address (a bare address means https; plain http only when typed, for a test
   server), username, password; create an account when the server's discovery says registration is open. A server in
   test mode (`"insecure": true`) gets a red warning that stays. The session token is sealed with an Android Keystore
   key; the phone shows up in your devices as its model name. When the server ends the session (signed out
@@ -109,7 +109,7 @@ skipped.
   with a quote (tap it to jump), edits, deletes (asks first), reactions (six quick ones plus any emoji from the
   keyboard), copy; photos and files from the system photo picker or file picker, uploaded to `/media`, shown as
   thumbnails with a zoomable full-size viewer; disappearing messages (not saved anywhere, dashed outline); history
-  pages back as you scroll; read markers move as messages come on screen; call log rows for `hcp.call` messages.
+  pages back as you scroll; read markers move as messages come on screen; call log rows for `hfcp.call` messages.
 - **Polls, lists, pins, send later** (spec §6.5, §6.14, §7.1), behind the paperclip and in a message's menu: a vote or a
   tick shows at once and is put back if the server refuses it; pinned messages have a line under the chat's name; what
   waits to be sent has a line above the message box, and the server sends it, also when the phone is off. In chats with
@@ -190,7 +190,7 @@ app/      Android only: the session (Keystore, cache files, settings, `Chat` as 
 
 ## No third party
 
-"A secure channel, not a wiretap": inside the protocol the app talks to its own HCP server, calls included, and nothing
+"A secure channel, not a wiretap": inside the protocol the app talks to its own HFCP server, calls included, and nothing
 else. No Google services or FCM, no public STUN/TURN, no telemetry, analytics or crash
 reporting, no remote fonts or CDNs, no region or cloud lookups, no link previews. Enforced in three places:
 
@@ -199,10 +199,10 @@ reporting, no remote fonts or CDNs, no region or cloud lookups, no link previews
   goes to the same server's media ports over WebRTC (DTLS-SRTP), not through these HTTP clients. Two checks consult it: a Ktor plugin in core (every
   API request and the WebSocket, on any engine), and an OkHttp interceptor in the app (`session/Http.kt`) on the one
   shared client that the API, the WebSocket (calls' signalling included) and Coil's image loading all use. A refused request fails before
-  any DNS lookup or connection and is logged (tag `HcpAllowlist`, scheme, host and port only). Neither client
+  any DNS lookup or connection and is logged (tag `HfcpAllowlist`, scheme, host and port only). Neither client
   follows redirects, so nothing connects to a URL the checks didn't see.
 - **The third-party list** (spec §5.4, `core/.../net/ThirdParty.kt`). The build copies `../spec/third-party-hosts.json`
-  into core's resources (`hcp/third-party-hosts.json`), so the app ships the spec's list and can't drift from it; the
+  into core's resources (`hfcp/third-party-hosts.json`), so the app ships the spec's list and can't drift from it; the
   signed-in server's `GET /blocked-hosts` (its admin can add hosts, never remove or soften) is fetched after sign-in
   and on every reconnect, kept in the cache, and enforced as a union with the built-in one. An entry matches its
   domain and every subdomain; the most specific entry wins. Each category has an action:
@@ -245,7 +245,7 @@ reporting, no remote fonts or CDNs, no region or cloud lookups, no link previews
   Tapping the lock opens a sheet naming the server, the API (if elsewhere), calls (the server itself, with Calls
   profile v2), TLS for each, and each party in the path with the provider's name
   (`ts.net` is Tailscale, `trycloudflare.com` Cloudflare, `amazonaws.com` AWS…).
-- **ICE servers.** Spec §6.9: there is no STUN or TURN at all, because media always goes phone → the HCP server (its
+- **ICE servers.** Spec §6.9: there is no STUN or TURN at all, because media always goes phone → the HFCP server (its
   in-process SFU) → phones, and the phone reaches the server directly (UDP 7882, or ICE over TCP 7881). The plain
   WebRTC library adds no ICE servers of its own (its AAR was checked: no STUN/TURN or Google host strings, no
   dependencies, no permissions), and the app makes its one PeerConnection only from `calls/IceGuard.rtcConfig()`,
@@ -255,7 +255,7 @@ reporting, no remote fonts or CDNs, no region or cloud lookups, no link previews
   from it, and that no STUN or TURN URL appears in the engine's source.
 - **The APK.** `:app:assembleRelease` runs the repository's `tools/check-third-party.py` on the release APK and fails
   on any public STUN/TURN host or known push, analytics, crash-reporting, CDN or font host (the bundled list's own
-  entries inside `hcp/third-party-hosts.json` excepted, and nothing else); `tools/check-no-google.sh`
+  entries inside `hfcp/third-party-hosts.json` excepted, and nothing else); `tools/check-no-google.sh`
   checks dependencies and sources for Google services and trackers. `checkCallPath` fails the release build when the
   APK's dex lacks `org.webrtc.PeerConnection`, `createPeerConnection` or `call.join`: R8 once stripped the whole call
   path (WebRTC is reached through JNI; `proguard-rules.pro` keeps it now).
@@ -273,13 +273,13 @@ into a release build. `./gradlew :app:assembleRelease` makes an unsigned APK, to
 `app-release.apk` itself:
 
 ```
-HCP_RELEASE_STORE_FILE=/path/to/hcp-release.jks
-HCP_RELEASE_STORE_PASSWORD=…
-HCP_RELEASE_KEY_ALIAS=hcp
-HCP_RELEASE_KEY_PASSWORD=…
+HOMEWREN_RELEASE_STORE_FILE=/path/to/hfcp-release.jks
+HOMEWREN_RELEASE_STORE_PASSWORD=…
+HOMEWREN_RELEASE_KEY_ALIAS=hfcp
+HOMEWREN_RELEASE_KEY_PASSWORD=…
 ```
 
-The build never makes a key. `versionCode` is `HCP_VERSION_CODE` if set, else the number of commits on HEAD; each
+The build never makes a key. `versionCode` is `HOMEWREN_VERSION_CODE` if set, else the number of commits on HEAD; each
 release must have a higher one than the last, or phones refuse the update.
 
 A server's own certificate at a home address (spec §4.1) is the one exception to the system's CAs: the app pins its
@@ -302,7 +302,7 @@ iOS port adds `iosArm64()` and `iosSimulatorArm64()` to `core`, `ui` and `screen
 - **core** (`src/iosMain`): `ioDispatcher` (Dispatchers.IO), `systemDateNames()` (NSDateFormatter: weekday and month
   names, AM/PM, the short time style), `Lock` (NSRecursiveLock or atomicfu), `builtInThirdPartyJson()` (copy
   spec/third-party-hosts.json into the bundle as core/build.gradle.kts does for Android); the Ktor engine (`ktor-client-darwin`)
-  configured with `Hcp.configure(HostAllowlist.app)`; an `Upload` that opens a picked file as a kotlinx-io `RawSource`;
+  configured with `Hfcp.configure(HostAllowlist.app)`; an `Upload` that opens a picked file as a kotlinx-io `RawSource`;
   `readFixture` for the tests.
 - **ui**: `PlatformBackHandler` (a no-op, or the navigation controller's back).
 - **screens**: `use24Hour()` (the locale's `j` skeleton), `firstGrapheme` (`rangeOfComposedCharacterSequence`).
@@ -320,5 +320,5 @@ iOS port adds `iosArm64()` and `iosSimulatorArm64()` to `core`, `ui` and `screen
 - **UnifiedPush:** `delivery/Delivery.kt` has a `BackgroundDelivery` interface with the foreground service as its one
   implementation. A UnifiedPush one would register the endpoint with the server and call `Chat.onPushMessage` on a
   push (ids only, §6.7), but only with a self-hosted distributor (for example ntfy on the same server, one of the
-  server's `HCP_PUSH_HOSTS`): a distributor run by anyone else would be a third party, and the endpoint's host must
+  server's `HOMEWREN_PUSH_HOSTS`): a distributor run by anyone else would be a third party, and the endpoint's host must
   also pass the host allowlist.

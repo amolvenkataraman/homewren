@@ -47,8 +47,8 @@ test('the header shows the worst of the conversation and the account', () => {
   assert.equal(effectiveLevel({ security: { level: 'compromised' } } as any, 'amber'), 'compromised')
 })
 
-test('unpaired HCP servers are "Unverified server"', () => {
-  assert.equal(platformLabel([{ kind: 'hcp', name: 'chat.example', level: 'platform' }]), 'Unverified server')
+test('unpaired HFCP servers are "Unverified server"', () => {
+  assert.equal(platformLabel([{ kind: 'hfcp', name: 'chat.example', level: 'platform' }]), 'Unverified server')
   assert.equal(platformLabel([{ kind: 'xmpp', name: 'jabber.org', level: 'platform' }]), 'Another network')
   assert.equal(platformLabel([]), 'Another network')
 })

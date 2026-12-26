@@ -15,11 +15,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"hcpd/internal/fed"
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/safe"
-	"hcpd/internal/store"
+	"homewren/internal/fed"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/safe"
+	"homewren/internal/store"
 )
 
 // XMPPProbe checks that an XMPP server answers for a domain (an
@@ -103,7 +103,7 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	// <net>/<who>: through the person's own bridge for that network (§10.5).
-	if net, text, ok := splitTarget(q); ok && !strings.HasPrefix(raw, "xmpp:") && !strings.HasPrefix(raw, "hcp:") {
+	if net, text, ok := splitTarget(q); ok && !strings.HasPrefix(raw, "xmpp:") && !strings.HasPrefix(raw, "hfcp:") {
 		if out, no := s.childLookup(ctx, me, net, ids.CanonBridged(net+"/"+text)); no {
 			writeJSON(w, 200, out)
 			return
@@ -112,7 +112,7 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Someone on this server.
-	plain := strings.TrimPrefix(raw, "hcp:")
+	plain := strings.TrimPrefix(raw, "hfcp:")
 	if lp, dom, ok := strings.Cut(plain, "@"); !ok || dom == s.cfg.Domain {
 		if !ok {
 			lp = plain
@@ -126,7 +126,7 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 			herr.Write(w, herr.NotFoundf("no such user: "+lp))
 			return
 		}
-		writeJSON(w, 200, LookupResult{Addr: lp, Options: []LookupOption{{Network: store.NetworkHCP, Addr: lp, Trust: "local",
+		writeJSON(w, 200, LookupResult{Addr: lp, Options: []LookupOption{{Network: store.NetworkHFCP, Addr: lp, Trust: "local",
 			Level: store.LevelLocal, Available: true, Preferred: true, DisplayName: u.DisplayName, Why: "Someone on this server."}}})
 		return
 	}
@@ -135,7 +135,7 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 		herr.Write(w, herr.BadRequestf("not an address: "+raw))
 		return
 	}
-	if out, no := s.childLookup(ctx, me, store.NetworkHCP, ref.Addr); no {
+	if out, no := s.childLookup(ctx, me, store.NetworkHFCP, ref.Addr); no {
 		writeJSON(w, 200, out)
 		return
 	}
@@ -152,12 +152,12 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 	paired := known && peer.Trust == store.TrustPaired && peer.Status == "paired"
 	out := LookupResult{Addr: ref.Addr, Options: []LookupOption{}}
 	var wg sync.WaitGroup
-	var hcp, xmpp LookupOption
+	var hfcp, xmpp LookupOption
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		defer safe.Recover("HCP lookup")
-		hcp = s.lookupHCP(ctx, ref, me, reach, paired)
+		defer safe.Recover("HFCP lookup")
+		hfcp = s.lookupHFCP(ctx, ref, me, reach, paired)
 	}()
 	go func() {
 		defer wg.Done()
@@ -165,7 +165,7 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 		xmpp = s.lookupXMPP(ctx, ref, reach, paired)
 	}()
 	wg.Wait()
-	out.Options = append(out.Options, hcp)
+	out.Options = append(out.Options, hfcp)
 	if xmpp.Network != "" {
 		out.Options = append(out.Options, xmpp)
 	}
@@ -208,7 +208,7 @@ func (s *Server) lookupBridged(ctx context.Context, me store.User, net, text str
 		o.Code, o.Why = store.CodeReachDenied, "Your account can only talk to "+store.ReachName(reach)+", so it can't use bridges."
 	default:
 		o.Available, o.Preferred = true, true
-		o.Why = "Through your " + b.Name + " bridge: messages leave HCP for " + store.NetLabel(net, b) + "."
+		o.Why = "Through your " + b.Name + " bridge: messages leave HFCP for " + store.NetLabel(net, b) + "."
 		if shared {
 			o.Why = "Calls only, from " + *b.Owner + "'s line."
 		}
@@ -217,14 +217,14 @@ func (s *Server) lookupBridged(ctx context.Context, me store.User, net, text str
 	return out
 }
 
-func (s *Server) lookupHCP(ctx context.Context, ref store.RemoteRef, me store.User, reach string, paired bool) LookupOption {
-	o := LookupOption{Network: store.NetworkHCP, Addr: ref.Addr, Trust: store.TrustOpen, Level: store.LevelPlatform}
+func (s *Server) lookupHFCP(ctx context.Context, ref store.RemoteRef, me store.User, reach string, paired bool) LookupOption {
+	o := LookupOption{Network: store.NetworkHFCP, Addr: ref.Addr, Trust: store.TrustOpen, Level: store.LevelPlatform}
 	if paired {
 		o.Trust, o.Level = store.TrustPaired, store.LevelSecure
 	}
 	switch {
 	case s.fed == nil:
-		o.Why, o.Code = "This server doesn't talk to other HCP servers.", "federation.off"
+		o.Why, o.Code = "This server doesn't talk to other HFCP servers.", "federation.off"
 		return o
 	case reach == store.ReachLocal, reach == store.ReachVerified && !paired:
 		o.Why, o.Code = "Your account can only talk to "+store.ReachName(reach)+".", store.CodeReachDenied
@@ -234,8 +234,8 @@ func (s *Server) lookupHCP(ctx context.Context, ref store.RemoteRef, me store.Us
 	if err != nil {
 		e := herr.As(err)
 		switch {
-		case fed.IsNotHCP(err):
-			o.Why, o.Code = ref.Domain+" doesn't run an HCP server.", "not_hcp"
+		case fed.IsNotHFCP(err):
+			o.Why, o.Code = ref.Domain+" doesn't run an HFCP server.", "not_hfcp"
 		case e != nil && e.Code == herr.NotFound:
 			o.Why, o.Code = "No one by that name on "+ref.Domain+".", herr.NotFound
 		case e != nil && e.Code == store.CodeFedUnpaired:
@@ -250,9 +250,9 @@ func (s *Server) lookupHCP(ctx context.Context, ref store.RemoteRef, me store.Us
 	o.Available, o.DisplayName = true, res.DisplayName
 	if res.Peer.Trust == store.TrustPaired {
 		o.Trust, o.Level = store.TrustPaired, store.LevelSecure
-		o.Why = "An HCP server paired with yours."
+		o.Why = "An HFCP server paired with yours."
 	} else {
-		o.Why = "An HCP server that isn't paired with yours."
+		o.Why = "An HFCP server that isn't paired with yours."
 	}
 	if res.Peer.Via != nil && *res.Peer.Via != "" {
 		o.Level = store.LevelCompromised
@@ -268,7 +268,7 @@ func (s *Server) lookupXMPP(ctx context.Context, ref store.RemoteRef, reach stri
 	case probe == nil:
 		o.Why, o.Code = "This server doesn't federate over XMPP.", "xmpp.off"
 	case paired:
-		o.Why, o.Code = ref.Domain+" is paired with this server: its people are reached over HCP only.", "paired"
+		o.Why, o.Code = ref.Domain+" is paired with this server: its people are reached over HFCP only.", "paired"
 	case !store.ReachesXMPP(reach):
 		o.Why, o.Code = "Your account can only talk to "+store.ReachName(reach)+".", store.CodeReachDenied
 	default:

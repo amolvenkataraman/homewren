@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/store"
+	"homewren/internal/herr"
+	"homewren/internal/store"
 )
 
 // cardOp is a change to a card (spec §6.5): POST /v1/messages/{id}/<path>

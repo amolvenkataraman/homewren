@@ -3,8 +3,8 @@
 // features.ts: what a conversation supports, and which network it reaches.
 //
 // The server computes a conversation's `tier` and `features` (spec §6.2):
-//  - tier "hcp": everyone is on this server or another HCP server. Absent
-//    means hcp (older servers).
+//  - tier "hfcp": everyone is on this server or another HFCP server. Absent
+//    means hfcp (older servers).
 //  - tier "external": someone is reached through XMPP, Matrix or a bridge.
 //  - features: what every party supports. Absent means everything this
 //    client knows (older servers); names it doesn't know are ignored.
@@ -74,7 +74,7 @@ export function isExternal(c: ConvLike): boolean {
 // Networks
 
 const NAMES: Record<string, string> = {
-  hcp: 'HCP',
+  hfcp: 'HFCP',
   xmpp: 'XMPP',
   matrix: 'Matrix',
   whatsapp: 'WhatsApp',
@@ -98,13 +98,13 @@ export function networkLabel(net: string | undefined | null, bridgeName?: string
 }
 
 /**
- * The network a member is reached through, or null for people on HCP
- * (local or native HCP federation). Read defensively: `network`, then the
+ * The network a member is reached through, or null for people on HFCP
+ * (local or native HFCP federation). Read defensively: `network`, then the
  * bridged user's `bridged.net`, then the conversation's only bridge.
  */
 export function memberNetwork(c: ConvLike, m: Member): string | null {
   const net = typeof m.network === 'string' ? m.network.toLowerCase() : ''
-  if (net) return net === 'hcp' ? null : net
+  if (net) return net === 'hfcp' ? null : net
   if (m.bridged?.net) return m.bridged.net.toLowerCase()
   // A bridged address names its network: matrix/bob:matrix.org (§3.2).
   const slash = /^([a-z0-9-]{1,32})\//i.exec(m.addr || '')
@@ -136,7 +136,7 @@ export interface NetworkInfo {
 
 /**
  * The other networks this conversation reaches, from members, bridges and
- * (when nothing else says) messages' origin.net. Empty for HCP chats.
+ * (when nothing else says) messages' origin.net. Empty for HFCP chats.
  */
 export function networks(c: ConvLike, origins: (string | undefined)[] = []): NetworkInfo[] {
   const x = conv(c)

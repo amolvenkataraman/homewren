@@ -58,7 +58,7 @@ export interface RequestInfo {
   preview: { id: string; n: number; from: string; text: string; at: string }[]
 }
 
-const SCHEME = /^(xmpp|hcp):/i
+const SCHEME = /^(xmpp|hfcp):/i
 
 /** An address as people read it: without a network scheme (xmpp:bob@x → bob@x). */
 export function displayAddr(addr: string | null | undefined): string {
@@ -66,7 +66,7 @@ export function displayAddr(addr: string | null | undefined): string {
 }
 
 /**
- * The network an address names: its scheme, "hcp" for a plain qualified
+ * The network an address names: its scheme, "hfcp" for a plain qualified
  * address, "local" for a bare username. A bridged member names their
  * bridge's network.
  */
@@ -76,7 +76,7 @@ export function networkOf(addr: string | null | undefined, m?: { network?: strin
   const a = (addr || '').trim().toLowerCase()
   const s = a.match(SCHEME)
   if (s) return s[1]
-  return a.includes('@') ? 'hcp' : 'local'
+  return a.includes('@') ? 'hfcp' : 'local'
 }
 
 /**
@@ -99,7 +99,7 @@ export function defaultOption(opts: LookupOption[] | null | undefined): LookupOp
 /**
  * The protocol picker's state (the mobile design's nc-proto-* screens):
  * lookup (asking), choose (several ways), single (one way), paired (only
- * HCP, to a paired server), none (no way), error (couldn't check).
+ * HFCP, to a paired server), none (no way), error (couldn't check).
  */
 export type PickerState = 'lookup' | 'choose' | 'single' | 'paired' | 'none' | 'error'
 
@@ -112,14 +112,14 @@ export function pickerState(r: LookupResult | null, loading: boolean, failed?: b
     return down.length && r.options.every((o) => o.code === 'federation.unavailable' || o.code === 'xmpp.off') ? 'error' : 'none'
   }
   if (ok.length > 1) return 'choose'
-  return ok[0].network === 'hcp' && ok[0].trust === 'paired' ? 'paired' : 'single'
+  return ok[0].network === 'hfcp' && ok[0].trust === 'paired' ? 'paired' : 'single'
 }
 
-/** A short name for an option: "HCP · paired server", "XMPP · another network". */
+/** A short name for an option: "HFCP · paired server", "XMPP · another network". */
 export function optionLabel(o: LookupOption): string {
-  if (o.network === 'hcp') {
-    if (o.trust === 'local') return 'HCP · on this server'
-    return o.trust === 'paired' ? 'HCP · paired server' : 'HCP · unverified server'
+  if (o.network === 'hfcp') {
+    if (o.trust === 'local') return 'HFCP · on this server'
+    return o.trust === 'paired' ? 'HFCP · paired server' : 'HFCP · unverified server'
   }
   if (o.network === 'xmpp') return 'XMPP · another network'
   if (o.trust === 'bridge') return `${o.bridge?.name || o.network.charAt(0).toUpperCase() + o.network.slice(1)} · your bridge`

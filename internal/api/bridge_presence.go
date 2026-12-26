@@ -5,9 +5,9 @@ package api
 import (
 	"net/http"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/hub"
-	"hcpd/internal/store"
+	"homewren/internal/herr"
+	"homewren/internal/hub"
+	"homewren/internal/store"
 )
 
 // bridgePresence is PUT /bridge/users/{addr}/presence {state, mobile?}: a

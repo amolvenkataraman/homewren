@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-// Package spec embeds the machine-readable parts of the HCP spec that the
+// Package spec embeds the machine-readable parts of the HFCP spec that the
 // reference server enforces, so the server and the published spec can't drift.
 package spec
 

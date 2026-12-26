@@ -78,7 +78,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
   const files = m.deleted ? [] : m.files || []
   const images = files.filter((f) => f.mime?.startsWith('image/') && safeMediaUrl(f.url))
   const others = files.filter((f) => !images.includes(f))
-  const recording = m.type === 'hcp.recording'
+  const recording = m.type === 'hfcp.recording'
   const hasText = !m.deleted && !!(m.body?.text || (!recording && m.type !== 'msg.text' && m.type !== 'msg.file' && m.fallback))
   const card = cardView(m)
   const mediaOnly = !m.deleted && images.length > 0 && !hasText && !m.reply_to && others.length === 0

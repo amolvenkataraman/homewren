@@ -15,12 +15,12 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
-	"hcpd/internal/bridgehost"
-	"hcpd/internal/bridges/hcp"
-	"hcpd/internal/bridges/matrix/fakes"
+	"homewren/internal/bridgehost"
+	"homewren/internal/bridges/hfcp"
+	"homewren/internal/bridges/matrix/fakes"
 )
 
-// The cast: Alice and Bob are the household (HCP). Alice owns the bridge,
+// The cast: Alice and Bob are the household (HFCP). Alice owns the bridge,
 // and her Matrix account is on the household's server; Bob has none, and
 // his messages in Alice's portals go out labelled through her account.
 // Charlie and Dave are Matrix people on another server.
@@ -39,7 +39,7 @@ type env struct {
 	db    *DB
 	cr    *Crypto
 	hs    *fakes.Homeserver
-	h     *fakes.HCPD
+	h     *fakes.Homewren
 	gw    *Gateway
 	st    *Store
 	creds Creds
@@ -56,7 +56,7 @@ func (e *env) newGateway() *Gateway {
 	}
 	tr := bridgehost.NewTransport(&bridgehost.Dialer{AllowLoopback: true})
 	gw := New(Config{BridgeID: bridgeID, Crypto: e.cr, HTTPClient: bridgehost.ScopedClient(tr, testScope, time.Minute), TestMode: true},
-		hcp.New(e.h.API, e.h.Token, &http.Client{}), st)
+		hfcp.New(e.h.API, e.h.Token, &http.Client{}), st)
 	e.t.Cleanup(gw.Close)
 	if err := gw.LoadRefused(e.ctx); err != nil {
 		e.t.Fatal(err)
@@ -102,7 +102,7 @@ func setup(t testing.TB) *env {
 	ctx := t.Context()
 	db := testDB(t)
 	hs := fakes.NewHomeserver(t, "home.example")
-	h := fakes.NewHCPD(t, "alice")
+	h := fakes.NewHomewren(t, "alice")
 	h.AddPerson("alice", "Alice")
 	h.AddPerson("bob", "Bob")
 	e := &env{t: t, ctx: ctx, db: db, hs: hs, h: h}
@@ -123,14 +123,14 @@ func (e *env) pump() {
 		if err := e.gw.SyncOnce(e.ctx, 0); err != nil && !errors.Is(err, errNoAccount) {
 			e.t.Fatalf("matrix sync: %v", err)
 		}
-		if err := e.gw.PollHCP(e.ctx, 0); err != nil {
-			e.t.Fatalf("hcp poll: %v", err)
+		if err := e.gw.PollHFCP(e.ctx, 0); err != nil {
+			e.t.Fatalf("hfcp poll: %v", err)
 		}
 	}
 }
 
 // portal has Charlie create a room and invite Alice, and returns the room
-// and its HCP conversation.
+// and its HFCP conversation.
 func (e *env) portal(charlie *mautrix.Client, name string) (id.RoomID, string) {
 	e.t.Helper()
 	resp, err := charlie.CreateRoom(e.ctx, &mautrix.ReqCreateRoom{Name: name, Invite: []id.UserID{aliceMX}})
@@ -154,7 +154,7 @@ func text(c *mautrix.Client, ctx context.Context, t *testing.T, room id.RoomID, 
 	return r.EventID
 }
 
-func lastMsg(t *testing.T, msgs []hcp.Message) hcp.Message {
+func lastMsg(t *testing.T, msgs []hfcp.Message) hfcp.Message {
 	t.Helper()
 	if len(msgs) == 0 {
 		t.Fatal("no messages")
@@ -203,7 +203,7 @@ func TestTextBothWays(t *testing.T) {
 		t.Fatalf("ghost %+v", g)
 	}
 
-	// Matrix → HCP, with formatting.
+	// Matrix → HFCP, with formatting.
 	resp, err := charlie.SendMessageEvent(e.ctx, room, event.EventMessage, &event.MessageEventContent{
 		MsgType: event.MsgText, Body: "hello **all**", Format: event.FormatHTML, FormattedBody: "hello <strong>all</strong>",
 	})
@@ -219,8 +219,8 @@ func TestTextBothWays(t *testing.T) {
 		t.Fatalf("origin %+v", m.Origin)
 	}
 
-	// HCP → Matrix, with a mention.
-	sent := e.h.Say(t, conv, "alice", "hi Charlie!", hcp.Span{T: "mention", S: 3, E: 10, Addr: charlieG})
+	// HFCP → Matrix, with a mention.
+	sent := e.h.Say(t, conv, "alice", "hi Charlie!", hfcp.Span{T: "mention", S: 3, E: 10, Addr: charlieG})
 	e.pump()
 	out := matrixMsgs(e.hs, room, aliceMX)
 	if len(out) != 1 || out[0].Content["body"] != "hi Charlie!" {
@@ -236,7 +236,7 @@ func TestTextBothWays(t *testing.T) {
 	// No echoes either way.
 	e.pump()
 	if n := len(e.h.Messages(conv)); n != 2 {
-		t.Fatalf("HCP has %d messages, want 2", n)
+		t.Fatalf("HFCP has %d messages, want 2", n)
 	}
 	if n := len(matrixMsgs(e.hs, room, aliceMX)) + len(matrixMsgs(e.hs, room, charlieMX)); n != 2 {
 		t.Fatalf("Matrix has %d messages, want 2", n)
@@ -248,7 +248,7 @@ func TestEditsReactionsRedactionsBothWays(t *testing.T) {
 	charlie := e.hs.Client(t, charlieMX)
 	room, conv := e.portal(charlie, "Plans")
 
-	// Matrix → HCP: an edit.
+	// Matrix → HFCP: an edit.
 	orig := text(charlie, e.ctx, t, room, "lunch at 12?")
 	_, err := charlie.SendMessageEvent(e.ctx, room, event.EventMessage, &event.MessageEventContent{
 		MsgType: event.MsgText, Body: "* lunch at 1?",
@@ -265,7 +265,7 @@ func TestEditsReactionsRedactionsBothWays(t *testing.T) {
 	}
 	charlieMsg := msgs[0].ID
 
-	// HCP → Matrix: Alice answers, then edits.
+	// HFCP → Matrix: Alice answers, then edits.
 	mine := e.h.Say(t, conv, "alice", "1 works")
 	e.pump()
 	aliceEv := matrixMsgs(e.hs, room, aliceMX)[0].ID
@@ -282,24 +282,24 @@ func TestEditsReactionsRedactionsBothWays(t *testing.T) {
 		t.Fatalf("edit on Matrix: %+v", edits)
 	}
 
-	// Matrix → HCP: Charlie reacts to Alice's message, then takes it back.
+	// Matrix → HFCP: Charlie reacts to Alice's message, then takes it back.
 	rr, err := charlie.SendReaction(e.ctx, room, id.EventID(aliceEv), "👍")
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.pump()
 	if got := e.h.Messages(conv)[1].Reactions["👍"]; len(got) != 1 || got[0] != charlieG {
-		t.Fatalf("reaction in HCP: %v", e.h.Messages(conv)[1].Reactions)
+		t.Fatalf("reaction in HFCP: %v", e.h.Messages(conv)[1].Reactions)
 	}
 	if _, err := charlie.RedactEvent(e.ctx, room, rr.EventID); err != nil {
 		t.Fatal(err)
 	}
 	e.pump()
 	if got := e.h.Messages(conv)[1].Reactions; len(got) != 0 {
-		t.Fatalf("reaction not removed in HCP: %v", got)
+		t.Fatalf("reaction not removed in HFCP: %v", got)
 	}
 
-	// HCP → Matrix: Alice reacts to Charlie's message, then takes it back.
+	// HFCP → Matrix: Alice reacts to Charlie's message, then takes it back.
 	e.h.ReactAs(t, charlieMsg, "alice", "❤", true)
 	e.pump()
 	reacts := eventsOfType(e.hs, room, "m.reaction", aliceMX)
@@ -317,7 +317,7 @@ func TestEditsReactionsRedactionsBothWays(t *testing.T) {
 		t.Fatalf("unreact on Matrix: %+v", reds)
 	}
 
-	// HCP → Matrix: Alice deletes her message; the original and its edit go.
+	// HFCP → Matrix: Alice deletes her message; the original and its edit go.
 	e.h.DeleteAs(t, mine.ID, "alice")
 	e.pump()
 	redacted := map[string]bool{}
@@ -328,13 +328,13 @@ func TestEditsReactionsRedactionsBothWays(t *testing.T) {
 		t.Fatalf("delete should redact the message and its edit: %v", redacted)
 	}
 
-	// Matrix → HCP: Charlie deletes his message.
+	// Matrix → HFCP: Charlie deletes his message.
 	if _, err := charlie.RedactEvent(e.ctx, room, orig); err != nil {
 		t.Fatal(err)
 	}
 	e.pump()
 	if m := e.h.Messages(conv)[0]; !m.Deleted || m.Body != nil {
-		t.Fatalf("Charlie's message not deleted in HCP: %+v", m)
+		t.Fatalf("Charlie's message not deleted in HFCP: %+v", m)
 	}
 
 	// Nothing echoed back.
@@ -346,7 +346,7 @@ func TestEditsReactionsRedactionsBothWays(t *testing.T) {
 		t.Fatalf("%d messages from Alice on Matrix, want 2 (message and edit)", n)
 	}
 	if n := len(e.h.Messages(conv)); n != 2 {
-		t.Fatalf("%d HCP messages, want 2", n)
+		t.Fatalf("%d HFCP messages, want 2", n)
 	}
 }
 
@@ -371,7 +371,7 @@ func TestRepliesAndReadMarkers(t *testing.T) {
 		t.Fatalf("reply %+v %+v", reply, reply.Body)
 	}
 
-	// Charlie reads; HCP moves his marker.
+	// Charlie reads; HFCP moves his marker.
 	if err := charlie.SendReceipt(e.ctx, room, aliceEv, event.ReceiptTypeRead, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -380,8 +380,8 @@ func TestRepliesAndReadMarkers(t *testing.T) {
 		t.Fatalf("Charlie's read marker %d, want ≥ %d", n, mine.N)
 	}
 
-	// Alice replies in HCP and reads; Matrix gets the reply relation and a receipt.
-	e.h.SayFull(t, conv, "alice", hcp.SendRequest{Type: "msg.text", Body: &hcp.Body{Text: "thanks"}, ReplyTo: reply.ID})
+	// Alice replies in HFCP and reads; Matrix gets the reply relation and a receipt.
+	e.h.SayFull(t, conv, "alice", hfcp.SendRequest{Type: "msg.text", Body: &hfcp.Body{Text: "thanks"}, ReplyTo: reply.ID})
 	e.h.ReadAs(conv, "alice", reply.N)
 	e.pump()
 	out := matrixMsgs(e.hs, room, aliceMX)
@@ -414,7 +414,7 @@ func TestFilesBothWays(t *testing.T) {
 		t.Fatalf("file message %+v", m)
 	}
 	if !bytes.Equal(e.h.MediaBytes(m.Files[0].ID), png) {
-		t.Fatal("file bytes differ in HCP")
+		t.Fatal("file bytes differ in HFCP")
 	}
 
 	doc := []byte("%PDF-1.4 minutes")
@@ -447,11 +447,11 @@ func TestLabelledRelay(t *testing.T) {
 		t.Fatal("Bob couldn't be added to Alice's portal")
 	}
 	e.pump()
-	msg := e.h.Say(t, conv, "bob", "hello from HCP", hcp.Span{T: "italic", S: 11, E: 14})
+	msg := e.h.Say(t, conv, "bob", "hello from HFCP", hfcp.Span{T: "italic", S: 11, E: 14})
 	e.pump()
 	out := matrixMsgs(e.hs, room, aliceMX)
 	last := out[len(out)-1]
-	if last.Content["body"] != "Bob: hello from HCP" || last.Content["formatted_body"] != "<strong>Bob</strong>: hello from <em>HCP</em>" {
+	if last.Content["body"] != "Bob: hello from HFCP" || last.Content["formatted_body"] != "<strong>Bob</strong>: hello from <em>HFCP</em>" {
 		t.Fatalf("Bob's message on Matrix: %v", last.Content)
 	}
 	for _, ev := range e.hs.Timeline(room.String()) {
@@ -549,7 +549,7 @@ func TestGroupMembershipAndTitle(t *testing.T) {
 	charlie := e.hs.Client(t, charlieMX)
 	room, conv := e.portal(charlie, "Club")
 
-	// Dave joins on Matrix → he appears in HCP; he leaves → he's removed.
+	// Dave joins on Matrix → he appears in HFCP; he leaves → he's removed.
 	if _, err := charlie.InviteUser(e.ctx, room, &mautrix.ReqInviteUser{UserID: daveMX}); err != nil {
 		t.Fatal(err)
 	}
@@ -568,14 +568,14 @@ func TestGroupMembershipAndTitle(t *testing.T) {
 		return false
 	}
 	if !has(daveG) {
-		t.Fatal("Dave not added in HCP")
+		t.Fatal("Dave not added in HFCP")
 	}
 	if _, err := dave.LeaveRoom(e.ctx, room); err != nil {
 		t.Fatal(err)
 	}
 	e.pump()
 	if has(daveG) {
-		t.Fatal("Dave not removed in HCP")
+		t.Fatal("Dave not removed in HFCP")
 	}
 
 	// Titles both ways, without loops.
@@ -615,7 +615,7 @@ func TestReplaysDontDuplicate(t *testing.T) {
 	e.restart()
 	e.pump()
 	if n := len(e.h.Messages(conv)); n != 2 {
-		t.Fatalf("%d HCP messages after replay, want 2", n)
+		t.Fatalf("%d HFCP messages after replay, want 2", n)
 	}
 	if after := len(e.hs.Timeline(room.String())); after != before {
 		t.Fatalf("Matrix timeline grew from %d to %d on replay", before, after)
@@ -675,7 +675,7 @@ func TestAccountRules(t *testing.T) {
 	if _, err := CheckHomeserverURL("http://127.0.0.1:8008", true); err != nil {
 		t.Fatalf("loopback in test mode: %v", err)
 	}
-	// Without hcpd's list, nothing is allowed.
+	// Without homewren's list, nothing is allowed.
 	list := e.gw.blocked
 	e.gw.blocked = nil
 	if e.gw.hostRefused("home.example") == nil {
@@ -726,7 +726,7 @@ func TestRunLoop(t *testing.T) {
 		t.Fatalf("timed out waiting for %s", what)
 	}
 	text(charlie, e.ctx, t, room, "are you there?")
-	waitFor("Charlie's message in HCP", func() bool { return len(e.h.Messages(conv)) == 1 })
+	waitFor("Charlie's message in HFCP", func() bool { return len(e.h.Messages(conv)) == 1 })
 	e.h.Say(t, conv, "alice", "yes")
 	waitFor("Alice's message on Matrix", func() bool { return len(matrixMsgs(e.hs, room, aliceMX)) == 1 })
 	cancel()
@@ -875,7 +875,7 @@ func TestInviteAsRequest(t *testing.T) {
 }
 
 // A room moderator's redaction of a remote person's message deletes it in
-// HCP (the bridge deletes as itself, §10.4); a household member's message
+// HFCP (the bridge deletes as itself, §10.4); a household member's message
 // redacted by someone else stays. Sent messages report their Matrix event ID.
 func TestModerationAndRemoteIDs(t *testing.T) {
 	e := setup(t)
@@ -892,7 +892,7 @@ func TestModerationAndRemoteIDs(t *testing.T) {
 	mine := e.h.Say(t, conv, "alice", "hello")
 	e.pump()
 	aliceEv := matrixMsgs(e.hs, room, aliceMX)[0].ID
-	m, err := e.gw.hcp.MessageByRemoteID(e.ctx, conv, aliceEv)
+	m, err := e.gw.hfcp.MessageByRemoteID(e.ctx, conv, aliceEv)
 	if err != nil || m.ID != mine.ID {
 		t.Fatalf("remote_id of a sent message: %v %+v", err, m)
 	}
@@ -911,15 +911,15 @@ func TestModerationAndRemoteIDs(t *testing.T) {
 			}
 		case "alice":
 			if m.Deleted {
-				t.Fatal("Alice's message stays in HCP")
+				t.Fatal("Alice's message stays in HFCP")
 			}
 		}
 	}
 }
 
-// TestPortalReportsEncryption: the gateway tells hcpd whether a portal's room
+// TestPortalReportsEncryption: the gateway tells homewren whether a portal's room
 // is end-to-end encrypted, with its servers, the owner's own homeserver
-// included (§10.4). hcpd turns a one-company server such as matrix.org red
+// included (§10.4). homewren turns a one-company server such as matrix.org red
 // in a room that isn't (§10.7).
 func TestPortalReportsEncryption(t *testing.T) {
 	e := setup(t)
@@ -997,7 +997,7 @@ func TestOpenChat(t *testing.T) {
 		t.Fatalf("open under strangers: requests: %+v", a)
 	}
 	e.hs.Client(t, "@erin:remote.example")
-	if _, err := e.gw.StartDirect(e.ctx, "@erin:remote.example"); !hcp.IsCode(err, "reach.denied") {
+	if _, err := e.gw.StartDirect(e.ctx, "@erin:remote.example"); !hfcp.IsCode(err, "reach.denied") {
 		t.Fatalf("a DM not asked for through New chat: %v, want reach.denied", err)
 	}
 	e.h.SetStrangers("alice", "allow")
@@ -1005,7 +1005,7 @@ func TestOpenChat(t *testing.T) {
 	// The homeserver is down: unreachable.
 	e.hs.SetDown(true)
 	o3 := e.h.OpenChat("dave:remote.example", 20*time.Second)
-	if err := e.gw.PollHCP(e.ctx, 0); err != nil {
+	if err := e.gw.PollHFCP(e.ctx, 0); err != nil {
 		t.Fatal(err)
 	}
 	e.hs.SetDown(false)
@@ -1074,9 +1074,9 @@ func TestOwnerCommands(t *testing.T) {
 	}
 }
 
-// A Matrix user hcpd already knows under another address (a "~2" one kept
+// A Matrix user homewren already knows under another address (a "~2" one kept
 // when the address-range model was left, §10.9) is used under that address.
-func TestGhostAddressFromHCPD(t *testing.T) {
+func TestGhostAddressFromHomewren(t *testing.T) {
 	e := setup(t)
 	e.h.PutGhost("matrix/charlie:remote.example~2", charlieMX, "Charlie")
 	charlie := e.hs.Client(t, charlieMX)

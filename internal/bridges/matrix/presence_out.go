@@ -4,7 +4,7 @@ package matrix
 
 // The owner's own status on their Matrix account (spec §6.12): online →
 // online, idle and do not disturb → unavailable, offline and invisible →
-// offline, with no status message. hcpd decides whether the bridge may know
+// offline, with no status message. homewren decides whether the bridge may know
 // it at all (GET /bridge/owner/presence says offline when the lock doesn't
 // allow it), and the bridge adds what only it can see: a homeserver shows a
 // person's presence to everyone they share a room with, so one joined room
@@ -23,8 +23,8 @@ import (
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/event"
 
-	"hcpd/internal/bridges/hcp"
-	"hcpd/internal/bridges/matrix/mxid"
+	"homewren/internal/bridges/hfcp"
+	"homewren/internal/bridges/matrix/mxid"
 )
 
 const (
@@ -41,7 +41,7 @@ type ownerShow struct {
 	mu      sync.Mutex
 	started bool
 	sent    string // what the homeserver was last told
-	known   string // hcpd's last answer
+	known   string // homewren's last answer
 	hold    int    // joining rooms: offline until their servers are known
 	roomsAt time.Time
 	roomsOK bool
@@ -110,7 +110,7 @@ func (g *Gateway) tell(ctx context.Context, a *account, state string) error {
 	return nil
 }
 
-// ShowOwner asks hcpd for the owner's status, waiting up to timeout seconds
+// ShowOwner asks homewren for the owner's status, waiting up to timeout seconds
 // for a change, and shows it on Matrix if it may be shown.
 func (g *Gateway) ShowOwner(ctx context.Context, timeout int) error {
 	a := g.ownerAcct()
@@ -139,7 +139,7 @@ func (g *Gateway) ShowOwner(ctx context.Context, timeout int) error {
 	g.show.mu.Lock()
 	g.show.cancel = cancel
 	g.show.mu.Unlock()
-	want, err := g.hcp.OwnerPresence(wctx, known, timeout)
+	want, err := g.hfcp.OwnerPresence(wctx, known, timeout)
 	kicked := err != nil && wctx.Err() != nil && ctx.Err() == nil
 	cancel()
 	if kicked {
@@ -149,7 +149,7 @@ func (g *Gateway) ShowOwner(ctx context.Context, timeout int) error {
 		return nil
 	}
 	if err != nil {
-		want = statePresOff // hcpd doesn't say: nothing is shown
+		want = statePresOff // homewren doesn't say: nothing is shown
 	}
 	g.show.mu.Lock()
 	g.show.known = want
@@ -235,7 +235,7 @@ func (g *Gateway) roomsClean(ctx context.Context, a *account) bool {
 }
 
 func (g *Gateway) checkRooms(ctx context.Context, a *account) (bool, error) {
-	list, err := g.hcp.BlockedHosts(ctx)
+	list, err := g.hfcp.BlockedHosts(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -271,7 +271,7 @@ func (g *Gateway) checkRooms(ctx context.Context, a *account) (bool, error) {
 
 // listed reports whether a host is under any entry of the list, refused or
 // warned: each of them makes a lock amber or red.
-func listed(l *hcp.BlockedList, host string) bool {
+func listed(l *hfcp.BlockedList, host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	for _, e := range l.Hosts {
 		h := strings.ToLower(e.Host)

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // Push notifications (XEP-0357). An XMPP app on a phone registers an app

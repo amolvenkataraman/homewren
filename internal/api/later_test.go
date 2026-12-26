@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/api"
-	"hcpd/internal/store"
+	"homewren/internal/api"
+	"homewren/internal/store"
 )
 
 // Send later (spec §7.1).

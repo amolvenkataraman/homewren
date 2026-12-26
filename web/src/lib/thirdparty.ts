@@ -2,7 +2,7 @@
 //
 // thirdparty.ts: the third-party list (spec §5.4).
 //
-// HCP is a secure channel, not a wiretap. The built-in list is
+// HFCP is a secure channel, not a wiretap. The built-in list is
 // spec/third-party-hosts.json, bundled at build time; the server can add
 // entries (GET /blocked-hosts). We use the union. An entry matches that
 // domain and every subdomain. Each category has an action:
@@ -267,7 +267,7 @@ export function viaWarning(host: string, via?: string, unknown?: boolean): TpWar
   if (!unknown) return null
   return {
     about: 'server', host, provider: UNKNOWN_VPN, category: '', level: 'middleman',
-    why: 'This address is in a range that VPN companies such as Tailscale use, and your server can’t tell whose VPN it is. A company’s VPN sees who connects and when. If your household runs the VPN itself, whoever runs the server can say so (HCP_LOCAL_VPN=own).',
+    why: 'This address is in a range that VPN companies such as Tailscale use, and your server can’t tell whose VPN it is. A company’s VPN sees who connects and when. If your household runs the VPN itself, whoever runs the server can say so (HOMEWREN_LOCAL_VPN=own).',
   }
 }
 export const isUnknownVpn = (provider: string) => provider === UNKNOWN_VPN

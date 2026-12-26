@@ -10,8 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
 )
 
 // Me is GET /me: the user plus what only they (and admins) see.
@@ -410,7 +410,7 @@ func (s *Store) AdminCreateUser(ctx context.Context, lp, name, hash string, admi
 }
 
 // MakeAdmin creates an admin account, or promotes and re-enables an existing
-// one (with a new password if hash is set). For `hcpd -create-admin`.
+// one (with a new password if hash is set). For `homewren -create-admin`.
 func (s *Store) MakeAdmin(ctx context.Context, lp, hash string) (created bool, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE users SET admin=true, disabled_at=NULL,

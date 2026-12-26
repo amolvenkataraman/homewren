@@ -16,10 +16,10 @@ var (
 	WSTypingRate   = 1.0   // typing ops a second, sustained; extra ones are dropped
 	WSRefusedLimit = 2000  // refused ops before the socket is closed
 
-	// WSQuietPing: hcpd pings a socket (every 30 s, 10 s for the pong) only
+	// WSQuietPing: homewren pings a socket (every 30 s, 10 s for the pong) only
 	// once its client has sent nothing for this long. The apps ping on their
 	// own: the web every 25 s, Android every 25 s on screen and every 3 min
-	// in the background, so a phone isn't woken by hcpd too. A client that
+	// in the background, so a phone isn't woken by homewren too. A client that
 	// dies silently is noticed within about 4 minutes.
 	WSQuietPing = 200 * time.Second
 )

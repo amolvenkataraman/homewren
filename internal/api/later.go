@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"time"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/safe"
-	"hcpd/internal/store"
+	"homewren/internal/herr"
+	"homewren/internal/safe"
+	"homewren/internal/store"
 )
 
 // Send later (spec §7.1): the endpoints, and the loop that sends what is due.

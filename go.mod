@@ -1,4 +1,4 @@
-module hcpd
+module homewren
 
 go 1.27.5
 

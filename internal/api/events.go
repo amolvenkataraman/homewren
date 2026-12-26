@@ -14,10 +14,10 @@ import (
 
 	"github.com/coder/websocket"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/herr"
-	"hcpd/internal/safe"
-	"hcpd/internal/store"
+	"homewren/internal/auth"
+	"homewren/internal/herr"
+	"homewren/internal/safe"
+	"homewren/internal/store"
 )
 
 const eventBatch = 500

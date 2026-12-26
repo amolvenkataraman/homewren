@@ -5,8 +5,8 @@ package store
 import (
 	"context"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/herr"
+	"homewren/internal/thirdparty"
 )
 
 // LoadBlockedHosts reads the operator's additions to the third-party list

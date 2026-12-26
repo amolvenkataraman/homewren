@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // mamIQ answers a message archive query (XEP-0313) from history paging: the

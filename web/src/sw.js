@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Service worker for the HCP web client. This file is a template: the build
+// Service worker for the HFCP web client. This file is a template: the build
 // (vite.config.ts) replaces the two placeholders below with the list of
 // built files and a version. The dev server serves it with an empty list.
 //
@@ -10,7 +10,7 @@
 
 const SHELL = self.__SHELL__
 const VERSION = self.__VERSION__
-const CACHE = 'hcp-shell-' + VERSION
+const CACHE = 'hfcp-shell-' + VERSION
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -28,7 +28,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       for (const key of await caches.keys()) {
-        if (key.startsWith('hcp-shell-') && key !== CACHE) await caches.delete(key)
+        if (key.startsWith('hfcp-shell-') && key !== CACHE) await caches.delete(key)
       }
       await self.clients.claim()
     })(),
@@ -70,7 +70,7 @@ self.addEventListener('fetch', (event) => {
 // Notifications. The page shows them itself while it's open (src/lib/notify.ts):
 // its own connection to its own server got the event. There is no push
 // handler: browser Web Push always routes through the browser vendor's push
-// service, which HCP never uses (spec §1, principle 10). This worker never
+// service, which HFCP never uses (spec §1, principle 10). This worker never
 // sees a token and never talks to the chat server.
 //
 // A click focuses the app (or opens it) and asks it to open the conversation.
@@ -84,7 +84,7 @@ self.addEventListener('notificationclick', (event) => {
       const win = wins.find((w) => w.url.startsWith(self.registration.scope))
       if (win) {
         await win.focus()
-        win.postMessage({ type: 'hcp:open', conv })
+        win.postMessage({ type: 'homewren:open', conv })
         return
       }
       await self.clients.openWindow(target)

@@ -1,6 +1,6 @@
 # Web app
 
-React, TypeScript and Tailwind, built with Vite into static files. It works with any HCP server: you type the address at sign-in. hcpd never serves it.
+React, TypeScript and Tailwind, built with Vite into static files. It works with any HFCP server: you type the address at sign-in. homewren never serves it.
 
 ```
 nvm use 22 && npm ci
@@ -14,7 +14,7 @@ Put `dist/` on any web server, over HTTPS: browsers give the microphone, camera 
 - **State** is one object in memory (`lib/store.ts`), rebuilt from `/sync` when the page loads. Components read it with `useStore()` and are redrawn after `changed()`. Only the sign-in and small settings are saved in the browser.
 - **Live updates** (`lib/sync.ts`): one WebSocket that follows the event log from the last `seq` seen, or long-polling if WebSockets don't get through. Seeing an event twice does no harm.
 - **Sending** (`lib/actions.ts`): a message appears at once as *pending* and is retried with the same `txn` until the server has it. Unsent texts survive a reload (`lib/outbox.ts`).
-- **Calls** (`lib/call.ts`): WebRTC to hcpd only. Signalling uses the same WebSocket.
+- **Calls** (`lib/call.ts`): WebRTC to homewren only. Signalling uses the same WebSocket.
 - **It talks to its server and nothing else.** `lib/guard.ts` blocks every other host at run time and narrows the page's content security policy once the server is known.
 - **Your text is text.** Messages become React elements (`lib/text.tsx`), never HTML.
 

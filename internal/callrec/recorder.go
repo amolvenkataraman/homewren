@@ -19,7 +19,7 @@ import (
 
 	"github.com/pion/opus"
 
-	"hcpd/internal/safe"
+	"homewren/internal/safe"
 )
 
 // Bitrate and complexity of the file: 32 kbit/s mono is about 14 MB an

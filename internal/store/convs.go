@@ -11,8 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
 )
 
 func cleanTitle(title *string) (*string, error) {
@@ -222,7 +222,7 @@ func (s *Store) directOf(ctx context.Context, tx pgx.Tx, key, other string) (str
 		return id, true, nil
 	}
 	var ok bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id=$1 AND domain=$2 AND network=$3)`, other, *host, NetworkHCP).Scan(&ok)
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id=$1 AND domain=$2 AND network=$3)`, other, *host, NetworkHFCP).Scan(&ok)
 	return id, ok, err
 }
 
@@ -762,7 +762,7 @@ func (s *Store) memberByAddr(ctx context.Context, q querier, convID, addr string
 		keys = append(keys, lp)
 	} else if r, ok := s.ParseRemote(addr); ok {
 		keys = append(keys, r.Key)
-		if r.Network == NetworkHCP && !r.Explicit { // else whom the XMPP fallback reached, as when adding
+		if r.Network == NetworkHFCP && !r.Explicit { // else whom the XMPP fallback reached, as when adding
 			keys = append(keys, remoteKey(NetworkXMPP, r.Key))
 		}
 	}

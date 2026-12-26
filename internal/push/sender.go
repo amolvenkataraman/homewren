@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	"hcpd/internal/thirdparty"
+	"homewren/internal/thirdparty"
 )
 
 const (

@@ -18,10 +18,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"hcpd/internal/api"
-	"hcpd/internal/config"
-	"hcpd/internal/fed"
-	"hcpd/internal/tlsbind"
+	"homewren/internal/api"
+	"homewren/internal/config"
+	"homewren/internal/fed"
+	"homewren/internal/tlsbind"
 )
 
 // TestTLSBinding: spec §5.4, detecting TLS termination. The app compares the
@@ -140,7 +140,7 @@ func TestTLSBinding(t *testing.T) {
 			Warnings []struct{ About, Level string }
 		} `json:"third_party"`
 	}
-	e.call("GET", "/.well-known/hcp", "", nil, &d)
+	e.call("GET", "/.well-known/hfcp", "", nil, &d)
 	if w := d.ThirdParty.Warnings; len(w) != 0 {
 		t.Fatalf("warnings: %+v", w)
 	}
@@ -153,8 +153,8 @@ func TestTLSBinding(t *testing.T) {
 	}
 }
 
-// TestTLSBindingProxy: behind the operator's own reverse proxy (Caddy), hcpd
-// publishes that proxy's certificate pins (HCP_TLS_PROXY_CERT).
+// TestTLSBindingProxy: behind the operator's own reverse proxy (Caddy), homewren
+// publishes that proxy's certificate pins (HOMEWREN_TLS_PROXY_CERT).
 func TestTLSBindingProxy(t *testing.T) {
 	caddy := httptest.NewTLSServer(http.NotFoundHandler()) // only for its certificate
 	defer caddy.Close()
@@ -219,7 +219,7 @@ func TestProxyPinsInDiscovery(t *testing.T) {
 				ProxyPins string `json:"proxy_pins"`
 			} `json:"tls"`
 		}
-		if _, _, err := e.callH("GET", "/.well-known/hcp", "", map[string]string{"X-Forwarded-Proto": "https"}, nil, &d); err != nil {
+		if _, _, err := e.callH("GET", "/.well-known/hfcp", "", map[string]string{"X-Forwarded-Proto": "https"}, nil, &d); err != nil {
 			t.Fatal(err)
 		}
 		if d.TLS == nil || d.TLS.ProxyPins != tc.want {

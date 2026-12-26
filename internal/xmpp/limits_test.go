@@ -3,14 +3,14 @@
 package xmpp_test
 
 // An admin's limits over XMPP (spec §6.15), as LI1 to LI3 in
-// internal/api/limits_test.go are over HCP.
+// internal/api/limits_test.go are over HFCP.
 
 import (
 	"strings"
 	"testing"
 	"time"
 
-	"hcpd/internal/xmpp"
+	"homewren/internal/xmpp"
 )
 
 func TestLI7XMPP(t *testing.T) {

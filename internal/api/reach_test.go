@@ -18,8 +18,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"hcpd/internal/store"
-	"hcpd/migrations"
+	"homewren/internal/store"
+	"homewren/migrations"
 )
 
 // reachTrio: a.example and b.example paired, d.example an open-tier server
@@ -30,7 +30,7 @@ func reachTrio(t *testing.T) (a, b, d *fedServer, root *client) {
 	for _, x := range []*fedServer{a, b, d} {
 		for _, y := range []*fedServer{a, b, d} {
 			if x != y {
-				x.disc[y.domain] = y.tls.URL + "/.well-known/hcp"
+				x.disc[y.domain] = y.tls.URL + "/.well-known/hfcp"
 			}
 		}
 	}
@@ -101,19 +101,19 @@ func TestRE1Lookup(t *testing.T) {
 	a.api.SetXMPPProbe(func(ctx context.Context, dom string) error { return nil }) // every domain runs XMPP here
 	none := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(none.Close)
-	a.disc["n.example"] = none.URL + "/.well-known/hcp"
+	a.disc["n.example"] = none.URL + "/.well-known/hfcp"
 	alice := a.user("alice")
 	a.user("carol")
 	d.user("dave")
 
-	if o := lookup(alice, "carol"); len(o) != 1 || o[0].Network != "hcp" || o[0].Trust != "local" || !o[0].Available || !o[0].Preferred {
+	if o := lookup(alice, "carol"); len(o) != 1 || o[0].Network != "hfcp" || o[0].Trust != "local" || !o[0].Available || !o[0].Preferred {
 		t.Fatalf("local: %+v", o)
 	}
 	if _, err := alice.call("GET", "/v1/lookup?addr=nobody", nil, nil); err == nil || err.Code != "not_found" {
 		t.Fatalf("unknown local: %+v", err)
 	}
 	b := lookup(alice, "boss@b.example")
-	if len(b) != 2 || b[0].Network != "hcp" || !b[0].Available || b[0].Trust != "paired" || b[0].Level != "secure" || !b[0].Preferred ||
+	if len(b) != 2 || b[0].Network != "hfcp" || !b[0].Available || b[0].Trust != "paired" || b[0].Level != "secure" || !b[0].Preferred ||
 		b[1].Network != "xmpp" || b[1].Available || b[1].Code != "paired" {
 		t.Fatalf("paired domain: %+v", b)
 	}
@@ -124,8 +124,8 @@ func TestRE1Lookup(t *testing.T) {
 	if o := lookup(alice, "nobody@d.example"); o[0].Available || o[0].Code != "not_found" || !o[1].Available || !o[1].Preferred {
 		t.Fatalf("unknown on an open domain: %+v", o)
 	}
-	if o := lookup(alice, "erin@n.example"); o[0].Available || o[0].Code != "not_hcp" || !o[1].Available || !o[1].Preferred {
-		t.Fatalf("no HCP server: %+v", o)
+	if o := lookup(alice, "erin@n.example"); o[0].Available || o[0].Code != "not_hfcp" || !o[1].Available || !o[1].Preferred {
+		t.Fatalf("no HFCP server: %+v", o)
 	}
 	setReach(t, root, "alice", "local")
 	for _, addr := range []string{"boss@b.example", "dave@d.example"} {
@@ -203,7 +203,7 @@ func TestRE3OutboundReach(t *testing.T) {
 	}
 }
 
-// RE4: someone out of reach looks like no one, over HCP.
+// RE4: someone out of reach looks like no one, over HFCP.
 func TestRE4InboundReach(t *testing.T) {
 	a, b, d, root := reachTrio(t)
 	a.user("kid")
@@ -269,8 +269,8 @@ func TestRE6LoweringReach(t *testing.T) {
 	})
 }
 
-// RQ2: a stranger on an open-tier HCP server: a request until accepted.
-func TestRQ2HCPStranger(t *testing.T) {
+// RQ2: a stranger on an open-tier HFCP server: a request until accepted.
+func TestRQ2HFCPStranger(t *testing.T) {
 	a, _, d, _ := reachTrio(t)
 	alice, dave, erin := a.user("alice"), d.user("dave"), d.user("erin")
 	start := alice.poll(0, 0).Next
@@ -348,39 +348,39 @@ func TestRQ3Rules(t *testing.T) {
 		}
 	}
 	alice.must("GET", "/v1/me/contact-rules", nil, &rules)
-	if rules.Reach != "open" || len(rules.Networks) < 1 || rules.Networks[0].Network != "hcp" || rules.Networks[0].Strangers != "requests" {
+	if rules.Reach != "open" || len(rules.Networks) < 1 || rules.Networks[0].Network != "hfcp" || rules.Networks[0].Strangers != "requests" {
 		t.Fatalf("defaults: %+v", rules)
 	}
 	// Refusing strangers looks like no one, to a server that hasn't met alice.
-	alice.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hcp": map[string]any{"strangers": "refuse"}}}, nil)
+	alice.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hfcp": map[string]any{"strangers": "refuse"}}}, nil)
 	_, gone := directTo(fred, "nobody@a.example")
 	_, refused := directTo(fred, "alice@a.example")
 	if gone == nil || refused == nil || gone.Status != refused.Status || gone.Code != refused.Code ||
 		strings.ReplaceAll(gone.Msg, "nobody", "alice") != refused.Msg {
 		t.Fatalf("refused differs from nobody: %+v vs %+v", refused, gone)
 	}
-	alice.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hcp": map[string]any{"strangers": "requests"}}}, nil)
+	alice.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hfcp": map[string]any{"strangers": "requests"}}}, nil)
 	// An allowlisted address is delivered normally.
-	alice.must("PUT", "/v1/me/contact-rules/allow", map[string]string{"network": "hcp", "match": "dave@d.example"}, nil)
+	alice.must("PUT", "/v1/me/contact-rules/allow", map[string]string{"network": "hfcp", "match": "dave@d.example"}, nil)
 	c, _ := directTo(dave, "alice@a.example")
 	dave.say(c.ID, "listed")
 	eventually(t, "dave's chat delivered", func() bool { return listed(alice, c.ID) })
 	// A paired server's people get through by default; with paired off, they're requests.
 	cb, _ := directTo(bob, "alice@a.example")
 	eventually(t, "bob's chat delivered", func() bool { return listed(alice, cb.ID) })
-	alice.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hcp": map[string]any{"paired": false}}}, nil)
+	alice.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hfcp": map[string]any{"paired": false}}}, nil)
 	g := bob.group("Later")
 	bob.must("PATCH", "/v1/conversations/"+g.ID, map[string]any{"federation": "on"}, nil)
 	bob.must("POST", "/v1/conversations/"+g.ID+"/members", map[string]any{"addr": "alice@a.example"}, nil)
 	// ...except that bob is a contact now (they share a chat).
 	eventually(t, "bob's group delivered (contact)", func() bool { return listed(alice, g.ID) })
 	// A domain entry.
-	alice.must("PUT", "/v1/me/contact-rules/allow", map[string]string{"network": "hcp", "match": "d.example"}, nil)
+	alice.must("PUT", "/v1/me/contact-rules/allow", map[string]string{"network": "hfcp", "match": "d.example"}, nil)
 	ce, _ := directTo(erin, "alice@a.example")
 	eventually(t, "erin's chat delivered (domain)", func() bool { return listed(alice, ce.ID) })
-	alice.must("DELETE", "/v1/me/contact-rules/allow", map[string]string{"network": "hcp", "match": "d.example"}, nil)
+	alice.must("DELETE", "/v1/me/contact-rules/allow", map[string]string{"network": "hfcp", "match": "d.example"}, nil)
 	// Once d.example knows alice exists, refusing still delivers nothing.
-	alice.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hcp": map[string]any{"strangers": "refuse"}}}, nil)
+	alice.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hfcp": map[string]any{"strangers": "refuse"}}}, nil)
 	cf, err := directTo(fred, "alice@a.example")
 	if err != nil {
 		t.Fatal(err)
@@ -392,10 +392,10 @@ func TestRQ3Rules(t *testing.T) {
 		t.Fatal("a refused stranger got through")
 	}
 	// Bad input.
-	if _, err := alice.call("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hcp": map[string]any{"strangers": "allow"}}}, nil); err == nil || err.Code != "bad_request" {
-		t.Fatalf("strangers allow on hcp: %+v", err)
+	if _, err := alice.call("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hfcp": map[string]any{"strangers": "allow"}}}, nil); err == nil || err.Code != "bad_request" {
+		t.Fatalf("strangers allow on hfcp: %+v", err)
 	}
-	if _, err := alice.call("PUT", "/v1/me/contact-rules/allow", map[string]string{"network": "hcp", "match": "not an address"}, nil); err == nil || err.Code != "bad_request" {
+	if _, err := alice.call("PUT", "/v1/me/contact-rules/allow", map[string]string{"network": "hfcp", "match": "not an address"}, nil); err == nil || err.Code != "bad_request" {
 		t.Fatalf("bad match: %+v", err)
 	}
 }
@@ -448,7 +448,7 @@ func TestRQ4Groups(t *testing.T) {
 // RE7: the migration gives XMPP contacts and their events the xmpp: key.
 func TestRE7MigrationKeys(t *testing.T) {
 	ctx := context.Background()
-	name := "hcp_re7_" + strings.ReplaceAll(t.Name(), "/", "_")
+	name := "hfcp_re7_" + strings.ReplaceAll(t.Name(), "/", "_")
 	admin, err := pgxpool.New(ctx, adminURL)
 	if err != nil {
 		t.Fatal(err)
@@ -479,7 +479,7 @@ func TestRE7MigrationKeys(t *testing.T) {
 	}
 	for _, q := range []string{
 		`INSERT INTO users (id, localpart, display_name, password_hash, domain, network, trust) VALUES ('u_x', 'bob@x.test', 'Bob', '', 'x.test', 'xmpp', 'open')`,
-		`INSERT INTO users (id, localpart, display_name, password_hash, domain, network, trust) VALUES ('u_h', 'bob@h.test', 'Bob', '', 'h.test', 'hcp', 'open')`,
+		`INSERT INTO users (id, localpart, display_name, password_hash, domain, network, trust) VALUES ('u_h', 'bob@h.test', 'Bob', '', 'h.test', 'hfcp', 'open')`,
 		`INSERT INTO users (id, localpart, display_name, password_hash) VALUES ('u_a', 'alice', 'Alice', '')`,
 		`INSERT INTO events (seq, user_id, type, data) VALUES (1, 'u_a', 'member.added', '{"addr":"bob@x.test","by":"alice"}'),
 			(2, 'u_a', 'member.added', '{"addr":"bob@h.test","by":"bob@x.test"}')`,

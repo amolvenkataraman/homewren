@@ -21,15 +21,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
 )
 
 // Reach of an account (spec §6.10).
 const (
 	ReachLocal    = "local"    // people on this server
-	ReachVerified = "verified" // also people on paired HCP servers
-	ReachServers  = "servers"  // also open-tier HCP servers and XMPP
+	ReachVerified = "verified" // also people on paired HFCP servers
+	ReachServers  = "servers"  // also open-tier HFCP servers and XMPP
 	ReachOpen     = "open"     // also bridged networks
 )
 
@@ -41,7 +41,7 @@ func ValidReach(r string) bool {
 const reachValues = "reach is local, verified, servers or open"
 
 // ReachesXMPP reports whether a reach includes other servers outside the
-// household's circle: open-tier HCP servers and XMPP.
+// household's circle: open-tier HFCP servers and XMPP.
 func ReachesXMPP(r string) bool { return r == ReachServers || r == ReachOpen }
 
 // Holds on a local member (members.hold).
@@ -81,19 +81,19 @@ type RemoteRef struct {
 	Addr     string // without the scheme: bob@example.com
 	LP       string
 	Domain   string
-	Network  string // NetworkHCP or NetworkXMPP
-	Explicit bool   // the scheme was given (hcp: or xmpp:): no fallback to another network
+	Network  string // NetworkHFCP or NetworkXMPP
+	Explicit bool   // the scheme was given (hfcp: or xmpp:): no fallback to another network
 }
 
 // ParseRemote parses an address qualified with another server's domain, with
-// an optional network scheme: xmpp: names an XMPP contact, hcp: (input only)
-// someone on an HCP server, with no fallback.
+// an optional network scheme: xmpp: names an XMPP contact, hfcp: (input only)
+// someone on an HFCP server, with no fallback.
 func (s *Store) ParseRemote(addr string) (RemoteRef, bool) {
 	a := strings.ToLower(strings.TrimSpace(addr))
-	r := RemoteRef{Network: NetworkHCP}
+	r := RemoteRef{Network: NetworkHFCP}
 	if rest, ok := strings.CutPrefix(a, "xmpp:"); ok {
 		a, r.Network, r.Explicit = rest, NetworkXMPP, true
-	} else if rest, ok := strings.CutPrefix(a, "hcp:"); ok {
+	} else if rest, ok := strings.CutPrefix(a, "hfcp:"); ok {
 		a, r.Explicit = rest, true
 	}
 	lp, dom, qualified := strings.Cut(a, "@")
@@ -106,9 +106,9 @@ func (s *Store) ParseRemote(addr string) (RemoteRef, bool) {
 }
 
 // remoteKey is the users.localpart of a remote person: their address, with
-// the network's scheme for anything but HCP.
+// the network's scheme for anything but HFCP.
 func remoteKey(network, addr string) string {
-	if network == NetworkHCP {
+	if network == NetworkHFCP {
 		return addr
 	}
 	return network + ":" + addr
@@ -208,7 +208,7 @@ func covers(reach string, p partyOf) bool {
 	case ReachServers:
 		return p.kind != "bridged"
 	case ReachVerified:
-		return p.kind != "bridged" && p.network == NetworkHCP && p.trust == TrustPaired && p.peerPaired
+		return p.kind != "bridged" && p.network == NetworkHFCP && p.trust == TrustPaired && p.peerPaired
 	}
 	return false
 }
@@ -234,9 +234,9 @@ func partyName(p partyOf) string {
 	switch {
 	case p.kind == "bridged":
 		return "people on " + p.bridgeNet
-	case p.network == NetworkHCP && p.trust == TrustPaired:
+	case p.network == NetworkHFCP && p.trust == TrustPaired:
 		return "people on " + p.domain
-	case p.network == NetworkHCP:
+	case p.network == NetworkHFCP:
 		return "people on " + p.domain + ", which isn't paired with this server"
 	}
 	return "people on " + strings.ToUpper(p.network) + " (" + p.domain + ")"
@@ -356,7 +356,7 @@ type Rule struct {
 	Bridge    string `json:"bridge,omitempty"`
 	Strangers string `json:"strangers"`
 	Contacts  bool   `json:"contacts"`
-	Paired    *bool  `json:"paired,omitempty"` // hcp only
+	Paired    *bool  `json:"paired,omitempty"` // hfcp only
 	Reachable bool   `json:"reachable"`        // inside the person's reach
 }
 
@@ -375,7 +375,7 @@ type ContactRules struct {
 }
 
 func defaultStrangers(network string) string {
-	if network == NetworkHCP || network == NetworkXMPP {
+	if network == NetworkHFCP || network == NetworkXMPP {
 		return StrangersRequests
 	}
 	return StrangersAllow
@@ -389,7 +389,7 @@ func (s *Store) ruleOf(ctx context.Context, q querier, userID, network string) (
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return r, err
 	}
-	if network == NetworkHCP {
+	if network == NetworkHFCP {
 		r.Paired = &paired
 	}
 	return r, nil
@@ -474,7 +474,7 @@ func (s *Store) decideRules(ctx context.Context, q querier, localID, network, ad
 			return Allow, nil
 		}
 	}
-	if network == NetworkHCP && paired && r.Paired != nil && *r.Paired {
+	if network == NetworkHFCP && paired && r.Paired != nil && *r.Paired {
 		return Allow, nil
 	}
 	switch r.Strangers {
@@ -487,14 +487,14 @@ func (s *Store) decideRules(ctx context.Context, q querier, localID, network, ad
 }
 
 // DecideFor is GET /fed/users/{username}?as=: whether someone at addr on an
-// HCP server with the given trust may reach the local person. addr "" is an
+// HFCP server with the given trust may reach the local person. addr "" is an
 // unnamed person on domain (only domain entries match).
 func (s *Store) DecideFor(ctx context.Context, localID, addr, domain string, paired bool) (Decision, error) {
 	me, err := s.party(ctx, s.Pool, localID)
 	if err != nil || !me.exists || me.kind != "person" || me.domain != "" {
 		return Refuse, err
 	}
-	o := partyOf{kind: "person", domain: domain, network: NetworkHCP, exists: true}
+	o := partyOf{kind: "person", domain: domain, network: NetworkHFCP, exists: true}
 	if paired {
 		o.trust, o.peerPaired = TrustPaired, true
 	} else {
@@ -516,21 +516,21 @@ func (s *Store) DecideFor(ctx context.Context, localID, addr, domain string, pai
 			remoteID = u.ID
 		}
 	}
-	return s.decideRules(ctx, s.Pool, localID, NetworkHCP, addr, domain, paired, remoteID, "")
+	return s.decideRules(ctx, s.Pool, localID, NetworkHFCP, addr, domain, paired, remoteID, "")
 }
 
 // networks this server can reach, for the rules screen.
 func (s *Store) knownNetworks(userID string, fed, xmpp bool) []Rule {
 	var out []Rule
 	if fed {
-		out = append(out, Rule{Network: NetworkHCP, Label: "HCP"})
+		out = append(out, Rule{Network: NetworkHFCP, Label: "HFCP"})
 	}
 	if xmpp {
 		out = append(out, Rule{Network: NetworkXMPP, Label: "XMPP"})
 	}
 	seen := map[string]bool{}
 	for _, b := range s.BridgesOf(userID) { // the person's own bridges (§10.1)
-		if seen[b.Net] || b.Net == NetworkHCP || b.Net == NetworkXMPP {
+		if seen[b.Net] || b.Net == NetworkHFCP || b.Net == NetworkXMPP {
 			continue
 		}
 		seen[b.Net] = true
@@ -540,7 +540,7 @@ func (s *Store) knownNetworks(userID string, fed, xmpp bool) []Rule {
 }
 
 // GetContactRules returns a person's reach, rules for each network this
-// server reaches (fed: HCP federation on; xmpp: XMPP server-to-server on),
+// server reaches (fed: HFCP federation on; xmpp: XMPP server-to-server on),
 // and their allowlist.
 func (s *Store) GetContactRules(ctx context.Context, userID string, fed, xmpp bool) (*ContactRules, error) {
 	out := &ContactRules{Networks: []Rule{}, Allow: []AllowEntry{}}
@@ -553,7 +553,7 @@ func (s *Store) GetContactRules(ctx context.Context, userID string, fed, xmpp bo
 			return nil, err
 		}
 		r.Label, r.Bridge = k.Label, k.Bridge
-		r.Reachable = out.Reach == ReachOpen || k.Network == NetworkHCP && out.Reach != ReachLocal || k.Network == NetworkXMPP && ReachesXMPP(out.Reach)
+		r.Reachable = out.Reach == ReachOpen || k.Network == NetworkHFCP && out.Reach != ReachLocal || k.Network == NetworkXMPP && ReachesXMPP(out.Reach)
 		out.Networks = append(out.Networks, r)
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT network, match, created_at FROM contact_allow WHERE user_id=$1 ORDER BY network, match`, userID)
@@ -600,7 +600,7 @@ func (s *Store) SetContactRules(ctx context.Context, userID string, in map[strin
 					// On a bridged network, a stranger's invitation becomes a
 					// portal held as a request (invited_by, spec §10.4).
 				case StrangersAllow:
-					if network == NetworkHCP || network == NetworkXMPP {
+					if network == NetworkHFCP || network == NetworkXMPP {
 						return herr.BadRequestf("strangers on " + network + " are held or refused, never let straight in")
 					}
 				default:
@@ -616,8 +616,8 @@ func (s *Store) SetContactRules(ctx context.Context, userID string, in map[strin
 				paired = *r.Paired
 			}
 			if u.Paired != nil {
-				if network != NetworkHCP {
-					return herr.BadRequestf("paired applies to hcp only")
+				if network != NetworkHFCP {
+					return herr.BadRequestf("paired applies to hfcp only")
 				}
 				paired = *u.Paired
 			}
@@ -632,13 +632,13 @@ func (s *Store) SetContactRules(ctx context.Context, userID string, in map[strin
 }
 
 // cleanMatch validates an allowlist entry: an address or a domain on
-// hcp/xmpp, or how a bridged network knows someone.
+// hfcp/xmpp, or how a bridged network knows someone.
 func cleanMatch(network, match string) (string, error) {
 	m := strings.ToLower(strings.TrimSpace(match))
 	if !validNetwork(network) {
 		return "", herr.BadRequestf("unknown network: " + network)
 	}
-	if network == NetworkHCP || network == NetworkXMPP {
+	if network == NetworkHFCP || network == NetworkXMPP {
 		m = strings.TrimPrefix(strings.TrimPrefix(m, network+":"), "@")
 		if lp, dom, ok := strings.Cut(m, "@"); ok {
 			if !ids.ValidLocalpart(lp) || !ValidDomain(dom) {
@@ -1542,7 +1542,7 @@ func ErrRelay(msg string) *herr.Error {
 }
 
 // ExternalRelayAllowed reports whether conversation convID, as it stands in
-// q, obeys spec §6.11: external links (HCP federation, XMPP server to
+// q, obeys spec §6.11: external links (HFCP federation, XMPP server to
 // server, bridges, components, gateways) serve only the household. Call it
 // inside the transaction, after the change (a new conversation, a member
 // added, an owner leaving), and refuse the change when it says false.
@@ -1627,7 +1627,7 @@ func (s *Store) checkRelay(ctx context.Context, q querier, convID string, generi
 		"a direct chat needs someone from this server, and a group with people from outside needs an owner from this server")
 }
 
-// plainOrXMPP is the row key a plain qualified address means: the HCP
+// plainOrXMPP is the row key a plain qualified address means: the HFCP
 // person if there is one, else an XMPP contact of that address, else the
 // plain key (unknown).
 func plainOrXMPP(ctx context.Context, q querier, key string) (string, error) {

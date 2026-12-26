@@ -9,10 +9,10 @@ import (
 	"net/http"
 	"strings"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/herr"
-	"hcpd/internal/sfu"
-	"hcpd/internal/store"
+	"homewren/internal/auth"
+	"homewren/internal/herr"
+	"homewren/internal/sfu"
+	"homewren/internal/store"
 )
 
 // XMPPCalls is the Calls profile for XMPP apps (spec §14.14; it is
@@ -108,7 +108,7 @@ func (c *XMPPCalls) JoinMedia(ctx context.Context, u store.User, device, call, s
 	if bridged, err := c.s.st.CallIsBridged(ctx, call); err != nil {
 		return nil, err
 	} else if bridged {
-		return nil, herr.Forbiddenf("phone calls need an HCP app")
+		return nil, herr.Forbiddenf("phone calls need an HFCP app")
 	}
 	addr, err := c.s.st.CallMediaCheck(ctx, u, device, call)
 	if err != nil {

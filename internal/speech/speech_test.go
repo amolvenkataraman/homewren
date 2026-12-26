@@ -279,18 +279,18 @@ func FuzzReadWAV(f *testing.F) {
 }
 
 // With a real model and a recording of someone, for whoever has them:
-// HCP_TEST_SPEECH_MODEL (a folder), HCP_TEST_SPEECH_WAV, HCP_TEST_SPEECH_SAYS
+// HOMEWREN_TEST_SPEECH_MODEL (a folder), HOMEWREN_TEST_SPEECH_WAV, HOMEWREN_TEST_SPEECH_SAYS
 // (a word in it).
 func TestRealModel(t *testing.T) {
-	dir := os.Getenv("HCP_TEST_SPEECH_MODEL")
+	dir := os.Getenv("HOMEWREN_TEST_SPEECH_MODEL")
 	if dir == "" {
-		t.Skip("HCP_TEST_SPEECH_MODEL not set")
+		t.Skip("HOMEWREN_TEST_SPEECH_MODEL not set")
 	}
 	m, err := Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open(os.Getenv("HCP_TEST_SPEECH_WAV"))
+	f, err := os.Open(os.Getenv("HOMEWREN_TEST_SPEECH_WAV"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestRealModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := m.Transcribe(pcm); !strings.Contains(got.Text, os.Getenv("HCP_TEST_SPEECH_SAYS")) {
+	if got := m.Transcribe(pcm); !strings.Contains(got.Text, os.Getenv("HOMEWREN_TEST_SPEECH_SAYS")) {
 		t.Errorf("%+v", got)
 	}
 	if got := m.Transcribe(make([]float32, 3*Rate)); got.Text != "" {

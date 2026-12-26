@@ -10,11 +10,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/limit"
-	"hcpd/internal/store"
+	"homewren/internal/auth"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/limit"
+	"homewren/internal/store"
 )
 
 // --- accounts (spec §5) ---

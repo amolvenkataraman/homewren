@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package fakes holds in-process stand-ins for a Matrix homeserver and for
-// hcpd, for tests. They implement just enough of each API, with the same
+// homewren, for tests. They implement just enough of each API, with the same
 // shapes and rules, to drive the gateway end to end.
 package fakes
 

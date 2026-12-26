@@ -11,13 +11,13 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
-	"hcpd/internal/bridges/hcp"
-	"hcpd/internal/bridges/matrix/format"
-	"hcpd/internal/bridges/matrix/mxid"
+	"homewren/internal/bridges/hfcp"
+	"homewren/internal/bridges/matrix/format"
+	"homewren/internal/bridges/matrix/mxid"
 )
 
 // This file handles what arrives from Matrix (one account's /sync) and
-// writes it to hcpd. Writes carry txn "mx:<event ID>" and origin.remote_id,
+// writes it to homewren. Writes carry txn "mx:<event ID>" and origin.remote_id,
 // so a replayed batch never duplicates anything.
 
 func (g *Gateway) onMatrixEvent(a *account) mautrix.EventHandler {
@@ -111,7 +111,7 @@ func (g *Gateway) markHandled(ev id.EventID) error {
 	return nil
 }
 
-// ensureGhost provisions a remote Matrix user as a bridged HCP user (§10.3)
+// ensureGhost provisions a remote Matrix user as a bridged HFCP user (§10.3)
 // and returns their address, "matrix/<localpart>:<server>" in lowercase, with
 // the exact Matrix ID as remote_id. displayName "" keeps the known one.
 func (g *Gateway) ensureGhost(ctx context.Context, a *account, room id.RoomID, userID id.UserID, displayName string) (string, error) {
@@ -139,14 +139,14 @@ func (g *Gateway) ensureGhost(ctx context.Context, a *account, room id.RoomID, u
 			displayName, _, _ = mxid.Split(userID.String())
 		}
 	}
-	req := hcp.BridgedUserRequest{DisplayName: displayName, RemoteID: userID.String(), Remote: userID.String()}
-	u, err := g.hcp.PutBridgedUser(ctx, addr, req)
-	if hcp.IsCode(err, "conflict.username") {
-		// Another address already has this Matrix ID (hcpd kept a "~2" one
+	req := hfcp.BridgedUserRequest{DisplayName: displayName, RemoteID: userID.String(), Remote: userID.String()}
+	u, err := g.hfcp.PutBridgedUser(ctx, addr, req)
+	if hfcp.IsCode(err, "conflict.username") {
+		// Another address already has this Matrix ID (homewren kept a "~2" one
 		// when two IDs differed only in case, §10.9): use that one.
-		if u, err = g.hcp.BridgedUserByRemoteID(ctx, userID.String()); err == nil && u.Addr != "" {
-			addr = hcp.Bare(u.Addr)
-			_, err = g.hcp.PutBridgedUser(ctx, addr, req)
+		if u, err = g.hfcp.BridgedUserByRemoteID(ctx, userID.String()); err == nil && u.Addr != "" {
+			addr = hfcp.Bare(u.Addr)
+			_, err = g.hfcp.PutBridgedUser(ctx, addr, req)
 		}
 	}
 	if err != nil {
@@ -155,7 +155,7 @@ func (g *Gateway) ensureGhost(ctx context.Context, a *account, room id.RoomID, u
 	return addr, g.st.SaveGhost(ctx, &Ghost{UserID: userID.String(), Addr: addr, DisplayName: displayName})
 }
 
-// actor returns the HCP address that a Matrix sender acts as: the owner
+// actor returns the HFCP address that a Matrix sender acts as: the owner
 // (their own account, used from another device) or a bridged user. The
 // second result is false when the sender can't be bridged. Callers hold
 // the portal's lock.
@@ -177,7 +177,7 @@ func (g *Gateway) actor(ctx context.Context, a *account, p *Portal, sender id.Us
 
 // addMember adds a bridged user to a portal. Callers hold the portal's lock.
 func (g *Gateway) addMember(ctx context.Context, p *Portal, addr string) error {
-	if err := g.hcp.AddMember(ctx, p.ConvID, p.Owner, addr); err != nil {
+	if err := g.hfcp.AddMember(ctx, p.ConvID, p.Owner, addr); err != nil {
 		return err
 	}
 	p.Members[addr] = true
@@ -188,7 +188,7 @@ func (g *Gateway) addMember(ctx context.Context, p *Portal, addr string) error {
 }
 
 func (g *Gateway) removeMember(ctx context.Context, p *Portal, actAs, addr string) error {
-	if err := g.hcp.RemoveMember(ctx, p.ConvID, actAs, addr); err != nil && !hcp.IsCode(err, "not_found") {
+	if err := g.hfcp.RemoveMember(ctx, p.ConvID, actAs, addr); err != nil && !hfcp.IsCode(err, "not_found") {
 		return err
 	}
 	delete(p.Members, addr)
@@ -301,7 +301,7 @@ func (g *Gateway) joinLater(ctx context.Context, a *account, room string) error 
 // onInvite handles an invitation to the owner's account. The portal is
 // created with invited_by, so the owner's contact rules decide (spec
 // §10.4): a normal portal (the account joins next, finishJoins), a request they
-// accept or decline in HCP (the account joins only after accepting), or a
+// accept or decline in HFCP (the account joins only after accepting), or a
 // refusal (the invitation is left unanswered). Callers hold g.mu.
 func (g *Gateway) onInvite(ctx context.Context, a *account, room id.RoomID, inv *invite) error {
 	if refused, err := g.st.Marked(ctx, markInvite, room.String()); err != nil || refused {
@@ -318,13 +318,13 @@ func (g *Gateway) onInvite(ctx context.Context, a *account, room id.RoomID, inv 
 		return err
 	}
 	owner := g.Owner()
-	req := hcp.PortalRequest{Type: "group", Title: inv.Name, Members: []string{owner, ghost}, RemoteID: room.String(), InvitedBy: ghost}
+	req := hfcp.PortalRequest{Type: "group", Title: inv.Name, Members: []string{owner, ghost}, RemoteID: room.String(), InvitedBy: ghost}
 	if inv.Direct {
 		req.Type, req.Title = "direct", ""
 	}
-	conv, err := g.hcp.CreatePortal(ctx, req)
-	if hcp.IsCode(err, "reach.denied") {
-		// The owner's rules refuse this stranger. As in HCP, the sender
+	conv, err := g.hfcp.CreatePortal(ctx, req)
+	if hfcp.IsCode(err, "reach.denied") {
+		// The owner's rules refuse this stranger. As in HFCP, the sender
 		// learns nothing: the invitation is left unanswered, not rejected.
 		g.log.Info("the owner's contact rules refuse this invitation", "room", room, "inviter", inv.Inviter)
 		return g.st.MarkNow(ctx, markInvite, room.String())
@@ -351,7 +351,7 @@ func (g *Gateway) onInvite(ctx context.Context, a *account, room id.RoomID, inv 
 	return g.joinLater(ctx, a, p.RoomID)
 }
 
-// joinPortal joins a's account to a portal's room and brings the HCP side
+// joinPortal joins a's account to a portal's room and brings the HFCP side
 // up to date with the room: its members, name and encryption. Callers hold
 // the portal's lock.
 func (g *Gateway) joinPortal(ctx context.Context, a *account, p *Portal) error {
@@ -370,7 +370,7 @@ func (g *Gateway) joinPortal(ctx context.Context, a *account, p *Portal) error {
 	}
 	var name event.RoomNameEventContent
 	if a.cli.StateEvent(ctx, room, event.StateRoomName, "", &name) == nil && !p.Direct && name.Name != "" && name.Name != p.Title {
-		if err := g.hcp.SetTitle(ctx, p.ConvID, p.Owner, name.Name); err != nil {
+		if err := g.hfcp.SetTitle(ctx, p.ConvID, p.Owner, name.Name); err != nil {
 			return err
 		}
 		p.Title = name.Name
@@ -410,7 +410,7 @@ func (g *Gateway) onMember(ctx context.Context, a *account, p *Portal, evt *even
 	mc := evt.Content.AsMember()
 	if target == a.cli.UserID {
 		// The owner's own account: the portal is theirs, and stays theirs
-		// in HCP whatever their account does on Matrix.
+		// in HFCP whatever their account does on Matrix.
 		return nil
 	}
 	switch mc.Membership {
@@ -439,7 +439,7 @@ func (g *Gateway) onMember(ctx context.Context, a *account, p *Portal, evt *even
 	return nil
 }
 
-// mentionIn resolves Matrix pills to HCP addresses: the owner's account to
+// mentionIn resolves Matrix pills to HFCP addresses: the owner's account to
 // the owner, remote people to their bridged users.
 func (g *Gateway) mentionIn(userID string) (string, bool) {
 	if sa := g.st.Account(); sa != nil && sa.UserID == userID {
@@ -451,7 +451,7 @@ func (g *Gateway) mentionIn(userID string) (string, bool) {
 	return "", false
 }
 
-// msgFor finds the HCP message for a Matrix event: in the store, or in hcpd
+// msgFor finds the HFCP message for a Matrix event: in the store, or in homewren
 // by remote ID (spec §10.4) if the store doesn't know it.
 func (g *Gateway) msgFor(ctx context.Context, p *Portal, ev id.EventID) (*Link, string, error) {
 	if ev == "" {
@@ -464,8 +464,8 @@ func (g *Gateway) msgFor(ctx context.Context, p *Portal, ev id.EventID) (*Link, 
 	if l != nil {
 		return l, l.MsgID, nil
 	}
-	m, err := g.hcp.MessageByRemoteID(ctx, p.ConvID, ev.String())
-	if hcp.IsCode(err, "not_found") {
+	m, err := g.hfcp.MessageByRemoteID(ctx, p.ConvID, ev.String())
+	if hfcp.IsCode(err, "not_found") {
 		return nil, "", nil
 	}
 	if err != nil {
@@ -483,11 +483,11 @@ func (g *Gateway) onMessage(ctx context.Context, a *account, p *Portal, evt *eve
 	if content.RelatesTo != nil && content.RelatesTo.Type == event.RelReplace {
 		return g.onEdit(ctx, p, evt, content, who)
 	}
-	req := hcp.SendRequest{
+	req := hfcp.SendRequest{
 		Txn:    "mx:" + evt.ID.String(),
 		Type:   "msg.text",
-		Sent:   hcp.FormatTime(evt.Timestamp),
-		Origin: &hcp.Origin{Net: Net, RemoteID: evt.ID.String(), RemoteFrom: evt.Sender.String()},
+		Sent:   hfcp.FormatTime(evt.Timestamp),
+		Origin: &hfcp.Origin{Net: Net, RemoteID: evt.ID.String(), RemoteFrom: evt.Sender.String()},
 	}
 	replyEv := content.RelatesTo.GetReplyTo()
 	if replyEv == "" {
@@ -511,18 +511,18 @@ func (g *Gateway) onMessage(ctx context.Context, a *account, p *Portal, evt *eve
 			if name == "" {
 				name = content.Body
 			}
-			req.Body = &hcp.Body{Text: "[A file that couldn't be copied from Matrix: " + name + "]"}
+			req.Body = &hfcp.Body{Text: "[A file that couldn't be copied from Matrix: " + name + "]"}
 			break
 		}
 		req.Type = "msg.file"
-		req.Files = []hcp.File{*f}
+		req.Files = []hfcp.File{*f}
 		if content.FileName != "" && content.Body != "" && content.Body != content.FileName {
 			text, spans := format.FromMatrix(content.Body, string(content.Format), content.FormattedBody, isReply, g.mentionIn)
-			req.Body = &hcp.Body{Text: text, Spans: spans}
+			req.Body = &hfcp.Body{Text: text, Spans: spans}
 		}
 	case content.MsgType == event.MsgLocation:
 		text := strings.TrimSpace(content.Body + "\n" + content.GeoURI)
-		req.Body = &hcp.Body{Text: text}
+		req.Body = &hfcp.Body{Text: text}
 	default:
 		text, spans := format.FromMatrix(content.Body, string(content.Format), content.FormattedBody, isReply, g.mentionIn)
 		if content.MsgType == event.MsgEmote {
@@ -532,7 +532,7 @@ func (g *Gateway) onMessage(ctx context.Context, a *account, p *Portal, evt *eve
 				spans[i].E += 2
 			}
 		}
-		req.Body = &hcp.Body{Text: text, Spans: spans}
+		req.Body = &hfcp.Body{Text: text, Spans: spans}
 	}
 	if req.Type == "msg.text" && (req.Body == nil || strings.TrimSpace(req.Body.Text) == "") {
 		return nil
@@ -542,7 +542,7 @@ func (g *Gateway) onMessage(ctx context.Context, a *account, p *Portal, evt *eve
 		return err
 	}
 	// Saved with the /sync position (SyncOnce): a crash before that replays
-	// the event, and its txn makes hcpd return the same message.
+	// the event, and its txn makes homewren return the same message.
 	g.st.NoteLink(&Link{EventID: evt.ID.String(), RoomID: p.RoomID, ConvID: p.ConvID, MsgID: m.ID, N: m.N, Sender: evt.Sender.String()})
 	if g.st.BridgeDevice() == "" && m.From.Device != "" {
 		_ = g.st.SetBridgeDevice(ctx, m.From.Device)
@@ -550,18 +550,18 @@ func (g *Gateway) onMessage(ctx context.Context, a *account, p *Portal, evt *eve
 	return nil
 }
 
-// sendIn posts a Matrix message to hcpd. The txn and origin.remote_id both
+// sendIn posts a Matrix message to homewren. The txn and origin.remote_id both
 // come from the event ID, so a replay returns the original. If the replay
 // differs (a file that failed to copy the first time, or an event first
-// posted as undecryptable), hcpd answers conflict.txn (§10.4) and the
+// posted as undecryptable), homewren answers conflict.txn (§10.4) and the
 // message already stored for that event is the answer; a placeholder for
 // an undecryptable event becomes the real message by an edit. An edit can't
 // add a file: a file that was undecryptable is posted as a new message, and
 // the placeholder says so.
-func (g *Gateway) sendIn(ctx context.Context, p *Portal, who string, req hcp.SendRequest) (*hcp.Message, error) {
-	m, err := g.hcp.Send(ctx, p.ConvID, who, req)
-	if hcp.IsCode(err, "conflict.txn") && req.Origin != nil {
-		old, err := g.hcp.MessageByRemoteID(ctx, p.ConvID, req.Origin.RemoteID)
+func (g *Gateway) sendIn(ctx context.Context, p *Portal, who string, req hfcp.SendRequest) (*hfcp.Message, error) {
+	m, err := g.hfcp.Send(ctx, p.ConvID, who, req)
+	if hfcp.IsCode(err, "conflict.txn") && req.Origin != nil {
+		old, err := g.hfcp.MessageByRemoteID(ctx, p.ConvID, req.Origin.RemoteID)
 		if err != nil {
 			return nil, err
 		}
@@ -572,7 +572,7 @@ func (g *Gateway) sendIn(ctx context.Context, p *Portal, who string, req hcp.Sen
 			if err := g.st.MarkNow(ctx, markEcho, "edit:"+old.ID); err != nil {
 				return nil, err
 			}
-			if _, err := g.hcp.Edit(ctx, old.ID, who, *req.Body); err != nil {
+			if _, err := g.hfcp.Edit(ctx, old.ID, who, *req.Body); err != nil {
 				return nil, err
 			}
 		}
@@ -586,13 +586,13 @@ const fileFollows = "[An encrypted file from Matrix. Its key arrived late, so th
 
 // lateFile posts a file whose room key arrived after its placeholder. Its
 // txn and remote ID come from the event ID too, so a replay changes nothing.
-func (g *Gateway) lateFile(ctx context.Context, p *Portal, who string, req hcp.SendRequest, placeholder *hcp.Message) (*hcp.Message, error) {
+func (g *Gateway) lateFile(ctx context.Context, p *Portal, who string, req hfcp.SendRequest, placeholder *hfcp.Message) (*hfcp.Message, error) {
 	org := *req.Origin
 	org.RemoteID += "/file"
 	req.Origin, req.Txn = &org, req.Txn+"/file"
-	m, err := g.hcp.Send(ctx, p.ConvID, who, req)
-	if hcp.IsCode(err, "conflict.txn") {
-		m, err = g.hcp.MessageByRemoteID(ctx, p.ConvID, org.RemoteID)
+	m, err := g.hfcp.Send(ctx, p.ConvID, who, req)
+	if hfcp.IsCode(err, "conflict.txn") {
+		m, err = g.hfcp.MessageByRemoteID(ctx, p.ConvID, org.RemoteID)
 	}
 	if err != nil || placeholder.Body.Text == fileFollows {
 		return m, err
@@ -600,13 +600,13 @@ func (g *Gateway) lateFile(ctx context.Context, p *Portal, who string, req hcp.S
 	if err := g.st.MarkNow(ctx, markEcho, "edit:"+placeholder.ID); err != nil {
 		return nil, err
 	}
-	_, err = g.hcp.Edit(ctx, placeholder.ID, who, hcp.Body{Text: fileFollows})
+	_, err = g.hfcp.Edit(ctx, placeholder.ID, who, hfcp.Body{Text: fileFollows})
 	return m, err
 }
 
 // copyMedia downloads a Matrix file (decrypting an encrypted attachment) and
-// uploads it to hcpd.
-func (g *Gateway) copyMedia(ctx context.Context, a *account, c *event.MessageEventContent) (*hcp.File, error) {
+// uploads it to homewren.
+func (g *Gateway) copyMedia(ctx context.Context, a *account, c *event.MessageEventContent) (*hfcp.File, error) {
 	uriStr := c.URL
 	if c.File != nil {
 		uriStr = c.File.URL
@@ -630,7 +630,7 @@ func (g *Gateway) copyMedia(ctx context.Context, a *account, c *event.MessageEve
 	if c.Info != nil {
 		mime = c.Info.MimeType
 	}
-	f, err := g.hcp.Upload(ctx, data, mime)
+	f, err := g.hfcp.Upload(ctx, data, mime)
 	if err != nil {
 		return nil, err
 	}
@@ -638,7 +638,7 @@ func (g *Gateway) copyMedia(ctx context.Context, a *account, c *event.MessageEve
 	if name == "" {
 		name = c.Body
 	}
-	return &hcp.File{ID: f.ID, Name: name}, nil
+	return &hfcp.File{ID: f.ID, Name: name}, nil
 }
 
 // mediaSlots bounds the files the whole worker copies at once (each is held
@@ -666,7 +666,7 @@ func (g *Gateway) onEdit(ctx context.Context, p *Portal, evt *event.Event, conte
 	if err := g.st.MarkNow(ctx, markEcho, "edit:"+msgID); err != nil {
 		return err
 	}
-	if _, err := g.hcp.Edit(ctx, msgID, who, hcp.Body{Text: text, Spans: spans}); err != nil {
+	if _, err := g.hfcp.Edit(ctx, msgID, who, hfcp.Body{Text: text, Spans: spans}); err != nil {
 		return err
 	}
 	if l == nil {
@@ -691,9 +691,9 @@ func (g *Gateway) onReaction(ctx context.Context, a *account, p *Portal, evt *ev
 	if err := g.st.MarkNow(ctx, markEcho, "react+"+msgID+"|"+rel.Key+"|"+who); err != nil {
 		return err
 	}
-	if err := g.hcp.React(ctx, msgID, rel.Key, who); err != nil {
-		if hcp.IsCode(err, "bad_request") {
-			return nil // not one grapheme (custom emoji, text): HCP can't carry it
+	if err := g.hfcp.React(ctx, msgID, rel.Key, who); err != nil {
+		if hfcp.IsCode(err, "bad_request") {
+			return nil // not one grapheme (custom emoji, text): HFCP can't carry it
 		}
 		return err
 	}
@@ -721,7 +721,7 @@ func (g *Gateway) onRedaction(ctx context.Context, a *account, p *Portal, evt *e
 		if err := g.st.MarkNow(ctx, markEcho, "react-"+r.MsgID+"|"+r.Key+"|"+r.Addr); err != nil {
 			return err
 		}
-		if err := g.hcp.Unreact(ctx, r.MsgID, r.Key, r.Addr); err != nil && !hcp.IsCode(err, "not_found") {
+		if err := g.hfcp.Unreact(ctx, r.MsgID, r.Key, r.Addr); err != nil && !hfcp.IsCode(err, "not_found") {
 			return err
 		}
 		return g.st.DeleteReaction(ctx, r.EventID)
@@ -732,16 +732,16 @@ func (g *Gateway) onRedaction(ctx context.Context, a *account, p *Portal, evt *e
 			if who, ok, err = g.actor(ctx, a, p, evt.Sender); err != nil || !ok {
 				return err
 			}
-		} else if l.Sender == a.cli.UserID.String() || l.FromHCP {
+		} else if l.Sender == a.cli.UserID.String() || l.FromHFCP {
 			// A moderator redacting someone else's message. A remote
 			// person's message is deleted by the bridge itself (spec §10.4,
-			// moderation); a household member's message stays in HCP.
+			// moderation); a household member's message stays in HFCP.
 			return nil
 		}
 		if err := g.st.MarkNow(ctx, markEcho, "del:"+l.MsgID); err != nil {
 			return err
 		}
-		if err := g.hcp.Delete(ctx, l.MsgID, who); err != nil && !hcp.IsCode(err, "not_found") {
+		if err := g.hfcp.Delete(ctx, l.MsgID, who); err != nil && !hfcp.IsCode(err, "not_found") {
 			return err
 		}
 	}
@@ -761,10 +761,10 @@ func (g *Gateway) onRoomName(ctx context.Context, a *account, p *Portal, evt *ev
 	if err := g.st.SavePortal(ctx, p); err != nil {
 		return err
 	}
-	return g.hcp.SetTitle(ctx, p.ConvID, who, name)
+	return g.hfcp.SetTitle(ctx, p.ConvID, who, name)
 }
 
-// onReceipt moves remote people's read markers in HCP.
+// onReceipt moves remote people's read markers in HFCP.
 func (g *Gateway) onReceipt(ctx context.Context, evt *event.Event) error {
 	p := g.st.Portal(evt.RoomID.String())
 	if p == nil {
@@ -786,7 +786,7 @@ func (g *Gateway) onReceipt(ctx context.Context, evt *event.Event) error {
 			if gh == nil || !p.Members[gh.Addr] {
 				continue
 			}
-			if err := g.hcp.Read(ctx, p.ConvID, gh.Addr, l.N); err != nil {
+			if err := g.hfcp.Read(ctx, p.ConvID, gh.Addr, l.N); err != nil {
 				return err
 			}
 		}

@@ -13,11 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/limit"
-	"hcpd/internal/store"
+	"homewren/internal/auth"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/limit"
+	"homewren/internal/store"
 )
 
 // xconn is one TCP connection: stream negotiation, then a session's transport.
@@ -379,11 +379,11 @@ func (c *xconn) sasl(ctx context.Context, el *Element) (bool, error) {
 	return true, c.writeString(`<success xmlns="` + nsSASL + `"/>`)
 }
 
-// bind creates a session for a resource; each resource is one HCP device.
+// bind creates a session for a resource; each resource is one HFCP device.
 func (c *xconn) bind(ctx context.Context, el *Element) (*session, error) {
 	res := strings.TrimSpace(el.Child(nsBind, "bind").ChildText(nsBind, "resource"))
 	if res == "" || len(res) > 200 || strings.ContainsAny(res, "\x00\n\r") {
-		res = "hcp-" + randID(6)
+		res = "hfcp-" + randID(6)
 	}
 	_, th, err := auth.NewToken()
 	if err != nil {

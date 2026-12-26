@@ -6,49 +6,49 @@ What stops without the internet: chats with people on other servers, bridges, an
 
 There are two ways, and you can use both:
 
-| | (a) hcpd's own local address | (b) your normal name and certificate, at a local address |
+| | (a) homewren's own local address | (b) your normal name and certificate, at a local address |
 |---|---|---|
 | Needs | nothing: no domain, no DNS, no certificate authority | a reverse proxy with a publicly trusted certificate on the home network |
-| Setting | `HCP_LOCAL_LISTEN=:8443` | `HCP_LOCAL_PROXY=192.168.1.10` |
+| Setting | `HOMEWREN_LOCAL_LISTEN=:8443` | `HOMEWREN_LOCAL_PROXY=192.168.1.10` |
 | Phone app | works by itself once signed in | works by itself once signed in |
 | Web app | each browser accepts the certificate once | works by itself, with a DNS record on your router |
 
 Phones read the addresses from the server while they are connected and keep them. So sign in, or open the app, once after turning this on. After that the app picks the address by itself.
 
-## (a) hcpd's own local address
+## (a) homewren's own local address
 
 ```
-HCP_LOCAL_LISTEN=:8443
+HOMEWREN_LOCAL_LISTEN=:8443
 ```
 
-hcpd listens there with TLS 1.3, beside its normal address. It makes a certificate and keeps it in `HCP_DATA_DIR`. At start it logs the addresses, the certificate's SHA-256 and the server's code.
+homewren listens there with TLS 1.3, beside its normal address. It makes a certificate and keeps it in `HOMEWREN_DATA_DIR`. At start it logs the addresses, the certificate's SHA-256 and the server's code.
 
 - The certificate is self-signed, and that is safe here: no phone accepts it just because it was offered. Phones check it against the server's key, which they already know or which you compare once. A browser shows a warning, and you compare the fingerprint.
-- The certificate names no address. Anyone who can connect can read a certificate, and yours would otherwise tell them where your LAN and VPN are. So the browser's warning may also say that the name is wrong; the fingerprint is what counts. When the machine's addresses change, the certificate stays the same. Still give the server a fixed address in your router (a DHCP reservation), so that phones find it.
-- hcpd answers only at the LAN and VPN addresses it hands out, and closes connections to any other address of the machine, such as a public IPv6 address.
-- `HCP_LOCAL_URLS=192.168.1.10,10.8.0.1` names the addresses by hand, instead of the ones hcpd finds. Do this when hcpd runs in a container. hcpd can't see there which address someone connected to, so publish the port on the LAN and VPN addresses only (`192.168.1.10:8443:8443` in Compose, not `8443:8443`).
-- `HCP_LOCAL_CERT` and `HCP_LOCAL_KEY` use certificate files of your own. The names in them are then up to you. Renew them with the same key (`--reuse-key` in certbot). If the key changes, hcpd says so in its log. The phone app checks the server's own key again and goes on by itself, but every browser has to accept the new certificate.
+- The certificate names no address. Anyone who can connect can read a certificate, and yours would otherwise tell them where your LAN and VPN are. So the browser's warning may also say that the name is wrong; the fingerprint is what counts. When the machine's addresses change, the certificate stays the same. Still give the server a fixed address in your router (a DHFCP reservation), so that phones find it.
+- homewren answers only at the LAN and VPN addresses it hands out, and closes connections to any other address of the machine, such as a public IPv6 address.
+- `HOMEWREN_LOCAL_URLS=192.168.1.10,10.8.0.1` names the addresses by hand, instead of the ones homewren finds. Do this when homewren runs in a container. homewren can't see there which address someone connected to, so publish the port on the LAN and VPN addresses only (`192.168.1.10:8443:8443` in Compose, not `8443:8443`).
+- `HOMEWREN_LOCAL_CERT` and `HOMEWREN_LOCAL_KEY` use certificate files of your own. The names in them are then up to you. Renew them with the same key (`--reuse-key` in certbot). If the key changes, homewren says so in its log. The phone app checks the server's own key again and goes on by itself, but every browser has to accept the new certificate.
 - **Don't forward this port on your router.** It is for the LAN and the VPN. Open it in the server's firewall for those networks only.
 
-**Signing in there for the first time, with no internet.** In the phone app, type `192.168.1.10:8443`. The app shows the server's code: compare it with the one in the server's log, or on a device that is signed in under Account › Works without internet. Or skip the comparing: that same page in the web app shows a pairing code; copy it and paste it as the server address on the phone. The code is also shown as a QR code for the phone's camera. The app then asks before it contacts that server, and you still compare the server's code, because anyone can make such a link. Some camera apps don't open `hcppair1:` links; pasting always works.
+**Signing in there for the first time, with no internet.** In the phone app, type `192.168.1.10:8443`. The app shows the server's code: compare it with the one in the server's log, or on a device that is signed in under Account › Works without internet. Or skip the comparing: that same page in the web app shows a pairing code; copy it and paste it as the server address on the phone. The code is also shown as a QR code for the phone's camera. The app then asks before it contacts that server, and you still compare the server's code, because anyone can make such a link. Some camera apps don't open `hfcppair1:` links; pasting always works.
 
 ## (b) Your normal certificate at a local address
 
-nginx already answers for `chat.example.org`. Tell hcpd where nginx is on your own network:
+nginx already answers for `chat.example.org`. Tell homewren where nginx is on your own network:
 
 ```
-HCP_PUBLIC_URL=https://chat.example.org
-HCP_LISTEN=127.0.0.1:8080
-HCP_TRUSTED_PROXIES=127.0.0.1
-HCP_TLS_PROXY_CERT=/etc/ssl/example.org/fullchain.pem
-HCP_LOCAL_PROXY=192.168.1.10,10.8.0.1
+HOMEWREN_PUBLIC_URL=https://chat.example.org
+HOMEWREN_LISTEN=127.0.0.1:8080
+HOMEWREN_TRUSTED_PROXIES=127.0.0.1
+HOMEWREN_TLS_PROXY_CERT=/etc/ssl/example.org/fullchain.pem
+HOMEWREN_LOCAL_PROXY=192.168.1.10,10.8.0.1
 ```
 
-`HCP_TLS_PROXY_CERT` is the certificate nginx uses (not its key), in a place hcpd can read. Without it the phone app shows a red lock on every chat.
+`HOMEWREN_TLS_PROXY_CERT` is the certificate nginx uses (not its key), in a place homewren can read. Without it the phone app shows a red lock on every chat.
 
-`HCP_LOCAL_PROXY=auto` uses all of this machine's LAN and VPN addresses. The phone app then connects to that IP address and still demands the certificate for `chat.example.org`, so it needs no DNS at all.
+`HOMEWREN_LOCAL_PROXY=auto` uses all of this machine's LAN and VPN addresses. The phone app then connects to that IP address and still demands the certificate for `chat.example.org`, so it needs no DNS at all.
 
-**The web app** can't choose an IP address, so it needs DNS: add a record on your router (or Pi-hole, or dnsmasq) that sends `chat.example.org`, and the name the web app itself is served from, to `192.168.1.10`. hcpd never serves the web app, so the machine at home has to:
+**The web app** can't choose an IP address, so it needs DNS: add a record on your router (or Pi-hole, or dnsmasq) that sends `chat.example.org`, and the name the web app itself is served from, to `192.168.1.10`. homewren never serves the web app, so the machine at home has to:
 
 ```nginx
 server {
@@ -79,13 +79,13 @@ The web app itself has to load too. A browser that has opened it before opens it
 The server needs no address on the public internet. The router forwards one UDP port, WireGuard's, and that's all. Phones use the LAN at home and the VPN elsewhere. In this example the LAN is `192.168.1.0/24`, the server is `192.168.1.10` on it and `10.8.0.1` on the VPN.
 
 ```
-HCP_PUBLIC_URL=https://chat.example.org
-HCP_LISTEN=127.0.0.1:8080
-HCP_TRUSTED_PROXIES=127.0.0.1
-HCP_TLS_PROXY_CERT=/etc/ssl/example.org/fullchain.pem
-HCP_LOCAL_PROXY=192.168.1.10,10.8.0.1
-HCP_LOCAL_LISTEN=:8443
-HCP_MEDIA_IPS=192.168.1.10,10.8.0.1
+HOMEWREN_PUBLIC_URL=https://chat.example.org
+HOMEWREN_LISTEN=127.0.0.1:8080
+HOMEWREN_TRUSTED_PROXIES=127.0.0.1
+HOMEWREN_TLS_PROXY_CERT=/etc/ssl/example.org/fullchain.pem
+HOMEWREN_LOCAL_PROXY=192.168.1.10,10.8.0.1
+HOMEWREN_LOCAL_LISTEN=:8443
+HOMEWREN_MEDIA_IPS=192.168.1.10,10.8.0.1
 ```
 
 **nginx, listening on the LAN and the VPN only:**
@@ -100,7 +100,7 @@ server {
     ssl_certificate     /etc/ssl/example.org/fullchain.pem;
     ssl_certificate_key /etc/ssl/example.org/privkey.pem;
     ssl_protocols TLSv1.3;
-    client_max_body_size 0;                     # hcpd has its own limit
+    client_max_body_size 0;                     # homewren has its own limit
 
     location / {
         proxy_pass http://127.0.0.1:8080;
@@ -123,11 +123,11 @@ Every other `server` block in this nginx needs the same two `listen` lines, or i
 
 **The first sign-in** happens at home, or on the VPN: with the name, or with `192.168.1.10:8443` and the server's code as in (a).
 
-**Calls.** hcpd offers the LAN and VPN addresses from the settings above to calls by itself. `HCP_MEDIA_IPS` still has to name any address hcpd can't see, such as the host's when it runs in a container. Open UDP 7882 and TCP 7881 to the LAN and the VPN in the server's firewall. If a local address has no matching media address, hcpd warns at start: "calls won't work at the local address …".
+**Calls.** homewren offers the LAN and VPN addresses from the settings above to calls by itself. `HOMEWREN_MEDIA_IPS` still has to name any address homewren can't see, such as the host's when it runs in a container. Open UDP 7882 and TCP 7881 to the LAN and the VPN in the server's firewall. If a local address has no matching media address, homewren warns at start: "calls won't work at the local address …".
 
-**People on other servers** can't reach a VPN-only server. Federation then works only with servers on the same VPN (`HCP_FED_URL`), or not at all.
+**People on other servers** can't reach a VPN-only server. Federation then works only with servers on the same VPN (`HOMEWREN_FED_URL`), or not at all.
 
-**The lock** stays as it is: a WireGuard server of your own is not a third party. On Tailscale, NetBird or ZeroTier it is amber, because a company coordinates the connection. If your own VPN uses addresses from `100.64.0.0/10`, as Tailscale does, and hcpd runs in a container, hcpd can't tell the two apart and apps show amber with "an unknown VPN". Set `HCP_LOCAL_VPN=own` to say that it is yours.
+**The lock** stays as it is: a WireGuard server of your own is not a third party. On Tailscale, NetBird or ZeroTier it is amber, because a company coordinates the connection. If your own VPN uses addresses from `100.64.0.0/10`, as Tailscale does, and homewren runs in a container, homewren can't tell the two apart and apps show amber with "an unknown VPN". Set `HOMEWREN_LOCAL_VPN=own` to say that it is yours.
 
 ### WireGuard on the phone
 
@@ -158,7 +158,7 @@ Don't add `192.168.1.0/24` or `0.0.0.0/0`. When the internet at home is down, th
 ### Moving between the LAN and the VPN
 
 - **Messages** are safe. The app connects again at the other address, goes on after the last event it had, and repeats what wasn't answered with the same transaction number, so nothing is lost or doubled.
-- **A call** keeps going if the media finds a way through on the new network: hcpd offers the LAN and VPN addresses from the start. Expect some seconds of silence. If it finds none, the call ends with a message; call again.
+- **A call** keeps going if the media finds a way through on the new network: homewren offers the LAN and VPN addresses from the start. Expect some seconds of silence. If it finds none, the call ends with a message; call again.
 
 ## After a power cut: the wrong time
 

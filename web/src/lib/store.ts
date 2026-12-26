@@ -16,7 +16,7 @@
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
 import { numberOf, prettyPhone } from './phone'
-import type { BridgeObj, Call, Conversation, Discovery, HcpEvent, EphemeralEvent, Later, Line, Member, Message, User } from './types'
+import type { BridgeObj, Call, Conversation, Discovery, HfcpEvent, EphemeralEvent, Later, Line, Member, Message, User } from './types'
 import { displayAddr, type RequestInfo } from './reach'
 import type { Approval, Child } from './children'
 import { bridgeUserName, bridgeUserOf, isBridgedAddr, stripDomain } from './bridges'
@@ -520,7 +520,7 @@ function readClock(now?: string) {
 }
 
 /** Apply a batch from /events or a WebSocket "events" frame. */
-export function applyEvents(events: HcpEvent[] = [], next?: number, now?: string) {
+export function applyEvents(events: HfcpEvent[] = [], next?: number, now?: string) {
   readClock(now)
   for (const ev of events) {
     if (typeof ev.seq === 'number' && ev.seq <= S.lastSeq) continue // already seen
@@ -534,7 +534,7 @@ export function applyEvents(events: HcpEvent[] = [], next?: number, now?: string
   if (typeof next === 'number' && next > S.lastSeq) S.lastSeq = next
 }
 
-function applyEvent(ev: HcpEvent) {
+function applyEvent(ev: HfcpEvent) {
   const d = ev.data || {}
   const conv = ev.conv || d.conv
   switch (ev.type) {
@@ -1050,7 +1050,7 @@ export function setConn(c: ConnState) {
 
 /** Ask the app to open Account settings at a section ("bridges"); Sidebar listens. */
 export function openSettings(section: string) {
-  window.dispatchEvent(new CustomEvent('hcp:settings', { detail: section }))
+  window.dispatchEvent(new CustomEvent('homewren:settings', { detail: section }))
 }
 
 // ---- going to a message (a search result) ----
@@ -1060,7 +1060,7 @@ let jump: { conv: string; id: string; n?: number } | null = null
 
 export function askJump(conv: string, id: string, n?: number) {
   jump = { conv, id, n }
-  window.dispatchEvent(new Event('hcp:jump'))
+  window.dispatchEvent(new Event('homewren:jump'))
 }
 
 export function takeJump(conv: string): { id: string; n?: number } | null {

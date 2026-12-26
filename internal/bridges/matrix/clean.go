@@ -9,10 +9,10 @@ package matrix
 //   - its answers are cleaned before anything reads them: null rooms, null
 //     events and impossible IDs go (cleanSync, cleanEvents);
 //   - an event whose handler still panics is logged and skipped, like any
-//     event that can't be bridged (dispatch, relayHCP);
+//     event that can't be bridged (dispatch, relayHFCP);
 //   - a panic anywhere else is an error of that bridge's own loop, which
 //     backs off and tells the owner (guard, Gateway.Run), and mautrix's own
-//     goroutines recover too (third_party/mautrix/HCP-PATCHES.md 4).
+//     goroutines recover too (third_party/mautrix/HOMEWREN-PATCHES.md 4).
 
 import (
 	"fmt"

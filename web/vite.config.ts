@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Vite config for the HCP web client. The client is a standalone static app:
-// it talks to whatever HCP server the user names on the login screen, so
+// Vite config for the HFCP web client. The client is a standalone static app:
+// it talks to whatever HFCP server the user names on the login screen, so
 // there is no dev proxy. Run the server on :8080 and `npm run dev` on :5173
 // to exercise the real cross-origin path.
 import { readFileSync } from 'node:fs'
@@ -29,7 +29,7 @@ const CSP = [
 
 function cspMeta(): Plugin {
   return {
-    name: 'hcp-csp-meta',
+    name: 'hfcp-csp-meta',
     apply: 'build',
     // Right after <meta charset>, before anything that loads.
     transformIndexHtml: (html) =>
@@ -49,7 +49,7 @@ function swSource(shell: string[], version: string): string {
 
 function serviceWorker(): Plugin {
   return {
-    name: 'hcp-service-worker',
+    name: 'hfcp-service-worker',
     configureServer(server) {
       server.middlewares.use('/sw.js', (_req, res) => {
         res.setHeader('Content-Type', 'text/javascript')

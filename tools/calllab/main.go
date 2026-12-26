@@ -23,7 +23,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"hcpd/internal/sfu"
+	"homewren/internal/sfu"
 )
 
 //go:embed page.html

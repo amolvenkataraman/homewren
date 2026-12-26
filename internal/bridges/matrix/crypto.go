@@ -19,7 +19,7 @@ import (
 
 // Crypto is one account's end-to-end encryption: mautrix-go's Olm machine
 // with goolm, its pure Go Olm and Megolm (no cgo; see
-// third_party/mautrix/HCP-PATCHES.md). The account is one device with its
+// third_party/mautrix/HOMEWREN-PATCHES.md). The account is one device with its
 // own Olm account, pickled with its own key. The crypto and room-state
 // stores are tables in the account's own schema (db.go) that mautrix creates
 // and upgrades itself (the documented exception to "numbered SQL only").
@@ -67,8 +67,8 @@ func NewCrypto(ctx context.Context, db *sql.DB) (*Crypto, error) {
 	return &Crypto{DB: d, State: st}, nil
 }
 
-// Attach gives an account's client its Olm machine. accountID is the HCP
-// bridge id; pickleKey is the account's own key (sealed by hcpd).
+// Attach gives an account's client its Olm machine. accountID is the HFCP
+// bridge id; pickleKey is the account's own key (sealed by homewren).
 func (c *Crypto) Attach(ctx context.Context, cli *mautrix.Client, accountID string, pickleKey []byte) (*cryptohelper.CryptoHelper, error) {
 	if len(pickleKey) < 16 {
 		return nil, errors.New("no pickle key for the account's Olm state")

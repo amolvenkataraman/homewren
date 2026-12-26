@@ -10,12 +10,12 @@ import (
 	"os"
 	"time"
 
-	"hcpd/internal/speech"
-	"hcpd/internal/store"
+	"homewren/internal/speech"
+	"homewren/internal/store"
 )
 
 // RunTranscripts writes down voicemails (spec §6.9), newest first, with the
-// speech model in dir: only when the operator set one (HCP_SPEECH_MODEL).
+// speech model in dir: only when the operator set one (HOMEWREN_SPEECH_MODEL).
 // The worker process is there while there is something to do, and for a
 // minute after. Start it once; it stops with ctx.
 func (s *Server) RunTranscripts(ctx context.Context, exe, dir string) {
@@ -41,7 +41,7 @@ func (s *Server) RunTranscripts(ctx context.Context, exe, dir string) {
 					}
 					log.Printf("transcripts: %v", err)
 					if errors.Is(err, speech.ErrBadModel) {
-						log.Print("transcripts: off until hcpd is started again")
+						log.Print("transcripts: off until homewren is started again")
 						return
 					}
 					more = false

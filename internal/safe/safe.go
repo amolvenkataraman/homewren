@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package safe keeps a panic in one background goroutine from taking all of
-// hcpd down: it logs the panic with its stack (the runbook's watch script
+// homewren down: it logs the panic with its stack (the runbook's watch script
 // alerts on "panic" in the journal) and lets the rest run on.
 package safe
 
@@ -16,7 +16,7 @@ import (
 // top of a goroutine: defer safe.Recover("push send").
 func Recover(what string) {
 	if v := recover(); v != nil {
-		log.Printf("panic in %s (recovered, hcpd keeps running): %v\n%s", what, v, debug.Stack())
+		log.Printf("panic in %s (recovered, homewren keeps running): %v\n%s", what, v, debug.Stack())
 	}
 }
 
@@ -25,7 +25,7 @@ func Run(what string, fn func()) (panicked bool) {
 	defer func() {
 		if v := recover(); v != nil {
 			panicked = true
-			log.Printf("panic in %s (recovered, hcpd keeps running): %v\n%s", what, v, debug.Stack())
+			log.Printf("panic in %s (recovered, homewren keeps running): %v\n%s", what, v, debug.Stack())
 		}
 	}()
 	fn()

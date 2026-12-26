@@ -17,19 +17,19 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/fed"
-	"hcpd/internal/ids"
-	"hcpd/internal/store"
+	"homewren/internal/fed"
+	"homewren/internal/ids"
+	"homewren/internal/store"
 )
 
-// peerStub is another HCP server that publishes the key pub in its discovery
+// peerStub is another HFCP server that publishes the key pub in its discovery
 // and answers server-to-server requests with what answer returns, signed.
 func peerStub(t *testing.T, domain string, id *fed.Identity, publish []byte, answer func(r *http.Request) (int, any)) *httptest.Server {
 	t.Helper()
 	var srv *httptest.Server
 	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/.well-known/hcp" {
-			json.NewEncoder(w).Encode(map[string]any{"hcp": "0.1", "domain": domain, "api": srv.URL + "/v1",
+		if r.URL.Path == "/.well-known/hfcp" {
+			json.NewEncoder(w).Encode(map[string]any{"hfcp": "0.1", "domain": domain, "api": srv.URL + "/v1",
 				"federation": map[string]any{"key": fed.KeyString(publish), "url": srv.URL + "/v1"}})
 			return
 		}
@@ -88,7 +88,7 @@ func TestPairJoinOlderServer(t *testing.T) {
 			pub = newIdentity(t).Pub
 		}
 		old := oldServer(t, "old.example", id, pub)
-		b.disc["old.example"] = old.URL + "/.well-known/hcp"
+		b.disc["old.example"] = old.URL + "/.well-known/hfcp"
 		inv := fed.Invite{URL: old.URL + "/v1", Domain: "old.example", Key: fed.KeyString(id.Pub),
 			Secret: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))}
 		var p struct{ SAS string }
@@ -133,7 +133,7 @@ func TestPairOlderServerJoins(t *testing.T) {
 		json.Unmarshal(b, &out)
 		return res.StatusCode, out
 	}
-	a.disc["old.example"] = oldServer(t, "old.example", id, newIdentity(t).Pub).URL + "/.well-known/hcp"
+	a.disc["old.example"] = oldServer(t, "old.example", id, newIdentity(t).Pub).URL + "/.well-known/hfcp"
 	if st, out := join(nil); st != 403 {
 		t.Fatalf("a key its domain doesn't publish: %d %v", st, out)
 	}
@@ -145,7 +145,7 @@ func TestPairOlderServerJoins(t *testing.T) {
 	if _, ok, _ := a.st.FedPeer(context.Background(), "old.example"); ok {
 		t.Fatal("paired after the first request")
 	}
-	a.disc["old.example"] = oldServer(t, "old.example", id, id.Pub).URL + "/.well-known/hcp"
+	a.disc["old.example"] = oldServer(t, "old.example", id, id.Pub).URL + "/.well-known/hfcp"
 	if st, out := join(nil); st != 200 || out["nonce"] == nil {
 		t.Fatalf("a key its domain publishes: %d %v", st, out)
 	}
@@ -236,7 +236,7 @@ func TestOwnWordsStayOwn(t *testing.T) {
 func openRequest(t *testing.T) (v, e *fedServer, vic, sam *client, conv string) {
 	t.Helper()
 	v, e = newFedServerMode(t, "v.example", "both"), newFedServerMode(t, "e.example", "both")
-	v.disc["e.example"], e.disc["v.example"] = e.tls.URL+"/.well-known/hcp", v.tls.URL+"/.well-known/hcp"
+	v.disc["e.example"], e.disc["v.example"] = e.tls.URL+"/.well-known/hfcp", v.tls.URL+"/.well-known/hfcp"
 	v.user("root")
 	e.user("dean")
 	vic, sam = v.user("vic"), e.user("sam")
@@ -458,7 +458,7 @@ func TestFedRefusalsAreAlike(t *testing.T) {
 	}
 }
 
-// With HCP_FEDERATION=closed, a server that was only ever reached through
+// With HOMEWREN_FEDERATION=closed, a server that was only ever reached through
 // the open tier isn't pulled from any more; back on, it is.
 func TestClosedDoesNotPullOpenServers(t *testing.T) {
 	v := newFedServerMode(t, "v.example", "both")
@@ -472,7 +472,7 @@ func TestClosedDoesNotPullOpenServers(t *testing.T) {
 		}
 		return 0, nil
 	})
-	v.disc["o.example"] = srv.URL + "/.well-known/hcp"
+	v.disc["o.example"] = srv.URL + "/.well-known/hfcp"
 	signedGet(t, v, id, "o.example", "/fed/info")
 	eventually(t, "a pull", func() bool { return asked.Load() > 0 })
 	v.stop()

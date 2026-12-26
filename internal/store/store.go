@@ -20,8 +20,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"hcpd/internal/ids"
-	"hcpd/internal/media"
+	"homewren/internal/ids"
+	"homewren/internal/media"
 )
 
 // Store wraps the connection pool and the server settings SQL needs.
@@ -56,7 +56,7 @@ type Store struct {
 	// FirstUserAdmin: the first account to sign up becomes the admin. Set
 	// before Init, only for a server nobody else can reach
 	// (config.OnlyThisMachine); any other gets its admin from
-	// hcpd -create-admin.
+	// homewren -create-admin.
 	FirstUserAdmin bool
 
 	// SetBuiltinState (builtin.go)
@@ -134,7 +134,7 @@ func (s *Store) Init(ctx context.Context, publicURL string) error {
 			return err
 		}
 		if federated {
-			return fmt.Errorf("HCP_DOMAIN is %q but federated conversations use %q; the domain can't change once federation has been turned on", s.Domain, stored)
+			return fmt.Errorf("HOMEWREN_DOMAIN is %q but federated conversations use %q; the domain can't change once federation has been turned on", s.Domain, stored)
 		}
 		if s.Domain == "" {
 			_, err = s.Pool.Exec(ctx, `DELETE FROM server_meta WHERE key='domain'`)

@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/push"
-	"hcpd/internal/safe"
-	"hcpd/internal/store"
+	"homewren/internal/herr"
+	"homewren/internal/push"
+	"homewren/internal/safe"
+	"homewren/internal/store"
 )
 
 // Pusher delivers one Web Push message; *push.Sender is the real one.

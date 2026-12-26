@@ -5,11 +5,11 @@ package xmpp
 import (
 	"strconv"
 
-	"hcpd/internal/ids"
-	"hcpd/internal/store"
+	"homewren/internal/ids"
+	"homewren/internal/store"
 )
 
-// HCP groups are multi-user chat rooms (XEP-0045) at <conversation id>@MUCDomain:
+// HFCP groups are multi-user chat rooms (XEP-0045) at <conversation id>@MUCDomain:
 // members-only, non-anonymous and persistent. Every member is shown as an
 // occupant, with their display name as nickname.
 
@@ -198,7 +198,7 @@ func (ss *session) roomIQ(iq, q *Element, to jid) {
 		ss.result(iq)
 	case nsMUCAdmin + " query":
 		if iq.Get("type") != "get" {
-			ss.iqErr(iq, "auth", "forbidden", "manage members in an HCP app")
+			ss.iqErr(iq, "auth", "forbidden", "manage members in an HFCP app")
 			return
 		}
 		want := q.Child(nsMUCAdmin, "item").Get("affiliation")
@@ -214,7 +214,7 @@ func (ss *session) roomIQ(iq, q *Element, to jid) {
 		}
 		ss.result(iq, r)
 	case nsMUCOwner + " query":
-		ss.iqErr(iq, "auth", "forbidden", "change group settings in an HCP app")
+		ss.iqErr(iq, "auth", "forbidden", "change group settings in an HFCP app")
 	default:
 		ss.iqErr(iq, "cancel", "service-unavailable", "")
 	}

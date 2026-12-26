@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // talkLog remembers which remote bare JIDs a user's own sessions sent

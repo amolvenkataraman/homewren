@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/config"
-	"hcpd/internal/store"
-	"hcpd/internal/xmpp"
+	"homewren/internal/config"
+	"homewren/internal/store"
+	"homewren/internal/xmpp"
 )
 
 const tgDomain = "telegram." + domain
@@ -66,7 +66,7 @@ type compReg struct {
 // registerComp registers a component bridge as admin.
 // registerComp sets up a component bridge for owner (an admin's
 // POST /admin/bridges, so approved).
-func registerComp(t *testing.T, admin *hcp, net_, owner, name, dom string, reaches ...string) compReg {
+func registerComp(t *testing.T, admin *hfcp, net_, owner, name, dom string, reaches ...string) compReg {
 	t.Helper()
 	var out compReg
 	if code := admin.call("POST", "/v1/admin/bridges", map[string]any{"net": net_, "owner": owner, "name": name, "federated": false,
@@ -211,7 +211,7 @@ func bodyIs(text string) func(*xmpp.Element) bool {
 }
 
 // portalWith finds h's conversation whose members include a bridged user.
-func portalWith(t *testing.T, h *hcp, typ string) store.Conversation {
+func portalWith(t *testing.T, h *hfcp, typ string) store.Conversation {
 	t.Helper()
 	var found store.Conversation
 	waitFor(t, "the portal", func() bool {
@@ -228,7 +228,7 @@ func portalWith(t *testing.T, h *hcp, typ string) store.Conversation {
 	return found
 }
 
-func lastMsg(t *testing.T, h *hcp, convID, text string) store.Message {
+func lastMsg(t *testing.T, h *hfcp, convID, text string) store.Message {
 	t.Helper()
 	var m store.Message
 	waitFor(t, "message "+text, func() bool {
@@ -258,7 +258,7 @@ func TestXC1Handshake(t *testing.T) {
 	c.nc.Close()
 
 	// A wrong secret: not-authorized.
-	_, ans = connectComp(t, e, tgDomain, "hcp_component_wrong")
+	_, ans = connectComp(t, e, tgDomain, "hfcp_component_wrong")
 	if ans.Name() != "error" || ans.Child("", "not-authorized") == nil {
 		t.Fatalf("bad secret: %s", ans)
 	}
@@ -367,7 +367,7 @@ func TestXC2Registration(t *testing.T) {
 }
 
 // TestXC3Direct: a contact's message becomes a bridged user's message in a
-// direct portal, and the person's replies (from an HCP app or their XMPP
+// direct portal, and the person's replies (from an HFCP app or their XMPP
 // app) reach the gateway from their own JID.
 func TestXC3Direct(t *testing.T) {
 	e := newEnv(t, withComponents)
@@ -412,7 +412,7 @@ func TestXC3Direct(t *testing.T) {
 		t.Fatalf("%d remote users", remote)
 	}
 
-	// Bob answers from the HCP app.
+	// Bob answers from the HFCP app.
 	r := bob.say(c.ID, "Hello Charlie")
 	out := fc.expect("Bob's message", bodyIs("Hello Charlie"))
 	if out.Get("from") != "bob@"+domain || out.Get("to") != "+15550100@"+tgDomain || out.Get("type") != "chat" || out.Get("id") != r.ID {
@@ -700,7 +700,7 @@ func TestXC8Replaced(t *testing.T) {
 	}
 }
 
-func componentConnected(e *env, admin *hcp, id string) bool {
+func componentConnected(e *env, admin *hfcp, id string) bool {
 	var bs []compReg
 	var raw []json.RawMessage
 	admin.call("GET", "/v1/admin/bridges", nil, &raw)
@@ -727,7 +727,7 @@ func TestXC9Groups(t *testing.T) {
 	reg := registerComp(t, alice, "telegram", "bob", "Telegram", tgDomain, "telegram.org")
 	fc := compLogin(t, e, tgDomain, reg.Secret)
 	room := "-100200@" + tgDomain
-	occupant := "bob@" + domain + "/hcpd-gateway"
+	occupant := "bob@" + domain + "/homewren-gateway"
 
 	// The gateway lists Bob's groups when it connects: answer the server's
 	// disco#items with one room.
@@ -756,7 +756,7 @@ func TestXC9Groups(t *testing.T) {
 	if m.From.Addr != "telegram/+15550100" {
 		t.Fatalf("from: %+v", m.From)
 	}
-	// Bob writes in the HCP group: it goes to the room from the occupant.
+	// Bob writes in the HFCP group: it goes to the room from the occupant.
 	mine := bob.say(g.ID, "Hi all")
 	out := fc.expect("Bob's groupchat", bodyIs("Hi all"))
 	if out.Get("type") != "groupchat" || out.Get("from") != occupant || out.Get("to") != room {
@@ -779,7 +779,7 @@ func TestXC9Groups(t *testing.T) {
 	if el.Child("", "reactions").Get("id") != "sid1" || el.Get("type") != "groupchat" {
 		t.Fatalf("reaction out: %s", el)
 	}
-	// Bob's XMPP app sees the group as an HCP room, never the gateway's.
+	// Bob's XMPP app sees the group as an HFCP room, never the gateway's.
 	x := e.login("bob", "phone")
 	x.sendf(`<presence to='%s/Bob'><x xmlns='http://jabber.org/protocol/muc'/></presence>`, room)
 	x.expect("the redirect", func(el *xmpp.Element) bool { return el.Name() == "presence" && el.Get("type") == "error" })
@@ -819,7 +819,7 @@ func TestXC10Registration(t *testing.T) {
 }
 
 // TestXC11Files: the gateway uploads through the server's HTTP upload, and
-// its link becomes an HCP file; links to refused hosts are removed.
+// its link becomes an HFCP file; links to refused hosts are removed.
 func TestXC11Files(t *testing.T) {
 	e := newEnv(t, withComponents)
 	alice := e.user("alice")
@@ -860,8 +860,8 @@ func TestXC11Files(t *testing.T) {
 // then only on the loopback; the LAN is an explicit opt-in.
 func TestXC12OffByDefault(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://x")
-	t.Setenv("HCP_DOMAIN", domain)
-	t.Setenv("HCP_XMPP", "on")
+	t.Setenv("HOMEWREN_DOMAIN", domain)
+	t.Setenv("HOMEWREN_XMPP", "on")
 	cfg, err := config.FromEnv(true)
 	if err != nil {
 		t.Fatal(err)
@@ -872,27 +872,27 @@ func TestXC12OffByDefault(t *testing.T) {
 	// The loopback by default; a LAN address only when the admin opts in.
 	for addr, ok := range map[string]bool{"127.0.0.1:5347": true, "[::1]:5347": true, "localhost:5347": true, "192.168.1.10:5347": false,
 		":5347": false, "0.0.0.0:5347": false, "203.0.113.5:5347": false} {
-		t.Setenv("HCP_XMPP_COMPONENT_LISTEN", addr)
+		t.Setenv("HOMEWREN_XMPP_COMPONENT_LISTEN", addr)
 		cfg, err := config.FromEnv(true)
 		if (err == nil) != ok || (ok && cfg.XMPPComponentAddr != addr) {
 			t.Fatalf("%s: %v", addr, err)
 		}
 	}
-	t.Setenv("HCP_XMPP_COMPONENT_LAN", "on")
+	t.Setenv("HOMEWREN_XMPP_COMPONENT_LAN", "on")
 	for addr, ok := range map[string]bool{"192.168.1.10:5347": true, "127.0.0.1:5347": true, "0.0.0.0:5347": false, "203.0.113.5:5347": false} {
-		t.Setenv("HCP_XMPP_COMPONENT_LISTEN", addr)
+		t.Setenv("HOMEWREN_XMPP_COMPONENT_LISTEN", addr)
 		cfg, err := config.FromEnv(true)
 		if (err == nil) != ok || (ok && (cfg.XMPPComponentAddr != addr || !cfg.XMPPComponentLAN)) {
 			t.Fatalf("LAN opt-in, %s: %v", addr, err)
 		}
 	}
-	t.Setenv("HCP_XMPP_COMPONENT_LAN", "")
-	t.Setenv("HCP_XMPP_COMPONENT_ANY_ADDRESS", "on")
-	t.Setenv("HCP_XMPP_COMPONENT_LISTEN", ":5347")
+	t.Setenv("HOMEWREN_XMPP_COMPONENT_LAN", "")
+	t.Setenv("HOMEWREN_XMPP_COMPONENT_ANY_ADDRESS", "on")
+	t.Setenv("HOMEWREN_XMPP_COMPONENT_LISTEN", ":5347")
 	if _, err := config.FromEnv(true); err != nil {
 		t.Fatalf("override: %v", err)
 	}
-	t.Setenv("HCP_XMPP", "off")
+	t.Setenv("HOMEWREN_XMPP", "off")
 	if _, err := config.FromEnv(true); err == nil {
 		t.Fatal("a component port without XMPP")
 	}
@@ -926,7 +926,7 @@ func TestXC12OffByDefault(t *testing.T) {
 
 // TestXC3IDWithMessage: the id an XMPP sender (an app or a gateway) chose
 // commits with the message, so no session ever reads the message under
-// the HCP id instead (a race TestXC3Direct hit now and then: the person's
+// the HFCP id instead (a race TestXC3Direct hit now and then: the person's
 // session, woken by the new portal, read the message before the id was
 // stored).
 func TestXC3IDWithMessage(t *testing.T) {

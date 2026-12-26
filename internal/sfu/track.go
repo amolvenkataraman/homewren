@@ -536,7 +536,7 @@ func (d *downTrack) onLoss(ssrc uint32, lost float64) {
 
 func (d *downTrack) ID() string                { return d.id }
 func (d *downTrack) RID() string               { return "" }
-func (d *downTrack) StreamID() string          { return "hcp" }
+func (d *downTrack) StreamID() string          { return "hfcp" }
 func (d *downTrack) Kind() webrtc.RTPCodecType { return d.kind }
 
 func (d *downTrack) Bind(ctx webrtc.TrackLocalContext) (webrtc.RTPCodecParameters, error) {

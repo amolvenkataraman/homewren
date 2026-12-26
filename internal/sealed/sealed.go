@@ -3,7 +3,7 @@
 // Package sealed is a PROTOTYPE of the sealed transport (spec appendix
 // "Sealed transport", draft, not implemented): an app-to-own-server layer
 // inside TLS, so that a proxy that terminates TLS (Cloudflare, ngrok HTTP)
-// sees only ciphertext and metadata. Nothing in hcpd uses it yet.
+// sees only ciphertext and metadata. Nothing in homewren uses it yet.
 //
 // It has three parts:
 //
@@ -47,7 +47,7 @@ const Protocol = "Noise_NK_25519_AESGCM_SHA256"
 
 // Prologue binds the handshake to this protocol and the server's name, so a
 // handshake meant for one server can't be replayed to another.
-func Prologue(host string) []byte { return []byte("HCP-SEALED-v1\n" + strings.ToLower(host)) }
+func Prologue(host string) []byte { return []byte("HFCP-SEALED-v1\n" + strings.ToLower(host)) }
 
 // MaxMessage is Noise's limit on one message, tag included.
 const MaxMessage = 65535
@@ -371,7 +371,7 @@ type Cert struct {
 var b64 = base64.RawURLEncoding
 
 func (c Cert) text() []byte {
-	return []byte(strings.Join([]string{"HCP-SEAL-KEY-v1", c.Key, strconv.FormatInt(c.NotBefore, 10), strconv.FormatInt(c.NotAfter, 10)}, "\n"))
+	return []byte(strings.Join([]string{"HFCP-SEAL-KEY-v1", c.Key, strconv.FormatInt(c.NotBefore, 10), strconv.FormatInt(c.NotAfter, 10)}, "\n"))
 }
 
 // NewCert signs key for the window [from, from+valid).

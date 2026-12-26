@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"hcpd/internal/config"
-	"hcpd/internal/limit"
+	"homewren/internal/config"
+	"homewren/internal/limit"
 )
 
 // logTap collects the log of one test.

@@ -3,7 +3,7 @@
 package matrix
 
 // Catching up after an outage (spec §10.8; review finding 1). While the
-// worker or hcpd is down, Matrix keeps the account's /sync position, so on
+// worker or homewren is down, Matrix keeps the account's /sync position, so on
 // return /sync brings everything since. After a long absence it returns a
 // limited timeline per room (about ten events) with a prev_batch token, and
 // the events before them would be lost. For each portal whose timeline came
@@ -25,7 +25,7 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
-	"hcpd/internal/bridges/hcp"
+	"homewren/internal/bridges/hfcp"
 )
 
 const markNote = "note" // a catch-up notice posted (marks)
@@ -185,7 +185,7 @@ func quoteTitle(t string) string { return "“" + t + "”" }
 func (g *Gateway) postNotice(ctx context.Context, p *Portal, text, key string) error {
 	bot := g.bot()
 	if !p.Members[bot] {
-		if err := g.hcp.AddMember(ctx, p.ConvID, p.Owner, bot); err != nil {
+		if err := g.hfcp.AddMember(ctx, p.ConvID, p.Owner, bot); err != nil {
 			return err
 		}
 		p.Members[bot] = true
@@ -193,6 +193,6 @@ func (g *Gateway) postNotice(ctx context.Context, p *Portal, text, key string) e
 			return err
 		}
 	}
-	_, err := g.hcp.Send(ctx, p.ConvID, "", hcp.SendRequest{Txn: "note." + shortHash(key), Type: "msg.text", Body: &hcp.Body{Text: text}})
+	_, err := g.hfcp.Send(ctx, p.ConvID, "", hfcp.SendRequest{Txn: "note." + shortHash(key), Type: "msg.text", Body: &hfcp.Body{Text: text}})
 	return err
 }

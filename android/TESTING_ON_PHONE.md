@@ -1,13 +1,13 @@
 # Testing on a phone
 
 None of this was run on a phone. What an emulator could show was tried (below), it compiles (debug and release), the
-unit tests pass (including one against a real hcpd over the WebSocket, the call rules, the host allowlist and the ICE
+unit tests pass (including one against a real homewren over the WebSocket, the call rules, the host allowlist and the ICE
 guard), lint has no errors, and both checks pass (no Google services; no third-party host in the release APK).
 This list is what only a phone can confirm. Each item says what to do and what should happen.
 
 ## Tried on an emulator (25 December 2026)
 
-Android 11, the plain AOSP image without Google services, against a real hcpd with its own certificate:
+Android 11, the plain AOSP image without Google services, against a real homewren with its own certificate:
 - signing in with the home's own certificate and its code; chats, sending, replying from the notification
 - offline and back; three hours away and back, also on mobile data only; a restart; an update over the installed app
 - messages arriving with the screen off and Android in deep sleep (`dumpsys deviceidle force-idle`): within 5 seconds
@@ -25,8 +25,8 @@ wasn't tried either.
 the earpiece and proximity sensor, a real camera and microphone, how fast anything is.
 
 To run it: `emulator -avd <name> -no-window -gpu swiftshader_indirect`, a build with
-`./gradlew :app:assembleDebug -Phcp.abi=x86_64` (only for this: normal builds are for phones), and from inside it the
-computer is `10.0.2.2`: start hcpd with `HCP_LOCAL_LISTEN=:8444 HCP_LOCAL_URLS=10.0.2.2 HCP_MEDIA_IPS=10.0.2.2` and
+`./gradlew :app:assembleDebug -Phfcp.abi=x86_64` (only for this: normal builds are for phones), and from inside it the
+computer is `10.0.2.2`: start homewren with `HOMEWREN_LOCAL_LISTEN=:8444 HOMEWREN_LOCAL_URLS=10.0.2.2 HOMEWREN_MEDIA_IPS=10.0.2.2` and
 sign in to `10.0.2.2:8444`. Without hardware virtualisation (`/dev/kvm`), set `ANDROID_I_WANT_MY_TCG=yes`, add
 `-accel off -cores 1`, and allow five minutes for the start.
 
@@ -36,7 +36,7 @@ sign in to `10.0.2.2:8444`. Without hardware virtualisation (`/dev/kvm`), set `A
   `adb install -r app/build/outputs/apk/debug/app-debug.apk`. The **debug** build is the one that can talk to a
   test-mode server over plain http (the USB cable option and option (a) below); the release build refuses http
   entirely.
-- A server the phone can reach (hcpd carries calls itself): see "Server for phone testing" below.
+- A server the phone can reach (homewren carries calls itself): see "Server for phone testing" below.
 - A second account signed in on the web client (or a second phone), to send messages and calls to the phone. For the
   group call check, a third (another browser profile works).
 - Phone settings to flip during the checks: dark theme, font size and display size (largest), 24-hour time,
@@ -44,13 +44,13 @@ sign in to `10.0.2.2:8444`. Without hardware virtualisation (`/dev/kvm`), set `A
 
 ## Server for phone testing
 
-The phone needs to reach hcpd on the laptop: its API and WebSocket (which also carries call signalling), and its
+The phone needs to reach homewren on the laptop: its API and WebSocket (which also carries call signalling), and its
 media ports for calls, 7882/udp and 7881/tcp. Nothing else runs. All options run from the repo root with Postgres up
 (`podman-compose up -d db`) and Go on the path (`export PATH=$HOME/.local/go/bin:$PATH`).
 
-**Calls need a direct path to hcpd's media ports.** There is no STUN or TURN at all (spec §6.9): every call's media
-goes phone → hcpd (its built-in SFU) → the other phones, and the app hands WebRTC an empty ICE server list. So the
-phone must reach hcpd itself, at the address hcpd announces (`HCP_MEDIA_IPS`; by default the laptop's IPv4
+**Calls need a direct path to homewren's media ports.** There is no STUN or TURN at all (spec §6.9): every call's media
+goes phone → homewren (its built-in SFU) → the other phones, and the app hands WebRTC an empty ICE server list. So the
+phone must reach homewren itself, at the address homewren announces (`HOMEWREN_MEDIA_IPS`; by default the laptop's IPv4
 addresses): UDP 7882 first, and ICE over TCP on 7881 as the fallback when UDP is blocked. On the LAN that is the server's LAN IP; over WireGuard or Tailscale it is
 the server's tunnel IP; on a public domain it is your public IP with both ports forwarded. If the API works but calls
 stay on "Connecting…" and then fail, that address or those two ports are the problem. A TURN relay on the operator's
@@ -71,12 +71,12 @@ With the phone plugged in and USB debugging on, `adb reverse` makes the laptop's
 adb reverse tcp:8080 tcp:8080              # the API and WebSocket (call signalling too)
 adb reverse tcp:7881 tcp:7881              # call media, ICE over TCP
 
-DATABASE_URL='postgres://hcp:hcp@localhost:5432/hcp?sslmode=disable' \
-HCP_PUBLIC_URL=http://localhost:8080 HCP_MEDIA_IPS=127.0.0.1 \
-go run ./cmd/hcpd -insecure-plaintext-for-testing
+DATABASE_URL='postgres://homewren:homewren@localhost:5432/homewren?sslmode=disable' \
+HOMEWREN_PUBLIC_URL=http://localhost:8080 HOMEWREN_MEDIA_IPS=127.0.0.1 \
+go run ./cmd/homewren -insecure-plaintext-for-testing
 ```
 
-On the phone, with the **debug** APK, sign in to `http://localhost:8080`. hcpd is still in test mode (it needs the
+On the phone, with the **debug** APK, sign in to `http://localhost:8080`. homewren is still in test mode (it needs the
 flag, as always), but because the address is a loopback address the app shows the connection like a normal secure
 one: a green lock, and no red "test mode" banner. That is spec §5.4's loopback test-mode display exception, there so
 other features can be tested without the red in the way; loopback traffic never leaves the device, which is also why
@@ -84,7 +84,7 @@ browsers treat localhost as a secure context. It is a testing aid, not a securit
 `127.x.x.x` and `[::1]` count: a LAN address such as `192.168.0.42` stays red (option (a)).
 
 `adb reverse` carries TCP only, so calls can't use UDP 7882: their media falls back to ICE over TCP on 7881, which
-`HCP_MEDIA_IPS=127.0.0.1` announces at the phone's own loopback. The forwards last until the cable is unplugged or
+`HOMEWREN_MEDIA_IPS=127.0.0.1` announces at the phone's own loopback. The forwards last until the cable is unplugged or
 adb restarts; `adb reverse --list` shows them, `adb reverse --remove-all` drops them.
 
 ### (a) Same Wi-Fi: LAN test mode, plain http, debug build only
@@ -93,9 +93,9 @@ adb restarts; `adb reverse --list` shows them, `adb reverse --remove-all` drops 
 LAN_IP=$(ip -4 route get 1.1.1.1 | awk '{for (i=1;i<NF;i++) if ($i=="src") print $(i+1)}')
 echo "$LAN_IP"                             # e.g. 192.168.0.42
 
-DATABASE_URL='postgres://hcp:hcp@localhost:5432/hcp?sslmode=disable' \
-HCP_LISTEN=0.0.0.0:8080 HCP_PUBLIC_URL="http://$LAN_IP:8080" HCP_MEDIA_IPS="$LAN_IP" \
-go run ./cmd/hcpd -insecure-plaintext-for-testing
+DATABASE_URL='postgres://homewren:homewren@localhost:5432/homewren?sslmode=disable' \
+HOMEWREN_LISTEN=0.0.0.0:8080 HOMEWREN_PUBLIC_URL="http://$LAN_IP:8080" HOMEWREN_MEDIA_IPS="$LAN_IP" \
+go run ./cmd/homewren -insecure-plaintext-for-testing
 ```
 
 If the laptop's firewall is on, open the ports to the LAN only, e.g. with ufw:
@@ -107,8 +107,8 @@ sudo ufw allow from 192.168.0.0/16 to any port 7882 proto udp
 ```
 
 On the phone (same Wi-Fi), with the **debug** APK, sign in to `http://192.168.0.42:8080` (your `$LAN_IP`, typed with
-`http://`). The red "test mode" banner shows the whole time: that's expected. `HCP_PUBLIC_URL` matters: without it
-the server tells the phone its address is `localhost`; `HCP_MEDIA_IPS` keeps call media on the Wi-Fi address.
+`http://`). The red "test mode" banner shows the whole time: that's expected. `HOMEWREN_PUBLIC_URL` matters: without it
+the server tells the phone its address is `localhost`; `HOMEWREN_MEDIA_IPS` keeps call media on the Wi-Fi address.
 
 ### (b) Self-hosted WireGuard: away from home, nobody in between
 
@@ -139,18 +139,18 @@ name>:51820`, allowed IPs `10.8.0.0/24` (only the server goes through the tunnel
 `LAN_IP=10.8.0.1`, open the ports to `10.8.0.0/24` instead of the LAN, and sign in to `http://10.8.0.1:8080` with
 the debug build. Afterwards: `sudo wg-quick down wg0`.
 
-For the release build, give hcpd a certificate the phone trusts. Either your own CA (made with `openssl` or
+For the release build, give homewren a certificate the phone trusts. Either your own CA (made with `openssl` or
 `step-ca`): install its root certificate on the phone under Settings › Security › Encryption & credentials ›
-Install a certificate › CA certificate (the app trusts CAs you install), and run hcpd with `HCP_TLS_CERT` and
-`HCP_TLS_KEY` for a certificate naming `10.8.0.1` or a name that resolves to it, and `HCP_MEDIA_IPS=10.8.0.1`. Or use option (c)'s public certificate over the tunnel.
+Install a certificate › CA certificate (the app trusts CAs you install), and run homewren with `HOMEWREN_TLS_CERT` and
+`HOMEWREN_TLS_KEY` for a certificate naming `10.8.0.1` or a name that resolves to it, and `HOMEWREN_MEDIA_IPS=10.8.0.1`. Or use option (c)'s public certificate over the tunnel.
 
 ### (c) A public domain, a reverse proxy and a public-CA certificate
 
 The deployment in `docker-compose.yml` and `deploy/Caddyfile`, with real hostnames instead of `localhost`:
-`chat.example.org { reverse_proxy hcpd:8080 }`. Caddy gets certificates from Let's Encrypt; a public CA is fine
+`chat.example.org { reverse_proxy homewren:8080 }`. Caddy gets certificates from Let's Encrypt; a public CA is fine
 under the rule, and every phone trusts it. Point the name at your public address; forward 443/tcp to Caddy, and
-7881/tcp and 7882/udp to hcpd itself (media never goes through the proxy); set `HCP_MEDIA_IPS=<your public IP>`
-(hcpd has no STUN, so it can't find that address by itself) and `HCP_PUBLIC_URL=https://chat.example.org`. Either
+7881/tcp and 7882/udp to homewren itself (media never goes through the proxy); set `HOMEWREN_MEDIA_IPS=<your public IP>`
+(homewren has no STUN, so it can't find that address by itself) and `HOMEWREN_PUBLIC_URL=https://chat.example.org`. Either
 build works; sign in to `chat.example.org`. Don't put the server behind a CDN or cloud proxy (Cloudflare's orange
 cloud, CloudFront): it would end TLS and see every message, and the app warns about it (the server reports the
 proxy's headers in discovery).
@@ -174,11 +174,11 @@ echo "$TS_NAME $TS_IP"                     # e.g. laptop.tail1234.ts.net 100.101
 # A real certificate for that name (Let's Encrypt through Tailscale); writes $TS_NAME.crt and $TS_NAME.key here
 sudo tailscale cert "$TS_NAME" && sudo chown "$USER" "$TS_NAME".crt "$TS_NAME".key
 
-# hcpd with TLS on 8443, call media announced at the tailnet address
-DATABASE_URL='postgres://hcp:hcp@localhost:5432/hcp?sslmode=disable' \
-HCP_LISTEN=:8443 HCP_TLS_CERT="$TS_NAME.crt" HCP_TLS_KEY="$TS_NAME.key" \
-HCP_PUBLIC_URL="https://$TS_NAME:8443" HCP_MEDIA_IPS="$TS_IP" \
-go run ./cmd/hcpd
+# homewren with TLS on 8443, call media announced at the tailnet address
+DATABASE_URL='postgres://homewren:homewren@localhost:5432/homewren?sslmode=disable' \
+HOMEWREN_LISTEN=:8443 HOMEWREN_TLS_CERT="$TS_NAME.crt" HOMEWREN_TLS_KEY="$TS_NAME.key" \
+HOMEWREN_PUBLIC_URL="https://$TS_NAME:8443" HOMEWREN_MEDIA_IPS="$TS_IP" \
+go run ./cmd/homewren
 ```
 
 On the phone, sign in to `laptop.tail1234.ts.net:8443` (your `$TS_NAME`; no `https://` needed). Either build
@@ -186,7 +186,7 @@ works. Call media goes to `$TS_IP` on 7882/udp or 7881/tcp inside the tailnet.
 
 A Cloudflare Tunnel (`cloudflared`, a `*.trycloudflare.com` or your own name routed through Cloudflare) also works
 for the API, with the same warning, and Cloudflare ends TLS so it can read the traffic. It carries no UDP, so calls
-still need a direct path to hcpd's 7882/udp or 7881/tcp.
+still need a direct path to homewren's 7882/udp or 7881/tcp.
 
 ## De-Googled phones
 
@@ -245,7 +245,7 @@ The app needs no Google services: test it on GrapheneOS, /e/OS or LineageOS with
       with only Try again and Sign out.
 
 Renders of these screens made on the computer (dark theme, Pixel 7 size; video frames are placeholders) show what to
-expect: `HCP_SHOTS_DIR=<dir> ./gradlew :app:testDebugUnitTest --tests '*ScreenshotsTest*'` (see README.md).
+expect: `HOMEWREN_SHOTS_DIR=<dir> ./gradlew :app:testDebugUnitTest --tests '*ScreenshotsTest*'` (see README.md).
 They go through the app's own window setup, so the phone should match them. If it doesn't, take a screenshot and
 compare; things to look at:
 
@@ -302,7 +302,7 @@ Use an account made for this: while a child's account exists, nobody can sign up
 
 ## Calls
 
-- [ ] A chat shows a phone and a video button in its bar (only when the server has calls on, `HCP_CALLS`, the default). The first
+- [ ] A chat shows a phone and a video button in its bar (only when the server has calls on, `HOMEWREN_CALLS`, the default). The first
       call asks for the microphone (and the camera for video) and Bluetooth "nearby devices"; deny the microphone
       once: a dialog explains and offers Settings, and no call starts.
 - [ ] **Incoming, screen locked, app closed:** swipe the app away, lock the phone, call it from the web. The screen

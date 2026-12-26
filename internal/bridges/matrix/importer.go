@@ -2,20 +2,20 @@
 
 package matrix
 
-// Moving an external hcp-matrix gateway's bridge into hcpd (spec §10.10):
+// Moving an external hcp-matrix gateway's bridge into homewren (spec §10.10):
 // the same Matrix device keeps running, without a new login. Its JSON
 // state becomes rows in bridge_matrix; its crypto store's rows move with
-// the account id changed to the HCP bridge id; its sealed access token is
-// opened with the gateway's key and returned for hcpd to seal again with
+// the account id changed to the HFCP bridge id; its sealed access token is
+// opened with the gateway's key and returned for homewren to seal again with
 // bridges.key, with the gateway's pickle key (the Olm state stays pickled
 // with it). Nothing contacts Matrix.
 //
-// The gateway and hcpd must never both run that device: each would advance
+// The gateway and homewren must never both run that device: each would advance
 // the Olm sessions without the other, and chats would break for good. So the
 // import holds the gateway's own lock from start to end (a running gateway
 // refuses it), and moves the state file away, leaving a note in its place
 // that the gateway can't read as its state: it refuses to start until Undo,
-// which works until the bridge has run in hcpd. (An absent state file
+// which works until the bridge has run in homewren. (An absent state file
 // wouldn't do: the gateway then starts afresh.) Everything is written in one
 // transaction, so an import that fails leaves nothing behind.
 
@@ -39,7 +39,7 @@ import (
 
 	"maunium.net/go/mautrix/crypto/olm"
 
-	"hcpd/internal/bridgehost"
+	"homewren/internal/bridgehost"
 )
 
 // legacyState is the external gateway's state file.
@@ -83,11 +83,11 @@ type ImportSource struct {
 	// gateway may have used http:// or this machine's loopback address, which
 	// the built-in bridge refuses.
 	Homeserver string
-	Scope      bridgehost.Scope // the HCP bridge's reaches
+	Scope      bridgehost.Scope // the HFCP bridge's reaches
 	TestMode   bool             // http:// to a loopback homeserver is allowed
 }
 
-// Imported is what hcpd seals and records for the moved account.
+// Imported is what homewren seals and records for the moved account.
 type Imported struct {
 	Account                Account
 	AccessToken            string
@@ -158,17 +158,17 @@ var cryptoShared = []string{"crypto_device", "crypto_tracked_user", "crypto_cros
 	"mx_room_state", "mx_user_profile", "mx_registrations"}
 
 // movedSuffix is added to a moved gateway's state file.
-const movedSuffix = ".moved-to-hcpd"
+const movedSuffix = ".moved-to-homewren"
 
-const movedNote = `This Matrix gateway was moved into hcpd's built-in Matrix bridge, so it must
-not run any more: its Matrix device now belongs to hcpd, and running both
+const movedNote = `This Matrix gateway was moved into homewren's built-in Matrix bridge, so it must
+not run any more: its Matrix device now belongs to homewren, and running both
 would break its encrypted chats. (This note is deliberately not a state file,
 so the gateway refuses to start.)
 
 The gateway's state is beside this file, with the ending ` + movedSuffix + `.
 To go back, before the built-in bridge has run:
-  hcpd bridge-import matrix -undo -bridge BRIDGE_ID -state THIS_FILE
-See hcpd's docs/11-MATRIX-CUTOVER.md.
+  homewren bridge-import matrix -undo -bridge BRIDGE_ID -state THIS_FILE
+See homewren's docs/11-MATRIX-CUTOVER.md.
 `
 
 // ErrGatewayRunning: the external gateway holds its state file's lock.
@@ -229,16 +229,16 @@ func (src ImportSource) importHomeserver(ctx context.Context, la *legacyAccount)
 		}
 	}
 	if !src.Scope.InScope(u.Hostname()) {
-		return "", fmt.Errorf("the HCP bridge doesn't list %s among the hosts it reaches, so the built-in bridge couldn't connect to it: add it to the bridge's hosts (reaches) in Settings › Bridges first", u.Hostname())
+		return "", fmt.Errorf("the HFCP bridge doesn't list %s among the hosts it reaches, so the built-in bridge couldn't connect to it: add it to the bridge's hosts (reaches) in Settings › Bridges first", u.Hostname())
 	}
 	return hs, nil
 }
 
 // Import moves an external gateway's bridge into the worker's schemas. dst
-// is the database as hcpd's own user, with bridge_matrix first on the search
+// is the database as homewren's own user, with bridge_matrix first on the search
 // path, and the bridge's account schemas exist (bridgehost.PrepareAccount).
-// bridgeID is the HCP bridge, owner its owner's address. record writes
-// hcpd's own part (the sealed secrets) in the same transaction.
+// bridgeID is the HFCP bridge, owner its owner's address. record writes
+// homewren's own part (the sealed secrets) in the same transaction.
 func Import(ctx context.Context, src ImportSource, dst *DB, bridgeID, owner string, record func(ctx context.Context, tx *sql.Tx, im *Imported) error) (*Imported, error) {
 	unlock, err := lockGateway(src.StateFile)
 	if err != nil {
@@ -346,7 +346,7 @@ func Import(ctx context.Context, src ImportSource, dst *DB, bridgeID, owner stri
 			return nil, err
 		}
 		if have != want {
-			return nil, fmt.Errorf("the gateway's crypto store has another version (%s %d) than hcpd's (%d): use a gateway and an hcpd of the same release", v, have, want)
+			return nil, fmt.Errorf("the gateway's crypto store has another version (%s %d) than homewren's (%d): use a gateway and a homewren of the same release", v, have, want)
 		}
 	}
 	im := &Imported{AccessToken: token, PickleKey: pickle, IdentityKey: ik.String(), CryptoRows: map[string]int{}, Ghosts: len(ls.Ghosts),
@@ -448,11 +448,11 @@ func (ls *legacyState) write(ctx context.Context, st *Store, tx *sql.Tx, owner s
 	return nil
 }
 
-// Undo takes an import back while the bridge hasn't run in hcpd: what was
+// Undo takes an import back while the bridge hasn't run in homewren: what was
 // imported goes, and the gateway gets its state file back and can start. It
 // never touched its own crypto database, so it goes on where it stopped.
-// Once hcpd has run the device this is refused: the gateway's copy of the
-// Olm sessions is out of date for good. forget removes hcpd's own part.
+// Once homewren has run the device this is refused: the gateway's copy of the
+// Olm sessions is out of date for good. forget removes homewren's own part.
 func Undo(ctx context.Context, stateFile string, dst *DB, bridgeID string, forget func(ctx context.Context, tx *sql.Tx) error) error {
 	unlock, err := lockGateway(stateFile)
 	if err != nil {

@@ -22,8 +22,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"hcpd/internal/store"
-	"hcpd/migrations"
+	"homewren/internal/store"
+	"homewren/migrations"
 )
 
 // serveOpens runs the fake bridge's open-chat loop until the test ends:
@@ -377,7 +377,7 @@ func TestB21LookupBridged(t *testing.T) {
 		t.Fatalf("reach %+v", o)
 	}
 	// Plain usernames and remote addresses still work as before.
-	if o = look(alice, "q", "bob"); len(o) != 1 || o[0].Network != "hcp" {
+	if o = look(alice, "q", "bob"); len(o) != 1 || o[0].Network != "hfcp" {
 		t.Fatalf("local %+v", o)
 	}
 }
@@ -541,7 +541,7 @@ func TestB24EscapedPaths(t *testing.T) {
 // move to net/… and *net/…; remote_id duplicates are kept apart.
 func TestB25MigrationToOwners(t *testing.T) {
 	ctx := context.Background()
-	name := fmt.Sprintf("hcp_test_mig_%d_%d", os.Getpid(), dbSeq.Add(1))
+	name := fmt.Sprintf("homewren_test_mig_%d_%d", os.Getpid(), dbSeq.Add(1))
 	admin, err := pgxpool.New(ctx, adminURL)
 	if err != nil {
 		t.Fatal(err)

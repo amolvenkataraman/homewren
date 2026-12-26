@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package fed is HCP server-to-server federation (spec §12): the server's
+// Package fed is HFCP server-to-server federation (spec §12): the server's
 // federation identity, signed requests and responses, pairing invites and
 // comparison codes, the peer client, and the loop that pulls each peer's
 // event feed into local replicas.
@@ -11,7 +11,7 @@
 // always travel over TLS. Paired peers (closed tier) pin each other's key at
 // pairing; open-tier peers publish theirs in discovery. Signatures rather than
 // mutual TLS because the common deployment terminates TLS at a reverse proxy
-// (Caddy), where a client certificate never reaches hcpd.
+// (Caddy), where a client certificate never reaches homewren.
 package fed
 
 import (
@@ -33,12 +33,12 @@ import (
 
 // Header names of signed server-to-server messages.
 const (
-	HdrFrom = "HCP-Fed-From" // the sender's domain
-	HdrTo   = "HCP-Fed-To"   // the receiver's domain
-	HdrTime = "HCP-Fed-Time" // Unix seconds
-	HdrSig  = "HCP-Fed-Sig"  // base64url Ed25519 signature
-	HdrHash = "HCP-Fed-Hash" // the body's sha256, hex: lets the signature be checked before the body is read
-	HdrAs   = "HCP-Fed-As"   // the sender's user a media upload is for
+	HdrFrom = "HFCP-Fed-From" // the sender's domain
+	HdrTo   = "HFCP-Fed-To"   // the receiver's domain
+	HdrTime = "HFCP-Fed-Time" // Unix seconds
+	HdrSig  = "HFCP-Fed-Sig"  // base64url Ed25519 signature
+	HdrHash = "HFCP-Fed-Hash" // the body's sha256, hex: lets the signature be checked before the body is read
+	HdrAs   = "HFCP-Fed-As"   // the sender's user a media upload is for
 )
 
 // MaxSkew is how far a request's timestamp may be from the receiver's clock.
@@ -105,13 +105,13 @@ func Fingerprint(pub []byte) string {
 // chooses its nonce only after it holds that commit, so whoever is in between
 // has to settle on everything before it can know a code.
 func SAS2(inviter, joiner, secret, inviterNonce, joinerNonce []byte) string {
-	return digits([]byte("hcp-fed-sas-v2"), inviter, joiner, secret, inviterNonce, joinerNonce)
+	return digits([]byte("hfcp-fed-sas-v2"), inviter, joiner, secret, inviterNonce, joinerNonce)
 }
 
 // Commit is what the inviting server sends before it reveals nonce.
 func Commit(inviter, joiner, nonce []byte) string {
 	h := sha256.New()
-	for _, b := range [][]byte{[]byte("hcp-fed-commit-v1"), inviter, joiner, nonce} {
+	for _, b := range [][]byte{[]byte("hfcp-fed-commit-v1"), inviter, joiner, nonce} {
 		h.Write(b)
 	}
 	return b64.EncodeToString(h.Sum(nil))
@@ -126,7 +126,7 @@ const nonceSize = 16
 // once the invite is spent, so once per invite.
 func (i *Identity) pairNonce(secret, joiner []byte) []byte {
 	m := hmac.New(sha256.New, i.Priv.Seed())
-	m.Write([]byte("hcp-fed-pair-nonce-v1"))
+	m.Write([]byte("hfcp-fed-pair-nonce-v1"))
 	m.Write(secret)
 	m.Write(joiner)
 	return m.Sum(nil)[:nonceSize]
@@ -139,7 +139,7 @@ func SAS(keyA, keyB, secret, nonce []byte) string {
 	if string(keyA) > string(keyB) {
 		keyA, keyB = keyB, keyA
 	}
-	return digits([]byte("hcp-fed-sas-v1"), keyA, keyB, secret, nonce)
+	return digits([]byte("hfcp-fed-sas-v1"), keyA, keyB, secret, nonce)
 }
 
 func digits(parts ...[]byte) string {
@@ -159,7 +159,7 @@ type Invite struct {
 	Secret string `json:"secret"` // base64url, 32 random bytes
 }
 
-const invitePrefix = "hcpfed1:"
+const invitePrefix = "hfcpfed1:"
 
 // Encode renders the invite as one copyable string.
 func (i Invite) Encode() string {
@@ -172,7 +172,7 @@ func DecodeInvite(s string) (Invite, error) {
 	var i Invite
 	raw, ok := strings.CutPrefix(strings.TrimSpace(s), invitePrefix)
 	if !ok {
-		return i, errors.New("not an HCP federation invite")
+		return i, errors.New("not an HFCP federation invite")
 	}
 	b, err := b64.DecodeString(raw)
 	if err != nil {
@@ -195,7 +195,7 @@ func DecodeInvite(s string) (Invite, error) {
 
 // SecretHash is what the inviting server stores.
 func SecretHash(secret []byte) []byte {
-	h := sha256.Sum256(append([]byte("hcp-fed-invite-v1"), secret...))
+	h := sha256.Sum256(append([]byte("hfcp-fed-invite-v1"), secret...))
 	return h[:]
 }
 
@@ -205,7 +205,7 @@ func bodyHash(body []byte) string {
 }
 
 func requestStringHash(method, uri, from, to string, ts int64, sum string) []byte {
-	return []byte("HCP-FED-v1 request\n" + method + "\n" + uri + "\n" + from + "\n" + to + "\n" +
+	return []byte("HFCP-FED-v1 request\n" + method + "\n" + uri + "\n" + from + "\n" + to + "\n" +
 		strconv.FormatInt(ts, 10) + "\n" + sum)
 }
 
@@ -214,7 +214,7 @@ func responseString(reqSig string, status int, body []byte) []byte {
 }
 
 func responseStringHash(reqSig string, status int, sum string) []byte {
-	return []byte("HCP-FED-v1 response\n" + reqSig + "\n" + strconv.Itoa(status) + "\n" + sum)
+	return []byte("HFCP-FED-v1 response\n" + reqSig + "\n" + strconv.Itoa(status) + "\n" + sum)
 }
 
 // SignRequest adds the signature headers to an outgoing request.

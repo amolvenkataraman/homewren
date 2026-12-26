@@ -19,14 +19,14 @@ import (
 	"maunium.net/go/mautrix/crypto/olm"
 	"maunium.net/go/mautrix/id"
 
-	"hcpd/internal/bridgehost"
-	"hcpd/internal/bridges/hcp"
-	"hcpd/internal/bridges/matrix/mxid"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/bridgehost"
+	"homewren/internal/bridges/hfcp"
+	"homewren/internal/bridges/matrix/mxid"
+	"homewren/internal/thirdparty"
 )
 
 // Version is the worker's protocol version.
-const Version = "hcpd-matrix/1"
+const Version = "homewren-matrix/1"
 
 // worker runs every person's Matrix bridge in one process (spec §10.10):
 // one Gateway each, sharing the HTTP connection pools and the pool for the
@@ -52,8 +52,8 @@ type running struct {
 	done   chan struct{}
 }
 
-// RunWorker is `hcpd bridge-worker matrix`: it reads control messages from
-// in and answers on out until in closes (hcpd stops it) or ctx ends.
+// RunWorker is `homewren bridge-worker matrix`: it reads control messages from
+// in and answers on out until in closes (homewren stops it) or ctx ends.
 func RunWorker(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) error {
 	mautrix.OnPanic = func(what string, v any, stack []byte) {
 		log.Error("panic in mautrix (contained)", "in", what, "panic", v, "stack", string(stack))
@@ -74,7 +74,7 @@ func RunWorker(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logge
 	switch {
 	case strings.HasPrefix(hello.APISocket, "http://") || strings.HasPrefix(hello.APISocket, "https://"):
 		if !hello.TestMode {
-			return errors.New("hcpd's API must be its private socket")
+			return errors.New("homewren's API must be its private socket")
 		}
 		w.api, w.apiHC = strings.TrimRight(hello.APISocket, "/")+"/v1", &http.Client{Transport: thirdparty.Transport(&http.Transport{Proxy: nil}), Timeout: 2 * time.Minute}
 	default:
@@ -119,7 +119,7 @@ func RunWorker(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logge
 			w.stopAll()
 			return ctx.Err()
 		case m, ok := <-msgs:
-			if !ok { // hcpd closed our stdin: stop cleanly
+			if !ok { // homewren closed our stdin: stop cleanly
 				w.stopAll()
 				calls.Wait()
 				return nil
@@ -157,7 +157,7 @@ func (w *worker) reply(m *bridgehost.Msg, err error, fill func(r *bridgehost.Msg
 		fill(r)
 	}
 	if serr := w.conn.Send(r); serr != nil {
-		w.log.Warn("answering hcpd failed", "err", serr)
+		w.log.Warn("answering homewren failed", "err", serr)
 	}
 }
 
@@ -195,7 +195,7 @@ func (w *worker) gateway(ctx context.Context, m *bridgehost.Msg) (*Gateway, erro
 		cfg.Backfill = m.Catchup.MaxEvents
 		cfg.NoCatchup = m.Catchup.MaxAgeSeconds == 0 || m.Catchup.MaxEvents == 0
 	}
-	h := hcp.New(w.api, m.Token, w.apiHC)
+	h := hfcp.New(w.api, m.Token, w.apiHC)
 	return New(cfg, h, st), nil
 }
 
@@ -278,10 +278,10 @@ func (w *worker) runBridge(ctx context.Context, m *bridgehost.Msg) (err error) {
 	defer cr.Close()
 	g.cfg.Crypto = cr
 	if _, err := g.Hello(ctx); err != nil {
-		return fmt.Errorf("hcpd: %w", err)
+		return fmt.Errorf("homewren: %w", err)
 	}
 	if err := g.LoadRefused(ctx); err != nil {
-		return fmt.Errorf("hcpd's third-party list: %w", err)
+		return fmt.Errorf("homewren's third-party list: %w", err)
 	}
 	if err := g.checkHomeserver(acct.Homeserver, acct.UserID); err != nil {
 		return err
@@ -378,7 +378,7 @@ func (w *worker) call(ctx context.Context, m *bridgehost.Msg) {
 	defer cancel()
 	defer func() {
 		if v := recover(); v != nil {
-			w.log.Error("panic answering hcpd (contained)", "request", m.Type, "bridge", m.Bridge, "panic", v, "stack", string(debug.Stack()))
+			w.log.Error("panic answering homewren (contained)", "request", m.Type, "bridge", m.Bridge, "panic", v, "stack", string(debug.Stack()))
 			w.reply(m, &callError{code: "internal", msg: "The bridge met an internal error."}, nil)
 		}
 	}()
@@ -401,7 +401,7 @@ func (w *worker) call(ctx context.Context, m *bridgehost.Msg) {
 }
 
 // login logs a new device in for a person (Settings › Bridges). The
-// password is used once and dropped; the access token goes back to hcpd,
+// password is used once and dropped; the access token goes back to homewren,
 // which seals it, then starts the bridge as the new device and logs the old
 // one out. Until then the bridge runs on as the old device (m.Account), so a
 // wrong password, or any later failure here, costs nothing.
@@ -420,7 +420,7 @@ func (w *worker) login(ctx context.Context, m *bridgehost.Msg) (*bridgehost.Acco
 	}
 	defer g.Close()
 	if _, err := g.Hello(ctx); err != nil {
-		return nil, fmt.Errorf("hcpd: %w", err)
+		return nil, fmt.Errorf("homewren: %w", err)
 	}
 	if err := g.LoadRefused(ctx); err != nil {
 		return nil, err
@@ -461,7 +461,7 @@ func (w *worker) login(ctx context.Context, m *bridgehost.Msg) (*bridgehost.Acco
 		keep = m.Account.DeviceID
 	}
 	if dev := w.runningDevice(m.Bridge); dev != "" && dev != keep {
-		w.stop(m.Bridge) // it runs as a device hcpd no longer has
+		w.stop(m.Bridge) // it runs as a device homewren no longer has
 	}
 	cr, err := w.db.SpareCrypto(ctx, m.Bridge, keep)
 	if err == nil {
@@ -478,7 +478,7 @@ func (w *worker) login(ctx context.Context, m *bridgehost.Msg) (*bridgehost.Acco
 		if err := g.Verify(ctx, strings.TrimSpace(l.Recovery)); err != nil {
 			w.log.Info("cross-signing the new device failed", "bridge", m.Bridge, "err", err)
 			l.Recovery = ""
-			return acct, nil // logged in; hcpd notes that verification failed
+			return acct, nil // logged in; homewren notes that verification failed
 		}
 		acct.Verified = true
 	}
@@ -495,7 +495,7 @@ func (w *worker) logoutQuietly(ctx context.Context, g *Gateway, res *LoginResult
 
 // logout logs a device out of Matrix and forgets its Olm state. Portals
 // stay. The bridge stops if it runs as that device. If the homeserver can't
-// be reached nothing is forgotten, and hcpd starts the bridge again
+// be reached nothing is forgotten, and homewren starts the bridge again
 // (bridgehost.Host.handle), unless m.Force asks to forget it anyway: a new
 // login or a deleted bridge replaced it.
 func (w *worker) logout(ctx context.Context, m *bridgehost.Msg) error {

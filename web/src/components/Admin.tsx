@@ -836,7 +836,7 @@ function AddBlockedHost({ categories, onDone }: { categories: string[]; onDone: 
   )
 }
 
-// --- Federation (spec §12.2): pairing with other HCP servers ---
+// --- Federation (spec §12.2): pairing with other HFCP servers ---
 
 interface Peer {
   domain: string
@@ -933,7 +933,7 @@ function Federation() {
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted">
-        Pair with another HCP server so people on both can share conversations. One admin makes an invite and sends it to the other admin, who pastes it
+        Pair with another HFCP server so people on both can share conversations. One admin makes an invite and sends it to the other admin, who pastes it
         here. Then you both see a six-digit code: read it to each other by phone or in person. If the codes differ, remove the server and pair again.
       </p>
       <section aria-label="Invite another server" className="space-y-2">
@@ -956,7 +956,7 @@ function Federation() {
           className="field h-20 font-mono text-xs"
           value={code}
           onChange={(e) => setCode(e.target.value)}
-          placeholder="hcpfed1:…"
+          placeholder="hfcpfed1:…"
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}

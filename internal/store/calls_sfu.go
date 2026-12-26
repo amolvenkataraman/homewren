@@ -10,11 +10,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
 )
 
-// The Calls profile v2 (spec §6.9): hcpd is the media server, so it checks
+// The Calls profile v2 (spec §6.9): homewren is the media server, so it checks
 // itself who may have a media session in a call, and ends calls whose
 // media died with a restart.
 

@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/api"
-	"hcpd/internal/store"
-	"hcpd/internal/xmpp"
+	"homewren/internal/api"
+	"homewren/internal/store"
+	"homewren/internal/xmpp"
 )
 
 // A test certificate authority standing in for WebPKI.
@@ -112,7 +112,7 @@ func waitTrue(t *testing.T, what string, f func() bool) {
 }
 
 // XS1: two servers, certificates (SASL EXTERNAL): XMPP app to XMPP app and
-// HCP app to XMPP app, both ways, with corrections and the conversation
+// HFCP app to XMPP app, both ways, with corrections and the conversation
 // marked as reaching another network.
 func TestXS1ServerToServerExternal(t *testing.T) {
 	ea, eb, _ := pair(t, "alpha.test", "beta.test")
@@ -127,12 +127,12 @@ func TestXS1ServerToServerExternal(t *testing.T) {
 	if !strings.HasPrefix(m.Get("from"), "alice@alpha.test") {
 		t.Fatalf("from = %q", m.Get("from"))
 	}
-	// Bob's HCP app sees the same conversation, with Alice as a remote XMPP member.
+	// Bob's HFCP app sees the same conversation, with Alice as a remote XMPP member.
 	h := bob.history(bob.direct("alice@alpha.test").ID)
 	if len(h) == 0 || body(h[len(h)-1]) != "hello beta" {
 		t.Fatalf("bob's history: %v", h)
 	}
-	// Bob answers from his HCP app; Alice's XMPP app gets it.
+	// Bob answers from his HFCP app; Alice's XMPP app gets it.
 	bob.say(bob.direct("alice@alpha.test").ID, "hi alpha")
 	ca.expect("message "+"hi alpha", isMsg("hi alpha"))
 	// Alice corrects her message: Bob sees an edit.
@@ -168,7 +168,7 @@ func TestXS1ServerToServerExternal(t *testing.T) {
 	// Presence: Alice's combined presence reaches Bob, her chat partner.
 	ca.send(`<presence><show>away</show></presence>`)
 	cb.expect("alice's presence", func(el *xmpp.Element) bool {
-		return el.Name() == "presence" && el.Get("from") == "alice@alpha.test/hcp" && el.ChildText("", "show") == "away"
+		return el.Name() == "presence" && el.Get("from") == "alice@alpha.test/hfcp" && el.ChildText("", "show") == "away"
 	})
 }
 
@@ -339,7 +339,7 @@ func TestXS7Blocking(t *testing.T) {
 	cb.expect("again", isMsg("again"))
 }
 
-// XS8: a paired HCP server's domain is reached only over HCP federation,
+// XS8: a paired HFCP server's domain is reached only over HFCP federation,
 // with its pinned key. An XMPP stream that authenticates as that domain
 // can't speak for anyone there, even an address nobody has seen yet.
 func TestXS8PairedDomainNotOverXMPP(t *testing.T) {
@@ -347,7 +347,7 @@ func TestXS8PairedDomainNotOverXMPP(t *testing.T) {
 	ea.user("alice")
 	eb.user("bob")
 	cb := eb.login("bob", "laptop")
-	// pi.test has paired with omicron.test as an HCP server.
+	// pi.test has paired with omicron.test as an HFCP server.
 	if err := eb.st.SaveFedPeer(context.Background(), store.FedPeer{Domain: "omicron.test", URL: "https://omicron.test/v1", Key: make([]byte, 32), SAS: "000 000"}); err != nil {
 		t.Fatal(err)
 	}
@@ -355,17 +355,17 @@ func TestXS8PairedDomainNotOverXMPP(t *testing.T) {
 	ca.send(`<message type="chat" to="bob@pi.test" id="p1"><body>over xmpp</body></message>`)
 	cb.quiet(1500*time.Millisecond, isMsg("over xmpp"))
 	if _, ok, _ := eb.st.RemoteUser(context.Background(), "alice@omicron.test"); ok {
-		t.Fatal("an XMPP stream created a person on a paired HCP server")
+		t.Fatal("an XMPP stream created a person on a paired HFCP server")
 	}
 }
 
-// XS9: an HCP app starts a chat with an XMPP address nobody here knows yet.
-// Federation looks for an HCP server at the domain first; only when the
+// XS9: an HFCP app starts a chat with an XMPP address nobody here knows yet.
+// Federation looks for an HFCP server at the domain first; only when the
 // domain clearly runs none does the XMPP server take the address. A domain
-// whose HCP server is just down never falls back to XMPP.
-func TestXS9HCPAppStartsXMPPChat(t *testing.T) {
+// whose HFCP server is just down never falls back to XMPP.
+func TestXS9HFCPAppStartsXMPPChat(t *testing.T) {
 	ea, eb, _ := pair(t, "rho.test", "sigma.test")
-	// sigma.test answers 404 for /.well-known/hcp: no HCP server there.
+	// sigma.test answers 404 for /.well-known/hfcp: no HFCP server there.
 	none := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(none.Close)
 	roots := x509.NewCertPool()
@@ -376,9 +376,9 @@ func TestXS9HCPAppStartsXMPPChat(t *testing.T) {
 	if err := ea.api.EnableFederation(ctx, api.FedOptions{Mode: "both", URL: "https://rho.test/v1", OpenAllowPrivate: true, RootCAs: roots, PollTimeout: time.Second,
 		DiscoveryURL: func(d string) string {
 			if d == "sigma.test" {
-				return none.URL + "/.well-known/hcp"
+				return none.URL + "/.well-known/hfcp"
 			}
-			return down + "/.well-known/hcp"
+			return down + "/.well-known/hfcp"
 		}}); err != nil {
 		t.Fatal(err)
 	}
@@ -391,10 +391,10 @@ func TestXS9HCPAppStartsXMPPChat(t *testing.T) {
 	if c.ID == "" {
 		t.Fatal("no conversation with bob@sigma.test")
 	}
-	alice.say(c.ID, "hello from an HCP app")
-	cb.expect("message from the HCP app", isMsg("hello from an HCP app"))
+	alice.say(c.ID, "hello from an HFCP app")
+	cb.expect("message from the HFCP app", isMsg("hello from an HFCP app"))
 
-	// tau.test's HCP server can't be reached: no XMPP stand-in.
+	// tau.test's HFCP server can't be reached: no XMPP stand-in.
 	req, _ := http.NewRequest("POST", ea.srv.URL+"/v1/conversations", strings.NewReader(`{"type":"direct","members":["carol@tau.test"]}`))
 	req.Header.Set("Authorization", "Bearer "+alice.token)
 	req.Header.Set("Content-Type", "application/json")

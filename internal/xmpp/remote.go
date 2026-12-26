@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/store"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/store"
 )
 
 // Remote XMPP contacts. A person on another XMPP server is a remote user
@@ -36,7 +36,7 @@ func (s *Server) startRemotes(ctx context.Context) error {
 }
 
 // watchRemotes picks up remote XMPP contacts added to conversations by
-// other paths (an HCP app adding someone@their.server) and starts
+// other paths (an HFCP app adding someone@their.server) and starts
 // delivering to them.
 func (s *Server) watchRemotes(ctx context.Context) {
 	t := time.NewTicker(10 * time.Second)
@@ -55,8 +55,8 @@ func (s *Server) watchRemotes(ctx context.Context) {
 
 // EnsureContact makes sure a person on another XMPP server (a bare JID) has
 // a local row (key xmpp:<jid>, spec §3.2) and that their events go to their
-// server. The HCP API calls it for xmpp: addresses, and for plain ones at
-// domains that run no HCP server.
+// server. The HFCP API calls it for xmpp: addresses, and for plain ones at
+// domains that run no HFCP server.
 func (s *Server) EnsureContact(ctx context.Context, addr string) (store.User, error) {
 	if !s.cfg.S2S {
 		return store.User{}, herr.BadRequestf("this server doesn't federate over XMPP: " + addr)
@@ -68,8 +68,8 @@ func (s *Server) EnsureContact(ctx context.Context, addr string) (store.User, er
 	return r.user, nil
 }
 
-// Probe checks that an XMPP server answers for a domain (for the HCP API's
-// lookup): not refused, not a paired HCP server, and reachable.
+// Probe checks that an XMPP server answers for a domain (for the HFCP API's
+// lookup): not refused, not a paired HFCP server, and reachable.
 func (s *Server) Probe(ctx context.Context, domain string) error {
 	if !s.cfg.S2S {
 		return errors.New("this server doesn't federate over XMPP")
@@ -83,7 +83,7 @@ func (s *Server) Probe(ctx context.Context, domain string) error {
 	if p, ok, err := s.st.FedPeer(ctx, domain); err != nil {
 		return err
 	} else if ok && p.Trust == store.TrustPaired {
-		return errors.New(domain + " is a paired HCP server")
+		return errors.New(domain + " is a paired HFCP server")
 	}
 	return s.ensurePeer(ctx, domain)
 }
@@ -102,14 +102,14 @@ func (s *Server) remoteAllowed(ctx context.Context, j jid) error {
 	if err := s.checkPeer(j.domain); err != nil {
 		return err
 	}
-	// A paired HCP server's domain speaks only through its pinned key: an
+	// A paired HFCP server's domain speaks only through its pinned key: an
 	// XMPP stream that authenticates as that domain (WebPKI or dialback) is
 	// weaker, so it can't speak for anyone there, not even an address
 	// nobody here has seen yet.
 	if p, ok, err := s.st.FedPeer(ctx, j.domain); err != nil {
 		return err
 	} else if ok && p.Trust == store.TrustPaired {
-		return errors.New(j.domain + " is a paired HCP server: its people are reached over HCP federation only")
+		return errors.New(j.domain + " is a paired HFCP server: its people are reached over HFCP federation only")
 	}
 	return nil
 }
@@ -181,7 +181,7 @@ func (s *Server) remote(ctx context.Context, bare string) (*session, error) {
 		}
 		return s.startRemote(ctx, u) // known already: not a new one
 	}
-	// Elsewhere the same address can also be someone on an HCP server: that
+	// Elsewhere the same address can also be someone on an HFCP server: that
 	// is a separate person record (spec §3.2), so XMPP never touches it.
 	u, err := s.st.UpsertRemoteUser(ctx, store.RemoteUser{Addr: bare, Network: store.NetworkXMPP, Trust: store.TrustOpen})
 	if err != nil {
@@ -459,7 +459,7 @@ func (s *Server) fromRemote(ctx context.Context, el *Element) {
 }
 
 // toRemoteMessage handles a local session's message to another server:
-// a chat to a contact's bare JID is a direct conversation (so HCP apps see
+// a chat to a contact's bare JID is a direct conversation (so HFCP apps see
 // it too); everything else (rooms on other servers, private messages) is
 // passed through.
 func (ss *session) toRemoteMessage(el *Element, to jid) {
@@ -477,15 +477,15 @@ func (ss *session) toRemoteMessage(el *Element, to jid) {
 		return
 	}
 	direct := to.local != "" && to.resource == "" && typ != "groupchat" && el.Child(nsMUCUser, "x") == nil && el.Child(nsConfInv, "x") == nil
-	// Someone known on an HCP server: the conversation federates over HCP
-	// (an XMPP app can't choose; the HCP person wins, spec §14.10).
+	// Someone known on an HFCP server: the conversation federates over HFCP
+	// (an XMPP app can't choose; the HFCP person wins, spec §14.10).
 	if direct {
 		n, err := s.st.RemoteNetwork(ss.ctx, to.bare())
 		if err != nil {
 			ss.storeErr(el, err)
 			return
 		}
-		if n == store.NetworkHCP {
+		if n == store.NetworkHFCP {
 			if hasContent(el) {
 				ss.toConversation(el, to.bare())
 			}

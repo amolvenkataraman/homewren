@@ -16,9 +16,9 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
-	"hcpd/internal/bridgehost"
-	"hcpd/internal/bridges/hcp"
-	"hcpd/internal/bridges/matrix/fakes"
+	"homewren/internal/bridgehost"
+	"homewren/internal/bridges/hfcp"
+	"homewren/internal/bridges/matrix/fakes"
 )
 
 const bobBridge = "b_bob"
@@ -32,7 +32,7 @@ func (e *env) secondBridge() (*Gateway, *Crypto, *fakes.Homeserver) {
 		t.Fatal(err)
 	}
 	hs := fakes.NewHomeserver(t, "evil.example")
-	h := fakes.NewHCPD(t, "bob")
+	h := fakes.NewHomewren(t, "bob")
 	h.AddPerson("bob", "Bob")
 	st, err := OpenStore(e.ctx, e.db.Main, bobBridge, "bob")
 	if err != nil {
@@ -45,7 +45,7 @@ func (e *env) secondBridge() (*Gateway, *Crypto, *fakes.Homeserver) {
 	t.Cleanup(cr.Close)
 	tr := bridgehost.NewTransport(&bridgehost.Dialer{AllowLoopback: true})
 	gw := New(Config{BridgeID: bobBridge, Crypto: cr, HTTPClient: bridgehost.ScopedClient(tr, testScope, time.Minute), TestMode: true},
-		hcp.New(h.API, h.Token, &http.Client{}), st)
+		hfcp.New(h.API, h.Token, &http.Client{}), st)
 	t.Cleanup(gw.Close)
 	if err := gw.LoadRefused(e.ctx); err != nil {
 		t.Fatal(err)

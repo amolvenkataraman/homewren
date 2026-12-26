@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/limit"
-	"hcpd/internal/xmpp"
+	"homewren/internal/limit"
+	"homewren/internal/xmpp"
 )
 
 // logTap captures the log while a test runs.

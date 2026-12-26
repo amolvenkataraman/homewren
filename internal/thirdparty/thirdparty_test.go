@@ -147,7 +147,7 @@ func TestLevels(t *testing.T) {
 		"d111.cloudfront.net":                  {"cloud-decrypting", Compromised},
 		"my-alb-1.us-east-1.elb.amazonaws.com": {"cloud-decrypting", Compromised},
 		"me.github.io":                         {"hosting", Compromised},
-		"hcp.fly.dev":                          {"hosting", Compromised},
+		"hfcp.fly.dev":                         {"hosting", Compromised},
 	} {
 		e, ok := Match(host)
 		if !ok || e.Category != want[0] || e.Level != want[1] || e.Action != Warn {
@@ -267,7 +267,7 @@ func TestSEC2_HostNormalization(t *testing.T) {
 }
 
 // TestSEC2_MatrixOrgLikeSignal (M1, owner 2026-12-15): matrix.org is
-// refused (hcpd never contacts it) at the same level as Signal: one
+// refused (homewren never contacts it) at the same level as Signal: one
 // organisation whose chats are end-to-end encrypted, so amber.
 func TestSEC2_MatrixOrgLikeSignal(t *testing.T) {
 	for _, h := range []string{"matrix.org", "matrix-client.matrix.org"} {
@@ -289,7 +289,7 @@ func TestSEC2_MatrixOrgLikeSignal(t *testing.T) {
 }
 
 // TestSEC2_CaddyStripsProxyHeaders (M8): the shipped Caddyfile removes every
-// client-supplied proxy header on the list before a request reaches hcpd,
+// client-supplied proxy header on the list before a request reaches homewren,
 // for every site it serves.
 func TestSEC2_CaddyStripsProxyHeaders(t *testing.T) {
 	raw, err := os.ReadFile("../../deploy/Caddyfile")

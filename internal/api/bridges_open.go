@@ -2,12 +2,12 @@
 
 package api
 
-// Opening a bridged chat from HCP (spec §10.5). A person types
+// Opening a bridged chat from HFCP (spec §10.5). A person types
 // "<net>/<text>" in New chat; the "/" belongs to their own bridge for that
 // network. POST /conversations {target} writes bridge.open to the bridge's
 // feed and waits, up to 20 seconds, for the bridge to answer with
 // POST /bridge/opens/{id}: the portal it opened, or an error the person
-// sees. Waiting is in memory: hcpd is one process, and a request lost to a
+// sees. Waiting is in memory: homewren is one process, and a request lost to a
 // restart is simply answered bridge.offline (the bridge's answer then gets
 // not_found, which it ignores).
 
@@ -17,9 +17,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/store"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/store"
 )
 
 // defaultOpenTimeout is how long a person's open-chat request waits for

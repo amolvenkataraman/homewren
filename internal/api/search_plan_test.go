@@ -10,7 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // Broad searches must not change how a rare word is looked up on the same

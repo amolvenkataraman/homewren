@@ -1,6 +1,6 @@
 # calllab: a call over a bad link
 
-One hcpd media server (`internal/sfu`, no database) and a few headless Chromes in a real call. Everyone's media goes through a small UDP relay on this machine. Peer 1's relay loses, delays or squeezes packets, in both directions and in the same pattern for the same `-seed`. It measures what each browser really plays, from its own statistics.
+One homewren media server (`internal/sfu`, no database) and a few headless Chromes in a real call. Everyone's media goes through a small UDP relay on this machine. Peer 1's relay loses, delays or squeezes packets, in both directions and in the same pattern for the same `-seed`. It measures what each browser really plays, from its own statistics.
 
 ```
 go build -o /tmp/lab ./tools/calllab

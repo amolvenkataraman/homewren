@@ -173,7 +173,7 @@ func TestA35Admin(t *testing.T) {
 		t.Fatalf("registration still open: %d", st)
 	}
 	var disc map[string]any
-	e.call("GET", "/.well-known/hcp", "", nil, &disc)
+	e.call("GET", "/.well-known/hfcp", "", nil, &disc)
 	if disc["registration"] != "closed" || disc["limits"].(map[string]any)["group_size"].(float64) != 3 {
 		t.Fatalf("discovery: %v", disc)
 	}

@@ -50,7 +50,7 @@ func remoteCrypto(t *testing.T, ctx context.Context, cli *mautrix.Client) (func(
 }
 
 // Charlie uses an ordinary encrypting Matrix client. Alice's device is the
-// gateway (goolm). Only ciphertext reaches the homeserver; hcpd gets and
+// gateway (goolm). Only ciphertext reaches the homeserver; homewren gets and
 // gives plaintext.
 func TestEncryptedBothWays(t *testing.T) {
 	e := setup(t)
@@ -77,7 +77,7 @@ func TestEncryptedBothWays(t *testing.T) {
 	e.pump()
 	m := lastMsg(t, e.h.Messages(conv))
 	if m.From.Addr != charlieG || m.Body == nil || m.Body.Text != "secret hello" {
-		t.Fatalf("decrypted into HCP: %+v", m)
+		t.Fatalf("decrypted into HFCP: %+v", m)
 	}
 
 	e.h.Say(t, conv, "alice", "secret reply")

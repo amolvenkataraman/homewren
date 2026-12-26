@@ -542,7 +542,7 @@ export function CallButtons({ conv }: { conv: string }) {
   )
 }
 
-/** hcp.call messages: a centred call-log row, not a bubble. */
+/** hfcp.call messages: a centred call-log row, not a bubble. */
 export function CallLogRow({ m }: { m: Message }) {
   const call = m.call
   const kind = call?.kind === 'video' ? 'video' : 'audio'

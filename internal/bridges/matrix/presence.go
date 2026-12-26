@@ -4,12 +4,12 @@ package matrix
 
 // Presence coming in (spec §6.12, §10.3; the owner's own going out is
 // presence_out.go). Matrix m.presence
-// for the people in the owner's portals becomes their state in HCP:
+// for the people in the owner's portals becomes their state in HFCP:
 // online → online, unavailable → idle, offline → offline (status_msg is
 // ignored). Many homeservers have
-// presence off: then nothing arrives, and HCP shows nothing for them.
+// presence off: then nothing arrives, and HFCP shows nothing for them.
 //
-// hcpd forgets a report after hub.BridgedTTL (10 minutes), so the bridge
+// homewren forgets a report after hub.BridgedTTL (10 minutes), so the bridge
 // repeats recent states every few minutes; a state Matrix hasn't updated
 // for an hour lapses (Matrix can miss "went offline").
 
@@ -29,7 +29,7 @@ const (
 type presenceEntry struct {
 	state  string
 	seen   time.Time // when Matrix last said it
-	put    time.Time // when hcpd last heard it
+	put    time.Time // when homewren last heard it
 	failed bool
 }
 
@@ -92,7 +92,7 @@ func (g *Gateway) putPresence(ctx context.Context, addr string, e *presenceEntry
 	g.pres.mu.Lock()
 	state := e.state
 	g.pres.mu.Unlock()
-	err := g.hcp.PutPresence(ctx, addr, state, false)
+	err := g.hfcp.PutPresence(ctx, addr, state, false)
 	g.pres.mu.Lock()
 	e.failed = err != nil
 	if err == nil {
@@ -109,7 +109,7 @@ func (g *Gateway) putPresence(ctx context.Context, addr string, e *presenceEntry
 	return err
 }
 
-// refreshPresence repeats recent states before hcpd forgets them, and lets
+// refreshPresence repeats recent states before homewren forgets them, and lets
 // old ones lapse.
 func (g *Gateway) refreshPresence(ctx context.Context) {
 	g.pres.mu.Lock()
@@ -118,7 +118,7 @@ func (g *Gateway) refreshPresence(ctx context.Context) {
 	for addr, e := range g.pres.m {
 		switch {
 		case now.Sub(e.seen) > presenceLapse:
-			delete(g.pres.m, addr) // hcpd's TTL ends it: shown as unknown, not offline
+			delete(g.pres.m, addr) // homewren's TTL ends it: shown as unknown, not offline
 		case now.Sub(e.put) >= presenceRefresh || e.failed:
 			due = append(due, addr)
 		}

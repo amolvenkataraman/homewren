@@ -167,7 +167,7 @@ export async function fingerprintOf(key: string): Promise<string> {
 /** What `sig` covers (spec §5.4), one field per line; with a nonce, what `nonce_sig` covers. */
 export function signedText(st: Statement, nonce = ''): string {
   const spki = [...(st.spki || [])].sort().join(',')
-  const fields = [nonce ? 'HCP-TLS-v2' : 'HCP-TLS-v1', (st.host || '').toLowerCase(), st.tls || '', st.binding || '-', spki || '-', String(st.time || 0)]
+  const fields = [nonce ? 'HFCP-TLS-v2' : 'HFCP-TLS-v1', (st.host || '').toLowerCase(), st.tls || '', st.binding || '-', spki || '-', String(st.time || 0)]
   if (nonce) fields.push(nonce)
   return fields.join('\n')
 }
@@ -223,7 +223,7 @@ export async function verify(st: Statement | null, key: string, host: string | n
 /** A pairing code for a phone (spec §4.1): an address of the server and its key. Not a secret. */
 export function pairingCode(url: string, key: string): string {
   const json = new TextEncoder().encode(JSON.stringify({ url, key }))
-  return 'hcppair1:' + btoa(String.fromCharCode(...json)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
+  return 'hfcppair1:' + btoa(String.fromCharCode(...json)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
 }
 
 const HOME_SUFFIX = ['.local', '.lan', '.home', '.internal', '.home.arpa']

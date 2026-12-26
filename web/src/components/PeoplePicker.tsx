@@ -160,7 +160,7 @@ export default function PeoplePicker({
 
 /**
  * How to reach an address on another server: one row per network the
- * server offers (HCP first), the unavailable ones greyed with the reason.
+ * server offers (HFCP first), the unavailable ones greyed with the reason.
  */
 function ProtocolPicker({ q, selected, exclude, onPick }: { q: string; selected: string[]; exclude: string[]; onPick: (u: User) => void }) {
   const [res, setRes] = useState<LookupResult | null>(null)

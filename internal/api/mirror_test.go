@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/api"
-	"hcpd/internal/config"
-	"hcpd/internal/mirror"
-	"hcpd/internal/store"
+	"homewren/internal/api"
+	"homewren/internal/config"
+	"homewren/internal/mirror"
+	"homewren/internal/store"
 )
 
 // Status outside this server (spec §6.12, §10.3, §12.10).
@@ -80,11 +80,11 @@ func waitPeerFeatures(t *testing.T, a *fedServer, domain string) {
 // tell B is recorded.
 func mirrorPair(t *testing.T) (a, b *fedServer, alice, bob *client, conv store.Conversation, rec *recorder) {
 	a, b, alice, bob = fedPair(t)
-	alice.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hcp": map[string]any{"paired": true}}}, nil)
+	alice.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hfcp": map[string]any{"paired": true}}}, nil)
 	alice.must("POST", "/v1/conversations", map[string]any{"type": "direct", "members": []string{"bob@b.example"}}, &conv)
 	waitPeerFeatures(t, a, "b.example")
 	rec = &recorder{}
-	a.api.Mirror().SetSender(store.ShareHCP, rec.send)
+	a.api.Mirror().SetSender(store.ShareHFCP, rec.send)
 	return
 }
 
@@ -159,7 +159,7 @@ func TestMS2LockWorsens(t *testing.T) {
 func TestMS3NeverOverRed(t *testing.T) {
 	a, _, alice, bob := fedPair(t)
 	rec := &recorder{}
-	a.api.Mirror().SetSender(store.ShareHCP, rec.send)
+	a.api.Mirror().SetSender(store.ShareHFCP, rec.send)
 	waitPeerFeatures(t, a, "b.example")
 	br := discordBridge(a.env, a.login("root", "bridges"))
 	br.putUser("discord/dave", "Dave", "4242")
@@ -191,7 +191,7 @@ func TestMS4SwitchAndStrangers(t *testing.T) {
 	}
 	rec.is(t, "alice online bob@b.example", "alice offline bob@b.example")
 	alice.must("PUT", "/v1/me/status-sharing", map[string]any{"enabled": true}, &sh)
-	if !sh.Enabled || !sh.Connections[0].Shared || sh.Connections[0].Kind != "hcp" || sh.Connections[0].Level != "secure" {
+	if !sh.Enabled || !sh.Connections[0].Shared || sh.Connections[0].Kind != "hfcp" || sh.Connections[0].Level != "secure" {
 		t.Fatalf("%+v", sh)
 	}
 	rec.is(t, "alice online bob@b.example", "alice offline bob@b.example", "alice online bob@b.example")
@@ -199,7 +199,7 @@ func TestMS4SwitchAndStrangers(t *testing.T) {
 	// Charlie on B writes to Dave on A, who holds strangers as requests:
 	// Dave's status doesn't reach Charlie until Dave accepts.
 	dave := a.user("dave")
-	dave.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hcp": map[string]any{"paired": false, "strangers": "requests"}}}, nil)
+	dave.must("PATCH", "/v1/me/contact-rules", map[string]any{"networks": map[string]any{"hfcp": map[string]any{"paired": false, "strangers": "requests"}}}, nil)
 	charlie := b.user("charlie")
 	var dc store.Conversation
 	charlie.must("POST", "/v1/conversations", map[string]any{"type": "direct", "members": []string{"dave@a.example"}}, &dc)

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/herr"
+	"homewren/internal/herr"
 )
 
 // Ephemeral sends are idempotent too (fix-soon: ephemeral dedupe). They're

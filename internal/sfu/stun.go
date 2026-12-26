@@ -11,7 +11,7 @@ import (
 
 // stunConn is the media port. It also answers plain STUN binding requests
 // ("which address do you see me at?"), and nothing else of STUN or TURN.
-// HCP apps never ask. Dino and Monal do ask a server of their maker's
+// HFCP apps never ask. Dino and Monal do ask a server of their maker's
 // unless the user's own server names one (spec §14.14), so this one is it.
 type stunConn struct {
 	*net.UDPConn

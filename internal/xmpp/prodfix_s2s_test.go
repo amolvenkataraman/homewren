@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/xmpp"
+	"homewren/internal/xmpp"
 )
 
 // Finding 5: a stranger's server can't make this one create users, devices

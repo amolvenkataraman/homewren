@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
-	"hcpd/internal/config"
-	"hcpd/internal/fed"
-	"hcpd/internal/herr"
-	"hcpd/internal/localaccess"
+	"homewren/internal/config"
+	"homewren/internal/fed"
+	"homewren/internal/herr"
+	"homewren/internal/localaccess"
 )
 
 // Local access (spec §4.1): the server at its LAN and VPN addresses, for
@@ -23,7 +23,7 @@ type localListenerKey struct{}
 // EnableLocal turns on local access.
 func (s *Server) EnableLocal(a *localaccess.Access) { s.local = a }
 
-// LocalHandler serves the API on hcpd's own local TLS listener.
+// LocalHandler serves the API on homewren's own local TLS listener.
 func (s *Server) LocalHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), localListenerKey{}, true)))

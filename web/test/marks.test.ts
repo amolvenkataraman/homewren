@@ -29,7 +29,7 @@ const mixedGroup = {
   ],
 } as any
 // Alice, Bob and Erin, all at home.
-const household = { type: 'group', tier: 'hcp', federation: 'off', security: { level: 'local' }, members: [member('alice'), member('bob'), member('erin')] } as any
+const household = { type: 'group', tier: 'hfcp', federation: 'off', security: { level: 'local' }, members: [member('alice'), member('bob'), member('erin')] } as any
 
 test('bubble tone: the full accent only while the lock is green', () => {
   for (const level of ['local', 'secure']) assert.equal(bubbleTone({ security: { level } } as any), 'accent', level)
@@ -40,14 +40,14 @@ test('bubble tone: the full accent only while the lock is green', () => {
   assert.equal(bubbleTone({ federation: 'off', members: [] } as any), 'muted')
   assert.equal(bubbleTone({ federation: 'on', members: [] } as any), 'muted')
   // A store entry works like its conversation; amber without another network still tones down.
-  assert.equal(bubbleTone({ info: { tier: 'hcp', security: { level: 'middleman' } } } as any), 'muted')
+  assert.equal(bubbleTone({ info: { tier: 'hfcp', security: { level: 'middleman' } } } as any), 'muted')
   assert.equal(bubbleTone(null), 'muted')
 })
 
 test('bubble tone: slightly discoloured when secure but features are lost', () => {
   const own = ['read', 'reactions', 'edit', 'calls']
   // Bob's older paired server: green lock, but no reactions or edits.
-  const older = { tier: 'hcp', security: { level: 'secure' }, features: ['read', 'calls'] } as any
+  const older = { tier: 'hfcp', security: { level: 'secure' }, features: ['read', 'calls'] } as any
   assert.equal(bubbleTone(older, own), 'reduced')
   // Everything we offer is there: the full accent.
   assert.equal(bubbleTone({ ...older, features: own }, own), 'accent')
@@ -58,7 +58,7 @@ test('bubble tone: slightly discoloured when secure but features are lost', () =
   assert.equal(bubbleTone({ info: older }, own), 'reduced')
 })
 
-test('badges: people on other networks, never you, never HCP people', () => {
+test('badges: people on other networks, never you, never HFCP people', () => {
   assert.equal(badgeNet(xmppDirect, xmppDirect.members[0], isMe), null)
   assert.equal(badgeNet(xmppDirect, xmppDirect.members[1], isMe), 'xmpp')
   const [me, bob, charlie, dave] = mixedGroup.members
@@ -69,16 +69,16 @@ test('badges: people on other networks, never you, never HCP people', () => {
   // A bridged person without `bridged.net` takes the chat's only bridge.
   const wa = { tier: 'external', bridges: [{ net: 'whatsapp' }], members: [member('alice'), member('whatsapp/+447700900123', { kind: 'bridged' })] } as any
   assert.equal(badgeNet(wa, wa.members[1], isMe), 'whatsapp')
-  // Someone on another HCP server (paired or not) is on HCP: no badge.
-  const paired = { tier: 'hcp', security: { level: 'secure' }, members: [member('alice'), member('dave@d.example', { network: 'hcp', trust: 'paired' })] } as any
+  // Someone on another HFCP server (paired or not) is on HFCP: no badge.
+  const paired = { tier: 'hfcp', security: { level: 'secure' }, members: [member('alice'), member('dave@d.example', { network: 'hfcp', trust: 'paired' })] } as any
   assert.equal(badgeNet(paired, paired.members[1], isMe), null)
-  const unverified = { tier: 'hcp', security: { level: 'platform' }, members: [member('alice'), member('dave@d.example', { network: 'hcp', trust: 'open' })] } as any
+  const unverified = { tier: 'hfcp', security: { level: 'platform' }, members: [member('alice'), member('dave@d.example', { network: 'hfcp', trust: 'open' })] } as any
   assert.equal(badgeNet(unverified, unverified.members[1], isMe), null)
   // Even if "you" are somehow listed with a network, never on you.
   const odd = { tier: 'external', members: [member('alice', { network: 'xmpp' })] } as any
   assert.equal(badgeNet(odd, odd.members[0], isMe), null)
-  // Only what the server says: no badges in an HCP chat.
-  assert.equal(badgeNet({ tier: 'hcp', members: [] } as any, member('frank@jabber.org', { network: 'xmpp' }), isMe), null)
+  // Only what the server says: no badges in an HFCP chat.
+  assert.equal(badgeNet({ tier: 'hfcp', members: [] } as any, member('frank@jabber.org', { network: 'xmpp' }), isMe), null)
 })
 
 test('conversation avatars: the network for a direct chat, a count for a group', () => {
@@ -108,8 +108,8 @@ test('subtitles: direct, mixed group, household group', () => {
   assert.equal(headerSubtitle(xmppDirect, isMe), 'on XMPP · frank@jabber.org')
   assert.equal(headerSubtitle(mixedGroup, isMe), '4 people · on Discord and XMPP too')
   assert.equal(headerSubtitle(household, isMe), '3 people')
-  // An HCP direct chat keeps the address.
-  assert.equal(headerSubtitle({ type: 'direct', tier: 'hcp', members: [member('alice'), member('bob')] } as any, isMe), '@bob')
+  // An HFCP direct chat keeps the address.
+  assert.equal(headerSubtitle({ type: 'direct', tier: 'hfcp', members: [member('alice'), member('bob')] } as any, isMe), '@bob')
   // A bridged person by their handle there.
   const wa = { type: 'direct', tier: 'external', bridges: [{ net: 'whatsapp', name: 'WhatsApp' }], members: [member('alice'), member('whatsapp/+447700900123', { kind: 'bridged', bridged: { net: 'whatsapp', remote: '+44 7700 900123' } })] } as any
   assert.equal(headerSubtitle(wa, isMe), 'on WhatsApp · +44 7700 900123')
@@ -118,14 +118,14 @@ test('subtitles: direct, mixed group, household group', () => {
   assert.equal(headerSubtitle(bare, isMe), '2 people · on another network too')
   // Three networks; one person.
   assert.equal(joinAnd(['XMPP', 'WhatsApp', 'Discord']), 'XMPP, WhatsApp and Discord')
-  assert.equal(headerSubtitle({ type: 'group', tier: 'hcp', members: [member('alice')] } as any, isMe), '1 person')
+  assert.equal(headerSubtitle({ type: 'group', tier: 'hfcp', members: [member('alice')] } as any, isMe), '1 person')
 })
 
 test('preview prefix: the network, or how many', () => {
   assert.equal(previewPrefix(xmppDirect), 'XMPP · ')
   assert.equal(previewPrefix(mixedGroup), '2 networks · ')
   assert.equal(previewPrefix(household), '')
-  assert.equal(previewPrefix({ tier: 'hcp', security: { level: 'middleman' } } as any), '')
+  assert.equal(previewPrefix({ tier: 'hfcp', security: { level: 'middleman' } } as any), '')
   assert.equal(previewPrefix({ tier: 'external', members: [] } as any), 'Another network · ')
 })
 
@@ -141,7 +141,7 @@ test('send button: label and badge', () => {
 
 test('bots are marked, and not counted as people', () => {
   const bot = member('chores', { kind: 'bot' })
-  const direct = { type: 'direct', tier: 'hcp', federation: 'off', security: { level: 'local' }, members: [member('alice'), bot] } as any
+  const direct = { type: 'direct', tier: 'hfcp', federation: 'off', security: { level: 'local' }, members: [member('alice'), bot] } as any
   assert.deepEqual(convAvatarMark(direct, isMe), { kind: 'bot' })
   assert.equal(headerSubtitle(direct, isMe), 'Bot · @chores')
   const group = { ...household, members: [...household.members, bot] }

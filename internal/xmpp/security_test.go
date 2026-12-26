@@ -4,7 +4,7 @@ package xmpp_test
 
 // Security review fixes, part 1, over XMPP (docs/09-DECISIONS.md): bridged
 // people and bots are no one to other servers (spec §6.11), and the roster
-// holds the household and real contacts only. The HCP cases are in
+// holds the household and real contacts only. The HFCP cases are in
 // internal/api/security_test.go.
 
 import (
@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/ids"
-	"hcpd/internal/xmpp"
+	"homewren/internal/ids"
+	"homewren/internal/xmpp"
 )
 
 // account inserts a local account of a kind (bridged, bot) directly.

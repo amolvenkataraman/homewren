@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package speech turns speech into text on this computer, with a Whisper
-// model the operator puts there (docs/03, HCP_SPEECH_MODEL). It is plain Go:
+// model the operator puts there (docs/03, HOMEWREN_SPEECH_MODEL). It is plain Go:
 // no cgo, no other program, nothing leaves the server.
 package speech
 

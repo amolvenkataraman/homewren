@@ -11,16 +11,16 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/config"
-	"hcpd/internal/herr"
-	"hcpd/internal/safe"
-	"hcpd/internal/sfu"
-	"hcpd/internal/store"
+	"homewren/internal/auth"
+	"homewren/internal/config"
+	"homewren/internal/herr"
+	"homewren/internal/safe"
+	"homewren/internal/sfu"
+	"homewren/internal/store"
 )
 
-// Calls profile v2 (spec §6.9): hcpd is the media server. Media sessions
-// are negotiated over the HCP WebSocket (call.* ops); the in-process SFU
+// Calls profile v2 (spec §6.9): homewren is the media server. Media sessions
+// are negotiated over the HFCP WebSocket (call.* ops); the in-process SFU
 // (internal/sfu) says who is connected the moment it changes, so nothing
 // is polled.
 

@@ -3,65 +3,65 @@
 For the overview, read [`00-HOW-IT-WORKS.md`](00-HOW-IT-WORKS.md) first.
 
 ## Shape
-One Go process: HTTP API, WebSocket hub and migration runner. One Postgres database. Files on disk under `HCP_DATA_DIR` (default `./data`). The server is **API-only**: web clients are separate static apps hosted anywhere, calling it cross-origin (CORS), like webmail and a mail server.
+One Go process: HTTP API, WebSocket hub and migration runner. One Postgres database. Files on disk under `HOMEWREN_DATA_DIR` (default `./data`). The server is **API-only**: web clients are separate static apps hosted anywhere, calling it cross-origin (CORS), like webmail and a mail server.
 
-**Encryption is required.** The server either terminates TLS itself (TLS 1.3, `HCP_TLS_CERT`/`HCP_TLS_KEY`, reloaded on renewal) or sits behind a reverse proxy that does, in which case it accepts plain HTTP only from `HCP_TRUSTED_PROXIES` and only for requests the proxy reports as HTTPS. Anything else gets `transport.insecure`. Plain HTTP for testing needs the `-insecure-plaintext-for-testing` command-line flag (deliberately not an env variable). Later the server can split ALPN on 443 for XMPP.
+**Encryption is required.** The server either terminates TLS itself (TLS 1.3, `HOMEWREN_TLS_CERT`/`HOMEWREN_TLS_KEY`, reloaded on renewal) or sits behind a reverse proxy that does, in which case it accepts plain HTTP only from `HOMEWREN_TRUSTED_PROXIES` and only for requests the proxy reports as HTTPS. Anything else gets `transport.insecure`. Plain HTTP for testing needs the `-insecure-plaintext-for-testing` command-line flag (deliberately not an env variable). Later the server can split ALPN on 443 for XMPP.
 
 ## Config (env)
 | Var | Default | Meaning |
 |---|---|---|
 | `DATABASE_URL` | (required) | Postgres connection string |
-| `HCP_DOMAIN` | (empty) | Optional server domain, needed only to open conversations to federation. Stored in `server_meta`; it can change only while no conversation has ever had federation on |
-| `HCP_LISTEN` | `:8443` (`127.0.0.1:8443` with `-insecure-plaintext-for-testing`) | Listen address. In test mode plain HTTP stays on the loopback unless this is set explicitly (a LAN test setup sets `0.0.0.0:8080`) |
-| `HCP_TLS_CERT`, `HCP_TLS_KEY` | (none) | PEM certificate chain and key: serve TLS directly |
-| `HCP_TRUSTED_PROXIES` | (none) | Comma-separated IPs or CIDRs of reverse proxies that terminate TLS. Required (with `HCP_PUBLIC_URL`) when there's no certificate |
-| `HCP_TLS_PROXY_CERT` | (none) | Behind a proxy: the proxy's certificate file(s), comma-separated, reread within a minute. `GET /v1/tls-binding` pins their keys (spec §5.4). Without it every app shows a red lock: hcpd warns loudly at startup and discovery reports `tls.proxy_pins` (`missing` or `unreadable`) |
-| `HCP_CORS_ORIGINS` | `*` | Web client origins allowed to call the API |
-| `HCP_DATA_DIR` | `./data` | Media storage |
-| `HCP_PUBLIC_URL` | `https://localhost:<port>` | The `https://` address clients use; in discovery and signed media URLs |
-| `HCP_LOCAL_LISTEN` | off | Local access (spec §4.1, docs/12): a second TLS listener for the LAN and VPN, such as `:8443`, with hcpd's own certificate, so apps work at home without the internet. It answers only at the machine's LAN and VPN addresses (or `HCP_LOCAL_URLS`). Never forward this port |
-| `HCP_LOCAL_URLS` | the machine's LAN and VPN addresses | The addresses people reach that listener at, comma-separated (`192.168.1.10,hcp.lan`), when hcpd can't see them itself (a container) |
-| `HCP_LOCAL_CERT`, `HCP_LOCAL_KEY` | made by hcpd, kept in `HCP_DATA_DIR` | Certificate files of your own for that listener. Renew them with the same key (docs/12) |
-| `HCP_LOCAL_VPN` | unset | `own`: you run the VPN behind this server's `100.64.0.0/10` addresses yourself. Needed only when hcpd can't see that VPN's interface (a container); apps otherwise show an amber lock there, because Tailscale uses the same range |
-| `HCP_LOCAL_PROXY` | off | Where the reverse proxy answers for the public name on your network: `ip`, `ip:port` or `auto`, comma-separated. Phones connect there with the normal certificate, without DNS. Needs `HCP_PUBLIC_URL` |
-| `HCP_ALLOW_REGISTER` | `false` | `true` opens self-registration (the default for the Admin › Settings value). On a public (non-loopback) `HCP_PUBLIC_URL`, hcpd refuses to start with registration open unless this is `true`, and then logs a warning; `false` closes a registration left open in Admin › Settings. On a public server the first account is **not** made admin: create it with `hcpd -create-admin <name>`. Only when both `HCP_LISTEN` and `HCP_PUBLIC_URL` are this machine's own (`127.0.0.1`, `localhost`) does the first sign-up become the admin. Bots default to admins only (Admin › Settings) |
-| `HCP_GROUP_LIMIT` | `50` | Cap on group size, set by the admin (lower it if you like) |
-| `HCP_UPLOAD_MAX` | `26214400` | Max upload bytes |
-| `HCP_UPLOAD_QUOTA` | `2147483648` (2 GiB) | Bytes of files one account may hold (each file counted once per account, a file already held costs nothing); `0` for no cap. Applies to paired servers' uploads for their people too. Files fetched from one other server may take up this much in all if nobody paired it, ten times this if it is paired. Past it: `limit.upload_quota` |
+| `HOMEWREN_DOMAIN` | (empty) | Optional server domain, needed only to open conversations to federation. Stored in `server_meta`; it can change only while no conversation has ever had federation on |
+| `HOMEWREN_LISTEN` | `:8443` (`127.0.0.1:8443` with `-insecure-plaintext-for-testing`) | Listen address. In test mode plain HTTP stays on the loopback unless this is set explicitly (a LAN test setup sets `0.0.0.0:8080`) |
+| `HOMEWREN_TLS_CERT`, `HOMEWREN_TLS_KEY` | (none) | PEM certificate chain and key: serve TLS directly |
+| `HOMEWREN_TRUSTED_PROXIES` | (none) | Comma-separated IPs or CIDRs of reverse proxies that terminate TLS. Required (with `HOMEWREN_PUBLIC_URL`) when there's no certificate |
+| `HOMEWREN_TLS_PROXY_CERT` | (none) | Behind a proxy: the proxy's certificate file(s), comma-separated, reread within a minute. `GET /v1/tls-binding` pins their keys (spec §5.4). Without it every app shows a red lock: homewren warns loudly at startup and discovery reports `tls.proxy_pins` (`missing` or `unreadable`) |
+| `HOMEWREN_CORS_ORIGINS` | `*` | Web client origins allowed to call the API |
+| `HOMEWREN_DATA_DIR` | `./data` | Media storage |
+| `HOMEWREN_PUBLIC_URL` | `https://localhost:<port>` | The `https://` address clients use; in discovery and signed media URLs |
+| `HOMEWREN_LOCAL_LISTEN` | off | Local access (spec §4.1, docs/12): a second TLS listener for the LAN and VPN, such as `:8443`, with homewren's own certificate, so apps work at home without the internet. It answers only at the machine's LAN and VPN addresses (or `HOMEWREN_LOCAL_URLS`). Never forward this port |
+| `HOMEWREN_LOCAL_URLS` | the machine's LAN and VPN addresses | The addresses people reach that listener at, comma-separated (`192.168.1.10,homewren.lan`), when homewren can't see them itself (a container) |
+| `HOMEWREN_LOCAL_CERT`, `HOMEWREN_LOCAL_KEY` | made by homewren, kept in `HOMEWREN_DATA_DIR` | Certificate files of your own for that listener. Renew them with the same key (docs/12) |
+| `HOMEWREN_LOCAL_VPN` | unset | `own`: you run the VPN behind this server's `100.64.0.0/10` addresses yourself. Needed only when homewren can't see that VPN's interface (a container); apps otherwise show an amber lock there, because Tailscale uses the same range |
+| `HOMEWREN_LOCAL_PROXY` | off | Where the reverse proxy answers for the public name on your network: `ip`, `ip:port` or `auto`, comma-separated. Phones connect there with the normal certificate, without DNS. Needs `HOMEWREN_PUBLIC_URL` |
+| `HOMEWREN_ALLOW_REGISTER` | `false` | `true` opens self-registration (the default for the Admin › Settings value). On a public (non-loopback) `HOMEWREN_PUBLIC_URL`, homewren refuses to start with registration open unless this is `true`, and then logs a warning; `false` closes a registration left open in Admin › Settings. On a public server the first account is **not** made admin: create it with `homewren -create-admin <name>`. Only when both `HOMEWREN_LISTEN` and `HOMEWREN_PUBLIC_URL` are this machine's own (`127.0.0.1`, `localhost`) does the first sign-up become the admin. Bots default to admins only (Admin › Settings) |
+| `HOMEWREN_GROUP_LIMIT` | `50` | Cap on group size, set by the admin (lower it if you like) |
+| `HOMEWREN_UPLOAD_MAX` | `26214400` | Max upload bytes |
+| `HOMEWREN_UPLOAD_QUOTA` | `2147483648` (2 GiB) | Bytes of files one account may hold (each file counted once per account, a file already held costs nothing); `0` for no cap. Applies to paired servers' uploads for their people too. Files fetched from one other server may take up this much in all if nobody paired it, ten times this if it is paired. Past it: `limit.upload_quota` |
 | `DATABASE_URL` `pool_max_conns` | `16` | Database connections; add `?pool_max_conns=N` to the URL to change it |
-| `HCP_PUSH_HOSTS` | (none: push off) | Your own UnifiedPush distributor(s), `host` or `host:port`, comma-separated. Vendor push services (Google, Apple, Mozilla, Microsoft…) are refused |
-| `HCP_AUTH_BURST` | `10` | Login and sign-up attempts per client address before rate limiting (refills one per 6 s) |
-| `HCP_SPEECH_MODEL` | | Folder with a Whisper model: voicemails are then written down on this server, shown under the player and found by search (below, "Voicemail as text"). Unset: off |
-| `HCP_CALLS` | `on` | The Calls profile (spec §6.9). hcpd is its own media server (`internal/sfu`, a Pion WebRTC SFU in the same process): no LiveKit, no TURN or STUN, no other server. `off` turns calls off |
-| `HCP_MEDIA_UDP` | `:7882` | Calls: the one UDP port every call's media uses (ICE-lite, DTLS-SRTP). Open it in the firewall; it is not HTTP, so a reverse proxy doesn't carry it. Calls with people on other HCP servers use it too, server to server: one of the two servers must be reachable at one of its `HCP_MEDIA_IPS` |
-| `HCP_MEDIA_TCP` | `:7881` | Calls: ICE over TCP, for networks that block UDP; `off` to disable |
-| `HCP_MEDIA_IPS` | the machine's IPv4 addresses | Calls: the addresses phones and browsers send media to, comma-separated, exactly as they can reach this machine (the LAN address; a public or VPN address if people call from outside). hcpd has no STUN, so it can't discover a public address itself: behind NAT, forward the two media ports and list the public address here. The addresses of local access (above) are added by themselves; hcpd warns at start when calls can't work at one of them |
-| `HCP_CALL_MAX_PARTICIPANTS` | `12` | Calls: media sessions in one call (also 4 per user, and `HCP_MEDIA_MAX_SESSIONS` in all) |
-| `HCP_MEDIA_MAX_SESSIONS` | `64` | Calls: media sessions on the server at once |
-| `HCP_FEDERATION` | `off` | Federation between HCP servers (spec §12): `closed` (paired servers only), `open` (any HCP server that allows it, by its domain's published key), `both`. Needs `HCP_DOMAIN` and an `https` URL |
-| `HCP_FED_URL` | `HCP_PUBLIC_URL` + `/v1` | The API base other servers reach this one at (`https://…/v1`); may be a VPN or LAN address |
-| `HCP_FED_CA` | (none) | A PEM file of extra roots for peers' certificates (private CAs, dev certs) |
-| `HCP_FED_VERIFY_DOMAIN` | `false` | At pairing, also check that `https://<peer domain>/.well-known/hcp` publishes the peer's key |
-| `HCP_XMPP` | `off` | `on` starts the XMPP front door (spec §14). Needs a domain (`HCP_DOMAIN` or `HCP_XMPP_DOMAIN`) and, outside test mode, `HCP_TLS_CERT`/`HCP_TLS_KEY`: XMPP clients connect with TLS to hcpd itself |
-| `HCP_XMPP_DOMAIN` | `HCP_DOMAIN` | The XMPP domain: JIDs are `user@<it>`, groups are rooms at `groups.<it>`, uploads at `upload.<it>` |
-| `HCP_XMPP_ADDR` | `:5222` | XMPP client port with STARTTLS (required before SASL); `off` to disable |
-| `HCP_XMPP_TLS_ADDR` | `:5223` | XMPP direct TLS port (XEP-0368, ALPN `xmpp-client`); `off` to disable |
-| `HCP_XMPP_S2S_ADDR` | `:5269` | With `HCP_XMPP=on` and `HCP_FEDERATION=open` or `both`: the port other XMPP servers connect to (STARTTLS required); `off` to disable. Needs `HCP_TLS_CERT` covering `<domain>` and `groups.<domain>` |
-| `HCP_XMPP_S2S_TLS_ADDR` | `:5270` | Direct TLS port for other XMPP servers (XEP-0368, ALPN `xmpp-server`); `off` to disable |
-| `HCP_XMPP_COMPONENT_LISTEN` | off | The component port for XMPP gateways (XEP-0114, spec §14.13), such as `127.0.0.1:5347`. Needs `HCP_XMPP=on`. Must be the loopback or `localhost` (a LAN address with `HCP_XMPP_COMPONENT_LAN=on`): component streams aren't encrypted. Only gateways registered as bridges connect; secrets derive from `component.key` in `HCP_DATA_DIR` |
-| `HCP_XMPP_COMPONENT_LAN` | `off` | `on` lets the component port listen on, and accept, a private (LAN) address. Anyone on the LAN can read the traffic |
-| `HCP_XMPP_COMPONENT_ANY_ADDRESS` | `off` | `on` lets the component port listen on, and accept, any address. Only behind your own encrypted tunnel |
-| `HCP_BRIDGE_BURST`, `HCP_BRIDGE_RATE` | `300`, `50` | Requests each external bridge may make in a burst, and then each second |
-| `HCP_PUSH_ALLOW_PRIVATE` | `false` | Let push go to a distributor at a private address |
-| `HCP_PUSH_SUBJECT` | `HCP_PUBLIC_URL` | The contact address push requests carry |
+| `HOMEWREN_PUSH_HOSTS` | (none: push off) | Your own UnifiedPush distributor(s), `host` or `host:port`, comma-separated. Vendor push services (Google, Apple, Mozilla, Microsoft…) are refused |
+| `HOMEWREN_AUTH_BURST` | `10` | Login and sign-up attempts per client address before rate limiting (refills one per 6 s) |
+| `HOMEWREN_SPEECH_MODEL` | | Folder with a Whisper model: voicemails are then written down on this server, shown under the player and found by search (below, "Voicemail as text"). Unset: off |
+| `HOMEWREN_CALLS` | `on` | The Calls profile (spec §6.9). homewren is its own media server (`internal/sfu`, a Pion WebRTC SFU in the same process): no LiveKit, no TURN or STUN, no other server. `off` turns calls off |
+| `HOMEWREN_MEDIA_UDP` | `:7882` | Calls: the one UDP port every call's media uses (ICE-lite, DTLS-SRTP). Open it in the firewall; it is not HTTP, so a reverse proxy doesn't carry it. Calls with people on other HFCP servers use it too, server to server: one of the two servers must be reachable at one of its `HOMEWREN_MEDIA_IPS` |
+| `HOMEWREN_MEDIA_TCP` | `:7881` | Calls: ICE over TCP, for networks that block UDP; `off` to disable |
+| `HOMEWREN_MEDIA_IPS` | the machine's IPv4 addresses | Calls: the addresses phones and browsers send media to, comma-separated, exactly as they can reach this machine (the LAN address; a public or VPN address if people call from outside). homewren has no STUN, so it can't discover a public address itself: behind NAT, forward the two media ports and list the public address here. The addresses of local access (above) are added by themselves; homewren warns at start when calls can't work at one of them |
+| `HOMEWREN_CALL_MAX_PARTICIPANTS` | `12` | Calls: media sessions in one call (also 4 per user, and `HOMEWREN_MEDIA_MAX_SESSIONS` in all) |
+| `HOMEWREN_MEDIA_MAX_SESSIONS` | `64` | Calls: media sessions on the server at once |
+| `HOMEWREN_FEDERATION` | `off` | Federation between HFCP servers (spec §12): `closed` (paired servers only), `open` (any HFCP server that allows it, by its domain's published key), `both`. Needs `HOMEWREN_DOMAIN` and an `https` URL |
+| `HOMEWREN_FED_URL` | `HOMEWREN_PUBLIC_URL` + `/v1` | The API base other servers reach this one at (`https://…/v1`); may be a VPN or LAN address |
+| `HOMEWREN_FED_CA` | (none) | A PEM file of extra roots for peers' certificates (private CAs, dev certs) |
+| `HOMEWREN_FED_VERIFY_DOMAIN` | `false` | At pairing, also check that `https://<peer domain>/.well-known/hfcp` publishes the peer's key |
+| `HOMEWREN_XMPP` | `off` | `on` starts the XMPP front door (spec §14). Needs a domain (`HOMEWREN_DOMAIN` or `HOMEWREN_XMPP_DOMAIN`) and, outside test mode, `HOMEWREN_TLS_CERT`/`HOMEWREN_TLS_KEY`: XMPP clients connect with TLS to homewren itself |
+| `HOMEWREN_XMPP_DOMAIN` | `HOMEWREN_DOMAIN` | The XMPP domain: JIDs are `user@<it>`, groups are rooms at `groups.<it>`, uploads at `upload.<it>` |
+| `HOMEWREN_XMPP_ADDR` | `:5222` | XMPP client port with STARTTLS (required before SASL); `off` to disable |
+| `HOMEWREN_XMPP_TLS_ADDR` | `:5223` | XMPP direct TLS port (XEP-0368, ALPN `xmpp-client`); `off` to disable |
+| `HOMEWREN_XMPP_S2S_ADDR` | `:5269` | With `HOMEWREN_XMPP=on` and `HOMEWREN_FEDERATION=open` or `both`: the port other XMPP servers connect to (STARTTLS required); `off` to disable. Needs `HOMEWREN_TLS_CERT` covering `<domain>` and `groups.<domain>` |
+| `HOMEWREN_XMPP_S2S_TLS_ADDR` | `:5270` | Direct TLS port for other XMPP servers (XEP-0368, ALPN `xmpp-server`); `off` to disable |
+| `HOMEWREN_XMPP_COMPONENT_LISTEN` | off | The component port for XMPP gateways (XEP-0114, spec §14.13), such as `127.0.0.1:5347`. Needs `HOMEWREN_XMPP=on`. Must be the loopback or `localhost` (a LAN address with `HOMEWREN_XMPP_COMPONENT_LAN=on`): component streams aren't encrypted. Only gateways registered as bridges connect; secrets derive from `component.key` in `HOMEWREN_DATA_DIR` |
+| `HOMEWREN_XMPP_COMPONENT_LAN` | `off` | `on` lets the component port listen on, and accept, a private (LAN) address. Anyone on the LAN can read the traffic |
+| `HOMEWREN_XMPP_COMPONENT_ANY_ADDRESS` | `off` | `on` lets the component port listen on, and accept, any address. Only behind your own encrypted tunnel |
+| `HOMEWREN_BRIDGE_BURST`, `HOMEWREN_BRIDGE_RATE` | `300`, `50` | Requests each external bridge may make in a burst, and then each second |
+| `HOMEWREN_PUSH_ALLOW_PRIVATE` | `false` | Let push go to a distributor at a private address |
+| `HOMEWREN_PUSH_SUBJECT` | `HOMEWREN_PUBLIC_URL` | The contact address push requests carry |
 
 Third parties are refused like plaintext (spec §5.4), and there is deliberately no setting for it. Admins can add hosts in Server administration.
 
-hcpd warns at startup about any `HCP_*` variable it doesn't read (a typo such as `HCP_ALLOW_REGISTRATION`; the list is `internal/config/known.go`). `hcpd -version` prints the release and the build's commit (from `-ldflags "-X main.revision=…"` or Go's VCS stamp), which discovery also reports as `server.version`. Startup logs each migration it applies; it refuses a database with migrations the binary doesn't know (an older binary on a newer schema) and warns when an applied migration file has changed.
+homewren warns at startup about any `HOMEWREN_*` variable it doesn't read (a typo such as `HOMEWREN_ALLOW_REGISTRATION`; the list is `internal/config/known.go`). `homewren -version` prints the release and the build's commit (from `-ldflags "-X main.revision=…"` or Go's VCS stamp), which discovery also reports as `server.version`. Startup logs each migration it applies; it refuses a database with migrations the binary doesn't know (an older binary on a newer schema) and warns when an applied migration file has changed.
 
 Call timing is in `config.Config`, not the environment: ring for 45 s before a call is missed, and end a call 10 s after its last media session goes. Presence comes straight from the media connections (no polling); a 1 s sweep only handles those deadlines and drops the media of people who are no longer members.
 
-**Calls, standalone or behind a reverse proxy.** Signalling is the API and its WebSocket (`/v1/ws`), so it goes wherever the API goes: straight to hcpd with `HCP_TLS_CERT`, or through a reverse proxy that terminates TLS (`HCP_TRUSTED_PROXIES`; the proxy must pass WebSockets). Media never goes through the proxy: devices send it straight to hcpd's media ports (`HCP_MEDIA_UDP`, `HCP_MEDIA_TCP`) at the addresses in `HCP_MEDIA_IPS`, encrypted with DTLS-SRTP whose fingerprints came over the TLS-protected WebSocket. So in both setups open UDP 7882 and TCP 7881 to hcpd itself, and set `HCP_MEDIA_IPS` to the address devices reach the machine at (in a container, the host's address, not the container's). A tunnel or proxy that carries only HTTP can't carry calls. Some numbers: a 3-person video call costs hcpd about 7% of one laptop core and ~48 MiB of memory in all (docs/10-PERFORMANCE.md).
+**Calls, standalone or behind a reverse proxy.** Signalling is the API and its WebSocket (`/v1/ws`), so it goes wherever the API goes: straight to homewren with `HOMEWREN_TLS_CERT`, or through a reverse proxy that terminates TLS (`HOMEWREN_TRUSTED_PROXIES`; the proxy must pass WebSockets). Media never goes through the proxy: devices send it straight to homewren's media ports (`HOMEWREN_MEDIA_UDP`, `HOMEWREN_MEDIA_TCP`) at the addresses in `HOMEWREN_MEDIA_IPS`, encrypted with DTLS-SRTP whose fingerprints came over the TLS-protected WebSocket. So in both setups open UDP 7882 and TCP 7881 to homewren itself, and set `HOMEWREN_MEDIA_IPS` to the address devices reach the machine at (in a container, the host's address, not the container's). A tunnel or proxy that carries only HTTP can't carry calls. Some numbers: a 3-person video call costs homewren about 7% of one laptop core and ~48 MiB of memory in all (docs/10-PERFORMANCE.md).
 
 One of a certificate, trusted proxies, or the test flag is required, or the server refuses to start.
 
@@ -76,8 +76,8 @@ See `migrations/0001_init.sql`. Main tables:
 - `server_meta` (optional domain, media signing key)
 - `conversations.federation` (`off` / `on` / `locked`); conversation IDs never embed a domain, and `host` is NULL for conversations this server hosts
 - `messages.seq` (the seq of its `msg.new`), so history and search use the same membership ranges as events
-- XMPP (`migrations/0007_xmpp.sql`): `xmpp_resources` (user, resource → device: each XMPP resource is an HCP device), `xmpp_message_ids` (the XMPP side of `protocol_ids`: the id an XMPP client gave a message; our stanza-id is the message id), `xmpp_uploads` (HTTP upload slots and download links → files), `xmpp_remote_cursors` (how far each contact on another XMPP server has been sent their events), `xmpp_push` (XEP-0357 registrations per device: app server, node, secret options), `xmpp_blocks` (XEP-0191 block lists: JIDs and domains elsewhere)
-- `calls` (`migrations/0003_calls.sql`: conversation, kind, caller and caller's device, state, times, current `participants`, everyone who `joined`, who `declined`; at most one not-ended call per conversation), and `messages.call_id` for the `hcp.call` log message. Call mutations lock the conversation row, then the call row, then `event_seq`
+- XMPP (`migrations/0007_xmpp.sql`): `xmpp_resources` (user, resource → device: each XMPP resource is an HFCP device), `xmpp_message_ids` (the XMPP side of `protocol_ids`: the id an XMPP client gave a message; our stanza-id is the message id), `xmpp_uploads` (HTTP upload slots and download links → files), `xmpp_remote_cursors` (how far each contact on another XMPP server has been sent their events), `xmpp_push` (XEP-0357 registrations per device: app server, node, secret options), `xmpp_blocks` (XEP-0191 block lists: JIDs and domains elsewhere)
+- `calls` (`migrations/0003_calls.sql`: conversation, kind, caller and caller's device, state, times, current `participants`, everyone who `joined`, who `declined`; at most one not-ended call per conversation), and `messages.call_id` for the `hfcp.call` log message. Call mutations lock the conversation row, then the call row, then `event_seq`
 
 Partition `messages` and `events` by month later (Postgres declarative partitioning); not needed for the prototype.
 
@@ -145,8 +145,8 @@ In one `REPEATABLE READ, READ ONLY` transaction: read `event_seq.v`, the user's 
 - **Size and speed** (1.2 million messages, 4 shared cores): about 600 MB more disk (0.5 KB a message) and 4 minutes in the background, once. Common, rare and misspelled words take 3 to 200 ms. See `09-DECISIONS.md`.
 
 ## Voicemail as text
-Off unless `HCP_SPEECH_MODEL` is a folder with a Whisper model. `internal/speech` runs the model in plain Go, with a little assembly on x86-64 (AVX2). hcpd starts `hcpd speech-worker` for it, a process of its own with a low priority and none of hcpd's environment, which ends a minute after the last voicemail; hcpd itself never holds the model.
-- **The model** is the operator's to fetch, once, by hand: `sherpa-onnx-whisper-base.tar.bz2` (198 MB) or `-tiny` or `-small`, from the `asr-models` release of github.com/k2-fsa/sherpa-onnx. hcpd reads `*-encoder.onnx`, `*-decoder.onnx` and `*-tokens.txt`; the `int8` files can go. In a container, mount the folder.
+Off unless `HOMEWREN_SPEECH_MODEL` is a folder with a Whisper model. `internal/speech` runs the model in plain Go, with a little assembly on x86-64 (AVX2). homewren starts `homewren speech-worker` for it, a process of its own with a low priority and none of homewren's environment, which ends a minute after the last voicemail; homewren itself never holds the model.
+- **The model** is the operator's to fetch, once, by hand: `sherpa-onnx-whisper-base.tar.bz2` (198 MB) or `-tiny` or `-small`, from the `asr-models` release of github.com/k2-fsa/sherpa-onnx. homewren reads `*-encoder.onnx`, `*-decoder.onnx` and `*-tokens.txt`; the `int8` files can go. In a container, mount the folder.
 - **What it takes** per voicemail of up to 30 seconds, one x86-64 core at 2.1 GHz: tiny 3 s and 210 MB of memory, base 6 s and 370 MB, small 20 s and 1.1 GB. On other processors there is no assembly yet: expect several times as long.
 - Reads WAV, which every client here records. A voicemail in another format from a bridge has no text. Voicemails from before it was turned on are done too, newest first.
 

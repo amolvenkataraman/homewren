@@ -14,8 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/config"
-	"hcpd/internal/store"
+	"homewren/internal/config"
+	"homewren/internal/store"
 )
 
 // TestSEC2_PortalServerLevels (M1): a federated portal's remote servers take
@@ -169,7 +169,7 @@ func proxyWarnings(e *env) []string {
 			Warnings []struct{ About, Provider, Level string }
 		} `json:"third_party"`
 	}
-	e.call("GET", "/.well-known/hcp", "", nil, &d)
+	e.call("GET", "/.well-known/hfcp", "", nil, &d)
 	var out []string
 	for _, w := range d.ThirdParty.Warnings {
 		if w.About == "proxy" {

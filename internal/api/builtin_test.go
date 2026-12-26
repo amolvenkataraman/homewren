@@ -16,21 +16,21 @@ import (
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/id"
 
-	"hcpd/internal/api"
-	"hcpd/internal/bridgehost"
-	"hcpd/internal/bridges/matrix"
-	"hcpd/internal/bridges/matrix/fakes"
-	"hcpd/internal/store"
+	"homewren/internal/api"
+	"homewren/internal/bridgehost"
+	"homewren/internal/bridges/matrix"
+	"homewren/internal/bridges/matrix/fakes"
+	"homewren/internal/store"
 )
 
 // The built-in Matrix bridge end to end: the real worker process (this test
-// binary, started by hcpd's host as it starts itself), the private socket,
+// binary, started by homewren's host as it starts itself), the private socket,
 // the restricted database role, a fake homeserver.
 
-// runTestWorker is TestMain's worker mode: hcpd's host starts this binary
-// with HCPD_TEST_WORKER set, and it runs the Matrix worker instead of tests.
+// runTestWorker is TestMain's worker mode: homewren's host starts this binary
+// with HOMEWREN_TEST_WORKER set, and it runs the Matrix worker instead of tests.
 func runTestWorker() bool {
-	if os.Getenv("HCPD_TEST_WORKER") != "matrix" {
+	if os.Getenv("HOMEWREN_TEST_WORKER") != "matrix" {
 		return false
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
@@ -58,11 +58,11 @@ func newBuiltinEnv(t *testing.T, crashMax int) *builtinEnv {
 		t.Fatal(err)
 	}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if os.Getenv("HCP_TEST_VERBOSE") != "" {
+	if os.Getenv("HOMEWREN_TEST_VERBOSE") != "" {
 		quiet = slog.Default()
 	}
 	if err := e.api.StartBuiltin(ctx, api.BuiltinOptions{
-		Exe: exe, Args: []string{"-test.run=^$"}, Env: []string{"HCPD_TEST_WORKER=matrix"},
+		Exe: exe, Args: []string{"-test.run=^$"}, Env: []string{"HOMEWREN_TEST_WORKER=matrix"},
 		DSN: e.cfg.DatabaseURL, SyncTimeout: 500 * time.Millisecond, Log: quiet,
 		CrashMax: crashMax, BackoffMin: 50 * time.Millisecond, BackoffMax: 200 * time.Millisecond,
 	}); err != nil {
@@ -118,7 +118,7 @@ func (b *builtinEnv) connect(c *client, mxUser, password string) *store.Bridge {
 	}
 	c.must("POST", "/v1/me/bridges", map[string]any{"builtin": "matrix", "account": mxUser, "homeserver": b.hs.Server.URL}, &created)
 	if created.Token != "" || created.Bridge.Builtin == nil {
-		b.t.Fatalf("created %+v (a built-in bridge's token stays with hcpd)", created)
+		b.t.Fatalf("created %+v (a built-in bridge's token stays with homewren)", created)
 	}
 	var res struct {
 		Bridge  store.Bridge `json:"bridge"`
@@ -252,7 +252,7 @@ func TestBuiltinMatrix(t *testing.T) {
 	}
 	waitText(alice, aConv, "tomatoes are in")
 
-	// Alice answers from HCP: it reaches Matrix.
+	// Alice answers from HFCP: it reaches Matrix.
 	alice.say(aConv, "lovely")
 	soon(t, "alice's reply on Matrix", func() bool {
 		for _, ev := range b.hs.Timeline(room.RoomID.String()) {
@@ -316,7 +316,7 @@ func TestBuiltinMatrix(t *testing.T) {
 	soon(t, "bob's bridge back", func() bool { return bob.myBuiltin().Bridge.Builtin.State == "running" })
 	waitText(bob, bConv, "only alice")
 
-	// The worker crashes: hcpd restarts it and nothing is lost.
+	// The worker crashes: homewren restarts it and nothing is lost.
 	pid = b.api.BuiltinWorkerPID("matrix")
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
@@ -409,7 +409,7 @@ func TestBuiltinCatchupSettings(t *testing.T) {
 	}
 }
 
-// matrixSays sends a message from Charlie and waits for it in HCP.
+// matrixSays sends a message from Charlie and waits for it in HFCP.
 func (b *builtinEnv) matrixSays(c *client, charlie *mautrix.Client, room id.RoomID, conv, text string) {
 	b.t.Helper()
 	if _, err := charlie.SendText(b.t.Context(), room, text); err != nil {
@@ -476,7 +476,7 @@ func TestBuiltinLogoutFails(t *testing.T) {
 	b.matrixSays(alice, charlie, room.RoomID, conv, "after the failed logout")
 }
 
-// Built-in bridges that can't start don't stop hcpd; admins see why, others
+// Built-in bridges that can't start don't stop homewren; admins see why, others
 // only that they can't (finding 11).
 func TestBuiltinSetupError(t *testing.T) {
 	e := newEnv(t)

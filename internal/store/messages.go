@@ -15,9 +15,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/media"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/media"
 )
 
 // visibleMsg: the viewer ($1) can read message m: it was sent before they
@@ -359,7 +359,7 @@ func (s *Store) loadMessages(ctx context.Context, q querier, viewerID string, id
 	}
 	rows, err := q.Query(ctx, `SELECT m.id, m.conv_id, m.n, u.localpart, c.federation, m.device_id, m.sent_at, m.recv_at, m.type,
 		m.body, m.fallback, m.files, m.reply_to, m.origin, m.edited, m.deleted, m.actions, m.interaction,
-		CASE WHEN (m.sender_id = $1 OR m.device_id IN (SELECT device_id FROM bridges WHERE user_id = $1)) AND m.type NOT LIKE 'hcp.%' THEN m.txn ELSE '' END, m.call_id, m.voicemail, CASE WHEN m.sender_id = $1 THEN m.undelivered END,
+		CASE WHEN (m.sender_id = $1 OR m.device_id IN (SELECT device_id FROM bridges WHERE user_id = $1)) AND m.type NOT LIKE 'hfcp.%' THEN m.txn ELSE '' END, m.call_id, m.voicemail, CASE WHEN m.sender_id = $1 THEN m.undelivered END,
 		m.recording, `+inRecordedCall+`, m.transcript, coalesce(m.transcript_lang, ''), m.card,
 		m.sender_id, u.domain IS NULL AND u.kind <> 'bridged'
 		FROM messages m JOIN users u ON u.id = m.sender_id JOIN conversations c ON c.id = m.conv_id
@@ -635,7 +635,7 @@ func editable(own bool, typ string, deleted bool, body *Body) error {
 		return herr.Forbiddenf("only the sender can edit")
 	case deleted:
 		return herr.BadRequestf("message is deleted")
-	case strings.HasPrefix(typ, "hcp."):
+	case strings.HasPrefix(typ, "hfcp."):
 		return herr.BadRequestf("messages written by the server can't be edited")
 	case cardKinds[typ].start != nil:
 		return herr.BadRequestf("a " + typ + " is changed through its own endpoints")

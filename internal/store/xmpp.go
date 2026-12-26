@@ -12,15 +12,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
 )
 
 // XMPP front door (spec §14): SQL for internal/xmpp. XMPP only maps its
-// identifiers onto HCP objects; messages go through Send, Edit, Delete and
+// identifiers onto HFCP objects; messages go through Send, Edit, Delete and
 // React like any other client's.
 
-// XMPPDevice returns the HCP device of a user's XMPP resource, creating it on
+// XMPPDevice returns the HFCP device of a user's XMPP resource, creating it on
 // first use (or again after it was revoked). hash is the password hash the
 // connection signed in against, as for CreateDevice. tokenHash is stored for
 // the new device; XMPP sessions never use it, but devices need one.

@@ -275,20 +275,20 @@ test('bridge people: bridged members of my direct portals on that network, once 
   assert.deepEqual(bridgePeople(convs, { net: 'telegram' }), [])
 })
 
-test('people on other HCP servers: only what their server reported; XMPP contacts nothing', () => {
+test('people on other HFCP servers: only what their server reported; XMPP contacts nothing', () => {
   const m = applyPresenceEvent(snap(), { addr: 'bob@b.example', state: 'dnd' }, ME, D)
-  assert.deepEqual(presenceOf(m, { addr: 'bob@b.example', network: 'hcp' }, ME, D), { state: 'dnd' })
+  assert.deepEqual(presenceOf(m, { addr: 'bob@b.example', network: 'hfcp' }, ME, D), { state: 'dnd' })
   assert.deepEqual(presenceOf(m, { addr: 'bob@b.example' }, ME, D), { state: 'dnd' })
   assert.equal(presenceOf(m, { addr: 'bob@b.example', network: 'xmpp' }, ME, D), null)
   assert.equal(presenceOf(m, { addr: 'xmpp:bob@b.example' }, ME, D), null)
-  assert.equal(presenceOf(m, { addr: 'erin@b.example', network: 'hcp' }, ME, D), null)
+  assert.equal(presenceOf(m, { addr: 'erin@b.example', network: 'hfcp' }, ME, D), null)
   const off = applyPresenceEvent(m, { addr: 'bob@b.example', state: 'offline' }, ME, D)
-  assert.equal(presenceOf(off, { addr: 'bob@b.example', network: 'hcp' }, ME, D), null)
+  assert.equal(presenceOf(off, { addr: 'bob@b.example', network: 'hfcp' }, ME, D), null)
 })
 
 test('status sharing: where it shows, why not, and an unknown lock reads as red', () => {
   assert.equal(shareNote({ kind: 'bridge', name: 'Matrix', level: 'platform', shared: true }), 'Shown on your account there.')
-  assert.equal(shareNote({ kind: 'hcp', name: 'b.example', level: 'secure', shared: true }), 'Shown to people there you have a chat with.')
+  assert.equal(shareNote({ kind: 'hfcp', name: 'b.example', level: 'secure', shared: true }), 'Shown to people there you have a chat with.')
   assert.equal(shareNote({ kind: 'bridge', name: 'Discord', level: 'compromised', shared: false, why: 'Its lock is amber or red.' }), 'Not shown. Its lock is amber or red.')
   assert.equal(asLevel('platform'), 'platform')
   assert.equal(asLevel('mauve'), 'compromised')

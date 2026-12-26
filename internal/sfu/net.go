@@ -49,7 +49,7 @@ func announceIPs(conf []string) ([]net.IP, error) {
 		out = loop
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("no address to announce for media; set HCP_MEDIA_IPS")
+		return nil, fmt.Errorf("no address to announce for media; set HOMEWREN_MEDIA_IPS")
 	}
 	return out, nil
 }
@@ -73,7 +73,7 @@ type fixedMux struct {
 func (m *fixedMux) GetListenAddresses() []net.Addr { return m.addrs }
 
 // mediaIPs: announceIPs plus the server's local access addresses (spec
-// §4.1), so calls at home work without the internet even when HCP_MEDIA_IPS
+// §4.1), so calls at home work without the internet even when HOMEWREN_MEDIA_IPS
 // names only a public address.
 func (c *Config) mediaIPs() ([]net.IP, error) {
 	ips, err := announceIPs(c.IPs)

@@ -12,8 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
 )
 
 // Call states and end reasons (spec §6.9).
@@ -35,10 +35,10 @@ type CallResult struct {
 	CallerID string
 	Started  bool     // call.started written: ring the other members
 	Changed  bool     // call.updated written
-	Ended    bool     // call.ended and the hcp.call message written
+	Ended    bool     // call.ended and the hfcp.call message written
 	Answered bool     // the acting user joined for the first time: stop ringing on their other devices
 	Declined bool     // the acting user declined: stop ringing on their other devices
-	MsgID    string   // the hcp.call message, when Ended
+	MsgID    string   // the hfcp.call message, when Ended
 	MsgN     int64    //
 	SawIt    []string // users besides the caller who took part or declined: the log message is already read for them
 	Addr     string   // the acting user's address in this conversation (start and join: for the media token)
@@ -274,7 +274,7 @@ func (s *Store) withCall(ctx context.Context, callID, userID string, fn func(tx 
 
 // updateCall locks a call, applies fn and saves the result: call.updated
 // when its state, answer time, participants or declines changed, or
-// call.ended and the hcp.call message when fn ended it.
+// call.ended and the hfcp.call message when fn ended it.
 func (s *Store) updateCall(ctx context.Context, tx pgx.Tx, callID string, res *CallResult, fn func(k *callRow) error) error {
 	k, err := lockCall(ctx, tx, callID)
 	if err != nil {
@@ -316,7 +316,7 @@ func (s *Store) updateCall(ctx context.Context, tx pgx.Tx, callID string, res *C
 	return err
 }
 
-// endCallTx writes call.ended and the hcp.call log message, sent from the
+// endCallTx writes call.ended and the hfcp.call log message, sent from the
 // caller's device. The message counts as read for everyone who took part in
 // the call or declined it, so only missed calls are unread (spec §6.9).
 // The conversation and call rows are locked; event_seq comes last.
@@ -360,10 +360,10 @@ func (s *Store) endCallTx(ctx context.Context, tx pgx.Tx, k *callRow, res *CallR
 	if err != nil {
 		return err
 	}
-	txn := "hcp.call:" + k.ID
+	txn := "hfcp.call:" + k.ID
 	hash := sha256.Sum256([]byte(txn))
 	if _, err := tx.Exec(ctx, `INSERT INTO messages (id, conv_id, n, seq, sender_id, device_id, txn, txn_hash, type, body, fallback, call_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'hcp.call', NULL, $9, $10)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'hfcp.call', NULL, $9, $10)`,
 		msgID, k.Conv, n, seq, k.CallerID, k.CallerDevice, txn, hash[:], CallFallback(res.Call), k.ID); err != nil {
 		return err
 	}

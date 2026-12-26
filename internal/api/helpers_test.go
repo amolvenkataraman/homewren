@@ -20,13 +20,13 @@ import (
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"hcpd/internal/api"
-	"hcpd/internal/config"
-	"hcpd/internal/hub"
-	"hcpd/internal/media"
-	"hcpd/internal/mirror"
-	"hcpd/internal/store"
-	"hcpd/migrations"
+	"homewren/internal/api"
+	"homewren/internal/config"
+	"homewren/internal/hub"
+	"homewren/internal/media"
+	"homewren/internal/mirror"
+	"homewren/internal/store"
+	"homewren/migrations"
 )
 
 // Integration tests need DATABASE_URL pointing at a Postgres where the user may
@@ -34,12 +34,12 @@ import (
 
 var (
 	adminURL string
-	tmplName = fmt.Sprintf("hcp_test_template_%d", os.Getpid()) // per run: parallel runs must not share one
+	tmplName = fmt.Sprintf("homewren_test_template_%d", os.Getpid()) // per run: parallel runs must not share one
 	dbSeq    atomic.Int64
 )
 
 func TestMain(m *testing.M) {
-	if runTestWorker() { // builtin_test.go: hcpd's host started this binary as its Matrix worker
+	if runTestWorker() { // builtin_test.go: homewren's host started this binary as its Matrix worker
 		return
 	}
 	if len(os.Args) == 3 && os.Args[1] == "speech-worker" { // transcripts_test.go
@@ -108,7 +108,7 @@ func runMirror(ctx context.Context, a *api.Server) {
 func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 	t.Helper()
 	ctx := context.Background()
-	name := fmt.Sprintf("hcp_test_%d_%d", os.Getpid(), dbSeq.Add(1))
+	name := fmt.Sprintf("homewren_test_%d_%d", os.Getpid(), dbSeq.Add(1))
 	admin, err := pgxpool.New(ctx, adminURL)
 	if err != nil {
 		t.Fatal(err)

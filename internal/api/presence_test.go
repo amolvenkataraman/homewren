@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/push"
+	"homewren/internal/push"
 )
 
 // Presence (spec §6.12) among people on this server.

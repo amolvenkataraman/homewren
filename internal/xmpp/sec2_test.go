@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/xmpp"
+	"homewren/internal/xmpp"
 )
 
 func (e *env) portals(bridgeID string) int {
@@ -71,7 +71,7 @@ func TestSEC2_ComponentInviteRules(t *testing.T) {
 		answerRoomDisco(fc, []string{"-100300@", "-100301@", "-100302@"}[i]+tgDomain, 700*time.Millisecond)
 	}
 	// Messages from a room nobody joined.
-	fc.sendf(`<message type='groupchat' from='-100303@%s/Mallory' to='bob@%s/hcpd-gateway' id='g1'><body>buy now</body></message>`, tgDomain, domain)
+	fc.sendf(`<message type='groupchat' from='-100303@%s/Mallory' to='bob@%s/homewren-gateway' id='g1'><body>buy now</body></message>`, tgDomain, domain)
 	time.Sleep(300 * time.Millisecond)
 	if n := e.portals(reg.Bridge.ID); n != 0 {
 		t.Fatalf("refused invitations made %d portals", n)
@@ -93,7 +93,7 @@ func TestSEC2_ComponentInviteRules(t *testing.T) {
 	})
 	fc.quiet(400*time.Millisecond, isJoin(room))
 	// The room's messages don't flow into a held portal.
-	fc.sendf(`<message type='groupchat' from='%s/Charlie' to='bob@%s/hcpd-gateway' id='g2'><body>hello?</body></message>`, room, domain)
+	fc.sendf(`<message type='groupchat' from='%s/Charlie' to='bob@%s/homewren-gateway' id='g2'><body>hello?</body></message>`, room, domain)
 	time.Sleep(200 * time.Millisecond)
 	if n := e.storedMessages(reqs[0]); n != 0 {
 		t.Fatalf("%d messages in a held portal the server never joined", n)
@@ -236,7 +236,7 @@ func TestSEC2_ExternalRelayComponent(t *testing.T) {
 	reg := registerComp(t, alice, "telegram", "bob", "Telegram", tgDomain, "telegram.org")
 	fc := compLogin(t, e, tgDomain, reg.Secret)
 	room := "-100400@" + tgDomain
-	occupant := "bob@" + domain + "/hcpd-gateway"
+	occupant := "bob@" + domain + "/homewren-gateway"
 	fc.sendf(`<message from='+15550100@%s' to='bob@%s' id='i1'><x xmlns='jabber:x:conference' jid='%s'/></message>`, tgDomain, domain, room)
 	answerRoomDisco(fc, room, 2*time.Second)
 	fc.expect("the join", isJoin(room))

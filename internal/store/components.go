@@ -11,8 +11,8 @@ package store
 //
 // The handshake proves the secret with SHA-1(stream id + secret), so the
 // server must be able to reproduce the secret: a plain hash can't be
-// checked. hcpd therefore never stores the secret. It derives it from a key
-// kept in a file on disk, outside the database (HCP_DATA_DIR), and a
+// checked. homewren therefore never stores the secret. It derives it from a key
+// kept in a file on disk, outside the database (HOMEWREN_DATA_DIR), and a
 // per-issue nonce; the database keeps the nonce and a SHA-256 of the
 // secret. A database dump alone doesn't let anyone connect as a component.
 
@@ -35,8 +35,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
 )
 
 // Bridge transports (spec §10.1).
@@ -135,9 +135,9 @@ func componentKey(path string) ([]byte, error) {
 // componentSecret derives a component's secret from the key and its nonce.
 func componentSecret(key []byte, bridgeID string, nonce []byte) string {
 	m := hmac.New(sha256.New, key)
-	m.Write([]byte("hcp-component-v1\x00" + bridgeID + "\x00"))
+	m.Write([]byte("hfcp-component-v1\x00" + bridgeID + "\x00"))
 	m.Write(nonce)
-	return "hcp_component_" + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+	return "hfcp_component_" + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
 func secretHash(secret string) []byte {

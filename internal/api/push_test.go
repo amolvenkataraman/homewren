@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/push"
+	"homewren/internal/push"
 )
 
 type pushCall struct {
@@ -88,7 +88,7 @@ func TestA36Push(t *testing.T) {
 			VapidKey string `json:"vapid_key"`
 		}
 	}
-	e.call("GET", "/.well-known/hcp", "", nil, &disc)
+	e.call("GET", "/.well-known/hfcp", "", nil, &disc)
 	if disc.Push.VapidKey != "test-vapid-key" || !strings.Contains(strings.Join(disc.Profiles, ","), "push") {
 		t.Fatalf("discovery: %+v", disc)
 	}

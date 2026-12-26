@@ -2,7 +2,7 @@
 // Protocol object shapes (spec/PROTOCOL-v0.1.md §4, §6, §8).
 
 export interface Discovery {
-  hcp: string
+  hfcp: string
   api: string
   server?: { name: string; version: string }
   domain: string | null
@@ -84,7 +84,7 @@ export interface Member {
   kind?: 'person' | 'bot' | 'bridged'
   /** A bridged person: their network and how they're known there (§10.3). */
   bridged?: BridgedInfo
-  /** The network a remote member is reached through: hcp, xmpp, matrix, whatsapp… (absent for local people). */
+  /** The network a remote member is reached through: hfcp, xmpp, matrix, whatsapp… (absent for local people). */
   network?: string
   /** A remote member's server: paired or open (§12.8). */
   trust?: 'paired' | 'open'
@@ -103,10 +103,10 @@ export interface ConvBridge {
 }
 
 /**
- * hcp: every member is local or on an HCP server federating natively.
- * external: someone is reached through XMPP, a bridge or Matrix. Absent means hcp.
+ * hfcp: every member is local or on an HFCP server federating natively.
+ * external: someone is reached through XMPP, a bridge or Matrix. Absent means hfcp.
  */
-export type Tier = 'hcp' | 'external'
+export type Tier = 'hfcp' | 'external'
 
 export type Federation = 'off' | 'on' | 'locked'
 export type History = 'joined' | 'shared'
@@ -121,7 +121,7 @@ export interface Conversation {
   members: Member[]
   last_n: number
   created_at: string
-  /** Absent means hcp (older servers). See lib/features.ts. */
+  /** Absent means hfcp (older servers). See lib/features.ts. */
   tier?: Tier
   /** Features every party supports; absent means all the client knows. Gate UI with has() in lib/features.ts. */
   features?: string[]
@@ -205,13 +205,13 @@ export interface Message {
   reactions?: Record<string, string[]>
   /** Only on our own messages: the txn the sending device chose. */
   txn?: string
-  /** On hcp.call messages: the call as it ended (spec §6.9). */
+  /** On hfcp.call messages: the call as it ended (spec §6.9). */
   call?: Call
   /** A message left when this call wasn't answered (§6.5). */
   voicemail?: { call: string; seconds: number }
   /** What was said in it, as our server wrote it down (§6.9). */
   transcript?: { text: string; lang?: string }
-  /** On hcp.recording messages (§6.9). No files: we weren't in that call. */
+  /** On hfcp.recording messages (§6.9). No files: we weren't in that call. */
   recording?: { call: string; seconds: number }
   /** On msg.poll messages (§6.5). Absent when an older server passed it on. */
   poll?: Poll
@@ -315,7 +315,7 @@ export interface AdminUser extends User {
   devices: number
 }
 
-export interface HcpEvent {
+export interface HfcpEvent {
   seq: number
   type: string
   conv: string | null
@@ -383,7 +383,7 @@ export interface BridgeObj {
   created_at: string
   transport?: 'http' | 'xmpp-component'
   component?: { domain: string; connected: boolean }
-  /** Whether the bridge program is connected to hcpd now (§6.12). */
+  /** Whether the bridge program is connected to homewren now (§6.12). */
   connected?: boolean
   /** Not in the spec's object (yet): the lock a new portal starts with. */
   level?: string

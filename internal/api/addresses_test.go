@@ -20,12 +20,12 @@ import (
 
 	"github.com/coder/websocket"
 
-	"hcpd/internal/api"
-	"hcpd/internal/config"
-	"hcpd/internal/fed"
-	"hcpd/internal/localaccess"
-	"hcpd/internal/store"
-	"hcpd/internal/tlsbind"
+	"homewren/internal/api"
+	"homewren/internal/config"
+	"homewren/internal/fed"
+	"homewren/internal/localaccess"
+	"homewren/internal/store"
+	"homewren/internal/tlsbind"
 )
 
 // localEnv is a server whose public name doesn't resolve (the internet is
@@ -104,7 +104,7 @@ func TestLocalAddresses(t *testing.T) {
 	if st, _ := e.call("GET", "/v1/addresses", "", nil, nil); st != 401 {
 		t.Fatalf("without a token: %d", st)
 	}
-	if _, b := e.raw("GET", "/.well-known/hcp", "", nil, ""); bytes.Contains(b, []byte("192.0.2.10")) || bytes.Contains(b, []byte(strings.TrimPrefix(base, "https://"))) {
+	if _, b := e.raw("GET", "/.well-known/hfcp", "", nil, ""); bytes.Contains(b, []byte("192.0.2.10")) || bytes.Contains(b, []byte(strings.TrimPrefix(base, "https://"))) {
 		t.Fatalf("discovery leaks a local address: %s", b)
 	}
 	var bot struct{ Token string }
@@ -163,13 +163,13 @@ func TestLocalAddresses(t *testing.T) {
 
 	// Discovery asked here points here.
 	var d struct{ API string }
-	doJSON(t, c, "GET", base+"/.well-known/hcp", "", nil, &d)
+	doJSON(t, c, "GET", base+"/.well-known/hfcp", "", nil, &d)
 	if d.API != base+"/v1" {
 		t.Fatalf("api %q, want %s/v1", d.API, base)
 	}
 	// Headers can't stand in for a proxy on the local listener, nor can a
 	// strange Host make discovery say something odd.
-	req, _ := http.NewRequest("GET", base+"/.well-known/hcp", nil)
+	req, _ := http.NewRequest("GET", base+"/.well-known/hfcp", nil)
 	req.Host = "x@evil.example"
 	if res, err := c.Do(req); err == nil {
 		b, _ := io.ReadAll(res.Body)
@@ -313,7 +313,7 @@ func TestDiscoveryAtLocalProxyPort(t *testing.T) {
 		"chat.invalid": "https://chat.invalid/v1", "chat.invalid:8444": "https://chat.invalid:8444/v1",
 		"chat.invalid:9": "https://chat.invalid/v1", "evil.example:8444": "https://chat.invalid/v1",
 	} {
-		r := httptest.NewRequest("GET", "/.well-known/hcp", nil)
+		r := httptest.NewRequest("GET", "/.well-known/hfcp", nil)
 		r.Host, r.RemoteAddr = host, "127.0.0.1:5"
 		r.Header.Set("X-Forwarded-Proto", "https")
 		w := httptest.NewRecorder()

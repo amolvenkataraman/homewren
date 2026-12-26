@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // Pinned messages (spec §6.14).

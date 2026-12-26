@@ -21,7 +21,7 @@ import (
 // advisory lock, and logs each one it applies.
 //
 // It refuses to run on a database that has migrations fsys doesn't know:
-// an older hcpd on a schema a newer one upgraded (there are no down
+// an older homewren on a schema a newer one upgraded (there are no down
 // migrations; roll back by restoring the pre-upgrade dump). It records each
 // file's sha256 and warns when an applied file has changed since.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
@@ -77,7 +77,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
 	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
-		return fmt.Errorf("the database has migrations this hcpd doesn't know (%s): a newer hcpd upgraded it. Run that release, or restore the dump taken before the upgrade", strings.Join(unknown, ", "))
+		return fmt.Errorf("the database has migrations this homewren doesn't know (%s): a newer homewren upgraded it. Run that release, or restore the dump taken before the upgrade", strings.Join(unknown, ", "))
 	}
 	for _, name := range names {
 		sum, done := applied[name]

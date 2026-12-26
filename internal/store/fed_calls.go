@@ -12,8 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
 )
 
 // Calls between servers (spec §12.11). The conversation's host holds the
@@ -38,7 +38,7 @@ func (s *Store) FedCall(ctx context.Context, peer, callID string) (*Call, error)
 	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM calls k JOIN conversations c ON c.id = k.conv_id
 		JOIN members mb ON mb.conv_id = c.id AND mb.left_seq IS NULL AND mb.hold IS NULL
 		JOIN users u ON u.id = mb.user_id
-		WHERE k.id=$1 AND k.bridge_id IS NULL AND c.host IS NULL AND u.domain=$2 AND u.network='hcp')`, callID, peer).Scan(&ok); err != nil {
+		WHERE k.id=$1 AND k.bridge_id IS NULL AND c.host IS NULL AND u.domain=$2 AND u.network='hfcp')`, callID, peer).Scan(&ok); err != nil {
 		return nil, err
 	}
 	if !ok {
@@ -54,7 +54,7 @@ func (s *Store) FedCallPerson(ctx context.Context, callID, addr, domain string) 
 	err = s.Pool.QueryRow(ctx, `SELECT u.id, u.localpart FROM users u
 		JOIN members mb ON mb.user_id = u.id AND mb.left_seq IS NULL AND mb.hold IS NULL
 		JOIN calls k ON k.conv_id = mb.conv_id AND k.state <> 'ended'
-		WHERE k.id=$1 AND u.localpart=$2 AND u.domain IS NOT NULL AND u.network='hcp' AND ($3 = '' OR u.domain=$3)`,
+		WHERE k.id=$1 AND u.localpart=$2 AND u.domain IS NOT NULL AND u.network='hfcp' AND ($3 = '' OR u.domain=$3)`,
 		callID, strings.ToLower(addr), domain).Scan(&u.ID, &u.Addr)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, "", false, nil

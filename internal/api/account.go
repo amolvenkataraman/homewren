@@ -8,11 +8,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/limit"
-	"hcpd/internal/store"
+	"homewren/internal/auth"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/limit"
+	"homewren/internal/store"
 )
 
 func validName(name string) (string, error) {
@@ -303,9 +303,9 @@ func (s *Server) adminUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A server others can reach opens sign-up only when its operator said so
-	// in the environment too (hcpd refuses to start otherwise).
+	// in the environment too (homewren refuses to start otherwise).
 	if req.Registration != nil && *req.Registration == "open" && !s.cfg.AllowRegister && !s.cfg.Insecure && !s.cfg.OnlyThisMachine() {
-		herr.Write(w, herr.Forbiddenf("open registration on a public server needs HCP_ALLOW_REGISTER=true in the server's environment"))
+		herr.Write(w, herr.Forbiddenf("open registration on a public server needs HOMEWREN_ALLOW_REGISTER=true in the server's environment"))
 		return
 	}
 	st, err := s.st.UpdateSettings(r.Context(), req)

@@ -12,7 +12,7 @@ import (
 
 	"github.com/pion/webrtc/v4"
 
-	"hcpd/internal/safe"
+	"homewren/internal/safe"
 )
 
 // XMPP apps in a call (spec §14.14). They know calls between two people

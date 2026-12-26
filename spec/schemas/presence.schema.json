@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://hcp.example/schemas/0.1/presence",
-  "title": "HCP Presence",
+  "$id": "https://homewren.example/schemas/0.1/presence",
+  "title": "HFCP Presence",
   "description": "SPDX-License-Identifier: MIT. Spec §6.12: GET /presence and the presence.snapshot event's data. $defs.person is a presence event's data about someone else; $defs.self is GET and PUT /me/status, and a presence event's data about yourself.",
   "type": "object",
   "required": [
@@ -14,7 +14,7 @@
       "items": {
         "$ref": "#/$defs/person"
       },
-      "description": "Everyone the viewer may see who isn't offline: people on this server, the viewer's own bridges' users, bridged people (net/id) in the viewer's portals whose bridge reported a state (§10.3), and people on other HCP servers (user@domain) whose server reported a state (§12.10). A person on this server who isn't listed is offline; anyone else who isn't listed shows nothing"
+      "description": "Everyone the viewer may see who isn't offline: people on this server, the viewer's own bridges' users, bridged people (net/id) in the viewer's portals whose bridge reported a state (§10.3), and people on other HFCP servers (user@domain) whose server reported a state (§12.10). A person on this server who isn't listed is offline; anyone else who isn't listed shows nothing"
     },
     "me": {
       "$ref": "#/$defs/self"

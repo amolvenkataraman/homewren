@@ -71,7 +71,7 @@ export default function WhoCanMessage() {
             value={n.strangers}
             onChange={(e) => patch(n.network, { strangers: e.target.value as Strangers })}
           >
-            {(n.network === 'hcp' || n.network === 'xmpp' ? (['requests', 'refuse'] as const) : (['allow', 'refuse'] as const)).map((v) => (
+            {(n.network === 'hfcp' || n.network === 'xmpp' ? (['requests', 'refuse'] as const) : (['allow', 'refuse'] as const)).map((v) => (
               <option key={v} value={v}>
                 {STRANGERS_TEXT[v]}
               </option>

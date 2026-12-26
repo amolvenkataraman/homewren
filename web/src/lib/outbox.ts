@@ -27,7 +27,7 @@ export interface OutboxItem {
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
-const PREFIX = 'hcp.outbox.'
+const PREFIX = 'hfcp.outbox.'
 /** Never keep more than this many (oldest dropped): a runaway loop must not fill storage. */
 export const OUTBOX_MAX = 200
 

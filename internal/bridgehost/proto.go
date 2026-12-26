@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package bridgehost runs hcpd's built-in bridges (spec §10.10). hcpd
-// starts one worker per network from its own binary (`hcpd bridge-worker
+// Package bridgehost runs homewren's built-in bridges (spec §10.10). homewren
+// starts one worker per network from its own binary (`homewren bridge-worker
 // <net>`), supervises it, and talks to it over the worker's stdin and
-// stdout, one JSON object per line. The worker reaches hcpd only through the
+// stdout, one JSON object per line. The worker reaches homewren only through the
 // Bridges API (§10), over a private Unix socket, with each person's own
-// bridge token: never through hcpd's tables.
+// bridge token: never through homewren's tables.
 //
 // The worker's own state (and, for Matrix, mautrix's crypto store) lives in
 // its own Postgres schema (bridge_<net>), reached with a role that sees only
 // that schema where the database allows it (db.go). Secrets (access tokens,
-// pickle keys) are sealed by hcpd with a key file outside the database
+// pickle keys) are sealed by homewren with a key file outside the database
 // (seal.go) and handed to the worker in memory only.
 package bridgehost
 
@@ -24,7 +24,7 @@ import (
 // Msg is one control message, in either direction. Type says which fields
 // matter.
 //
-// hcpd → worker:
+// homewren → worker:
 //
 //	hello  {api_socket, db_dsn, test_mode, sync_timeout_ms}   first, once
 //	start  {bridge, token, owner, scope, catchup, account?}   run (or update) a person's bridge
@@ -34,7 +34,7 @@ import (
 //	forget {id, bridge, scope?, account?}                     log account out if possible, and delete the bridge's state
 //	ping   {id}
 //
-// worker → hcpd:
+// worker → homewren:
 //
 //	ready  {version, crypto}                                after hello
 //	result {id, ok, error?, account?, hosts?}               answers login, logout, forget, ping
@@ -106,7 +106,7 @@ type Login struct {
 	PickleKey  []byte `json:"pickle_key"`
 }
 
-// MsgError is a failed request's error, with an HCP error code.
+// MsgError is a failed request's error, with an HFCP error code.
 type MsgError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`

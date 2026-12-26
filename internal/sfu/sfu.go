@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package sfu is the Calls profile's media server, inside hcpd (spec §6.9):
+// Package sfu is the Calls profile's media server, inside homewren (spec §6.9):
 // a selective forwarding unit on Pion WebRTC. Every participant has one
-// PeerConnection to hcpd, publishes its microphone, camera and screen on it,
+// PeerConnection to homewren, publishes its microphone, camera and screen on it,
 // and receives everyone else's tracks on it. Media never goes device to
-// device, and there is no STUN or TURN: hcpd is ICE-lite and offers only
+// device, and there is no STUN or TURN: homewren is ICE-lite and offers only
 // its own host candidates, all on one UDP port (and optionally one TCP
 // port) shared by every call.
 //
-// hcpd is the trusted end, as it is for messages: DTLS-SRTP terminates here.
-// Signalling travels over the HCP WebSocket (internal/api); this package
+// homewren is the trusted end, as it is for messages: DTLS-SRTP terminates here.
+// Signalling travels over the HFCP WebSocket (internal/api); this package
 // sees only opaque Signal sinks.
 package sfu
 
@@ -140,7 +140,7 @@ type Signal interface {
 	Send(frame []byte) bool
 }
 
-// Errors the API maps to HCP error codes.
+// Errors the API maps to HFCP error codes.
 var (
 	ErrNoSession = errors.New("no such call session")
 	ErrLimit     = errors.New("call limit reached")
@@ -158,7 +158,7 @@ const (
 	ReasonLimit    = "limit"
 )
 
-// SFU is the media server: one per hcpd.
+// SFU is the media server: one per homewren.
 type SFU struct {
 	cfg    Config
 	udp    net.PacketConn
@@ -596,7 +596,7 @@ type ICECandidate struct {
 	SDPMLineIndex *uint16 `json:"sdpMLineIndex,omitempty"`
 }
 
-// Candidate adds a client's trickled ICE candidate (optional: hcpd is
+// Candidate adds a client's trickled ICE candidate (optional: homewren is
 // ICE-lite and learns clients' addresses from their checks).
 func (s *SFU) Candidate(callID, device, sid string, c ICECandidate) error {
 	p, err := s.session(callID, device, sid)

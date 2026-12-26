@@ -28,20 +28,20 @@ import (
 	"time"
 	"unicode"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/limit"
-	"hcpd/internal/media"
-	"hcpd/internal/safe"
-	"hcpd/internal/store"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/limit"
+	"homewren/internal/media"
+	"homewren/internal/safe"
+	"homewren/internal/store"
+	"homewren/internal/thirdparty"
 )
 
-// Modes (HCP_FEDERATION).
+// Modes (HOMEWREN_FEDERATION).
 const (
 	ModeOff    = "off"
 	ModeClosed = "closed" // paired servers only
-	ModeOpen   = "open"   // any HCP server, authenticated by its domain
+	ModeOpen   = "open"   // any HFCP server, authenticated by its domain
 	ModeBoth   = "both"
 )
 
@@ -51,9 +51,9 @@ type Options struct {
 	URL          string // this server's API base as peers reach it, https://…/v1
 	Mode         string // closed | open | both
 	RootCAs      *x509.CertPool
-	VerifyDomain bool // check a pairing peer's domain via https://<domain>/.well-known/hcp
+	VerifyDomain bool // check a pairing peer's domain via https://<domain>/.well-known/hfcp
 	// DiscoveryURL gives the discovery URL of a domain (default
-	// https://<domain>/.well-known/hcp). Tests point it at local servers.
+	// https://<domain>/.well-known/hfcp). Tests point it at local servers.
 	DiscoveryURL func(domain string) string
 	UploadMax    int64
 	// FilesMax is how many bytes of files one open-tier server may have
@@ -74,7 +74,7 @@ type Options struct {
 
 // Service runs federation for one server.
 type Service struct {
-	// fallback, when set, reaches an address whose domain runs no HCP server
+	// fallback, when set, reaches an address whose domain runs no HFCP server
 	// over another network (the XMPP server's EnsureContact). SetFallback.
 	fallback atomic.Pointer[FallbackFunc]
 
@@ -123,7 +123,7 @@ func New(st *store.Store, disk *media.Disk, id *Identity, opt Options) *Service 
 		opt.OpenKeyTTL = time.Hour
 	}
 	if opt.DiscoveryURL == nil {
-		opt.DiscoveryURL = func(d string) string { return "https://" + d + "/.well-known/hcp" }
+		opt.DiscoveryURL = func(d string) string { return "https://" + d + "/.well-known/hfcp" }
 	}
 	if opt.UploadMax == 0 {
 		opt.UploadMax = 26214400
@@ -613,7 +613,7 @@ func (f *Service) Forward(ctx context.Context, domain, method, path string, body
 // --- discovery, open tier and domain checks ---
 
 type discovery struct {
-	HCP        string `json:"hcp"`
+	HFCP       string `json:"hfcp"`
 	API        string `json:"api"`
 	Domain     string `json:"domain"`
 	Federation struct {
@@ -625,7 +625,7 @@ type discovery struct {
 // FallbackFunc reaches someone on another network by address.
 type FallbackFunc func(ctx context.Context, addr string) (store.User, error)
 
-// SetFallback sets how addresses on domains without an HCP server are
+// SetFallback sets how addresses on domains without an HFCP server are
 // reached (nil: they aren't).
 func (f *Service) SetFallback(fn FallbackFunc) {
 	if fn == nil {
@@ -635,17 +635,17 @@ func (f *Service) SetFallback(fn FallbackFunc) {
 	f.fallback.Store(&fn)
 }
 
-// notHCP marks an answer that shows a domain runs no HCP server (its
-// discovery is missing, not HCP, or has no federation key), as opposed to
+// notHFCP marks an answer that shows a domain runs no HFCP server (its
+// discovery is missing, not HFCP, or has no federation key), as opposed to
 // one that can't be reached right now. Only the first may fall back to
 // another network (Fallback).
-type notHCP struct{ error }
+type notHFCP struct{ error }
 
-func (e notHCP) Unwrap() error { return e.error }
+func (e notHFCP) Unwrap() error { return e.error }
 
-// IsNotHCP reports whether err says the domain runs no HCP server.
-func IsNotHCP(err error) bool {
-	var n notHCP
+// IsNotHFCP reports whether err says the domain runs no HFCP server.
+func IsNotHFCP(err error) bool {
+	var n notHFCP
 	return errors.As(err, &n)
 }
 
@@ -667,14 +667,14 @@ func (f *Service) fetchDiscovery(ctx context.Context, domain string) (*discovery
 	}
 	defer res.Body.Close()
 	if res.StatusCode == 404 || res.StatusCode == 410 {
-		return nil, notHCP{fmt.Errorf("%s: discovery answered %d", domain, res.StatusCode)}
+		return nil, notHFCP{fmt.Errorf("%s: discovery answered %d", domain, res.StatusCode)}
 	}
 	if res.StatusCode != 200 {
 		return nil, fmt.Errorf("%s: discovery answered %d", domain, res.StatusCode)
 	}
 	var d discovery
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&d); err != nil || d.HCP == "" {
-		return nil, notHCP{fmt.Errorf("%s: no HCP discovery document", domain)}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&d); err != nil || d.HFCP == "" {
+		return nil, notHFCP{fmt.Errorf("%s: no HFCP discovery document", domain)}
 	}
 	if !strings.EqualFold(d.Domain, domain) {
 		return nil, fmt.Errorf("%s: discovery names domain %q", domain, d.Domain)
@@ -701,7 +701,7 @@ const maxStrangers = 1000
 
 // openPeer learns an open-tier peer from its discovery document (spec
 // §12.1): the key and federation URL published at
-// https://<domain>/.well-known/hcp, served with a certificate valid for the
+// https://<domain>/.well-known/hfcp, served with a certificate valid for the
 // domain, cached for OpenKeyTTL.
 func (f *Service) openPeer(ctx context.Context, domain string) (store.FedPeer, error) {
 	if !store.ValidDomain(domain) || domain == f.opt.Domain {
@@ -721,14 +721,14 @@ func (f *Service) openPeer(ctx context.Context, domain string) (store.FedPeer, e
 	}
 	if err != nil {
 		e := error(store.ErrUnpaired(domain + " can't be verified: " + err.Error()))
-		if IsNotHCP(err) {
-			e = notHCP{e}
+		if IsNotHFCP(err) {
+			e = notHFCP{e}
 		}
 		return store.FedPeer{}, e
 	}
 	key, err := ParseKey(d.Federation.Key)
 	if err != nil {
-		return store.FedPeer{}, notHCP{store.ErrUnpaired(domain + " doesn't federate (no federation key)")}
+		return store.FedPeer{}, notHFCP{store.ErrUnpaired(domain + " doesn't federate (no federation key)")}
 	}
 	u := d.Federation.URL
 	if u == "" {
@@ -760,9 +760,9 @@ func errStranger() error {
 }
 
 // Authenticate checks an incoming server-to-server request: from a paired
-// peer with its pinned key, or (open tier) from any HCP server whose
+// peer with its pinned key, or (open tier) from any HFCP server whose
 // published key signed it. It needs no body: the request says what the body
-// hashes to (HCP-Fed-Hash) or has none, and the caller checks sum once the
+// hashes to (HFCP-Fed-Hash) or has none, and the caller checks sum once the
 // body is read. An older server's request says neither: sum is "", nothing is
 // proven yet, and the caller has VerifyHash check the signature after reading.
 func (f *Service) Authenticate(ctx context.Context, r *http.Request) (p store.FedPeer, sum string, err error) {
@@ -780,7 +780,7 @@ func (f *Service) Authenticate(ctx context.Context, r *http.Request) (p store.Fe
 }
 
 // PeerFor is the half of Authenticate that needs no body: the request is
-// signed, recent and addressed to us, and HCP-Fed-From names a usable peer
+// signed, recent and addressed to us, and HFCP-Fed-From names a usable peer
 // (paired, or an open-tier server). Callers read the body only after it.
 func (f *Service) PeerFor(ctx context.Context, r *http.Request) (store.FedPeer, error) {
 	from := strings.ToLower(r.Header.Get(HdrFrom))
@@ -879,7 +879,7 @@ func errOldPairing(domain string, err error) error {
 // comparison code.
 func (f *Service) Pair(ctx context.Context, invite string) (store.FedPeer, error) {
 	if !f.closedOK() {
-		return store.FedPeer{}, herr.Forbiddenf("pairing is off: HCP_FEDERATION is " + f.opt.Mode)
+		return store.FedPeer{}, herr.Forbiddenf("pairing is off: HOMEWREN_FEDERATION is " + f.opt.Mode)
 	}
 	inv, err := DecodeInvite(invite)
 	if err != nil {
@@ -1086,13 +1086,13 @@ func (f *Service) AcceptPair(ctx context.Context, r *http.Request, body []byte) 
 
 // --- remote users ---
 
-// EnsureRemoteUser makes sure a person on another HCP server has a local
+// EnsureRemoteUser makes sure a person on another HFCP server has a local
 // row, asking their server (GET /fed/users/{username}) the first time. It
 // returns ok=false when addr isn't a remote address.
 //
 // as is the qualified address of the person asking (spec §12.8), so the
 // other server can apply its people's contact rules. An xmpp: address goes
-// straight to the XMPP server; hcp: never falls back to another network.
+// straight to the XMPP server; hfcp: never falls back to another network.
 func (f *Service) EnsureRemoteUser(ctx context.Context, addr, as string) (store.User, bool, error) {
 	ref, ok := f.st.ParseRemote(addr)
 	if !ok {
@@ -1100,7 +1100,7 @@ func (f *Service) EnsureRemoteUser(ctx context.Context, addr, as string) (store.
 	}
 	full, lp, dom := ref.Key, ref.LP, ref.Domain
 	if u, ok, err := f.st.RemoteUser(ctx, full); err != nil || ok {
-		if ok && ref.Network == store.NetworkHCP {
+		if ok && ref.Network == store.NetworkHFCP {
 			f.Heard(dom) // our next pull tells them we have something for them
 		}
 		return u, ok, err
@@ -1117,9 +1117,9 @@ func (f *Service) EnsureRemoteUser(ctx context.Context, addr, as string) (store.
 	if err == nil {
 		f.Heard(dom)
 	} else {
-		// No HCP server there: someone on another network (XMPP), if this
+		// No HFCP server there: someone on another network (XMPP), if this
 		// server reaches one. A server that is only down is not a reason.
-		if fb := f.fallback.Load(); fb != nil && IsNotHCP(err) && !ref.Explicit {
+		if fb := f.fallback.Load(); fb != nil && IsNotHFCP(err) && !ref.Explicit {
 			if u, ferr := (*fb)(ctx, ref.Addr); ferr == nil {
 				return u, true, nil
 			}
@@ -1166,7 +1166,7 @@ func (f *Service) EnsureRemoteUserFor(ctx context.Context, peer, addr, as string
 
 // --- pulling (spec §12.5) ---
 
-// ProtocolVersion is the HCP protocol version this server speaks.
+// ProtocolVersion is the HFCP protocol version this server speaks.
 const ProtocolVersion = "0.1"
 
 // Info is GET /fed/info: what a server carries across servers.
@@ -1622,7 +1622,7 @@ func (f *Service) roomFor(ctx context.Context, p store.FedPeer, size int64) erro
 	defer f.fullMu.Unlock()
 	if time.Since(f.full[p.Domain]) > 24*time.Hour {
 		f.full[p.Domain] = time.Now()
-		log.Printf("WARNING: files from %s take up %d MiB here, the most one server may have (HCP_UPLOAD_QUOTA). New ones aren't stored until some are deleted.", p.Domain, used>>20)
+		log.Printf("WARNING: files from %s take up %d MiB here, the most one server may have (HOMEWREN_UPLOAD_QUOTA). New ones aren't stored until some are deleted.", p.Domain, used>>20)
 	}
 	return noFile{"files from " + p.Domain + " take up as much room as one server may have here"}
 }
@@ -1647,7 +1647,7 @@ func (f *Service) fetchFile(ctx context.Context, p store.FedPeer, id string) err
 	res, err := f.do(rctx, p.URL, p.Key, p.Domain, "GET", "/fed/media/"+id, nil, nil, max(f.opt.UploadMax, maxAnswer))
 	var large tooLarge
 	if errors.As(err, &large) {
-		return noFile{large.why + " (HCP_UPLOAD_MAX)"}
+		return noFile{large.why + " (HOMEWREN_UPLOAD_MAX)"}
 	}
 	if err != nil {
 		return err
@@ -1659,7 +1659,7 @@ func (f *Service) fetchFile(ctx context.Context, p store.FedPeer, id string) err
 		return err
 	}
 	if int64(len(res.Body)) > f.opt.UploadMax {
-		return noFile{fmt.Sprintf("%s is larger than this server takes (HCP_UPLOAD_MAX)", id)}
+		return noFile{fmt.Sprintf("%s is larger than this server takes (HOMEWREN_UPLOAD_MAX)", id)}
 	}
 	if media.IDOf(res.Body) != id { // before it touches the disk
 		return noFile{"the wrong bytes for " + id}
@@ -1709,16 +1709,16 @@ func fedUserPath(lp, as string) string {
 	return p
 }
 
-// LookupResult is what an HCP server says about one of its people (spec
+// LookupResult is what an HFCP server says about one of its people (spec
 // §6.10 lookup).
 type LookupResult struct {
 	Peer        store.FedPeer
 	DisplayName string
 }
 
-// Lookup asks the HCP server at an address's domain whether the person can
+// Lookup asks the HFCP server at an address's domain whether the person can
 // be reached by as (GET /fed/users/{u}?as=), without creating anything here.
-// Errors: IsNotHCP for a domain that runs no HCP server, federation.unpaired,
+// Errors: IsNotHFCP for a domain that runs no HFCP server, federation.unpaired,
 // federation.unavailable, not_found.
 func (f *Service) Lookup(ctx context.Context, ref store.RemoteRef, as string) (LookupResult, error) {
 	var out LookupResult

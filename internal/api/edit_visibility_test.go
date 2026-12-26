@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 type J = map[string]any

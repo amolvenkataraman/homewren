@@ -172,7 +172,7 @@ func TestNoUnscopedNetwork(t *testing.T) {
 		"http.DefaultClient": true, "http.DefaultTransport": true, "http.Get": true, "http.Post": true,
 		"http.Head": true, "http.PostForm": true, "net.Dial": true, "net.DialTimeout": true, "tls.Dial": true,
 	}
-	for _, dir := range []string{".", "../bridges/matrix", "../bridges/matrix/format", "../bridges/matrix/mxid", "../bridges/hcp"} {
+	for _, dir := range []string{".", "../bridges/matrix", "../bridges/matrix/format", "../bridges/matrix/mxid", "../bridges/hfcp"} {
 		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
 		for _, f := range files {
 			if strings.HasSuffix(f, "_test.go") {

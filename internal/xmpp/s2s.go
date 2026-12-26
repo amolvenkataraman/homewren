@@ -22,8 +22,8 @@ import (
 	"syscall"
 	"time"
 
-	"hcpd/internal/limit"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/limit"
+	"homewren/internal/thirdparty"
 )
 
 // Server-to-server XMPP (RFC 6120 §§5-6, 13): TLS always (STARTTLS required,
@@ -654,7 +654,7 @@ func (s *Server) bounce(el *Element, cond, text string) {
 }
 
 // connectSafe runs connect in a goroutine: a panic fails the attempt
-// (waiters see an error) instead of stopping hcpd.
+// (waiters see an error) instead of stopping homewren.
 func (oc *outConn) connectSafe() {
 	defer catch("connect "+oc.from+" -> "+oc.to, func() {
 		oc.mu.Lock()

@@ -12,8 +12,8 @@ import (
 
 	"github.com/rivo/uniseg"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
 )
 
 // Wire objects (spec §6). Field names are the JSON names in the spec.
@@ -56,7 +56,7 @@ type Member struct {
 	Kind        string       `json:"kind,omitempty"` // bot | bridged; absent for people
 	Bridged     *BridgedInfo `json:"bridged,omitempty"`
 	// People on other servers (spec §6.2): the network that reaches them
-	// (hcp, xmpp) and their server's trust (paired, open).
+	// (hfcp, xmpp) and their server's trust (paired, open).
 	Network string `json:"network,omitempty"`
 	Trust   string `json:"trust,omitempty"`
 
@@ -74,7 +74,7 @@ type Conversation struct {
 	// Federation profile (spec §6.2, §12): which servers may join, who takes
 	// part, and what every party supports. Computed in convTier (fed.go).
 	FederationPeers string    `json:"federation_peers"` // paired | any
-	Tier            string    `json:"tier"`             // hcp | external
+	Tier            string    `json:"tier"`             // hfcp | external
 	Features        []string  `json:"features"`
 	Security        Security  `json:"security"` // the conversation's lock (spec §5.4)
 	Members         []Member  `json:"members"`
@@ -155,7 +155,7 @@ type Message struct {
 	Deleted   bool                `json:"deleted"`
 	Reactions map[string][]string `json:"reactions,omitempty"`
 	Txn       string              `json:"txn,omitempty"`  // only on the viewer's own messages, to match pending sends
-	Call      *Call               `json:"call,omitempty"` // hcp.call log entries: the call as it ended
+	Call      *Call               `json:"call,omitempty"` // hfcp.call log entries: the call as it ended
 	// Bots profile (spec §11.6, §11.7): a bot message's buttons, the
 	// interaction a bot's answer answers, and private (never stored) answers.
 	Actions     []Action        `json:"actions,omitempty"`
@@ -165,7 +165,7 @@ type Message struct {
 	Voicemail   *Voicemail      `json:"voicemail,omitempty"`
 	// Transcript: what was said in it, once this server has written it down.
 	Transcript *Transcript `json:"transcript,omitempty"`
-	// Recording: what an hcp.recording message is a recording of. Files is
+	// Recording: what an hfcp.recording message is a recording of. Files is
 	// empty for viewers who weren't in that call.
 	Recording *RecordingRef `json:"recording,omitempty"`
 	// List is a msg.list (lists.go).
@@ -282,8 +282,8 @@ func (in *SendInput) Validate() error {
 		return herr.BadRequestf("txn is required (1-128 bytes)")
 	}
 	switch {
-	case strings.HasPrefix(in.Type, "hcp."):
-		return herr.BadRequestf("message types starting with hcp. are written by the server")
+	case strings.HasPrefix(in.Type, "hfcp."):
+		return herr.BadRequestf("message types starting with hfcp. are written by the server")
 	case in.Type == "msg.text":
 		if in.Body == nil || strings.TrimSpace(in.Body.Text) == "" {
 			return herr.BadRequestf("msg.text needs body.text")

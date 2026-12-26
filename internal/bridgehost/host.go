@@ -17,10 +17,10 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/safe"
+	"homewren/internal/safe"
 )
 
-// Want is a bridge hcpd wants running in the worker.
+// Want is a bridge homewren wants running in the worker.
 type Want struct {
 	Bridge  string
 	Owner   string
@@ -29,7 +29,7 @@ type Want struct {
 	Account *Account // nil: not logged in, so nothing runs
 }
 
-// Source is hcpd's side: which bridges should run, their tokens, and what
+// Source is homewren's side: which bridges should run, their tokens, and what
 // to do with what the worker reports.
 type Source interface {
 	// Wants lists the network's bridges that should run now: built in,
@@ -44,10 +44,10 @@ type Source interface {
 // Config configures a Host.
 type Config struct {
 	Net    string
-	Exe    string   // hcpd's own binary (os.Executable)
+	Exe    string   // homewren's own binary (os.Executable)
 	Args   []string // default: bridge-worker <net>
 	Env    []string // extra environment (tests)
-	Socket string   // hcpd's private API socket
+	Socket string   // homewren's private API socket
 	DB     func(ctx context.Context) (DBAccess, error)
 	// AccountDB prepares one bridge's own part of the worker's database
 	// before the worker starts it or logs it in (PrepareAccount).
@@ -139,7 +139,7 @@ func New(cfg Config, src Source) *Host {
 		running: map[string]Want{}, tokens: map[string]string{}, states: map[string][2]string{}, pending: map[string]chan *Msg{}}
 }
 
-// Kick asks the host to compare what runs with what hcpd wants.
+// Kick asks the host to compare what runs with what homewren wants.
 func (h *Host) Kick() {
 	select {
 	case h.kick <- struct{}{}:
@@ -235,7 +235,7 @@ func (h *Host) Run(ctx context.Context) {
 			h.crashes = h.crashes[1:]
 		}
 		if len(h.crashes) >= h.cfg.CrashMax {
-			h.setState(WorkerPaused, fmt.Sprintf("The %s worker stopped unexpectedly %d times in %s, so it is paused. Check hcpd's log, then restart it in Settings › Bridges.",
+			h.setState(WorkerPaused, fmt.Sprintf("The %s worker stopped unexpectedly %d times in %s, so it is paused. Check homewren's log, then restart it in Settings › Bridges.",
 				h.cfg.Net, len(h.crashes), h.cfg.CrashWindow))
 			h.log.Error("bridge worker in a crash loop; paused until an admin restarts it", "crashes", len(h.crashes))
 			for id := range h.states {
@@ -284,7 +284,7 @@ func (h *Host) runOnce(ctx context.Context) (clean bool) {
 	if acc.Restricted {
 		h.log.Info("bridge worker uses its own database role", "role", acc.Role)
 	} else {
-		h.log.Warn("bridge worker uses hcpd's database user", "why", acc.Reason)
+		h.log.Warn("bridge worker uses homewren's database user", "why", acc.Reason)
 	}
 	cmd := exec.Command(h.cfg.Exe, h.cfg.Args...)
 	cmd.Env = h.env()
@@ -442,7 +442,7 @@ func (h *Host) runOnce(ctx context.Context) (clean bool) {
 }
 
 func (h *Host) env() []string {
-	env := []string{"GOMEMLIMIT=" + h.cfg.MemLimit, "HCPD_BRIDGE_WORKER=1"}
+	env := []string{"GOMEMLIMIT=" + h.cfg.MemLimit, "HOMEWREN_BRIDGE_WORKER=1"}
 	for _, k := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR", "TZ", "GODEBUG"} {
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)
@@ -470,7 +470,7 @@ func (h *Host) handle(m *Msg) {
 		if again {
 			// A login, logout or forget that failed, or whose caller stopped
 			// waiting, may have stopped the bridge: what runs is no longer
-			// known, so start it again if hcpd still wants it. The worker
+			// known, so start it again if homewren still wants it. The worker
 			// ignores a start it doesn't need.
 			delete(h.running, m.Bridge)
 		}
@@ -489,7 +489,7 @@ func (h *Host) handle(m *Msg) {
 	}
 }
 
-// reconcile starts the bridges hcpd wants and stops the others.
+// reconcile starts the bridges homewren wants and stops the others.
 func (h *Host) reconcile(ctx context.Context, conn *Conn) {
 	wants, err := h.src.Wants(ctx, h.cfg.Net)
 	if err != nil {
@@ -531,7 +531,7 @@ func (h *Host) reconcile(ctx context.Context, conn *Conn) {
 		if err != nil {
 			h.log.Warn("starting a built-in bridge failed; trying again", "bridge", w.Bridge, "err", err)
 			h.mu.Lock()
-			h.states[w.Bridge] = [2]string{"error", "hcpd couldn't start this bridge and keeps trying. An admin can see why in its log."}
+			h.states[w.Bridge] = [2]string{"error", "homewren couldn't start this bridge and keeps trying. An admin can see why in its log."}
 			h.mu.Unlock()
 			continue // the next round tries again
 		}

@@ -2,11 +2,11 @@
 
 // Package localaccess makes the server reachable at home without the
 // internet (spec §4.1): which LAN and VPN addresses it has, and the
-// certificate hcpd serves on its own local TLS listener.
+// certificate homewren serves on its own local TLS listener.
 //
 // Two kinds of address, both optional:
 //
-//   - pinned: hcpd listens there itself (HCP_LOCAL_LISTEN) with its own
+//   - pinned: homewren listens there itself (HOMEWREN_LOCAL_LISTEN) with its own
 //     certificate, normally self-signed. Clients trust it only by its public
 //     key, learned over a connection they already trust or checked through the
 //     server's long-term key. The key never changes on its own: when the
@@ -14,7 +14,7 @@
 //     keep working. It names no address: anyone who connects can read a
 //     certificate.
 //   - public_cert: the reverse proxy's normal certificate, reached at a local
-//     IP address (HCP_LOCAL_PROXY).
+//     IP address (HOMEWREN_LOCAL_PROXY).
 //
 // Nothing here is ever published without a token: the addresses describe the
 // inside of someone's home.
@@ -44,9 +44,9 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/thirdparty"
-	"hcpd/internal/tlsbind"
-	"hcpd/internal/tlscert"
+	"homewren/internal/thirdparty"
+	"homewren/internal/tlsbind"
+	"homewren/internal/tlscert"
 )
 
 // Kinds of address.
@@ -72,11 +72,11 @@ type Address struct {
 
 // Config is what the operator set.
 type Config struct {
-	Listen    string   // HCP_LOCAL_LISTEN: host:port of hcpd's local TLS listener; "" = off
-	URLs      []string // HCP_LOCAL_URLS: origins to hand out for it; empty = this machine's LAN and VPN addresses
-	Cert, Key string   // HCP_LOCAL_CERT, HCP_LOCAL_KEY: the operator's own files; empty = made in Dir
-	Proxy     []string // HCP_LOCAL_PROXY: ip:port where the public name's own proxy answers; "auto" = every LAN and VPN address
-	OwnVPN    bool     // HCP_LOCAL_VPN=own: 100.64.0.0/10 addresses are on a VPN of the operator's own
+	Listen    string   // HOMEWREN_LOCAL_LISTEN: host:port of homewren's local TLS listener; "" = off
+	URLs      []string // HOMEWREN_LOCAL_URLS: origins to hand out for it; empty = this machine's LAN and VPN addresses
+	Cert, Key string   // HOMEWREN_LOCAL_CERT, HOMEWREN_LOCAL_KEY: the operator's own files; empty = made in Dir
+	Proxy     []string // HOMEWREN_LOCAL_PROXY: ip:port where the public name's own proxy answers; "auto" = every LAN and VPN address
+	OwnVPN    bool     // HOMEWREN_LOCAL_VPN=own: 100.64.0.0/10 addresses are on a VPN of the operator's own
 	PublicURL string
 	Dir       string // where the made certificate and key are kept
 	// Interfaces lists this machine's addresses (tests replace it).
@@ -111,7 +111,7 @@ const (
 // battery clock starts in the past until it reaches a time server.
 var released = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
-// New checks cfg and, when hcpd is to listen, loads or makes the certificate.
+// New checks cfg and, when homewren is to listen, loads or makes the certificate.
 func New(cfg Config) (*Access, error) {
 	if cfg.Interfaces == nil {
 		cfg.Interfaces = Interfaces
@@ -161,7 +161,7 @@ func (a *Access) load() error {
 		}
 		ek, ok := k.(*ecdsa.PrivateKey)
 		if !ok {
-			return fmt.Errorf("%s: not an ECDSA key (use HCP_LOCAL_CERT and HCP_LOCAL_KEY for your own)", a.keyFile())
+			return fmt.Errorf("%s: not an ECDSA key (use HOMEWREN_LOCAL_CERT and HOMEWREN_LOCAL_KEY for your own)", a.keyFile())
 		}
 		a.key = ek
 	case errors.Is(err, os.ErrNotExist):
@@ -236,7 +236,7 @@ func (a *Access) refresh() error {
 	// addresses describe the inside of someone's home. Phones go by the key,
 	// and a browser asks the person either way.
 	t := &x509.Certificate{
-		SerialNumber: serial, Subject: pkix.Name{CommonName: "HCP local access"},
+		SerialNumber: serial, Subject: pkix.Name{CommonName: "HFCP local access"},
 		NotBefore: now.Add(-24 * time.Hour), NotAfter: now.Add(validity),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true, IsCA: false, // it can vouch for nothing but itself
@@ -293,14 +293,14 @@ func (a *Access) noteKey(c *tls.Certificate) {
 	}
 	pin := tlsbind.SPKI(leaf)
 	if a.ownPin != "" && a.ownPin != pin {
-		log.Print("WARNING: HCP_LOCAL_CERT has a new key. The phone app checks the server's own key again and goes on; other apps may stay away from the local address until they have connected at the public one, and browsers must accept the certificate again. Renew with the same key to avoid this (certbot: --reuse-key)")
+		log.Print("WARNING: HOMEWREN_LOCAL_CERT has a new key. The phone app checks the server's own key again and goes on; other apps may stay away from the local address until they have connected at the public one, and browsers must accept the certificate again. Renew with the same key to avoid this (certbot: --reuse-key)")
 	}
 	a.ownPin = pin
 }
 
 // Listener passes on only connections made to a local address people are
 // told about: the port is usually open on every interface, a public IPv6
-// address included, and nobody there needs to learn that this is an HCP
+// address included, and nobody there needs to learn that this is an HFCP
 // server. The rest are closed before TLS says anything.
 func (a *Access) Listener(ln net.Listener) net.Listener { return localOnly{ln, a} }
 
@@ -321,7 +321,7 @@ func (l localOnly) Accept() (net.Conn, error) {
 		}
 		c.Close()
 		l.a.refused.Do(func() {
-			log.Printf("local access: closing connections to %s, which isn't one of this server's local addresses. If it should be one, name it in HCP_LOCAL_URLS", c.LocalAddr())
+			log.Printf("local access: closing connections to %s, which isn't one of this server's local addresses. If it should be one, name it in HOMEWREN_LOCAL_URLS", c.LocalAddr())
 		})
 	}
 }
@@ -356,7 +356,7 @@ func (a *Access) serves(ip netip.Addr) bool {
 	return elsewhere && (ip.IsPrivate() || ip.IsLinkLocalUnicast() || cgnat.Contains(ip))
 }
 
-// Listens reports whether hcpd serves local TLS itself.
+// Listens reports whether homewren serves local TLS itself.
 func (a *Access) Listens() bool { return a != nil && a.cfg.Listen != "" }
 
 // TLSConfig is for the local listener: TLS 1.3 only, as everywhere.
@@ -416,7 +416,7 @@ func (a *Access) Addresses() []Address {
 // via is whose VPN a host is on, as far as this machine can tell: a name on
 // the third-party list (box.tail1234.ts.net), or the interface with that
 // address. An address in the range Tailscale shares with others that is on no
-// interface here (hcpd in a container) is unknown, unless the operator said
+// interface here (homewren in a container) is unknown, unless the operator said
 // that the VPN is their own.
 func (a *Access) via(host string) (company string, unknown bool) {
 	ip, err := netip.ParseAddr(host)
@@ -541,7 +541,7 @@ func (a *Access) PublicPorts() []string {
 }
 
 // ParseOrigin reads an address as the operator writes it for the local
-// listener ("192.168.1.10", "hcp.lan:8443", "https://hcp.lan:8443") into an
+// listener ("192.168.1.10", "homewren.lan:8443", "https://homewren.lan:8443") into an
 // origin; a missing port is defPort.
 func ParseOrigin(s, defPort string) (string, error) {
 	raw := s

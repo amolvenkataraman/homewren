@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/api"
+	"homewren/internal/api"
 )
 
 // Fix-soon (timeouts): a request body that trickles in is cut off after the

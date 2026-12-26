@@ -12,7 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // bigChat fills a chat with n messages of about 128 KB each.

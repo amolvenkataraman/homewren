@@ -7,7 +7,7 @@ import { alwaysReachable, approvalText, callsStop, clock, logText, orList, quiet
 
 const heidi = { addr: 'heidi', display_name: 'Heidi' }
 const grace = { addr: 'grace', display_name: 'Grace' }
-const dave = { addr: 'dave@d.example', display_name: 'Dave', network: 'hcp' }
+const dave = { addr: 'dave@d.example', display_name: 'Dave', network: 'hfcp' }
 const child = (extra: Partial<Child> = {}): Child => ({
   ...grace,
   stage: 'approved',
@@ -57,7 +57,7 @@ test('calls: everyone, people close to the child, or nobody; guardians and trust
         { addr: 'coach@x.example', display_name: 'Coach', state: 'approved', trusted: true },
       ],
     })
-  const at = (addr: string, network = 'hcp') => ({ addr, network })
+  const at = (addr: string, network = 'hfcp') => ({ addr, network })
   const home = [{ addr: 'heidi@a.example' }, { addr: 'frank' }]
   assert.equal(callsStop(null, [at(dave.addr)]), false)
   assert.equal(callsStop(kid('everyone'), [at(dave.addr)]), false)

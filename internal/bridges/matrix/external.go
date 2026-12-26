@@ -2,9 +2,9 @@
 
 package matrix
 
-// External mode (`hcpd bridge matrix`): the same bridge, run on its own as
-// an ordinary §10 bridge against any HCP server, with its own database,
-// key file and token. hcpd's built-in worker is the usual way; this keeps
+// External mode (`homewren bridge matrix`): the same bridge, run on its own as
+// an ordinary §10 bridge against any HFCP server, with its own database,
+// key file and token. homewren's built-in worker is the usual way; this keeps
 // the bridge usable where it isn't.
 
 import (
@@ -20,15 +20,15 @@ import (
 	"strings"
 	"time"
 
-	"hcpd/internal/bridgehost"
-	"hcpd/internal/bridges/hcp"
-	"hcpd/internal/bridges/matrix/mxid"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/bridgehost"
+	"homewren/internal/bridges/hfcp"
+	"homewren/internal/bridges/matrix/mxid"
+	"homewren/internal/thirdparty"
 )
 
 // ExternalConfig configures RunExternal.
 type ExternalConfig struct {
-	HCPURL      string // the HCP server, without /v1
+	HFCPURL     string // the HFCP server, without /v1
 	Token       string // the bridge token
 	DB          *DB
 	Sealer      *bridgehost.Sealer
@@ -52,10 +52,10 @@ type externalAccount struct {
 
 // RunExternal logs in or runs the external bridge.
 func RunExternal(ctx context.Context, cfg ExternalConfig) error {
-	h := hcp.New(cfg.HCPURL+"/v1", cfg.Token, &http.Client{Transport: thirdparty.Transport(&http.Transport{Proxy: nil}), Timeout: 2 * time.Minute})
+	h := hfcp.New(cfg.HFCPURL+"/v1", cfg.Token, &http.Client{Transport: thirdparty.Transport(&http.Transport{Proxy: nil}), Timeout: 2 * time.Minute})
 	self, err := h.Self(ctx)
 	if err != nil {
-		return fmt.Errorf("hcp: %w", err)
+		return fmt.Errorf("hfcp: %w", err)
 	}
 	scope := bridgehost.Scope{AllowRefused: self.AllowRefused}
 	for _, r := range self.Reaches {
@@ -65,7 +65,7 @@ func RunExternal(ctx context.Context, cfg ExternalConfig) error {
 	if err := cfg.DB.CreateAccount(ctx, self.ID); err != nil {
 		return err
 	}
-	st, err := OpenStore(ctx, cfg.DB.Main, self.ID, hcp.Bare(self.Owner))
+	st, err := OpenStore(ctx, cfg.DB.Main, self.ID, hfcp.Bare(self.Owner))
 	if err != nil {
 		return err
 	}
@@ -82,7 +82,7 @@ func RunExternal(ctx context.Context, cfg ExternalConfig) error {
 	}
 	raw, err := os.ReadFile(cfg.AccountFile)
 	if err != nil {
-		return fmt.Errorf("not logged in (%w): run hcpd bridge matrix login first", err)
+		return fmt.Errorf("not logged in (%w): run homewren bridge matrix login first", err)
 	}
 	var ea externalAccount
 	if err := json.Unmarshal(raw, &ea); err != nil {

@@ -267,7 +267,7 @@ function MessageList({
     const sep = !prev || t - pt > SEPARATOR_GAP
     if (sep && m.ts?.recv) rows.push({ kind: 'sep', key: `sep-${m.id}`, label: fmtSeparator(m.ts.recv) })
     // Call-log rows stand alone; they never join a run of bubbles.
-    const sameRun = !sep && !!prev && sameAddr(prev.from.addr, m.from.addr) && t - pt < RUN_GAP && m.type !== 'hcp.call' && prev.type !== 'hcp.call'
+    const sameRun = !sep && !!prev && sameAddr(prev.from.addr, m.from.addr) && t - pt < RUN_GAP && m.type !== 'hfcp.call' && prev.type !== 'hfcp.call'
     const mine = isMe(m.from.addr)
     const seenNames = m.persist !== false ? seenAt.get(m.n) : undefined
     const seen = seenNames ? (isGroup ? `Seen by ${seenNames.join(', ')}` : 'Seen') : ''
@@ -433,8 +433,8 @@ function MessageList({
     }
     // Opened again after looking at an old part of it: back to the present.
     if (!on()) loadLatest(convId).catch(showError)
-    window.addEventListener('hcp:jump', on)
-    return () => window.removeEventListener('hcp:jump', on)
+    window.addEventListener('homewren:jump', on)
+    return () => window.removeEventListener('homewren:jump', on)
   }, [convId, jumpTo])
 
   // ---- actions ----
@@ -511,7 +511,7 @@ function MessageList({
             )
           if (r.kind === 'pending') return <PendingRow key={r.key} p={r.p} first={r.first} last={r.last} tone={tone} onAction={onPending} />
           const m = r.m
-          if (m.type === 'hcp.call') return <CallLogRow key={r.key} m={m} />
+          if (m.type === 'hfcp.call') return <CallLogRow key={r.key} m={m} />
           const quoted = m.reply_to ? findMsg(e, m.reply_to) || null : null
           // Not loaded: fetched with GET /messages/{id}; 404 means we can't see it.
           const qs = m.reply_to && !quoted && !m.deleted ? quoteState(e, m.reply_to) : 'ok'

@@ -13,7 +13,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
-	"hcpd/migrations"
+	"homewren/migrations"
 )
 
 // testDB gives a test its own schema with the bridge's tables (migration

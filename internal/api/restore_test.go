@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // Restoring a server from a backup (spec §8, §12.5): nobody may silently
@@ -22,7 +22,7 @@ func dumpDB(t *testing.T, e *env) string {
 	if _, err := exec.LookPath("pg_dump"); err != nil {
 		t.Skip("no pg_dump")
 	}
-	p := filepath.Join(t.TempDir(), "hcpd.dump")
+	p := filepath.Join(t.TempDir(), "homewren.dump")
 	if out, err := exec.Command("pg_dump", "-Fc", "-f", p, e.cfg.DatabaseURL).CombinedOutput(); err != nil {
 		if strings.Contains(string(out), "version mismatch") {
 			t.Skip(string(out))
@@ -33,7 +33,7 @@ func dumpDB(t *testing.T, e *env) string {
 }
 
 // restoreDB puts a dump back with the plain Postgres tool, then does what
-// hcpd does at start.
+// homewren does at start.
 func restoreDB(t *testing.T, e *env, p string) {
 	t.Helper()
 	if out, err := exec.Command("pg_restore", "--clean", "--if-exists", "--single-transaction", "-d", e.cfg.DatabaseURL, p).CombinedOutput(); err != nil {
@@ -43,7 +43,7 @@ func restoreDB(t *testing.T, e *env, p string) {
 	started(t, e, true)
 }
 
-// started is hcpd's own check at start; restored is what it should find.
+// started is homewren's own check at start; restored is what it should find.
 func started(t *testing.T, e *env, restored bool) {
 	t.Helper()
 	got, err := store.CheckRestored(context.Background(), e.pool)
@@ -163,8 +163,8 @@ func TestRestoreFederation(t *testing.T) {
 	}
 }
 
-// A restore hcpd can't see (a disk snapshot): both admins are told, instead
-// of silence, and hcpd new-history repairs it.
+// A restore homewren can't see (a disk snapshot): both admins are told, instead
+// of silence, and homewren new-history repairs it.
 func TestRestoreUnseen(t *testing.T) {
 	a, b, alice, bob := fedPair(t)
 	g := sharedGroup(t, alice, bob)

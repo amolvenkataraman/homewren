@@ -8,7 +8,7 @@ import { FEATURES, has, isExternal, memberNetwork, missing, networkLabel, networ
 
 const member = (addr: string, extra: Record<string, unknown> = {}) => ({ addr, display_name: addr, role: 'member', read_n: 0, ...extra }) as any
 
-test('absent fields: an older server means an HCP chat with every feature', () => {
+test('absent fields: an older server means an HFCP chat with every feature', () => {
   const c = { id: 'c_1', members: [] } as any
   assert.equal(isExternal(c), false)
   for (const f of FEATURES) assert.equal(has(c, f), true)
@@ -47,14 +47,14 @@ test('a store entry works like its conversation', () => {
 })
 
 test('tier is only what the server says', () => {
-  assert.equal(isExternal({ tier: 'hcp' } as any), false)
+  assert.equal(isExternal({ tier: 'hfcp' } as any), false)
   assert.equal(isExternal({ tier: 'external' } as any), true)
-  // A member's network alone doesn't make it external, and HCP chats name no networks.
+  // A member's network alone doesn't make it external, and HFCP chats name no networks.
   assert.deepEqual(networks({ members: [member('sam@jabber.org', { network: 'xmpp' })] } as any), [])
 })
 
 test('networks: member.network first, then bridges, then origins, then "another network"', () => {
-  const xmpp = { tier: 'external', members: [member('asha'), member('sam@jabber.org', { network: 'xmpp' }), member('kai@chat.example', { network: 'hcp' })] } as any
+  const xmpp = { tier: 'external', members: [member('asha'), member('sam@jabber.org', { network: 'xmpp' }), member('kai@chat.example', { network: 'hfcp' })] } as any
   assert.equal(memberNetwork(xmpp, xmpp.members[0]), null)
   assert.equal(memberNetwork(xmpp, xmpp.members[2]), null)
   assert.equal(networkSummary(networks(xmpp)), 'XMPP · jabber.org')
@@ -83,7 +83,7 @@ test('network labels', () => {
 })
 
 test('missing() counts only what your own server offers', () => {
-  const c = { tier: 'hcp', features: ['edit', 'delete', 'reactions', 'replies', 'read', 'files', 'shared_history', 'ephemeral'] } as any
+  const c = { tier: 'hfcp', features: ['edit', 'delete', 'reactions', 'replies', 'read', 'files', 'shared_history', 'ephemeral'] } as any
   // A server without calls or bots: a local chat lacks nothing.
   assert.deepEqual(missing(c, ['edit', 'delete', 'reactions', 'replies', 'read', 'files', 'shared_history', 'ephemeral', 'search']), [])
   // Without discovery features (older server), everything the app knows counts.

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/safe"
+	"homewren/internal/safe"
 )
 
 // room is one call's sessions and what they publish.
@@ -215,7 +215,7 @@ func (r *room) rosterChanged() {
 	}
 }
 
-// presence tells hcpd who's connected (from the participant's goroutine).
+// presence tells homewren who's connected (from the participant's goroutine).
 func (r *room) presence() {
 	r.presMu.Lock()
 	defer r.presMu.Unlock()

@@ -13,8 +13,8 @@ import (
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/id"
 
-	"hcpd/internal/bridges/hcp"
-	"hcpd/internal/bridges/matrix/mxid"
+	"homewren/internal/bridges/hfcp"
+	"homewren/internal/bridges/matrix/mxid"
 )
 
 // This file handles what comes from the owner alone: "matrix/<target>" typed
@@ -24,8 +24,8 @@ import (
 // onOpen answers a bridge.open: the owner typed matrix/<target> in New chat.
 // A Matrix user ID opens (or reuses) a DM with them; rooms are refused with
 // a message. Callers hold g.mu.
-func (g *Gateway) onOpen(ctx context.Context, ev hcp.Event) error {
-	var od hcp.OpenData
+func (g *Gateway) onOpen(ctx context.Context, ev hfcp.Event) error {
+	var od hfcp.OpenData
 	if err := json.Unmarshal(ev.Data, &od); err != nil {
 		return err
 	}
@@ -39,8 +39,8 @@ func (g *Gateway) onOpen(ctx context.Context, ev hcp.Event) error {
 	if code != "" {
 		g.log.Info("couldn't open a Matrix chat", "target", od.Target, "code", code, "reason", msg)
 	}
-	err := g.hcp.AnswerOpen(ctx, od.ID, conv, code, msg)
-	if hcp.IsCode(err, "not_found") {
+	err := g.hfcp.AnswerOpen(ctx, od.ID, conv, code, msg)
+	if hfcp.IsCode(err, "not_found") {
 		return nil // expired meanwhile
 	}
 	return err
@@ -54,7 +54,7 @@ func (g *Gateway) open(ctx context.Context, openID, target string) (conv, code, 
 		return "", "bad_request", err.Error()
 	}
 	if kind != mxid.TargetUser {
-		return "", "bridge.not_allowed", "Opening Matrix rooms from HCP isn't supported yet. Ask someone in " + ident +
+		return "", "bridge.not_allowed", "Opening Matrix rooms from HFCP isn't supported yet. Ask someone in " + ident +
 			" to invite your Matrix account, or type a person's Matrix ID, such as bob:matrix.org."
 	}
 	a := g.ownerAcct()
@@ -83,7 +83,7 @@ func (g *Gateway) open(ctx context.Context, openID, target string) (conv, code, 
 	switch {
 	case err == nil:
 		return conv, "", ""
-	case hcp.IsCode(err, "reach.denied"):
+	case hfcp.IsCode(err, "reach.denied"):
 		return "", "reach.denied", "Your contact rules don't allow this chat."
 	case errors.Is(err, mautrix.MNotFound):
 		return "", "bridge.not_found", "There's no Matrix user " + ident + "."
@@ -93,7 +93,7 @@ func (g *Gateway) open(ctx context.Context, openID, target string) (conv, code, 
 	return "", "bridge.not_allowed", "Matrix refused to start the chat (" + err.Error() + ")."
 }
 
-// unreachable reports whether a Matrix error means the homeserver (or hcpd)
+// unreachable reports whether a Matrix error means the homeserver (or homewren)
 // couldn't be reached or failed, rather than refusing.
 func unreachable(err error) bool {
 	var me mautrix.HTTPError
@@ -108,12 +108,12 @@ func unreachable(err error) bool {
 // commands; anything else is ignored. Logging in never happens in chat
 // (review finding 5): a password typed there would be stored as a message.
 // Callers hold g.mu.
-func (g *Gateway) onOwnerChat(ctx context.Context, ev hcp.Event) error {
-	var m hcp.Message
+func (g *Gateway) onOwnerChat(ctx context.Context, ev hfcp.Event) error {
+	var m hfcp.Message
 	if err := json.Unmarshal(ev.Data, &m); err != nil {
 		return err
 	}
-	if hcp.Bare(m.From.Addr) != g.Owner() || m.Body == nil || m.Deleted || m.Origin != nil || m.Txn != "" {
+	if hfcp.Bare(m.From.Addr) != g.Owner() || m.Body == nil || m.Deleted || m.Origin != nil || m.Txn != "" {
 		return nil
 	}
 	if device := g.st.BridgeDevice(); device != "" && m.From.Device == device {
@@ -137,7 +137,7 @@ func (g *Gateway) onOwnerChat(ctx context.Context, ev hcp.Event) error {
 	if reply == "" {
 		return nil
 	}
-	if _, err := g.hcp.Send(ctx, ev.Conv, "", hcp.SendRequest{Txn: "cmd." + m.ID, Type: "msg.text", Body: &hcp.Body{Text: reply}}); err != nil {
+	if _, err := g.hfcp.Send(ctx, ev.Conv, "", hfcp.SendRequest{Txn: "cmd." + m.ID, Type: "msg.text", Body: &hfcp.Body{Text: reply}}); err != nil {
 		g.log.Warn("answering the owner failed", "err", err)
 	}
 	return nil
@@ -152,7 +152,7 @@ func (g *Gateway) isBotChat(ctx context.Context, conv string) (bool, error) {
 	if known {
 		return ok, nil
 	}
-	c, err := g.hcp.GetConversation(ctx, conv)
+	c, err := g.hfcp.GetConversation(ctx, conv)
 	if err != nil {
 		if transient(err) {
 			return false, err
@@ -162,7 +162,7 @@ func (g *Gateway) isBotChat(ctx context.Context, conv string) (bool, error) {
 	ok = false
 	if c.Type == "direct" {
 		for _, mem := range c.Members {
-			if hcp.Bare(mem.Addr) == g.bot() {
+			if hfcp.Bare(mem.Addr) == g.bot() {
 				ok = true
 			}
 		}
@@ -178,7 +178,7 @@ func (g *Gateway) isBotChat(ctx context.Context, conv string) (bool, error) {
 func (g *Gateway) tellOwner(ctx context.Context, text string) error {
 	conv := g.st.OwnerDM()
 	if conv == "" {
-		c, err := g.hcp.CreateDirect(ctx, g.Owner())
+		c, err := g.hfcp.CreateDirect(ctx, g.Owner())
 		if err != nil {
 			return err
 		}
@@ -187,14 +187,14 @@ func (g *Gateway) tellOwner(ctx context.Context, text string) error {
 			return err
 		}
 	}
-	_, err := g.hcp.Send(ctx, conv, "", hcp.SendRequest{Txn: "note." + shortHash(text, time.Now().Format("2006-01-02T15")), Type: "msg.text", Body: &hcp.Body{Text: text}})
+	_, err := g.hfcp.Send(ctx, conv, "", hfcp.SendRequest{Txn: "note." + shortHash(text, time.Now().Format("2006-01-02T15")), Type: "msg.text", Body: &hfcp.Body{Text: text}})
 	return err
 }
 
 const helpText = `Commands:
 • status: what the bridge is logged in as
 
-To log in, log out or change the Matrix account, use Settings › Bridges in the HCP app: never type a password here.
+To log in, log out or change the Matrix account, use Settings › Bridges in the HFCP app: never type a password here.
 
 To chat with someone on Matrix, type matrix/ and their Matrix ID in New chat, such as matrix/bob:matrix.org. Other people you add to your Matrix group chats are sent through your account, with their name in front.`
 
@@ -209,7 +209,7 @@ func (g *Gateway) command(ctx context.Context, text string) string {
 	case "status":
 		return g.statusText()
 	case "login", "logout":
-		return "Logging in and out is in Settings › Bridges in the HCP app, so no password is ever sent as a message. If you typed a password here, delete that message now."
+		return "Logging in and out is in Settings › Bridges in the HFCP app, so no password is ever sent as a message. If you typed a password here, delete that message now."
 	}
 	return "I don't know “" + word + "”. Send help for the commands."
 }

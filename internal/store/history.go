@@ -18,7 +18,7 @@ import (
 // remembered: a position inside it comes from the lost history.
 
 // numberJump is how far message numbers jump in conversations with people on
-// other HCP servers: their replicas still hold the lost messages under the
+// other HFCP servers: their replicas still hold the lost messages under the
 // numbers that came next.
 const numberJump = 1 << 20
 
@@ -28,9 +28,9 @@ const thisDatabase = `SELECT (SELECT system_identifier FROM pg_control_system())
 	(SELECT oid FROM pg_database WHERE datname = current_database())::text || '/' || 'event_history'::regclass::oid::text`
 
 // CheckRestored starts a new history if this database was restored from a
-// dump since hcpd last ran on it, and reports whether it did. Run it at
+// dump since homewren last ran on it, and reports whether it did. Run it at
 // start, after Migrate and before anything is served. A copied data folder
-// or disk snapshot looks unchanged from inside: use NewHistory (hcpd
+// or disk snapshot looks unchanged from inside: use NewHistory (homewren
 // new-history) after one of those.
 func CheckRestored(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
 	restored := false
@@ -76,7 +76,7 @@ func NewHistory(ctx context.Context, pool *pgxpool.Pool) error {
 func newHistory(ctx context.Context, tx pgx.Tx) error {
 	// Conversation rows before event_seq (lock order).
 	if _, err := tx.Exec(ctx, `UPDATE conversations c SET last_n = last_n + $1 WHERE host IS NULL AND EXISTS (
-		SELECT 1 FROM members mb JOIN users u ON u.id = mb.user_id WHERE mb.conv_id = c.id AND u.network = $2)`, numberJump, NetworkHCP); err != nil {
+		SELECT 1 FROM members mb JOIN users u ON u.id = mb.user_id WHERE mb.conv_id = c.id AND u.network = $2)`, numberJump, NetworkHFCP); err != nil {
 		return err
 	}
 	// What was due since the backup may have been sent then: its author decides.
@@ -99,7 +99,7 @@ type Position int
 const (
 	PositionOK    Position = iota
 	PositionLost           // from a history a restore replaced
-	PositionAhead          // past the latest event: restored, but nobody told hcpd
+	PositionAhead          // past the latest event: restored, but nobody told homewren
 )
 
 // PositionOf checks a client's or peer's position; cur is the latest seq.

@@ -16,7 +16,7 @@ package matrix
 //
 // Two schemas per bridge, so a new login builds its device's keys in the
 // one the current device doesn't use, and a failed login changes nothing.
-// hcpd creates them (bridgehost.PrepareAccount): the worker's role may not
+// homewren creates them (bridgehost.PrepareAccount): the worker's role may not
 // create schemas, only use its own. The device whose keys a schema holds is
 // in its crypto_account table. Deleting an account's encryption drops it all.
 //
@@ -36,7 +36,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"hcpd/internal/bridgehost"
+	"homewren/internal/bridgehost"
 )
 
 const (
@@ -115,7 +115,7 @@ func (l limited) Connect(ctx context.Context) (driver.Conn, error) {
 	return &limitedConn{Conn: pc, release: release}, nil
 }
 
-// CreateAccount creates a bridge's account schemas where hcpd doesn't do it
+// CreateAccount creates a bridge's account schemas where homewren doesn't do it
 // for a role of less (bridgehost.PrepareAccount): external mode, tests.
 func (d *DB) CreateAccount(ctx context.Context, bridge string) error {
 	for _, s := range bridgehost.AccountSchemas(d.schema, bridge) {

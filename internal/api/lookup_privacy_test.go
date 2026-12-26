@@ -32,7 +32,7 @@ func TestLookupSaysNothingAboutOthers(t *testing.T) {
 	for _, p := range [][2]string{{"discord/1001", "discord/9999"}, {"*discord/alice", "*discord/zoe"}, {"secretbot", "nosuchbot"}} {
 		var got [2][]string
 		for i, a := range p {
-			q := url.QueryEscape("hcp:" + a)
+			q := url.QueryEscape("hfcp:" + a)
 			got[i] = append(got[i], ask(bob, "GET", "/v1/lookup?addr="+q, nil, a),
 				ask(bob, "GET", "/v1/lookup?addr="+url.QueryEscape(a), nil, a),
 				ask(bob, "DELETE", "/v1/conversations/"+g.ID+"/members/"+url.PathEscape(a), nil, a))
@@ -54,7 +54,7 @@ func TestLookupSaysNothingAboutOthers(t *testing.T) {
 	// Everyone who may be found is found.
 	for c, addrs := range map[*client][]string{bob: {"alice", "carol", "openbot"}, alice: {"discord/1001", "*discord/alice", "secretbot", "bob"}} {
 		for _, a := range addrs {
-			if st, err := c.call("GET", "/v1/lookup?addr="+url.QueryEscape("hcp:"+a), nil, nil); st != 200 {
+			if st, err := c.call("GET", "/v1/lookup?addr="+url.QueryEscape("hfcp:"+a), nil, nil); st != 200 {
 				t.Errorf("%s looks up %s: %d %+v", c.user.Addr, a, st, err)
 			}
 		}

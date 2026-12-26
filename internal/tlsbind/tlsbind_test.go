@@ -12,7 +12,7 @@ import (
 func TestTextAndSignature(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	s := Statement{V: 1, Host: "Chat.Home.Example", TLS: AtProxy, SPKI: []string{"sha256/b=", "sha256/a="}, Time: 1765700000}
-	want := "HCP-TLS-v1\nchat.home.example\nproxy\n-\nsha256/a=,sha256/b=\n1765700000"
+	want := "HFCP-TLS-v1\nchat.home.example\nproxy\n-\nsha256/a=,sha256/b=\n1765700000"
 	if s.Text() != want {
 		t.Fatalf("text:\n%s\nwant\n%s", s.Text(), want)
 	}
@@ -67,7 +67,7 @@ func TestCheckEdges(t *testing.T) {
 
 // TestSEC2_TLSCheckFailsClosed (M10): with a pinned key, nothing a party in
 // the middle can do to the statement leaves the app "unchecked": a stripped
-// or broken signature, TLS 1.2 where hcpd claims to end TLS itself (it
+// or broken signature, TLS 1.2 where homewren claims to end TLS itself (it
 // speaks only 1.3), a replayed statement (another host, or too old), a
 // "none" statement over TLS, and a proxy statement without pins are all
 // terminated (red).

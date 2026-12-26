@@ -13,11 +13,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"hcpd/internal/fed"
-	"hcpd/internal/herr"
-	"hcpd/internal/safe"
-	"hcpd/internal/sfu"
-	"hcpd/internal/store"
+	"homewren/internal/fed"
+	"homewren/internal/herr"
+	"homewren/internal/safe"
+	"homewren/internal/sfu"
+	"homewren/internal/store"
 )
 
 // Calls between servers (spec §12.11). Apps use only their own server, for
@@ -132,7 +132,7 @@ func (s *Server) callsReach(ctx context.Context, userID, convID string) error {
 	if err != nil {
 		return err
 	}
-	if (c.Tier == "hcp" || len(c.Bridges) == 0) && !slices.Contains(c.Features, store.FeatCalls) {
+	if (c.Tier == "hfcp" || len(c.Bridges) == 0) && !slices.Contains(c.Features, store.FeatCalls) {
 		return herr.BadRequestf("someone in this conversation is on a server that can't take calls")
 	}
 	return nil

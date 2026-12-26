@@ -7,7 +7,7 @@
 //   PLAYWRIGHT=/path/to/node_modules/playwright-core CHROME=/path/to/chrome \
 //   APP=http://127.0.0.1:5173/ SERVER=http://127.0.0.1:18080 node tools/web-panel-check.mjs
 //
-// SERVER is a throwaway hcpd in test mode with open registration (never a
+// SERVER is a throwaway homewren in test mode with open registration (never a
 // real one: the check makes two accounts on it). Exit code 1 on any failure.
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
@@ -102,7 +102,7 @@ for (const width of [1000, 1023, 1024, 1200, 1024, 1023, 900]) {
   }
 }
 await page.evaluate(async (api) => {
-  const s = JSON.parse(localStorage.getItem('hcp.session') || 'null')
+  const s = JSON.parse(localStorage.getItem('homewren.session') || 'null')
   if (s?.token) await fetch(api + '/auth/logout', { method: 'POST', headers: { authorization: 'Bearer ' + s.token } })
 }, API)
 await browser.close()

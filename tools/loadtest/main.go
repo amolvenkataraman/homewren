@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Command loadtest measures what one hcpd can handle: message throughput,
+// Command loadtest measures what one homewren can handle: message throughput,
 // fan-out to open WebSockets, upload and download bandwidth, and the memory
-// cost of idle connections. Run hcpd against a throwaway database with a
-// high HCP_AUTH_BURST, pin it to N cores (taskset + GOMAXPROCS), and pass
+// cost of idle connections. Run homewren against a throwaway database with a
+// high HOMEWREN_AUTH_BURST, pin it to N cores (taskset + GOMAXPROCS), and pass
 // its pid so CPU use can be reported per core:
 //
-//	go run ./tools/loadtest -base https://localhost:18443 -pid <hcpd pid> -dur 15s
+//	go run ./tools/loadtest -base https://localhost:18443 -pid <homewren pid> -dur 15s
 package main
 
 import (
@@ -33,7 +33,7 @@ import (
 
 var (
 	base     = flag.String("base", "https://localhost:18443", "server origin")
-	pid      = flag.Int("pid", 0, "hcpd pid, for CPU and memory figures")
+	pid      = flag.Int("pid", 0, "homewren pid, for CPU and memory figures")
 	dur      = flag.Duration("dur", 15*time.Second, "length of each timed scenario")
 	only     = flag.String("only", "logins,send,fanout,upload,download,idle", "scenarios to run (also bridge-in, bridge-out, bridge-inout, bridge-media, bridge-owners, bridge-mixed, bridge-recovery: see bridges.go)")
 	idleConn = flag.Int("idle", 2000, "WebSockets to open in the idle scenario")
@@ -110,7 +110,7 @@ func send(tok, conv, text string) time.Duration {
 
 // --- measurement helpers ---
 
-// cpuSeconds is hcpd's user+system CPU time so far, from ps (whole seconds
+// cpuSeconds is homewren's user+system CPU time so far, from ps (whole seconds
 // with hundredths where ps gives them).
 func cpuSeconds() float64 {
 	if *pid == 0 {
@@ -140,7 +140,7 @@ type meter struct {
 	peak *atomic.Int64 // KB
 }
 
-// start begins a timed scenario and samples hcpd's RSS four times a second.
+// start begins a timed scenario and samples homewren's RSS four times a second.
 func start() meter {
 	m := meter{time.Now(), cpuSeconds(), make(chan struct{}), new(atomic.Int64)}
 	go func() {
@@ -162,7 +162,7 @@ func start() meter {
 
 var lastPeakMB, lastEndMB float64
 
-// done returns wall seconds and hcpd CPU seconds used, and records peak and current RSS.
+// done returns wall seconds and homewren CPU seconds used, and records peak and current RSS.
 func (m meter) done() (float64, float64) {
 	close(m.stop)
 	lastPeakMB, lastEndMB = float64(m.peak.Load())/1024, rssMB()
@@ -183,7 +183,7 @@ func report(name string, wall, cpu float64, rate float64, unit, extra string) {
 	if cpu > 0 {
 		perCore = fmt.Sprintf("%.0f %s per CPU-second", rate*wall/cpu, unit)
 	}
-	fmt.Printf("RESULT %s %s: %.0f %s/s | hcpd CPU %.0f%% | %s | RAM peak %.0f MB, after %.0f MB | %s\n", *tag, name, rate, unit, 100*cpu/wall, perCore, lastPeakMB, lastEndMB, extra)
+	fmt.Printf("RESULT %s %s: %.0f %s/s | homewren CPU %.0f%% | %s | RAM peak %.0f MB, after %.0f MB | %s\n", *tag, name, rate, unit, 100*cpu/wall, perCore, lastPeakMB, lastEndMB, extra)
 }
 
 // --- scenarios ---
@@ -453,7 +453,7 @@ func idleScenario() {
 	m := start()
 	time.Sleep(10 * time.Second)
 	wall, cpu := m.done()
-	fmt.Printf("RESULT %s idle: %d WebSockets open | hcpd RSS %.0f MB -> %.0f MB (%.1f KB per socket) | idle CPU %.1f%%\n",
+	fmt.Printf("RESULT %s idle: %d WebSockets open | homewren RSS %.0f MB -> %.0f MB (%.1f KB per socket) | idle CPU %.1f%%\n",
 		*tag, open.Load(), rss0, rss1, (rss1-rss0)*1024/float64(open.Load()), 100*cpu/wall)
 }
 
@@ -488,7 +488,7 @@ func loginScenario() {
 
 func main() {
 	flag.Parse()
-	fmt.Printf("RESULT %s baseline: hcpd RSS %.0f MB before the test\n", *tag, rssMB())
+	fmt.Printf("RESULT %s baseline: homewren RSS %.0f MB before the test\n", *tag, rssMB())
 	for _, s := range strings.Split(*only, ",") {
 		switch s {
 		case "send":

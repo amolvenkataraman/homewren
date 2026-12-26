@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/auth"
+	"homewren/internal/auth"
 )
 
 // A sign-in that is still checking the old password when the password changes

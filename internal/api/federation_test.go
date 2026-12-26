@@ -20,10 +20,10 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/api"
-	"hcpd/internal/config"
-	"hcpd/internal/fed"
-	"hcpd/internal/store"
+	"homewren/internal/api"
+	"homewren/internal/config"
+	"homewren/internal/fed"
+	"homewren/internal/store"
 )
 
 // fedServer is a test server with a domain, federation on, and a TLS
@@ -170,7 +170,7 @@ func TestA40FederationPairing(t *testing.T) {
 	adminA, adminB := a.user("root"), b.user("boss")
 
 	var disc map[string]any
-	a.call("GET", "/.well-known/hcp", "", nil, &disc)
+	a.call("GET", "/.well-known/hfcp", "", nil, &disc)
 	fd, _ := disc["federation"].(map[string]any)
 	if fd == nil || !strings.HasPrefix(fd["key"].(string), "ed25519:") || !strings.Contains(fmt.Sprint(disc["profiles"]), "federation") {
 		t.Fatalf("discovery: %v", disc)
@@ -215,7 +215,7 @@ func TestA40FederationPairing(t *testing.T) {
 		t.Fatal(err)
 	}
 	var dc map[string]any
-	c.call("GET", "/.well-known/hcp", "", nil, &dc)
+	c.call("GET", "/.well-known/hfcp", "", nil, &dc)
 	ws := fmt.Sprint(dc["third_party"])
 	if !strings.Contains(ws, "about:peer") || !strings.Contains(ws, "loca.lt") {
 		t.Fatalf("warned peer not reported: %s", ws)
@@ -289,8 +289,8 @@ func TestA41FederationUnpaired(t *testing.T) {
 	// authenticated by the key their domain publishes. Conversations admit
 	// them only when an owner allows any server, and show them as unverified.
 	c, d := newFedServerMode(t, "c.example", "both"), newFedServerMode(t, "d.example", "both")
-	c.disc["d.example"] = d.tls.URL + "/.well-known/hcp"
-	d.disc["c.example"] = c.tls.URL + "/.well-known/hcp"
+	c.disc["d.example"] = d.tls.URL + "/.well-known/hfcp"
+	d.disc["c.example"] = c.tls.URL + "/.well-known/hfcp"
 	adminC, adminD := c.user("chief"), d.user("dean")
 	carol, dave := c.user("carol"), d.user("dave")
 	h := carol.group("Hobby")
@@ -351,11 +351,11 @@ func TestA42FederationGroup(t *testing.T) {
 	if len(g.Members) != 2 || g.Members[1].Addr != "bob@b.example" || g.Members[0].Addr != "alice@a.example" {
 		t.Fatalf("A's members: %+v", g.Members)
 	}
-	if g.Tier != "hcp" || g.FederationPeers != "paired" || g.Security.Level != "secure" || len(g.Security.Parties) != 1 ||
+	if g.Tier != "hfcp" || g.FederationPeers != "paired" || g.Security.Level != "secure" || len(g.Security.Parties) != 1 ||
 		g.Security.Parties[0].Name != "b.example" || g.Security.Parties[0].Kind != "server" || g.Security.Parties[0].Level != "secure" {
 		t.Fatalf("A's tier/security: %+v", g)
 	}
-	if local := alice.group("Local"); local.Security.Level != "local" || local.Tier != "hcp" || len(local.Security.Parties) != 0 ||
+	if local := alice.group("Local"); local.Security.Level != "local" || local.Tier != "hfcp" || len(local.Security.Parties) != 0 ||
 		!strings.Contains(strings.Join(local.Features, ","), "ephemeral") {
 		t.Fatalf("local conversation: %+v", local)
 	}
@@ -397,7 +397,7 @@ func TestA42FederationGroup(t *testing.T) {
 	if err := b.st.SetFedPeerInfo(context.Background(), "a.example", "0.0", []string{"edit", "read", "teleport"}); err != nil {
 		t.Fatal(err)
 	}
-	if rb, _ = convOn(bob, g.ID); strings.Join(rb.Features, ",") != "edit,read,search,later" || rb.Tier != "hcp" {
+	if rb, _ = convOn(bob, g.ID); strings.Join(rb.Features, ",") != "edit,read,search,later" || rb.Tier != "hfcp" {
 		t.Fatalf("features with an older peer: %v", rb.Features)
 	}
 	b.st.SetFedPeerInfo(context.Background(), "a.example", "0.1", []string{"edit", "delete", "reactions", "replies", "read", "files"})

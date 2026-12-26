@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // Fix-soon (ephemeral dedupe): a persist:false send retried with the same

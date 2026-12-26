@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/config"
-	"hcpd/internal/push"
-	"hcpd/internal/sfu"
-	"hcpd/internal/store"
+	"homewren/internal/config"
+	"homewren/internal/push"
+	"homewren/internal/sfu"
+	"homewren/internal/store"
 )
 
 // fakeMedia stands in for the in-process SFU in the call state tests: the
@@ -106,7 +106,7 @@ func (f *fakeMedia) CloseCall(call, _ string) {
 	f.mu.Unlock()
 }
 
-// set says these devices are connected to the call now, and tells hcpd,
+// set says these devices are connected to the call now, and tells homewren,
 // as the SFU does when a PeerConnection connects or goes.
 func (f *fakeMedia) set(call string, devices ...*client) {
 	ids := []string{}
@@ -243,16 +243,16 @@ func (c *client) unread(convID string) int64 {
 	return 0
 }
 
-// lastCallMessage is the newest hcp.call message in the conversation.
+// lastCallMessage is the newest hfcp.call message in the conversation.
 func (c *client) lastCallMessage(convID string) store.Message {
 	c.e.t.Helper()
 	h := c.history(convID)
 	for i := len(h) - 1; i >= 0; i-- {
-		if h[i].Type == "hcp.call" {
+		if h[i].Type == "hfcp.call" {
 			return h[i]
 		}
 	}
-	c.e.t.Fatalf("no hcp.call message in %s", convID)
+	c.e.t.Fatalf("no hfcp.call message in %s", convID)
 	return store.Message{}
 }
 
@@ -280,11 +280,11 @@ func sorted(s ...string) []string {
 }
 
 // 37. Calls: discovery, starting rings the others (event and push), media
-// is v2 (through hcpd itself, no ICE servers).
+// is v2 (through homewren itself, no ICE servers).
 func TestA37CallsStart(t *testing.T) {
 	plain := newEnv(t)
 	var disc struct{ Profiles []string }
-	plain.call("GET", "/.well-known/hcp", "", nil, &disc)
+	plain.call("GET", "/.well-known/hfcp", "", nil, &disc)
 	if slices.Contains(disc.Profiles, "calls") {
 		t.Fatalf("calls profile without calls enabled: %v", disc.Profiles)
 	}
@@ -294,7 +294,7 @@ func TestA37CallsStart(t *testing.T) {
 	}
 
 	e, _, fake := callEnv(t)
-	e.call("GET", "/.well-known/hcp", "", nil, &disc)
+	e.call("GET", "/.well-known/hfcp", "", nil, &disc)
 	if !slices.Contains(disc.Profiles, "calls") {
 		t.Fatalf("discovery: %v", disc.Profiles)
 	}
@@ -317,7 +317,7 @@ func TestA37CallsStart(t *testing.T) {
 	}
 	var calls map[string]any
 	var full struct{ Calls map[string]any }
-	e.call("GET", "/.well-known/hcp", "", nil, &full)
+	e.call("GET", "/.well-known/hfcp", "", nil, &full)
 	calls = full.Calls
 	if calls["v"] != float64(2) || calls["udp"] != float64(7882) || calls["tcp"] != float64(7881) || calls["media_url"] != nil {
 		t.Fatalf("discovery calls: %v", calls)
@@ -487,7 +487,7 @@ func TestA37CallsJoinStopsRinging(t *testing.T) {
 }
 
 // 37. Presence from the media server: participants, ringing → active, and an empty room
-// ending the call with an hcp.call message (numbered, searchable, unread
+// ending the call with an hfcp.call message (numbered, searchable, unread
 // only for whoever wasn't in it). A leave hint from the last one ends it at once.
 func TestA37CallsPolling(t *testing.T) {
 	e, med, fake := callEnv(t)
@@ -538,7 +538,7 @@ func TestA37CallsPolling(t *testing.T) {
 			msg = msgOf(t, ev)
 		}
 	}
-	if msg.Type != "hcp.call" || msg.From.Addr != "alice" || msg.Body != nil || msg.Fallback == nil ||
+	if msg.Type != "hfcp.call" || msg.From.Addr != "alice" || msg.Body != nil || msg.Fallback == nil ||
 		!strings.HasPrefix(*msg.Fallback, "Voice call · ") || !strings.HasSuffix(*msg.Fallback, " s") || msg.N != 1 ||
 		msg.Call == nil || msg.Call.ID != k.ID || msg.Call.State != "ended" || *msg.Call.EndReason != "hangup" {
 		t.Fatalf("log message: %+v (call %+v)", msg, msg.Call)
@@ -768,12 +768,12 @@ func TestA37CallsMembersOnly(t *testing.T) {
 	}
 }
 
-// 37. hcp.* types are the server's: clients can't send or edit them.
+// 37. hfcp.* types are the server's: clients can't send or edit them.
 func TestA37CallsReservedTypes(t *testing.T) {
 	e, _, _ := callEnv(t)
 	alice, bob := e.user("alice"), e.user("bob")
 	d := alice.direct(bob)
-	for i, typ := range []string{"hcp.call", "hcp.call.forged", "hcp.x.y"} {
+	for i, typ := range []string{"hfcp.call", "hfcp.call.forged", "hfcp.x.y"} {
 		st, err := alice.call("POST", "/v1/conversations/"+d.ID+"/messages", map[string]any{
 			"txn": fmt.Sprintf("r%d", i), "type": typ, "fallback": "Missed voice call", "body": map[string]string{"text": "x"}}, nil)
 		if st != 400 || err.Code != "bad_request" {
@@ -784,7 +784,7 @@ func TestA37CallsReservedTypes(t *testing.T) {
 	alice.must("POST", "/v1/calls/"+k.ID+"/end", nil, nil)
 	m := alice.lastCallMessage(d.ID)
 	if st, err := alice.call("PATCH", "/v1/messages/"+m.ID, map[string]any{"body": map[string]string{"text": "forged"}}, nil); st != 400 || err.Code != "bad_request" {
-		t.Fatalf("edit hcp.call: %d %+v", st, err)
+		t.Fatalf("edit hfcp.call: %d %+v", st, err)
 	}
 	// Deleting the log entry purges its call too.
 	var tomb store.Message
@@ -823,7 +823,7 @@ func TestA37CallsRestart(t *testing.T) {
 	k2 := alice.startCall(g.ID, "video").Call
 	before := bob.seq()
 
-	// A second run of the sweep is what a restarted hcpd does first.
+	// A second run of the sweep is what a restarted homewren does first.
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { e.api.RunCalls(ctx); close(done) }()

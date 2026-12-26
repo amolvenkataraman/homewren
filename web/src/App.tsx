@@ -40,7 +40,7 @@ function readHash(): string | null {
   return m ? m[1] : null
 }
 
-const NOTE_KEY = 'hcp.loginNote'
+const NOTE_KEY = 'homewren.loginNote'
 
 /** This copy of the web client itself served from a refused host (spec §5.4)? */
 function selfHosted(): Error | null {
@@ -294,12 +294,12 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         /* already there */
       } else if (onDialogEntry()) {
         // Opened from a dialog: the chat takes the place of its entry.
-        history.replaceState(readHash() ? null : { hcpOpened: true }, '', url)
+        history.replaceState(readHash() ? null : { hfcpOpened: true }, '', url)
       } else if (readHash()) history.replaceState(history.state, '', url)
-      else history.pushState({ hcpOpened: true }, '', url)
+      else history.pushState({ hfcpOpened: true }, '', url)
     } else if (readHash()) {
       // Back to the list: pop our own history entry if there is one.
-      if (history.state?.hcpOpened) history.back()
+      if (history.state?.hfcpOpened) history.back()
       else history.replaceState(null, '', location.pathname + location.search)
     }
     setConv(id)

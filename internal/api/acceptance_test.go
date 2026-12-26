@@ -28,8 +28,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"hcpd/internal/config"
-	"hcpd/internal/store"
+	"homewren/internal/config"
+	"homewren/internal/store"
 )
 
 // 1. Register alice and bob; log in as each from two devices (four tokens).
@@ -495,8 +495,8 @@ func TestA16Reconnect(t *testing.T) {
 func TestA18Discovery(t *testing.T) {
 	e := newEnv(t)
 	var d map[string]any
-	e.call("GET", "/.well-known/hcp", "", nil, &d)
-	if d["hcp"] != "0.1" || d["api"] != e.cfg.PublicURL+"/v1" || d["domain"] != nil {
+	e.call("GET", "/.well-known/hfcp", "", nil, &d)
+	if d["hfcp"] != "0.1" || d["api"] != e.cfg.PublicURL+"/v1" || d["domain"] != nil {
 		t.Fatalf("discovery: %+v", d)
 	}
 	if lim := d["limits"].(map[string]any); lim["group_size"].(float64) != 50 {
@@ -940,7 +940,7 @@ func TestA30CrossOrigin(t *testing.T) {
 	// A restricted list only allows the listed origin.
 	e2 := newEnv(t, func(c *config.Config) { c.CORSOrigins = []string{"https://chat-app.example"} })
 	for origin, want := range map[string]string{"https://chat-app.example": "https://chat-app.example", "https://evil.example": ""} {
-		req, _ = http.NewRequest("GET", e2.srv.URL+"/.well-known/hcp", nil)
+		req, _ = http.NewRequest("GET", e2.srv.URL+"/.well-known/hfcp", nil)
 		req.Header.Set("Origin", origin)
 		res, err = http.DefaultClient.Do(req)
 		if err != nil {
@@ -990,7 +990,7 @@ func TestA31TransportSecurity(t *testing.T) {
 		{map[string]string{"Forwarded": `for=192.0.2.1;proto=https`}, 200},
 	}
 	for _, c := range cases {
-		st, code := get(e, "/.well-known/hcp", c.hdr)
+		st, code := get(e, "/.well-known/hfcp", c.hdr)
 		if st != c.want || (st == 403 && code != "transport.insecure") {
 			t.Fatalf("%v: got %d %s, want %d", c.hdr, st, code, c.want)
 		}
@@ -1012,7 +1012,7 @@ func TestA31TransportSecurity(t *testing.T) {
 
 	// Headers from an address that isn't a trusted proxy are ignored.
 	e2 := newEnv(t, behind, func(c *config.Config) { c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")} })
-	if st, _ := get(e2, "/.well-known/hcp", map[string]string{"X-Forwarded-Proto": "https"}); st != 403 {
+	if st, _ := get(e2, "/.well-known/hfcp", map[string]string{"X-Forwarded-Proto": "https"}); st != 403 {
 		t.Fatalf("untrusted proxy header honoured: %d", st)
 	}
 }
@@ -1078,13 +1078,13 @@ func TestA32ClientConveniences(t *testing.T) {
 	}
 
 	var disc map[string]any
-	e.call("GET", "/.well-known/hcp", "", nil, &disc)
+	e.call("GET", "/.well-known/hfcp", "", nil, &disc)
 	if disc["registration"] != "open" {
 		t.Fatalf("registration = %v", disc["registration"])
 	}
 	e2 := newEnv(t, func(c *config.Config) { c.AllowRegister = false })
 	disc = nil
-	e2.call("GET", "/.well-known/hcp", "", nil, &disc)
+	e2.call("GET", "/.well-known/hfcp", "", nil, &disc)
 	if disc["registration"] != "closed" {
 		t.Fatalf("registration = %v", disc["registration"])
 	}

@@ -6,8 +6,8 @@ import (
 	"context"
 	"encoding/json"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/store"
+	"homewren/internal/herr"
+	"homewren/internal/store"
 )
 
 // Polls (spec §6.5).

@@ -30,5 +30,5 @@ kotlin {
 }
 
 android {
-    namespace = "com.amolven.hcp.screens"
+    namespace = "com.amolven.homewren.screens"
 }

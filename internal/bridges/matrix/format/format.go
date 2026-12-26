@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package format converts between HCP message bodies (plain text plus
+// Package format converts between HFCP message bodies (plain text plus
 // code-point spans, spec §6.5) and Matrix message content (body plus
 // org.matrix.custom.html). It knows a small, safe subset of HTML: bold,
 // italic, code, links and user mentions. Everything else is kept as text.
@@ -12,23 +12,23 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"hcpd/internal/bridges/hcp"
+	"homewren/internal/bridges/hfcp"
 )
 
-// MentionOut resolves an HCP address to a Matrix user ID and display name.
+// MentionOut resolves an HFCP address to a Matrix user ID and display name.
 type MentionOut func(addr string) (userID, name string, ok bool)
 
-// MentionIn resolves a Matrix user ID to an HCP address.
+// MentionIn resolves a Matrix user ID to an HFCP address.
 type MentionIn func(userID string) (addr string, ok bool)
 
-// ToMatrix renders an HCP body. html is "" when the text has no spans, and
+// ToMatrix renders an HFCP body. html is "" when the text has no spans, and
 // mentions lists the Matrix users mentioned (for m.mentions).
-func ToMatrix(text string, spans []hcp.Span, mention MentionOut) (body, htmlOut string, mentions []string) {
+func ToMatrix(text string, spans []hfcp.Span, mention MentionOut) (body, htmlOut string, mentions []string) {
 	if len(spans) == 0 {
 		return text, "", nil
 	}
 	runes := []rune(text)
-	sorted := append([]hcp.Span(nil), spans...)
+	sorted := append([]hfcp.Span(nil), spans...)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		if sorted[i].S != sorted[j].S {
 			return sorted[i].S < sorted[j].S
@@ -118,11 +118,11 @@ func safeHref(h string) bool {
 	return strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "mailto:")
 }
 
-// FromMatrix turns Matrix message content into HCP text and spans. With
+// FromMatrix turns Matrix message content into HFCP text and spans. With
 // org.matrix.custom.html it parses formatted, otherwise it uses body. Reply
 // fallbacks (<mx-reply> and leading "> " quote lines) are removed when
 // isReply is set.
-func FromMatrix(body, formatName, formatted string, isReply bool, mention MentionIn) (string, []hcp.Span) {
+func FromMatrix(body, formatName, formatted string, isReply bool, mention MentionIn) (string, []hfcp.Span) {
 	if formatName == "org.matrix.custom.html" && formatted != "" {
 		return parseHTML(formatted, mention)
 	}
@@ -152,7 +152,7 @@ func StripReplyFallback(body string) string {
 type parser struct {
 	out     strings.Builder
 	n       int // runes written
-	spans   []hcp.Span
+	spans   []hfcp.Span
 	stack   []frame
 	skip    int // depth inside <mx-reply>
 	mention MentionIn
@@ -185,7 +185,7 @@ func (p *parser) newline() {
 	}
 }
 
-func parseHTML(src string, mention MentionIn) (string, []hcp.Span) {
+func parseHTML(src string, mention MentionIn) (string, []hfcp.Span) {
 	p := &parser{mention: mention}
 	for len(src) > 0 {
 		lt := strings.IndexByte(src, '<')
@@ -206,7 +206,7 @@ func parseHTML(src string, mention MentionIn) (string, []hcp.Span) {
 	}
 	text := strings.TrimRight(p.out.String(), "\n")
 	limit := utf8.RuneCountInString(text)
-	var spans []hcp.Span
+	var spans []hfcp.Span
 	for _, s := range p.spans {
 		if s.E > limit {
 			s.E = limit
@@ -285,7 +285,7 @@ func (p *parser) tag(raw string) {
 		if f.t == "" || p.skip > 0 || p.n <= f.start {
 			return
 		}
-		sp := hcp.Span{T: f.t, S: f.start, E: p.n}
+		sp := hfcp.Span{T: f.t, S: f.start, E: p.n}
 		switch f.t {
 		case "link":
 			sp.Href = f.href

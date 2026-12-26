@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
-	"hcpd/internal/thirdparty"
+	"homewren/internal/thirdparty"
 )
 
 // Scoped outbound connections (spec §10.10). The worker connects out to the
 // networks it bridges, but each person's account only to the hosts of that
-// person's bridge: the reaches hcpd recorded (their homeserver, their
+// person's bridge: the reaches homewren recorded (their homeserver, their
 // server name for discovery and media). A refused host (§5.4) only when an
 // admin approved it and the list calls it end to end encrypted (level
 // middleman, such as matrix.org); a host the list calls compromised never.
@@ -42,7 +42,7 @@ func loopbackHost(h string) bool {
 
 // Dialer is the worker's one way out: it resolves names itself and never
 // connects to loopback, link-local (cloud metadata) or unspecified
-// addresses, unless loopback is allowed (hcpd in test mode).
+// addresses, unless loopback is allowed (homewren in test mode).
 type Dialer struct {
 	AllowLoopback bool
 	Resolver      *net.Resolver

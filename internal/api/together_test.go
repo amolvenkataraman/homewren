@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 func (c *client) msg(id string) (m store.Message) {

@@ -22,7 +22,7 @@ import (
 
 // Kinds of connection a status can go over.
 const (
-	ShareHCP    = "hcp"    // people on another HCP server
+	ShareHFCP   = "hfcp"   // people on another HFCP server
 	ShareXMPP   = "xmpp"   // contacts on another XMPP server
 	ShareBridge = "bridge" // the person's own account behind a bridge
 )
@@ -37,7 +37,7 @@ type ShareConn struct {
 	Shared bool     `json:"shared"`
 	Why    string   `json:"why,omitempty"` // why not, in a sentence
 	ID     string   `json:"-"`             // the domain, or the bridge id
-	To     []string `json:"-"`             // hcp, xmpp: who on that server may be told (user@domain)
+	To     []string `json:"-"`             // hfcp, xmpp: who on that server may be told (user@domain)
 }
 
 // Sharing is GET /me/status-sharing.
@@ -139,8 +139,8 @@ func (s *Store) StatusSharing(ctx context.Context, userID string) (*Sharing, err
 			if p.remote == nil {
 				continue
 			}
-			kind := ShareHCP
-			if p.remote.network != NetworkHCP {
+			kind := ShareHFCP
+			if p.remote.network != NetworkHFCP {
 				// XMPP presence goes to contacts: people in a direct chat.
 				if p.remote.network != NetworkXMPP || c.Type != "direct" {
 					continue
@@ -156,7 +156,7 @@ func (s *Store) StatusSharing(ctx context.Context, userID string) (*Sharing, err
 			if !ok || !shareable(sc.Level) {
 				continue // this chat never makes the status go anywhere
 			}
-			if kind == ShareHCP && (!p.remote.peer || p.status != "paired" || !slices.Contains(p.remote.features, FeatPresence)) {
+			if kind == ShareHFCP && (!p.remote.peer || p.status != "paired" || !slices.Contains(p.remote.features, FeatPresence)) {
 				continue
 			}
 			yes, seen := allowed[p.id]

@@ -14,7 +14,7 @@ import { Avatar, Icon, Spinner, showError, type IconName } from './ui'
 
 /** Ask the search box to search in one chat ("Search in this chat"). */
 export function searchIn(conv: string) {
-  window.dispatchEvent(new CustomEvent('hcp:search', { detail: conv }))
+  window.dispatchEvent(new CustomEvent('homewren:search', { detail: conv }))
 }
 
 function people(): Choice[] {
@@ -93,8 +93,8 @@ export default function Search({ onOpen, children }: { onOpen: (id: string | nul
       if (!area.current?.offsetParent) onOpen(null) // on a phone the chat covers the list
       setTimeout(() => input.current?.focus())
     }
-    window.addEventListener('hcp:search', on)
-    return () => window.removeEventListener('hcp:search', on)
+    window.addEventListener('homewren:search', on)
+    return () => window.removeEventListener('homewren:search', on)
   }, [onOpen])
 
   const showFilters = active || !!picking || !!typed || hasFilters(filters)

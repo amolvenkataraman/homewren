@@ -13,10 +13,10 @@ import (
 	"slices"
 	"time"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/herr"
-	"hcpd/internal/sfu"
-	"hcpd/internal/store"
+	"homewren/internal/auth"
+	"homewren/internal/herr"
+	"homewren/internal/sfu"
+	"homewren/internal/store"
 )
 
 var dtmfRE = regexp.MustCompile(`^[0-9*#A-D]{1,32}$`)

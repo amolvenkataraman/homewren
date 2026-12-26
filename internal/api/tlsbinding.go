@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/fed"
-	"hcpd/internal/herr"
-	"hcpd/internal/tlsbind"
+	"homewren/internal/fed"
+	"homewren/internal/herr"
+	"homewren/internal/tlsbind"
 )
 
 // tlsBinder holds what GET /tls-binding needs: the server's long-term key
@@ -81,11 +81,11 @@ func (s *Server) tlsBinding(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case len(errs) > 0:
 			s.tlsBind.warn.Do(func() {
-				log.Printf("HCP_TLS_PROXY_CERT: %v (apps can't compare the proxy's key, and show TLS as ending before the server: red)", errs[0])
+				log.Printf("HOMEWREN_TLS_PROXY_CERT: %v (apps can't compare the proxy's key, and show TLS as ending before the server: red)", errs[0])
 			})
 		case len(pins) == 0:
 			s.tlsBind.warn.Do(func() {
-				log.Printf("HCP_TLS_PROXY_CERT isn't set: apps can't compare the proxy's key, and show TLS as ending before the server (red). Set it to the proxy's certificate files (spec §5.4)")
+				log.Printf("HOMEWREN_TLS_PROXY_CERT isn't set: apps can't compare the proxy's key, and show TLS as ending before the server (red). Set it to the proxy's certificate files (spec §5.4)")
 			})
 		}
 		if pins != nil {
@@ -101,14 +101,14 @@ func (s *Server) tlsBinding(w http.ResponseWriter, r *http.Request) {
 // Proxy pin states for discovery's tls.proxy_pins (spec §5.4).
 const (
 	ProxyPinsOK         = "ok"
-	ProxyPinsMissing    = "missing"    // HCP_TLS_PROXY_CERT isn't set
+	ProxyPinsMissing    = "missing"    // HOMEWREN_TLS_PROXY_CERT isn't set
 	ProxyPinsUnreadable = "unreadable" // set, but a file can't be read or parsed
 )
 
 // ProxyPinState says whether GET /tls-binding can pin the proxy's key: ""
-// when hcpd terminates TLS itself or runs in test mode, otherwise ok,
+// when homewren terminates TLS itself or runs in test mode, otherwise ok,
 // missing or unreadable (with the error). Without pins every app's lock is
-// red, so hcpd checks this at startup and discovery reports it, letting the
+// red, so homewren checks this at startup and discovery reports it, letting the
 // apps say why.
 func (s *Server) ProxyPinState() (string, error) {
 	if s.cfg.TLSCert != "" || len(s.cfg.TrustedProxies) == 0 {

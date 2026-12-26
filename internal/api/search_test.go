@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/store"
-	"hcpd/internal/textfold"
+	"homewren/internal/store"
+	"homewren/internal/textfold"
 )
 
 // find is GET /search with other spellings, and its result as texts: a
@@ -53,7 +53,7 @@ func (c *client) wantFind(query, want string) {
 	}
 }
 
-// indexed runs the index of spellings, as hcpd does, and waits until the
+// indexed runs the index of spellings, as homewren does, and waits until the
 // messages so far are in it.
 func (e *env) indexed() {
 	e.t.Helper()

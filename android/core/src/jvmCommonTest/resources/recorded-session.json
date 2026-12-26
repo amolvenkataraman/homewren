@@ -454,7 +454,7 @@
  "discovery": {
   "api": "http://localhost:8090/v1",
   "domain": null,
-  "hcp": "0.1",
+  "hfcp": "0.1",
   "insecure": true,
   "limits": {
    "group_size": 50,
@@ -472,7 +472,7 @@
   },
   "registration": "open",
   "server": {
-   "name": "hcpd",
+   "name": "homewren",
    "version": "0.1.0"
   }
  }

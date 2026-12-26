@@ -6,7 +6,7 @@
 // event; when one should alert and the page isn't in front, the page shows
 // the notification itself. Nothing goes through a push service: browser Web
 // Push always routes through the browser vendor (Google, Mozilla, Apple,
-// Microsoft), which HCP never uses (spec §1, principle 10). The cost is
+// Microsoft), which HFCP never uses (spec §1, principle 10). The cost is
 // honest and stated in the settings: when Chat is closed, nothing arrives.
 //
 // Opt-in per browser: a localStorage preference plus the browser's
@@ -20,11 +20,11 @@ import { callText } from './call'
 import { listPreview } from './preview'
 import type { Call, Message } from './types'
 
-const PREF = 'hcp.notify' // 'on' | 'off'; unset follows the permission
-const HINT = 'hcp.notifyHint' // 'dismissed' once the in-app hint is closed
+const PREF = 'homewren.notify' // 'on' | 'off'; unset follows the permission
+const HINT = 'homewren.notifyHint' // 'dismissed' once the in-app hint is closed
 
 // Earlier versions used browser push: they copied this device's token into
-// IndexedDB ("hcp") for the service worker and kept a prompt flag. Remove both.
+// IndexedDB ("hfcp") for the service worker and kept a prompt flag. Remove both.
 try {
   localStorage.removeItem('hcp.pushPrompt')
   if ('indexedDB' in window) indexedDB.deleteDatabase('hcp')
@@ -142,7 +142,7 @@ async function registration(): Promise<ServiceWorkerRegistration | undefined> {
 async function show(title: string, opts: Options) {
   const reg = await registration()
   if (reg) {
-    // Clicks go to the service worker, which focuses us and posts hcp:open.
+    // Clicks go to the service worker, which focuses us and posts homewren:open.
     await reg.showNotification(title, opts)
     return
   }
@@ -203,7 +203,7 @@ export function onNotificationOpen(fn: (conv: string) => void) {
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (ev: MessageEvent) => {
     const d = ev.data as { type?: string; conv?: string } | null
-    if (d?.type === 'hcp:open' && typeof d.conv === 'string') requestOpen(d.conv)
+    if (d?.type === 'homewren:open' && typeof d.conv === 'string') requestOpen(d.conv)
   })
 }
 
@@ -231,7 +231,7 @@ export function messageNotice(e: Entry, m: Message, front: boolean): { title: st
   if (front) return null
   if (m.persist === false || m.deleted || !m.from || isMe(m.from.addr)) return null
   if (m.n <= myReadN(e)) return null
-  if (m.type === 'hcp.call' && !callText(m).missed) return null
+  if (m.type === 'hfcp.call' && !callText(m).missed) return null
   const title = e.info.type === 'group' ? convTitle(e) : nameIn(e, m.from.addr)
   return { title, body: listPreview(e, m) }
 }

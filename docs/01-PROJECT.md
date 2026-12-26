@@ -4,8 +4,8 @@
 A chat server for a household that's as easy to host as a website: one HTTPS port, one hostname, and no federation needed to start. Your own server is the single source of truth for every message, and phones and laptops are thin windows onto it. Federation is optional and paired: each outside server must be approved, and each account gets its own reach (parental controls). The server also speaks XMPP and Matrix, and through bridges it reaches the big messengers, so one app can talk to everyone while every message lands in your own archive.
 
 It's two things:
-1. **An open protocol (HCP).** Anyone can implement it, including other servers (an XMPP server, Matrix server, Mattermost or Rocket.Chat could add it as a client API).
-2. **A reference server** (AGPL-3.0, with a commercial licence available) that implements HCP and also XMPP, Matrix and bridges.
+1. **An open protocol (HFCP).** Anyone can implement it, including other servers (an XMPP server, Matrix server, Mattermost or Rocket.Chat could add it as a client API).
+2. **A reference server** (AGPL-3.0, with a commercial licence available) that implements HFCP and also XMPP, Matrix and bridges.
 
 ## Why
 - **Discord:** messages sit readable on someone else's servers.
@@ -36,11 +36,11 @@ It's two things:
 - **Language:** Go core, single static binary. Plugins and bridges run as separate processes over the bridge API, in any language. The relay-phone app is Kotlin.
 - **Storage:** Postgres. One queryable messages table plus side tables, partitioned by month later. Backups are the admin's job (it's Postgres); Nilaya will ship its own backup suite.
 - **Federation:** one host server per conversation holds the truth and numbers the messages. No event graph or consensus. A light availability story ("host handoff") is a later idea.
-- **Order of work:** usable as a family app first. Core server and PWA, push, then our own Android app; then federation between HCP servers and XMPP; then the WhatsApp bridge, lines and calls. Matrix as a full homeserver comes last. See `04-ROADMAP.md`.
+- **Order of work:** usable as a family app first. Core server and PWA, push, then our own Android app; then federation between HFCP servers and XMPP; then the WhatsApp bridge, lines and calls. Matrix as a full homeserver comes last. See `04-ROADMAP.md`.
 - **History is a per-conversation setting:** `joined` (default; members read from when they joined) or `shared` (members read the whole conversation).
 - **Domains are optional; federation is per conversation.** Without a domain the server is fully local and usernames are bare (`alice`). A domain is the server's identity for federation, verified at pairing, and need not route to it: server-to-server traffic can run over a VPN. Each conversation starts local only (`off`); an owner can open it (`on`), which qualifies every address in it with the domain and can't be undone, and later `lock` it to local only again. See spec §3 and §6.3.
 - **Where it runs:** on the same machine as Nilaya by default, with its own Postgres database (not shared tables), but nothing should depend on that.
-- **Group size:** capped at 50 by default, set by the admin (`HCP_GROUP_LIMIT`), and lower is fine. Not for large communities: "a 200-person chat is public in practice; use Discord."
+- **Group size:** capped at 50 by default, set by the admin (`HOMEWREN_GROUP_LIMIT`), and lower is fine. Not for large communities: "a 200-person chat is public in practice; use Discord."
 - **Disappearing messages:** a space saver, not a security feature. `persist: false` means delivered to online devices and never written to disk (so no attachments in v0.1).
 - **Deleting a message purges it:** the text and all edit revisions are removed from the database. Deleted means gone, not hidden from members.
 - **Calls:** go through the server first (SFU, so recording is possible). Peer-to-peer is a later option. Recording calls with loved ones is a deliberate feature.

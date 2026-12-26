@@ -32,7 +32,7 @@ export interface NetPreset {
   askProvider?: boolean
 }
 
-/** Phone companies the phone bridge has settings for (hcp-bridges/phone). */
+/** Phone companies the phone bridge has settings for (homewren-bridges/phone). */
 export const PHONE_PROVIDERS: { name: string; hosts: string[] }[] = [
   { name: 'Telnyx', hosts: ['sip.telnyx.com', 'sip.telnyx.ca', 'api.telnyx.com'] },
   { name: 'Twilio', hosts: ['*.sip.twilio.com', '*.pstn.twilio.com', 'api.twilio.com'] },
@@ -99,7 +99,7 @@ export function stripDomain(addr: string, domain?: string | null): string {
  */
 export function addrLine(addr: string, domain?: string | null): string {
   if (isBridgedAddr(addr)) return stripDomain(addr, domain)
-  return '@' + addr.replace(/^(xmpp|hcp):/i, '')
+  return '@' + addr.replace(/^(xmpp|hfcp):/i, '')
 }
 
 /** The URL path segment for an address: its `/`, `:`, `@`, `+` and `*` percent-encoded (§3.2). */
@@ -360,32 +360,32 @@ export function homeserverHost(text: string): string {
 
 /**
  * The command that runs the bridge with its token (the bridge READMEs in
- * hcp-bridges). `api` is the server's API base from discovery.
+ * homewren-bridges). `api` is the server's API base from discovery.
  */
 export function runCommand(net: string, api: string, token: string): string {
   switch (net) {
     case 'discord':
-      // The API address goes in discord-bridge.json as hcp_url (configNote).
-      return `HCP_BRIDGE_TOKEN=${token} DISCORD_BOT_TOKEN=… ./hcp-discord -config discord-bridge.json`
+      // The API address goes in discord-bridge.json as hfcp_url (configNote).
+      return `HOMEWREN_BRIDGE_TOKEN=${token} DISCORD_BOT_TOKEN=… ./homewren-discord -config discord-bridge.json`
     case 'matrix':
       return `HCPM_HCP_API=${api} HCPM_HCP_TOKEN=${token} HCPM_SECRET_KEY=… ./hcp-matrix run`
     case 'tel':
-      return `HCP_BRIDGE_TOKEN=${token} ./hcp-phone -config phone.json`
+      return `HOMEWREN_BRIDGE_TOKEN=${token} ./homewren-phone -config phone.json`
     default:
-      return `HCP_URL=${api} HCP_BRIDGE_TOKEN=${token} ./your-bridge`
+      return `HOMEWREN_URL=${api} HOMEWREN_BRIDGE_TOKEN=${token} ./your-bridge`
   }
 }
 
 /** What else the bridge's configuration needs from this server, beside the command. */
 export function configNote(net: string, api: string): string {
-  if (net === 'discord') return `In discord-bridge.json, set "hcp_url": "${api}".`
-  return net === 'tel' ? `In phone.json, set "hcp_url": "${api}". The README has the rest, provider by provider.` : ''
+  if (net === 'discord') return `In discord-bridge.json, set "hfcp_url": "${api}".`
+  return net === 'tel' ? `In phone.json, set "hfcp_url": "${api}". The README has the rest, provider by provider.` : ''
 }
 
 /** Where the bridge's setup is described. */
 export function readmeFor(net: string): string {
-  if (net === 'tel') return 'hcp-bridges/phone/README.md'
-  return net === 'discord' || net === 'matrix' ? `hcp-bridges/${net}/README.md` : 'hcp-bridges/loopback/README.md'
+  if (net === 'tel') return 'homewren-bridges/phone/README.md'
+  return net === 'discord' || net === 'matrix' ? `homewren-bridges/${net}/README.md` : 'homewren-bridges/loopback/README.md'
 }
 
 // ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"hcpd/internal/bridges/hcp"
+	"homewren/internal/bridges/hfcp"
 )
 
 func mentionOut(addr string) (string, string, bool) {
@@ -24,7 +24,7 @@ func mentionIn(uid string) (string, bool) {
 }
 
 func TestToMatrix(t *testing.T) {
-	body, html, mentions := ToMatrix("Hi Charlie, read this <now>", []hcp.Span{
+	body, html, mentions := ToMatrix("Hi Charlie, read this <now>", []hfcp.Span{
 		{T: "mention", S: 3, E: 10, Addr: "mx.charlie__remote.example"},
 		{T: "bold", S: 12, E: 21},
 		{T: "italic", S: 17, E: 21},
@@ -46,7 +46,7 @@ func TestToMatrixPlainAndUnsafe(t *testing.T) {
 	if _, html, _ := ToMatrix("plain", nil, nil); html != "" {
 		t.Errorf("plain text got html %q", html)
 	}
-	_, html, _ := ToMatrix("click", []hcp.Span{{T: "link", S: 0, E: 5, Href: "javascript:alert(1)"}}, nil)
+	_, html, _ := ToMatrix("click", []hfcp.Span{{T: "link", S: 0, E: 5, Href: "javascript:alert(1)"}}, nil)
 	if html != "click" {
 		t.Errorf("unsafe link kept: %q", html)
 	}
@@ -59,7 +59,7 @@ func TestFromMatrixHTML(t *testing.T) {
 	if text != "Hey Alice, bold & x<y\nsee this no" {
 		t.Fatalf("text %q", text)
 	}
-	want := []hcp.Span{
+	want := []hfcp.Span{
 		{T: "mention", S: 4, E: 9, Addr: "alice"},
 		{T: "bold", S: 11, E: 15},
 		{T: "code", S: 18, E: 21},
@@ -71,7 +71,7 @@ func TestFromMatrixHTML(t *testing.T) {
 }
 
 func TestRoundTrip(t *testing.T) {
-	spans := []hcp.Span{{T: "bold", S: 0, E: 4}, {T: "code", S: 5, E: 9}}
+	spans := []hfcp.Span{{T: "bold", S: 0, E: 4}, {T: "code", S: 5, E: 9}}
 	_, html, _ := ToMatrix("bold code ünï", spans, nil)
 	text, back := FromMatrix("", "org.matrix.custom.html", html, false, nil)
 	if text != "bold code ünï" || !reflect.DeepEqual(back, spans) {

@@ -19,7 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/textfold"
+	"homewren/internal/textfold"
 )
 
 const (

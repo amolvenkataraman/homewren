@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"hcpd/internal/thirdparty"
+	"homewren/internal/thirdparty"
 )
 
 // TestA39ThirdParties: spec §5.4. Third parties are refused like plaintext:
@@ -88,7 +88,7 @@ func TestA39ThirdParties(t *testing.T) {
 			}
 		} `json:"third_party"`
 	}
-	e.call("GET", "/.well-known/hcp", "", nil, &d)
+	e.call("GET", "/.well-known/hfcp", "", nil, &d)
 	if !d.ThirdParty.Refused || d.ThirdParty.ListVersion != thirdparty.Version() {
 		t.Fatalf("discovery: %+v", d)
 	}

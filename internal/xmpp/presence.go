@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"strings"
 
-	"hcpd/internal/hub"
-	"hcpd/internal/mirror"
-	"hcpd/internal/store"
+	"homewren/internal/hub"
+	"homewren/internal/mirror"
+	"homewren/internal/store"
 )
 
 // Presence among the server's people (spec §6.12, §14.3). An XMPP session
@@ -17,12 +17,12 @@ import (
 // chat) is in use, away and xa are idle, dnd is do not disturb, and a client
 // state indication of inactive is idle too. <presence type="unavailable"/>
 // while connected hides the session. What other XMPP apps here see of a
-// person is their combined presence from every device, HCP apps included,
-// from the resource "hcp" (presenceRes). So is what contacts on other
+// person is their combined presence from every device, HFCP apps included,
+// from the resource "hfcp" (presenceRes). So is what contacts on other
 // servers and gateways get, when they may know it (internal/mirror).
 
 // presenceRes is the resource a person's combined presence comes from.
-const presenceRes = "hcp"
+const presenceRes = "hfcp"
 
 // local: a person's own session, not a remote contact's or a gateway's.
 func (ss *session) local() bool { return !ss.remote && ss.comp == nil && ss.sink == nil }

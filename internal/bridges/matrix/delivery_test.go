@@ -14,7 +14,7 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
-	"hcpd/internal/bridges/hcp"
+	"homewren/internal/bridges/hfcp"
 )
 
 // A file whose room key arrives late: the placeholder can't become a file
@@ -62,11 +62,11 @@ func TestLateRoomKeyFile(t *testing.T) {
 	}
 }
 
-func (e *env) say3Files(conv string) *hcp.Message {
-	var req hcp.SendRequest
+func (e *env) say3Files(conv string) *hfcp.Message {
+	var req hfcp.SendRequest
 	req.Type = "msg.file"
 	for _, n := range []string{"one", "two", "three"} {
-		req.Files = append(req.Files, hcp.File{ID: e.h.PutMedia([]byte(n), "text/plain"), Name: n + ".txt", Mime: "text/plain"})
+		req.Files = append(req.Files, hfcp.File{ID: e.h.PutMedia([]byte(n), "text/plain"), Name: n + ".txt", Mime: "text/plain"})
 	}
 	return e.h.SayFull(e.t, conv, "alice", req)
 }
@@ -87,7 +87,7 @@ func TestFurtherFileRetried(t *testing.T) {
 	}
 	before := len(e.h.Statuses())
 	m := e.say3Files(conv)
-	if err := e.gw.PollHCP(e.ctx, 0); err == nil {
+	if err := e.gw.PollHFCP(e.ctx, 0); err == nil {
 		t.Fatal("a file that couldn't be sent for now was given up")
 	}
 	if n := len(e.h.Statuses()); n != before {
@@ -96,7 +96,7 @@ func TestFurtherFileRetried(t *testing.T) {
 	// Even a homeserver that forgot the transaction gets no second copy.
 	e.hs.ForgetTxns()
 	e.restart()
-	_ = e.gw.PollHCP(e.ctx, 0)
+	_ = e.gw.PollHFCP(e.ctx, 0)
 	e.pump()
 	var names []string
 	for _, ev := range matrixMsgs(e.hs, room, aliceMX) {
@@ -177,7 +177,7 @@ func TestFullMembersBeforeEncrypting(t *testing.T) {
 		return b
 	}
 	e.h.Say(t, conv, "alice", "for all three")
-	if err := e.gw.PollHCP(e.ctx, 0); err == nil {
+	if err := e.gw.PollHFCP(e.ctx, 0); err == nil {
 		t.Fatal("sent without knowing who is in the room")
 	}
 	if n := len(eventsOfType(e.hs, room, "m.room.encrypted", aliceMX)); n != 0 {

@@ -18,7 +18,7 @@ import (
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/id"
 
-	"hcpd/internal/bridgehost"
+	"homewren/internal/bridgehost"
 )
 
 func (b *legacyBox) seal(label, plain string) string {
@@ -39,7 +39,7 @@ type legacyEnv struct {
 }
 
 // legacy makes an external gateway's data from a running bridge with an
-// encrypted chat, stopped, and an empty hcpd database to move it to.
+// encrypted chat, stopped, and an empty homewren database to move it to.
 func legacy(t *testing.T) *legacyEnv {
 	t.Helper()
 	e := setup(t)
@@ -173,17 +173,17 @@ func TestImport(t *testing.T) {
 	if err := l.gw.Start(l.ctx, l.creds); err != nil {
 		t.Fatal(err)
 	}
-	l.h.Say(t, l.conv, "alice", "from hcpd")
+	l.h.Say(t, l.conv, "alice", "from homewren")
 	l.pump()
 	l.sync()
-	if got := strings.Join(*l.read, ","); got != "from the old gateway,from hcpd" {
+	if got := strings.Join(*l.read, ","); got != "from the old gateway,from homewren" {
 		t.Fatalf("Charlie read %q", got)
 	}
-	if _, err := l.charlie.SendText(l.ctx, l.room, "hello hcpd"); err != nil {
+	if _, err := l.charlie.SendText(l.ctx, l.room, "hello homewren"); err != nil {
 		t.Fatal(err)
 	}
 	l.pump()
-	if m := lastMsg(t, l.h.Messages(l.conv)); m.Body.Text != "hello hcpd" {
+	if m := lastMsg(t, l.h.Messages(l.conv)); m.Body.Text != "hello homewren" {
 		t.Fatalf("Alice read %q", m.Body.Text)
 	}
 }
@@ -317,7 +317,7 @@ func TestLegacyStateDecodes(t *testing.T) {
 	const state = `{"cursor":199,"started":true,"bridge_device":"d_1",
 	 "accounts":{"alice":{"addr":"alice","user_id":"@alice:home.example","device_id":"DEV","homeserver":"https://home.example","token":"x","next_batch":"s1","created":1}},
 	 "portals":{"!r:home.example":{"room_id":"!r:home.example","conv_id":"c_1","owner":"alice","direct":true,"encrypted":true,"servers":["home.example"],"reported_encrypted":true,"members":{"alice":true,"matrix/charlie:home.example":true},"created":5}},
-	 "links":{"$e":{"event_id":"$e","room_id":"!r:home.example","conv_id":"c_1","msg_id":"m_1","n":3,"sender":"@charlie:home.example","extra":["$f"],"from_hcp":true}},
+	 "links":{"$e":{"event_id":"$e","room_id":"!r:home.example","conv_id":"c_1","msg_id":"m_1","n":3,"sender":"@charlie:home.example","extra":["$f"],"from_hfcp":true}},
 	 "reactions":{"$x":{"event_id":"$x","room_id":"!r:home.example","msg_id":"m_1","key":"👍","addr":"alice","sender":"@alice:home.example"}},
 	 "ghosts":{"@charlie:home.example":{"user_id":"@charlie:home.example","username":"matrix/charlie:home.example","display_name":"Charlie"}},
 	 "handled":{"$e":1,"cmd:$c":2},"echoes":{"k":1}}`
@@ -331,7 +331,7 @@ func TestLegacyStateDecodes(t *testing.T) {
 		t.Fatalf("portal %+v", p)
 	}
 	l := ls.Links["$e"]
-	if l == nil || l.EventID != "$e" || l.RoomID != "!r:home.example" || l.MsgID != "m_1" || l.N != 3 || len(l.Extra) != 1 || !l.FromHCP {
+	if l == nil || l.EventID != "$e" || l.RoomID != "!r:home.example" || l.MsgID != "m_1" || l.N != 3 || len(l.Extra) != 1 || !l.FromHFCP {
 		t.Fatalf("link %+v", l)
 	}
 	r := ls.Reactions["$x"]

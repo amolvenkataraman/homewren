@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/herr"
+	"homewren/internal/herr"
 )
 
 // With the internet down the first write to another server finds out, and

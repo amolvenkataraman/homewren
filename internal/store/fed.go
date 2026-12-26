@@ -28,10 +28,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/media"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/media"
+	"homewren/internal/thirdparty"
 )
 
 // Federation error codes (spec §9).
@@ -138,7 +138,7 @@ func (s *Store) SaveFedPeer(ctx context.Context, p FedPeer) error {
 			}
 			return nil
 		}
-		_, err = tx.Exec(ctx, `UPDATE users SET trust=$2 WHERE domain=$1 AND network='hcp' AND trust <> $2`, p.Domain, p.Trust)
+		_, err = tx.Exec(ctx, `UPDATE users SET trust=$2 WHERE domain=$1 AND network='hfcp' AND trust <> $2`, p.Domain, p.Trust)
 		return err
 	})
 	if err == nil && p.Trust == TrustPaired {
@@ -182,7 +182,7 @@ func (s *Store) DeleteFedPeer(ctx context.Context, domain string) error {
 const sharedWith = `EXISTS (SELECT 1 FROM users u JOIN members mb ON mb.user_id = u.id AND mb.left_seq IS NULL
 	JOIN members ours ON ours.conv_id = mb.conv_id AND ours.left_seq IS NULL AND (ours.hold IS NULL OR ours.hold = 'request')
 	JOIN users ou ON ou.id = ours.user_id AND ou.domain IS NULL
-	WHERE u.domain = d.domain AND u.network = 'hcp')`
+	WHERE u.domain = d.domain AND u.network = 'hfcp')`
 
 // SharesConversation reports whether someone here and someone at domain are
 // in a conversation together.
@@ -471,13 +471,13 @@ func (s *Store) resolveFedUser(ctx context.Context, q querier, from, addr, name 
 	if err := q.QueryRow(ctx, `SELECT COALESCE((SELECT trust FROM fed_peers WHERE domain=$1), 'open')`, dom).Scan(&trust); err != nil {
 		return "", false, err
 	}
-	u, err := upsertRemoteUser(ctx, q, RemoteUser{Addr: a, DisplayName: name, Network: NetworkHCP, Trust: trust})
+	u, err := upsertRemoteUser(ctx, q, RemoteUser{Addr: a, DisplayName: name, Network: NetworkHFCP, Trust: trust})
 	return u.ID, err == nil, err
 }
 
 // Networks a remote user can be reached through.
 const (
-	NetworkHCP  = "hcp"  // HCP server-to-server federation (this file)
+	NetworkHFCP = "hfcp" // HFCP server-to-server federation (this file)
 	NetworkXMPP = "xmpp" // XMPP server-to-server federation
 )
 
@@ -485,7 +485,7 @@ const (
 type RemoteUser struct {
 	Addr        string // qualified address, localpart@domain (domain is not this server's)
 	DisplayName string // "" keeps the stored name (or uses the localpart for a new user)
-	Network     string // NetworkHCP, NetworkXMPP, …
+	Network     string // NetworkHFCP, NetworkXMPP, …
 	Trust       string // TrustPaired or TrustOpen
 }
 
@@ -493,7 +493,7 @@ type RemoteUser struct {
 // server, reached through Network with Trust. The row can be a conversation
 // member, a message sender and a reactor like any user, renders as its
 // qualified address everywhere, and can never sign in. It is the one
-// representation of remote people: HCP federation and XMPP server-to-server
+// representation of remote people: HFCP federation and XMPP server-to-server
 // federation both use it.
 func (s *Store) UpsertRemoteUser(ctx context.Context, r RemoteUser) (User, error) {
 	var u User
@@ -538,8 +538,8 @@ func upsertRemoteUser(ctx context.Context, q querier, r RemoteUser) (User, error
 		newName = lp
 	}
 	u := User{ID: ids.New(ids.User)}
-	// The key is network-qualified for anything but HCP (spec §3.2), so the
-	// same address can be both an HCP and an XMPP contact.
+	// The key is network-qualified for anything but HFCP (spec §3.2), so the
+	// same address can be both an HFCP and an XMPP contact.
 	a = remoteKey(r.Network, a)
 	err := q.QueryRow(ctx, `INSERT INTO users (id, localpart, display_name, password_hash, domain, network, trust, disabled_at)
 		VALUES ($1, $2, $3, '!remote', $4, $5, $6, now())
@@ -586,17 +586,17 @@ func (s *Store) LocalFedUser(ctx context.Context, lp string) (User, bool, error)
 
 // Which servers a conversation accepts members from (federation_peers).
 const (
-	FedPeersPaired = "paired" // only paired (closed-tier) HCP servers: the default
-	FedPeersAny    = "any"    // also open-tier HCP servers and XMPP contacts
+	FedPeersPaired = "paired" // only paired (closed-tier) HFCP servers: the default
+	FedPeersAny    = "any"    // also open-tier HFCP servers and XMPP contacts
 )
 
 // CodePeerNotAllowed: the conversation's federation_peers doesn't admit this server.
 const CodePeerNotAllowed = "federation.peer_not_allowed"
 
 // checkRemoteMember: a remote user may join only a conversation whose
-// federation is on; with federation_peers "paired" only from a paired HCP
-// server, with "any" also from open-tier HCP servers and other networks. An
-// HCP server must be one this server federates with and hasn't disabled.
+// federation is on; with federation_peers "paired" only from a paired HFCP
+// server, with "any" also from open-tier HFCP servers and other networks. An
+// HFCP server must be one this server federates with and hasn't disabled.
 func (s *Store) checkRemoteMember(ctx context.Context, q querier, convID, userID, fed string) error {
 	var dom, network, trust *string
 	if err := q.QueryRow(ctx, `SELECT domain, network, trust FROM users WHERE id=$1`, userID).Scan(&dom, &network, &trust); err != nil {
@@ -612,7 +612,7 @@ func (s *Store) checkRemoteMember(ctx context.Context, q querier, convID, userID
 	if err := q.QueryRow(ctx, `SELECT federation_peers FROM conversations WHERE id=$1`, convID).Scan(&peers); err != nil {
 		return err
 	}
-	if *network == NetworkHCP {
+	if *network == NetworkHFCP {
 		var status *string
 		err := q.QueryRow(ctx, `SELECT status FROM fed_peers WHERE domain=$1`, *dom).Scan(&status)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -622,7 +622,7 @@ func (s *Store) checkRemoteMember(ctx context.Context, q querier, convID, userID
 			return ErrUnpaired(*dom + " is not a server this one federates with")
 		}
 	}
-	if peers == FedPeersPaired && (*network != NetworkHCP || *trust != TrustPaired) {
+	if peers == FedPeersPaired && (*network != NetworkHFCP || *trust != TrustPaired) {
 		return &herr.Error{Code: CodePeerNotAllowed, HTTP: 403,
 			Message: "this conversation accepts only people on paired servers; an owner can allow any server (federation_peers: any)"}
 	}
@@ -649,7 +649,7 @@ func (s *Store) newConvFederation(ctx context.Context, q querier, typ string, by
 			return "", "", herr.New(herr.FederationNoDomain, "this server has no domain; it can't talk to other servers")
 		}
 		peers := FedPeersPaired
-		if *network != NetworkHCP || *trust != TrustPaired {
+		if *network != NetworkHFCP || *trust != TrustPaired {
 			peers = FedPeersAny
 		}
 		if err := s.checkRemoteMember(ctx, &fixedPeers{q, peers}, "", byLP[lp], FedOn); err != nil {
@@ -708,10 +708,10 @@ const (
 	FeatPresence      = "presence"       // between servers only (GET /fed/info): takes POST /fed/presence (§12.10)
 )
 
-// BaseFeatures every HCP server implements (Core and Media).
+// BaseFeatures every HFCP server implements (Core and Media).
 var BaseFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles, FeatSharedHistory, FeatEphemeral}
 
-// FedFeatures is what this implementation carries across HCP servers (v0.1):
+// FedFeatures is what this implementation carries across HFCP servers (v0.1):
 // no ephemeral messages or shared-history backfill yet (spec §12.9).
 var FedFeatures = []string{FeatEdit, FeatDelete, FeatReactions, FeatReplies, FeatRead, FeatFiles, FeatCalls, FeatPins}
 
@@ -748,8 +748,8 @@ func (s *Store) Features() []string {
 // Security levels of a conversation's lock (spec §5.4), best to worst.
 const (
 	LevelLocal       = "local"       // everyone on this server
-	LevelSecure      = "secure"      // federated only with paired HCP servers
-	LevelPlatform    = "platform"    // another network, or an unverified (open-tier) HCP server
+	LevelSecure      = "secure"      // federated only with paired HFCP servers
+	LevelPlatform    = "platform"    // another network, or an unverified (open-tier) HFCP server
 	LevelMiddleman   = "middleman"   // a warned third party (tunnel, cloud, proxy) on the path
 	LevelCompromised = "compromised" // a refused third party or plaintext
 )
@@ -813,7 +813,7 @@ func (r *remoteScan) remote() *remoteOf {
 
 // party describes a remote server for the lock sheet.
 func party(r *remoteOf) Party {
-	if r.network != NetworkHCP {
+	if r.network != NetworkHFCP {
 		p := Party{Kind: "network", Name: r.domain, Level: LevelPlatform,
 			Why: "Reached through " + strings.ToUpper(r.network) + " federation: another network, run by whoever runs " + r.domain + "."}
 		// A server on the third-party list is at that entry's level (§5.4).
@@ -829,11 +829,11 @@ func party(r *remoteOf) Party {
 	}
 	switch {
 	case r.peer && r.peerTrust == TrustPaired:
-		p.Level, p.Why = LevelSecure, "An HCP server paired with this one; the admins compared codes and its key is pinned."
+		p.Level, p.Why = LevelSecure, "An HFCP server paired with this one; the admins compared codes and its key is pinned."
 	case r.peer:
-		p.Level, p.Why = LevelPlatform, "Unverified server: an HCP server that proved it holds "+r.domain+", but no admin paired it. It can technically be anyone who controls that domain."
+		p.Level, p.Why = LevelPlatform, "Unverified server: an HFCP server that proved it holds "+r.domain+", but no admin paired it. It can technically be anyone who controls that domain."
 	default:
-		p.Level, p.Why = LevelPlatform, "An HCP server this one doesn't federate with directly; its messages reach you through the conversation's host."
+		p.Level, p.Why = LevelPlatform, "An HFCP server this one doesn't federate with directly; its messages reach you through the conversation's host."
 	}
 	if r.url != nil {
 		if e, ok := thirdparty.Match(hostOfURL(*r.url)); ok {
@@ -862,16 +862,16 @@ func hostOfURL(raw string) string {
 }
 
 // convTier fills in tier, features and security from the members. tier is
-// "hcp" while everyone is local or on an HCP server federating natively and
+// "hfcp" while everyone is local or on an HFCP server federating natively and
 // "external" once anyone is reached through another network. features is
-// what every party supports: this server's features, narrowed by each HCP
+// what every party supports: this server's features, narrowed by each HFCP
 // server's (an older one lacks newer features) and each network's mapping.
 // security.level is the worst party's level, "local" with none.
 func (s *Store) convTier(c *Conversation) {
 	if c.FederationPeers == "" {
 		c.FederationPeers = FedPeersPaired
 	}
-	c.Tier = "hcp"
+	c.Tier = "hfcp"
 	have := map[string]bool{}
 	for _, f := range s.Features() {
 		have[f] = true
@@ -895,7 +895,7 @@ func (s *Store) convTier(c *Conversation) {
 			continue
 		}
 		seen[r.network+"|"+r.domain] = true
-		if r.network == NetworkHCP {
+		if r.network == NetworkHFCP {
 			switch {
 			case r.features != nil:
 				narrow(FedFeatures)
@@ -1446,7 +1446,7 @@ func (s *Store) CreateReplica(ctx context.Context, peer string, c *Conversation,
 			switch {
 			case !remote:
 				local++
-			case *dom == peer && network != nil && *network == NetworkHCP:
+			case *dom == peer && network != nil && *network == NetworkHFCP:
 				onPeer++
 			}
 			mems = append(mems, mem{id: id, m: m, remote: remote})
@@ -1790,8 +1790,8 @@ func clipAddr(a string) string {
 	return a
 }
 
-// hcpType is a message a server wrote (hcp.call, hcp.recording).
-var hcpType = regexp.MustCompile(`^hcp(\.[a-z0-9_-]+)+$`)
+// hfcpType is a message a server wrote (hfcp.call, hfcp.recording).
+var hfcpType = regexp.MustCompile(`^hfcp(\.[a-z0-9_-]+)+$`)
 
 // checkFedMessage holds a message from another server to the limits a send
 // here has (SendInput.Validate, spec §6.5). Its host checked the same, so
@@ -1799,7 +1799,7 @@ var hcpType = regexp.MustCompile(`^hcp(\.[a-z0-9_-]+)+$`)
 // bridges and never crosses servers.
 func checkFedMessage(m *Message) error {
 	m.Origin = nil
-	if len(m.Type) > 255 || m.Type != "msg.text" && m.Type != "msg.file" && cardKinds[m.Type].start == nil && !hcpType.MatchString(m.Type) && !extType.MatchString(m.Type) {
+	if len(m.Type) > 255 || m.Type != "msg.text" && m.Type != "msg.file" && cardKinds[m.Type].start == nil && !hfcpType.MatchString(m.Type) && !extType.MatchString(m.Type) {
 		return herr.BadRequestf("bad message type")
 	}
 	if m.Body != nil {
@@ -1952,7 +1952,7 @@ func (s *Store) applyFedMessage(ctx context.Context, tx pgx.Tx, convID, peer str
 	// A call's log entry: we know the call, so its caller may be one of ours.
 	var callID *string
 	var notFor []string
-	if m.Type == "hcp.call" && m.Call != nil {
+	if m.Type == "hfcp.call" && m.Call != nil {
 		var caller string
 		var in []string
 		err := tx.QueryRow(ctx, `SELECT caller_id, joined || declined FROM calls WHERE id=$1 AND conv_id=$2 AND state='ended'`, m.Call.ID, convID).Scan(&caller, &in)
@@ -2227,7 +2227,7 @@ func (s *Store) fedSender(ctx context.Context, tx pgx.Tx, convID, peer string, m
 			return id, nil
 		}
 		return "", forged
-	case *dom == peer && network != nil && *network == NetworkHCP:
+	case *dom == peer && network != nil && *network == NetworkHFCP:
 		return id, nil
 	}
 	var member bool

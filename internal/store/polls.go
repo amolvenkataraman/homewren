@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"hcpd/internal/herr"
+	"homewren/internal/herr"
 )
 
 // Polls (spec §6.5): a question with choices, a card (cards.go). Votes are

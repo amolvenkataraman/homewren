@@ -11,9 +11,9 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/push"
-	"hcpd/internal/store"
+	"homewren/internal/herr"
+	"homewren/internal/push"
+	"homewren/internal/store"
 )
 
 func (s *Server) childRoutes(a func(http.HandlerFunc) http.HandlerFunc) {

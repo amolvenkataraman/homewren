@@ -1,4 +1,4 @@
-// The HCP mobile design's tokens (mobile-design/SPEC.md §2). The names on the left are the design's roles.
+// The HFCP mobile design's tokens (mobile-design/SPEC.md §2). The names on the left are the design's roles.
 package com.amolven.nilaya.ui
 
 import androidx.compose.runtime.Immutable

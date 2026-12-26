@@ -5,7 +5,7 @@ package bridgehost
 import "syscall"
 
 // LimitWorker applies the worker's resource limits to itself: a lower CPU
-// priority than hcpd, and a cap on open files.
+// priority than homewren, and a cap on open files.
 func LimitWorker() {
 	_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, 5)
 	lim := syscall.Rlimit{Cur: 4096, Max: 4096}

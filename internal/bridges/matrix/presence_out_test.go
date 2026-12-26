@@ -37,7 +37,7 @@ func (e *env) wantShown(what, got, want string) {
 	}
 }
 
-// The owner's status goes to Matrix as hcpd lets the bridge know it: each
+// The owner's status goes to Matrix as homewren lets the bridge know it: each
 // change once, dnd as unavailable, nothing at all while it's offline.
 func TestOwnerPresenceOut(t *testing.T) {
 	e := setup(t)

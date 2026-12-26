@@ -20,8 +20,8 @@ Same app, second mode: **your own phone as a line.** Set it as the default SMS a
 ### Legal note (not legal advice)
 India's Telecommunications Act 2023 treats routing international calls into the local network with unauthorised equipment as an offence. Enforcement targets commercial SIM-box rackets, and one family relaying its own calls is a grey area, not a cleared use. Note that the SIM is registered to the relative, so the relative carries the risk. In Canada and the US the same setup is at most a carrier terms-of-service issue. Ship call relaying with a per-country note; texts are lower-risk but not explicitly cleared.
 
-## 2. Provider numbers (built: the `hcp-phone` bridge)
-Port or rent a Canadian or US number at Telnyx, Twilio or VoIP.ms (or any SIP provider, calls only) and use it in the HCP apps: calls, voicemail, texts and pictures. It is an ordinary external bridge in the bridges repo (`hcp-bridges/phone`), not part of the core. Setup for each provider, costs with sources and the systemd unit are in its README. Tested against fake providers only so far.
+## 2. Provider numbers (built: the `homewren-phone` bridge)
+Port or rent a Canadian or US number at Telnyx, Twilio or VoIP.ms (or any SIP provider, calls only) and use it in the HFCP apps: calls, voicemail, texts and pictures. It is an ordinary external bridge in the bridges repo (`homewren-bridges/phone`), not part of the core. Setup for each provider, costs with sources and the systemd unit are in its README. Tested against fake providers only so far.
 
 ### Nothing reachable from the internet
 The normal mode, not a fallback: the server may have no open port but a VPN's. The bridge registers with the provider over SIP and keeps that connection open; incoming calls come down it, and the sound starts from our side (symmetric RTP), so an ordinary home router is enough. No STUN, no TURN, no port forwarding. Texts are fetched by asking the provider every 10 to 30 seconds. Webhooks are an option (faster texts, outgoing pictures at Telnyx and Twilio).
@@ -44,16 +44,16 @@ If polling Telnyx turns out not to work, the least exposure is one path (`/hook/
 - Someone the owner's contact rules hold as a request doesn't ring: their missed call and voicemail wait in the requests.
 
 ### Voicemail
-After 25 s without an answer, or when the owner declines or is busy, the bridge answers, plays a greeting and records up to 3 minutes. The message is an audio message in the caller's chat. It waits on disk while hcpd is down. The bridge records nothing but voicemail.
+After 25 s without an answer, or when the owner declines or is busy, the bridge answers, plays a greeting and records up to 3 minutes. The message is an audio message in the caller's chat. It waits on disk while homewren is down. The bridge records nothing but voicemail.
 
 ### Recording a call
-Anyone in a call can record it (spec §6.9), a phone call too. hcpd does the recording; the bridge plays the person on the phone a short tone at the start and every 15 seconds. If it can't play the tone, the call isn't recorded. With the setting "only the person who started the call", whoever answered an incoming call counts as that person. hcpd requires the bridge's confirmation that the tone was sent; it can't know that the person heard it. Many places require telling the other person, and some want more than a tone: say it as well.
+Anyone in a call can record it (spec §6.9), a phone call too. homewren does the recording; the bridge plays the person on the phone a short tone at the start and every 15 seconds. If it can't play the tone, the call isn't recorded. With the setting "only the person who started the call", whoever answered an incoming call counts as that person. homewren requires the bridge's confirmation that the tone was sent; it can't know that the person heard it. Many places require telling the other person, and some want more than a tone: say it as well.
 
 ### Privacy and safety
 - Red lock: the phone company sees and hears everything. Between home and the company, TLS and SRTP are required unless turned off for a line, loudly.
 - Emergency numbers are refused in the apps and again in the bridge, with a clear text. 911 through a home server would fail with the power or the internet.
 - Daily caps on calls and minutes (out, in and voicemail separately) and texts, written down before they are spent; the owner is told when one is reached. Other countries, Caribbean +1 numbers, 900 and carrier-billed codes, satellite numbers and known paid ranges are off unless allowed.
-- **A hangup must reach the phone company**, or the call goes on costing money. The bridge writes each call down before it is connected and repeats the hangup until it is confirmed, over outages and restarts, and whether or not hcpd is up. If home loses its internet or power during a call and never comes back, nothing at home can end it: only session timers (RFC 4028, which the bridge asks for; whether each provider honours them is untested) or the provider's own limits do. So: a maximum call length and a spending limit at the provider, and no automatic refill.
+- **A hangup must reach the phone company**, or the call goes on costing money. The bridge writes each call down before it is connected and repeats the hangup until it is confirmed, over outages and restarts, and whether or not homewren is up. If home loses its internet or power during a call and never comes back, nothing at home can end it: only session timers (RFC 4028, which the bridge asks for; whether each provider honours them is untested) or the provider's own limits do. So: a maximum call length and a spending limit at the provider, and no automatic refill.
 - **Session timers never cut a live call.** When a provider doesn't refresh, or refuses the bridge's refresh, the call goes on for as long as audio comes in.
 - Robocalls don't block the line's ringing: calls that are only logged have their own limit and queue, and repeated ones from a number are merged.
 - A text the server won't take is skipped with a note to the owner, never silently.

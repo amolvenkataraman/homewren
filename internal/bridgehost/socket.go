@@ -12,12 +12,12 @@ import (
 	"time"
 )
 
-// SocketAPI is the base URL a worker uses for hcpd's API over the socket.
+// SocketAPI is the base URL a worker uses for homewren's API over the socket.
 // The host name is a placeholder: every request goes to the socket.
-const SocketAPI = "http://hcpd.socket/v1"
+const SocketAPI = "http://homewren.socket/v1"
 
-// Listen opens hcpd's private API socket at path, in a directory only
-// hcpd's user can enter; a stale socket from an earlier run is replaced.
+// Listen opens homewren's private API socket at path, in a directory only
+// homewren's user can enter; a stale socket from an earlier run is replaced.
 func Listen(path string) (net.Listener, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -43,7 +43,7 @@ func Listen(path string) (net.Listener, error) {
 	return l, nil
 }
 
-// SocketClient is the worker's HTTP client for hcpd's API: it dials only
+// SocketClient is the worker's HTTP client for homewren's API: it dials only
 // the socket, whatever the URL says.
 func SocketClient(path string) *http.Client {
 	var d net.Dialer
@@ -68,7 +68,7 @@ func MarkPrivate(ctx context.Context, _ net.Conn) context.Context {
 }
 
 // IsPrivate reports whether a request came over the private socket: from
-// the worker hcpd started, on this machine, through a socket only hcpd's
+// the worker homewren started, on this machine, through a socket only homewren's
 // user can open. Such requests count as encrypted (nothing crosses a
 // network) and have their own lane, outside the bridges' rate budget.
 func IsPrivate(r *http.Request) bool {

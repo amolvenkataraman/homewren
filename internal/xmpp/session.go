@@ -10,11 +10,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"hcpd/internal/hub"
-	"hcpd/internal/store"
+	"homewren/internal/hub"
+	"homewren/internal/store"
 )
 
-// session is a bound resource: one HCP device. It outlives its connection
+// session is a bound resource: one HFCP device. It outlives its connection
 // while it waits to be resumed (XEP-0198).
 type session struct {
 	srv      *Server
@@ -92,7 +92,7 @@ func (ss *session) start(parent context.Context, c *xconn) {
 }
 
 // runSafe is run in a goroutine: a panic ends the session (or, for a remote
-// contact, stops following them until their next stanza) but not hcpd.
+// contact, stops following them until their next stanza) but not homewren.
 func (ss *session) runSafe() {
 	defer catch("session "+ss.full, func() {
 		if ss.remote {

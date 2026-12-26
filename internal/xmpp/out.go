@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"hcpd/internal/hub"
-	"hcpd/internal/store"
+	"homewren/internal/hub"
+	"homewren/internal/store"
 )
 
 // batch caches what translating a run of events needs.
@@ -54,7 +54,7 @@ func (b *batch) loadXIDs(ids []string) {
 }
 
 // xid is the id attribute XMPP clients know a message by: the one its XMPP
-// sender chose, or else the HCP message id (which is also its stanza-id).
+// sender chose, or else the HFCP message id (which is also its stanza-id).
 func (b *batch) xid(msgID string) string {
 	if x := b.xids[msgID]; x != "" {
 		return x
@@ -365,7 +365,7 @@ func memberByLP(c *store.ConvBrief, lp string) (store.BriefMember, bool) {
 	return store.BriefMember{}, false
 }
 
-// typingOut relays HCP typing to XMPP as chat states (XEP-0085).
+// typingOut relays HFCP typing to XMPP as chat states (XEP-0085).
 func (ss *session) typingOut(convID, lp string, on bool) {
 	c, err := ss.srv.st.ConvBrief(ss.ctx, convID)
 	if err != nil {

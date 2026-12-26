@@ -14,15 +14,15 @@ import (
 	"strings"
 	"time"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/media"
-	"hcpd/internal/store"
+	"homewren/internal/herr"
+	"homewren/internal/media"
+	"homewren/internal/store"
 )
 
-// HTTP upload (XEP-0363) over the HCP HTTPS API: a slot is a random
+// HTTP upload (XEP-0363) over the HFCP HTTPS API: a slot is a random
 // capability URL, /v1/xmpp-upload/{slot}/{name}. Its PUT stores an ordinary
-// HCP file (content-addressed, owned by the uploader), and a message whose
-// body is that URL becomes an HCP msg.file. Files sent from HCP apps reach
+// HFCP file (content-addressed, owned by the uploader), and a message whose
+// body is that URL becomes an HFCP msg.file. Files sent from HFCP apps reach
 // XMPP clients as links of the same kind, with an OOB element (XEP-0066).
 // Like every XMPP server's, the GET link works without a token: anyone given
 // the link can fetch the file, until it is garbage-collected.
@@ -102,7 +102,7 @@ func (s *Server) slotURL(slot, name string) string {
 	return strings.TrimRight(s.cfg.PublicURL, "/") + uploadPath + slot + "/" + url.PathEscape(name)
 }
 
-// fileLink returns a download link for an HCP file, recording it once.
+// fileLink returns a download link for an HFCP file, recording it once.
 func (s *Server) fileLink(ctx context.Context, f store.FileRef) string {
 	if f.Blocked { // not for this viewer (spec §6.15)
 		return ""
@@ -127,7 +127,7 @@ func (s *Server) fileLink(ctx context.Context, f store.FileRef) string {
 }
 
 // uploadedFile recognises a message that is just one of our upload links
-// (body and/or OOB URL), and returns it as an HCP file.
+// (body and/or OOB URL), and returns it as an HFCP file.
 func (ss *session) uploadedFile(el *Element, body string) *store.FileRef {
 	u := strings.TrimSpace(body)
 	if oob := el.Child(nsOOB, "x"); oob != nil && (u == "" || u == strings.TrimSpace(oob.ChildText(nsOOB, "url"))) {

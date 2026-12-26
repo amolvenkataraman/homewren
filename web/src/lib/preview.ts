@@ -10,7 +10,7 @@ import type { Message } from './types'
 
 export function listPreview(e: Entry, m: Message | null): string {
   if (!m) return e.info.type === 'group' ? 'New group' : 'Say hello'
-  if (m.type === 'hcp.call' && !m.deleted) return callText(m).text
+  if (m.type === 'hfcp.call' && !m.deleted) return callText(m).text
   const text = previewText(m)
   if (m.deleted) return text
   if (isMe(m.from.addr)) return `You: ${text}`

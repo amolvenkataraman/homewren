@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/tlsbind"
+	"homewren/internal/tlsbind"
 )
 
 func ifaces(ips *[]string) func() []netip.Addr {
@@ -131,11 +131,11 @@ func TestServesOnlyLocalAddresses(t *testing.T) {
 			}
 		}
 	}
-	check("found by hcpd", mk(":8443"), map[string]bool{"192.168.1.10": true, "::ffff:10.8.0.1": true, "127.0.0.1": true, "2001:db8::5": false, "203.0.113.7": false, "172.17.0.1": false, "fd00::5": false})
+	check("found by homewren", mk(":8443"), map[string]bool{"192.168.1.10": true, "::ffff:10.8.0.1": true, "127.0.0.1": true, "2001:db8::5": false, "203.0.113.7": false, "172.17.0.1": false, "fd00::5": false})
 	check("named, and seen here", mk(":8443", "https://192.168.1.10:8443"), map[string]bool{"192.168.1.10": true, "10.8.0.1": false, "2001:db8::5": false})
 	// In a container the connection arrives at an address nobody was told about.
 	check("container", mk(":8443", "https://192.168.1.77:8443"), map[string]bool{"172.17.0.2": true, "fd00::2": true, "203.0.113.7": false, "2001:db8::5": false})
-	check("a name", mk(":8443", "https://hcp.lan:8443"), map[string]bool{"192.168.1.10": true, "2001:db8::5": false})
+	check("a name", mk(":8443", "https://homewren.lan:8443"), map[string]bool{"192.168.1.10": true, "2001:db8::5": false})
 	check("bound to one address", mk("203.0.113.7:8443"), map[string]bool{"203.0.113.7": true})
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -259,9 +259,9 @@ func TestVPNCompanies(t *testing.T) {
 
 func TestParseOrigin(t *testing.T) {
 	for in, want := range map[string]string{
-		"192.168.1.10": "https://192.168.1.10:8443", "HCP.lan": "https://hcp.lan:8443", "https://hcp.lan": "https://hcp.lan:8443",
-		"hcp.lan:443": "https://hcp.lan", "fd00::5": "https://[fd00::5]:8443", "[fd00::5]:9": "https://[fd00::5]:9",
-		"http://hcp.lan": "", "https://a@hcp.lan": "", "https://hcp.lan/x": "", "": "",
+		"192.168.1.10": "https://192.168.1.10:8443", "HFCP.lan": "https://homewren.lan:8443", "https://homewren.lan": "https://homewren.lan:8443",
+		"homewren.lan:443": "https://homewren.lan", "fd00::5": "https://[fd00::5]:8443", "[fd00::5]:9": "https://[fd00::5]:9",
+		"http://homewren.lan": "", "https://a@homewren.lan": "", "https://homewren.lan/x": "", "": "",
 	} {
 		if got, err := ParseOrigin(in, "8443"); got != want || (err == nil) != (want != "") {
 			t.Errorf("%q: %q %v", in, got, err)

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/media"
+	"homewren/internal/auth"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/media"
 )
 
 // upload: POST /v1/media with the raw bytes (spec §6.6).

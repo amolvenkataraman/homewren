@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package mxid maps Matrix user IDs to HCP addresses for bridged users
+// Package mxid maps Matrix user IDs to HFCP addresses for bridged users
 // (spec §3.2, §10.3) and reads what a person typed after "matrix/" in New
 // chat (§10.5).
 //
-// A remote Matrix user such as @Sam:matrix.org is the HCP user
+// A remote Matrix user such as @Sam:matrix.org is the HFCP user
 // "matrix/sam:matrix.org": the network, a slash, and the Matrix ID without
-// its leading "@", in lowercase (HCP addresses are case-insensitive). hcpd
+// its leading "@", in lowercase (HFCP addresses are case-insensitive). homewren
 // keeps the exact Matrix ID as the user's remote_id, so nothing depends on
 // reversing the address.
 package mxid
@@ -41,7 +41,7 @@ func Server(userID string) string {
 	return srv
 }
 
-// Addr returns the HCP address of a remote Matrix user:
+// Addr returns the HFCP address of a remote Matrix user:
 // "matrix/<localpart>:<server>", lowercase, without the leading "@".
 func Addr(userID string) (string, error) {
 	if _, _, err := Split(userID); err != nil {

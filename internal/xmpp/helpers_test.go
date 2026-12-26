@@ -28,25 +28,25 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"hcpd/internal/api"
-	"hcpd/internal/config"
-	"hcpd/internal/hub"
-	"hcpd/internal/media"
-	"hcpd/internal/mirror"
-	"hcpd/internal/store"
-	"hcpd/internal/xmpp"
-	"hcpd/migrations"
+	"homewren/internal/api"
+	"homewren/internal/config"
+	"homewren/internal/hub"
+	"homewren/internal/media"
+	"homewren/internal/mirror"
+	"homewren/internal/store"
+	"homewren/internal/xmpp"
+	"homewren/migrations"
 )
 
 // Integration tests: each test gets a fresh database cloned from a migrated
 // template (per process, so concurrent runs don't collide), an API server
 // and an XMPP server on loopback ports.
 
-const domain = "hcp.test"
+const domain = "hfcp.test"
 
 var (
 	adminURL string
-	tmplName = fmt.Sprintf("hcp_xtest_template_%d", os.Getpid())
+	tmplName = fmt.Sprintf("homewren_xtest_template_%d", os.Getpid())
 	dbSeq    atomic.Int64
 )
 
@@ -123,7 +123,7 @@ func newEnv(t *testing.T, opts ...func(*xmpp.Config)) *env {
 func newEnvFor(t *testing.T, dom string, cert tls.Certificate, opts ...func(*xmpp.Config)) *env {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	name := fmt.Sprintf("hcp_xtest_%d_%d", os.Getpid(), dbSeq.Add(1))
+	name := fmt.Sprintf("homewren_xtest_%d_%d", os.Getpid(), dbSeq.Add(1))
 	admin, err := pgxpool.New(ctx, adminURL)
 	if err != nil {
 		t.Fatal(err)
@@ -222,9 +222,9 @@ func newEnvFor(t *testing.T, dom string, cert tls.Certificate, opts ...func(*xmp
 	return e
 }
 
-// --- a tiny HCP API client ---
+// --- a tiny HFCP API client ---
 
-type hcp struct {
+type hfcp struct {
 	e     *env
 	token string
 	user  store.User
@@ -260,7 +260,7 @@ func (e *env) call(method, path, token string, in, out any) int {
 }
 
 // user registers name (password "password-<name>") and logs in an API device.
-func (e *env) user(name string) *hcp {
+func (e *env) user(name string) *hfcp {
 	e.t.Helper()
 	e.call("POST", "/v1/auth/register", "", map[string]string{"username": name, "password": "password-" + name,
 		"display_name": strings.ToUpper(name[:1]) + name[1:]}, nil)
@@ -269,17 +269,17 @@ func (e *env) user(name string) *hcp {
 		User  store.User `json:"user"`
 	}
 	e.call("POST", "/v1/auth/login", "", map[string]string{"username": name, "password": "password-" + name, "device_name": "web"}, &out)
-	return &hcp{e: e, token: out.Token, user: out.User}
+	return &hfcp{e: e, token: out.Token, user: out.User}
 }
 
-func (h *hcp) call(method, path string, in, out any) int {
+func (h *hfcp) call(method, path string, in, out any) int {
 	h.e.t.Helper()
 	return h.e.call(method, path, h.token, in, out)
 }
 
 var txnN atomic.Int64
 
-func (h *hcp) say(convID, text string) store.Message {
+func (h *hfcp) say(convID, text string) store.Message {
 	h.e.t.Helper()
 	var m store.Message
 	h.call("POST", "/v1/conversations/"+convID+"/messages", map[string]any{"txn": fmt.Sprintf("t%d", txnN.Add(1)),
@@ -287,7 +287,7 @@ func (h *hcp) say(convID, text string) store.Message {
 	return m
 }
 
-func (h *hcp) history(convID string) []store.Message {
+func (h *hfcp) history(convID string) []store.Message {
 	h.e.t.Helper()
 	var r struct{ Messages []store.Message }
 	h.call("GET", "/v1/conversations/"+convID+"/messages?limit=200", nil, &r)
@@ -296,14 +296,14 @@ func (h *hcp) history(convID string) []store.Message {
 
 // allow puts an address or a domain on the person's list for a network
 // (spec §6.10): without it, strangers' first messages are held as requests.
-func (h *hcp) allow(network, match string) {
+func (h *hfcp) allow(network, match string) {
 	h.e.t.Helper()
 	if code := h.call("PUT", "/v1/me/contact-rules/allow", map[string]string{"network": network, "match": match}, nil); code != 204 {
 		h.e.t.Fatalf("allow %s %s: %d", network, match, code)
 	}
 }
 
-func (h *hcp) direct(addr string) store.Conversation {
+func (h *hfcp) direct(addr string) store.Conversation {
 	var c store.Conversation
 	h.call("POST", "/v1/conversations", map[string]any{"type": "direct", "members": []string{addr}}, &c)
 	return c

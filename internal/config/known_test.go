@@ -12,10 +12,10 @@ import (
 	"testing"
 )
 
-// Every HCP_* name in the server's source is in Known, so hcpd never warns
+// Every HOMEWREN_* name in the server's source is in Known, so homewren never warns
 // about a variable it reads.
 func TestKnownMatchesSource(t *testing.T) {
-	re := regexp.MustCompile(`"(HCP_[A-Z0-9_]+)"`)
+	re := regexp.MustCompile(`"(HOMEWREN_[A-Z0-9_]+)"`)
 	for _, root := range []string{"../../internal", "../../cmd"} {
 		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || strings.HasSuffix(p, "known.go") {
@@ -33,10 +33,10 @@ func TestKnownMatchesSource(t *testing.T) {
 }
 
 func TestUnknownEnv(t *testing.T) {
-	t.Setenv("HCP_ALLOW_REGISTRATION", "true")
-	t.Setenv("HCP_ALLOW_REGISTER", "false")
+	t.Setenv("HOMEWREN_ALLOW_REGISTRATION", "true")
+	t.Setenv("HOMEWREN_ALLOW_REGISTER", "false")
 	got := UnknownEnv()
-	if !slices.Contains(got, "HCP_ALLOW_REGISTRATION") || slices.Contains(got, "HCP_ALLOW_REGISTER") {
+	if !slices.Contains(got, "HOMEWREN_ALLOW_REGISTRATION") || slices.Contains(got, "HOMEWREN_ALLOW_REGISTER") {
 		t.Fatalf("UnknownEnv = %v", got)
 	}
 }

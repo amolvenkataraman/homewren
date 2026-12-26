@@ -7,7 +7,7 @@
 // The server sends a snapshot when a socket starts watching (any presence
 // op) and then one event per change. People on this server who aren't listed
 // are offline. Bridged people (`matrix/bob:example.org`) show a state only
-// while their bridge reports one, and people on other HCP servers only while
+// while their bridge reports one, and people on other HFCP servers only while
 // their server does: unlisted, they show nothing, not offline. Everyone else
 // (bots, other people's bridges, XMPP contacts elsewhere) has no presence at
 // all: apps show nothing for them, never "offline".
@@ -132,7 +132,7 @@ export function hasPresence(w: Who, myAddr: string | null | undefined, domain?: 
   if (w.kind && w.kind !== 'person') return false
   if (w.network) return false
   if (BRIDGED_RE.test(addr)) return false
-  // Qualified with another server's domain (or an xmpp:/hcp: contact): remote.
+  // Qualified with another server's domain (or an xmpp:/hfcp: contact): remote.
   if (addr.includes('@') || addr.includes(':')) return false
   return true
 }
@@ -147,10 +147,10 @@ export function isBridgedPerson(w: Who, domain?: string | null): boolean {
   return w.kind === 'bridged' || BRIDGED_RE.test(addr)
 }
 
-/** Someone on another HCP server (`bob@b.example`): their server may tell ours their status. */
-export function isRemoteHcp(w: Who, domain?: string | null): boolean {
+/** Someone on another HFCP server (`bob@b.example`): their server may tell ours their status. */
+export function isRemoteHfcp(w: Who, domain?: string | null): boolean {
   if (w.kind && w.kind !== 'person') return false
-  if (w.network && w.network !== 'hcp') return false
+  if (w.network && w.network !== 'hfcp') return false
   const addr = presenceKey(w.addr, domain)
   return addr.includes('@') && !addr.includes(':') && !BRIDGED_RE.test(addr)
 }
@@ -158,11 +158,11 @@ export function isRemoteHcp(w: Who, domain?: string | null): boolean {
 /**
  * A person's presence as shown: null when they have none; offline when not
  * listed. A bridged person shows only what their bridge reported (§6.12), and
- * someone on another HCP server only what their server did,
+ * someone on another HFCP server only what their server did,
  * and nothing (not offline) when it reported nothing.
  */
 export function presenceOf(model: PresenceModel, w: Who, myAddr: string | null | undefined, domain?: string | null): Presence | null {
-  if (isBridgedPerson(w, domain) || isRemoteHcp(w, domain)) return model.people.get(presenceKey(w.addr, domain)) || null
+  if (isBridgedPerson(w, domain) || isRemoteHfcp(w, domain)) return model.people.get(presenceKey(w.addr, domain)) || null
   if (!hasPresence(w, myAddr, domain)) return null
   const key = presenceKey(w.addr, domain)
   if (myAddr && key === presenceKey(myAddr, domain)) return model.me ? myShown(model.me) : null
@@ -214,7 +214,7 @@ export function bridgeRunningText(running: boolean): string {
 // My status outside this server (GET /me/status-sharing)
 
 export interface ShareConn {
-  kind: 'hcp' | 'xmpp' | 'bridge'
+  kind: 'hfcp' | 'xmpp' | 'bridge'
   name: string
   net?: string
   level: string
@@ -250,7 +250,7 @@ export const STATUS_CHOICES: { status: Status; label: string; about?: string }[]
     label: 'Do not disturb',
     about: 'No notification sounds or pop-ups; calls show in the app without ringing. Mentions still count as unread.',
   },
-  { status: 'invisible', label: 'Invisible', about: 'You’ll appear offline to everyone, here and on other servers, but you can still use HCP as usual.' },
+  { status: 'invisible', label: 'Invisible', about: 'You’ll appear offline to everyone, here and on other servers, but you can still use HFCP as usual.' },
 ]
 
 export interface UntilChoice {

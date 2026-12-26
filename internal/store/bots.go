@@ -3,7 +3,7 @@
 package store
 
 // Bots profile (spec §11). A bot is a user (kind "bot") driven by a program
-// through one device and an hcp_bot_ token. People make bots, members add
+// through one device and an hfcp_bot_ token. People make bots, members add
 // them to conversations, and the bot reads only what concerns it unless it
 // declares more (reads: "all"). It talks through the ordinary client API,
 // plus commands, buttons, answers to interactions and incoming webhooks.
@@ -28,9 +28,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/thirdparty"
 )
 
 // botReads narrows visibleMsg for a bot that reads only mentions ($1 the

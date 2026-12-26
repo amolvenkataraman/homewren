@@ -18,13 +18,13 @@ import (
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 
-	"hcpd/internal/config"
-	"hcpd/internal/sfu"
-	"hcpd/internal/store"
+	"homewren/internal/config"
+	"homewren/internal/sfu"
+	"homewren/internal/store"
 )
 
-// Calls profile v2 end to end: real Pion clients negotiate over hcpd's
-// WebSocket, send RTP to hcpd's in-process SFU, and receive each other's.
+// Calls profile v2 end to end: real Pion clients negotiate over homewren's
+// WebSocket, send RTP to homewren's in-process SFU, and receive each other's.
 
 // mediaEnv is an env with the real SFU on a loopback UDP port.
 func mediaEnv(t *testing.T, opts ...func(*config.Config)) (*env, *sfu.SFU) {
@@ -46,7 +46,7 @@ func mediaEnv(t *testing.T, opts ...func(*config.Config)) (*env, *sfu.SFU) {
 	return e, m
 }
 
-// mediaPeer is one device in a call: its HCP WebSocket and a plain Pion
+// mediaPeer is one device in a call: its HFCP WebSocket and a plain Pion
 // PeerConnection with no ICE servers, as the spec requires.
 type mediaPeer struct {
 	t     *testing.T
@@ -314,7 +314,7 @@ func mediaWait(t *testing.T, what string, d time.Duration, cond func() bool) {
 	}
 }
 
-// 37. A three-person video call through hcpd: real RTP from each member
+// 37. A three-person video call through homewren: real RTP from each member
 // reaches the other two, presence comes from the media connections (no
 // polling, no hints needed), and ending the call closes everyone's session.
 func TestA37CallsMediaFlows(t *testing.T) {

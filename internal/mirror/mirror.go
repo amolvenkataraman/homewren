@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package mirror shows people's status outside this server (spec §6.12):
-// to people on other HCP servers, to XMPP contacts elsewhere, and to a
+// to people on other HFCP servers, to XMPP contacts elsewhere, and to a
 // person's own bridges. Where it may go is decided by store.StatusSharing,
 // afresh before anything is sent: only connections whose lock is yellow or
 // better, only people the person has an accepted chat with, only while the
@@ -20,9 +20,9 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/hub"
-	"hcpd/internal/safe"
-	"hcpd/internal/store"
+	"homewren/internal/hub"
+	"homewren/internal/safe"
+	"homewren/internal/store"
 )
 
 // Status is one person's state for someone on another server.
@@ -42,7 +42,7 @@ type Timings struct {
 	Settle  time.Duration // changes are gathered this long
 	Recheck time.Duration // after a change of rules, look again (its transaction may not have committed)
 	Sweep   time.Duration // everything is worked out afresh this often
-	Refresh time.Duration // a state other HCP servers hold is repeated this often (they drop it after 10 min)
+	Refresh time.Duration // a state other HFCP servers hold is repeated this often (they drop it after 10 min)
 	Retry   time.Duration // first wait after a failed send; doubles up to 5 min
 	GiveUp  time.Duration // how long to keep trying to say "offline" where sharing ended
 	Cleanup time.Duration // after a start, how long people get to come back before contacts are told they are offline
@@ -124,7 +124,7 @@ func New(st *store.Store, h *hub.Hub) *Mirror {
 // SetTimings changes the timings (before Run).
 func (m *Mirror) SetTimings(t Timings) { m.tim = t }
 
-// SetSender sets how statuses reach one kind of server (store.ShareHCP or
+// SetSender sets how statuses reach one kind of server (store.ShareHFCP or
 // store.ShareXMPP). Without one, nothing goes there.
 func (m *Mirror) SetSender(kind string, fn SendFunc) {
 	m.mu.Lock()
@@ -380,7 +380,7 @@ func (m *Mirror) take(l *link) []Status {
 			delete(l.targets, k)
 			continue
 		}
-		repeat := l.kind == store.ShareHCP && t.want != hub.Offline && now.Sub(t.at) >= m.tim.Refresh
+		repeat := l.kind == store.ShareHFCP && t.want != hub.Offline && now.Sub(t.at) >= m.tim.Refresh
 		if !t.force && !repeat && (t.want == t.sent || quiet) {
 			continue
 		}

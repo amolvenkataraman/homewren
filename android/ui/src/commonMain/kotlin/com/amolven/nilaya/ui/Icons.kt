@@ -25,7 +25,7 @@ private fun f(d: String) = IconPart(d, stroke = false, fill = true)
 private fun sf(d: String) = IconPart(d, stroke = true, fill = true)
 
 /**
- * The app's icons: the HCP mobile design's own drawings (the SVGs in mobile-design/icons, original, no third-party set),
+ * The app's icons: the HFCP mobile design's own drawings (the SVGs in mobile-design/icons, original, no third-party set),
  * 24 dp grid, 1.8 dp stroke, round caps and joins, with circles and rectangles written out as paths. [rotate] turns the
  * whole drawing about the centre (End is the phone handset turned 135°). Generated from the SVGs by
  * tools/icons2kt.py in the design scratchpad; add an icon there and here alike.

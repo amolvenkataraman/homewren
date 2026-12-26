@@ -10,15 +10,15 @@ import (
 	"strings"
 	"time"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/hub"
-	"hcpd/internal/mirror"
-	"hcpd/internal/store"
+	"homewren/internal/herr"
+	"homewren/internal/hub"
+	"homewren/internal/mirror"
+	"homewren/internal/store"
 )
 
 // Status outside this server (spec §6.12, internal/mirror): the person's
 // switch, what a bridge may know of its owner, and the exchange with other
-// HCP servers (§12.10).
+// HFCP servers (§12.10).
 
 // Mirror is the engine, for the XMPP server and the entrypoint.
 func (s *Server) Mirror() *mirror.Mirror { return s.mirror }
@@ -100,7 +100,7 @@ func (s *Server) bridgeOwnerPresence(w http.ResponseWriter, r *http.Request, b *
 	}
 }
 
-// --- between HCP servers (spec §12.10) ---
+// --- between HFCP servers (spec §12.10) ---
 
 // fedStatus is one person's status in POST /fed/presence: as is the
 // sender's own person (user@domain), to the receiver's (usernames).

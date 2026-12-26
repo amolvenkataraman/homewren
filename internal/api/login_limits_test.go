@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"hcpd/internal/config"
-	"hcpd/internal/limit"
+	"homewren/internal/config"
+	"homewren/internal/limit"
 )
 
 func loginFrom(e *env, xff, user, pw string) (int, *apiErr) {

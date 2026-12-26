@@ -69,7 +69,7 @@ DENYLISTS = ("internal/push/hosts.go", "tools/check-third-party.py")
 EXT = (".js", ".mjs", ".html", ".css", ".json", ".go", ".kt", ".kts", ".xml", ".yaml", ".yml", ".apk", ".aar", ".jar")
 
 # The refusal list itself (spec §5.4). Clients bundle a copy under this file name (the Android app as the Java
-# resource hcp/third-party-hosts.json), so inside a file of that name the list's own entries are not findings;
+# resource hfcp/third-party-hosts.json), so inside a file of that name the list's own entries are not findings;
 # anything else there, and every entry anywhere else, still is.
 #
 # The web client compiles the list into its JS bundle instead (web/src/lib/thirdparty.ts). There a list entry is

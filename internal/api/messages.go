@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"time"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/herr"
-	"hcpd/internal/store"
+	"homewren/internal/auth"
+	"homewren/internal/herr"
+	"homewren/internal/store"
 )
 
 // ephemeralFrame is a WebSocket frame for traffic that is never stored.

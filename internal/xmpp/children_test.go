@@ -3,24 +3,24 @@
 package xmpp_test
 
 // Children's accounts over XMPP (spec §6.13), as KD2, KD3 and KD7 in
-// internal/api/children_test.go are over HCP.
+// internal/api/children_test.go are over HFCP.
 
 import (
 	"strings"
 	"testing"
 	"time"
 
-	"hcpd/internal/store"
-	"hcpd/internal/xmpp"
+	"homewren/internal/store"
+	"homewren/internal/xmpp"
 )
 
-func (h *hcp) approvals() []store.Approval {
+func (h *hfcp) approvals() []store.Approval {
 	var l []store.Approval
 	h.call("GET", "/v1/approvals", nil, &l)
 	return l
 }
 
-func (h *hcp) must(t *testing.T, method, path string, in any) {
+func (h *hfcp) must(t *testing.T, method, path string, in any) {
 	t.Helper()
 	if code := h.call(method, path, in, nil); code >= 300 {
 		t.Fatalf("%s %s: %d", method, path, code)

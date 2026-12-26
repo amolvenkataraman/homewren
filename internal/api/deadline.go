@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Body read deadlines (fix-soon: timeouts). hcpd has no server-wide
+// Body read deadlines (fix-soon: timeouts). homewren has no server-wide
 // ReadTimeout, because the WebSocket and the long-poll stay open for minutes.
 // Instead each request that carries a body must deliver it in time: a slow
 // sender can't hold a connection and a goroutine for ever. Once the body has

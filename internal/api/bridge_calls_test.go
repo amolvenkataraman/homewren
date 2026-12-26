@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // Calls through a bridge (spec §10.11). Alice owns the line; Bob is allowed

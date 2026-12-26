@@ -39,7 +39,7 @@ export function onServerRefused(fn: (err: Error) => void) {
   refusedHandler = fn
 }
 export function reportServerRefused(err: Error) {
-  console.error('[hcp] refused:', err.message)
+  console.error('[hfcp] refused:', err.message)
   refusedHandler(err)
 }
 
@@ -100,7 +100,7 @@ export function checkUrl(url: string | URL, what = 'connect to'): void {
 }
 
 function refuse(err: unknown): never {
-  console.error('[hcp] blocked:', (err as Error).message)
+  console.error('[hfcp] blocked:', (err as Error).message)
   throw err
 }
 function guarded(url: string | URL, what?: string) {
@@ -116,8 +116,8 @@ let installed = false
 export function installGuard() {
   if (installed) return
   installed = true
-  const w = window as typeof window & { __hcpGuard?: boolean }
-  w.__hcpGuard = true
+  const w = window as typeof window & { __hfcpGuard?: boolean }
+  w.__hfcpGuard = true
 
   const realFetch = window.fetch.bind(window)
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
@@ -125,7 +125,7 @@ export function installGuard() {
     try {
       checkUrl(url)
     } catch (err) {
-      console.error('[hcp] blocked:', (err as Error).message)
+      console.error('[hfcp] blocked:', (err as Error).message)
       return Promise.reject(err)
     }
     return realFetch(input, init)
@@ -191,7 +191,7 @@ export function filterIce(config?: RTCConfiguration): RTCConfiguration | undefin
   for (const srv of config.iceServers)
     for (const u of Array.isArray(srv.urls) ? srv.urls : [srv.urls]) {
       const e = refused(iceHost(u))
-      console.error(`[hcp] blocked: ICE server ${u}${e ? ` is a third party (${e.host})` : ': calls use no STUN or TURN'}`)
+      console.error(`[hfcp] blocked: ICE server ${u}${e ? ` is a third party (${e.host})` : ': calls use no STUN or TURN'}`)
     }
   return { ...config, iceServers: [] }
 }
@@ -221,7 +221,7 @@ export function narrowCsp() {
   const meta = document.createElement('meta')
   meta.httpEquiv = 'Content-Security-Policy'
   meta.content = policy
-  meta.dataset.hcp = 'exact'
+  meta.dataset.hfcp = 'exact'
   document.head.append(meta)
   cspApplied = 'exact'
   named = [...server]

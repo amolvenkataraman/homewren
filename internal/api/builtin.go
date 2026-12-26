@@ -2,10 +2,10 @@
 
 package api
 
-// Built-in bridges (spec §10.10). hcpd runs the Matrix bridge itself, in a
+// Built-in bridges (spec §10.10). homewren runs the Matrix bridge itself, in a
 // worker process started from its own binary (internal/bridgehost). Each
 // person's Matrix bridge is still an ordinary §10 bridge with one owner,
-// created in Settings › Bridges with a form: hcpd computes the hosts it
+// created in Settings › Bridges with a form: homewren computes the hosts it
 // reaches from the account, logs it in through the worker (the password is
 // used once, never stored), and keeps the access token and Olm pickle key
 // sealed with the bridges key file. The admin turns each built-in network
@@ -27,15 +27,15 @@ import (
 	"sync"
 	"time"
 
-	"hcpd/internal/bridgehost"
-	"hcpd/internal/bridges/matrix/mxid"
-	"hcpd/internal/herr"
-	"hcpd/internal/safe"
-	"hcpd/internal/store"
-	"hcpd/internal/thirdparty"
+	"homewren/internal/bridgehost"
+	"homewren/internal/bridges/matrix/mxid"
+	"homewren/internal/herr"
+	"homewren/internal/safe"
+	"homewren/internal/store"
+	"homewren/internal/thirdparty"
 )
 
-// builtinNet is a network hcpd can bridge itself.
+// builtinNet is a network homewren can bridge itself.
 type builtinNet struct {
 	Net       string `json:"net"`
 	Name      string `json:"name"`
@@ -46,7 +46,7 @@ type builtinNet struct {
 // builtinNets are the built-in networks. Every other bridge is external.
 var builtinNets = []builtinNet{{
 	Net: "matrix", Name: "Matrix", Federated: true,
-	About: "Your own Matrix account, run by this server: its rooms and direct chats appear in HCP, end-to-end encrypted rooms included.",
+	About: "Your own Matrix account, run by this server: its rooms and direct chats appear in HFCP, end-to-end encrypted rooms included.",
 }}
 
 func builtinByNet(net string) *builtinNet {
@@ -60,7 +60,7 @@ func builtinByNet(net string) *builtinNet {
 
 // BuiltinOptions configures StartBuiltin.
 type BuiltinOptions struct {
-	Exe         string   // hcpd's binary; default os.Executable
+	Exe         string   // homewren's binary; default os.Executable
 	Args        []string // worker arguments (tests)
 	Env         []string // worker environment (tests)
 	DSN         string   // DATABASE_URL
@@ -87,7 +87,7 @@ type builtinState struct {
 // BridgesKeyFile is the sealing key for built-in bridges' secrets.
 func BridgesKeyFile(dataDir string) string { return filepath.Join(dataDir, bridgehost.KeyFileName) }
 
-// BridgesSocket is hcpd's private API socket for its bridge worker.
+// BridgesSocket is homewren's private API socket for its bridge worker.
 func BridgesSocket(dataDir string) string { return filepath.Join(dataDir, "run", "bridges.sock") }
 
 // StartBuiltin starts the built-in bridges' host: the private socket and a
@@ -98,7 +98,7 @@ func (s *Server) StartBuiltin(ctx context.Context, opt BuiltinOptions) (err erro
 	defer func() {
 		if err != nil {
 			s.builtin.why = "This server's built-in bridges couldn't start. An admin can see why in Settings › Bridges."
-			s.builtin.detail = "Built-in bridges couldn't start, so none run (everything else does). Fix this and restart hcpd: " + err.Error()
+			s.builtin.detail = "Built-in bridges couldn't start, so none run (everything else does). Fix this and restart homewren: " + err.Error()
 		}
 	}()
 	b := &s.builtin
@@ -107,7 +107,7 @@ func (s *Server) StartBuiltin(ctx context.Context, opt BuiltinOptions) (err erro
 		b.log = slog.Default()
 	}
 	if s.cfg.DataDir == "" {
-		b.why = "This server has no data directory (HCP_DATA_DIR), so it can't keep built-in bridges' keys."
+		b.why = "This server has no data directory (HOMEWREN_DATA_DIR), so it can't keep built-in bridges' keys."
 		return nil
 	}
 	sealer, err := bridgehost.LoadSealer(BridgesKeyFile(s.cfg.DataDir))
@@ -146,7 +146,7 @@ func (s *Server) StartBuiltin(ctx context.Context, opt BuiltinOptions) (err erro
 			CrashMax: opt.CrashMax, BackoffMin: opt.BackoffMin, BackoffMax: opt.BackoffMax,
 		}, builtinSource{s})
 		b.hosts[n.Net] = h
-		go safe.Loop(ctx, "built-in bridge host "+n.Net, h.Run) // a panic restarts the supervisor, never hcpd
+		go safe.Loop(ctx, "built-in bridge host "+n.Net, h.Run) // a panic restarts the supervisor, never homewren
 	}
 	s.st.SetBuiltinState(func(br *store.Bridge) (string, string) {
 		h := b.hosts[br.Builtin.Module]
@@ -485,7 +485,7 @@ func builtinReaches(account, homeserver string, testMode bool) ([]string, error)
 	}
 	for _, h := range hosts {
 		if e, ok := thirdparty.Match(h); ok && e.Action == thirdparty.Refuse && e.Level == thirdparty.Compromised {
-			return nil, herr.New(herr.BridgeNotAllowed, h+" is on HCP's refused list ("+e.Category+", spec §5.4): a bridge there would show that company everything.")
+			return nil, herr.New(herr.BridgeNotAllowed, h+" is on HFCP's refused list ("+e.Category+", spec §5.4): a bridge there would show that company everything.")
 		}
 	}
 	return hosts, nil
@@ -687,7 +687,7 @@ func (s *Server) builtinLogin(w http.ResponseWriter, r *http.Request) {
 			// (an admin approves it first if it is refused).
 			for _, hst := range m.Hosts {
 				if e, ok := thirdparty.Match(hst); ok && e.Action == thirdparty.Refuse && e.Level == thirdparty.Compromised {
-					herr.Write(w, herr.New(herr.BridgeNotAllowed, hst+" is on HCP's refused list ("+e.Category+", spec §5.4)."))
+					herr.Write(w, herr.New(herr.BridgeNotAllowed, hst+" is on HFCP's refused list ("+e.Category+", spec §5.4)."))
 					return
 				}
 			}

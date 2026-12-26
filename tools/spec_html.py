@@ -40,7 +40,7 @@ PAGE = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HCP protocol v0.1</title>
+<title>HFCP protocol v0.1</title>
 <meta name="claude:search" content="The draft specification of a household chat protocol: identifiers, optional server domain, per-conversation federation states, objects, HTTP and WebSocket endpoints, event sync and error codes. A long technical reference page with a section bar, tables and copyable JSON examples, opening with a diagram of the off, on and locked federation states. Similar to an RFC or API reference.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
@@ -117,7 +117,7 @@ footer{font-size:13px;color:var(--mute);border-top:1px solid var(--line);margin-
 <nav class="scroll">__NAV__</nav>
 <main>
 __BODY__
-<footer>Rendered from <code>spec/PROTOCOL-v0.1.md</code>. Prose CC BY 4.0; schemas MIT. Working name "HCP".</footer>
+<footer>Rendered from <code>spec/PROTOCOL-v0.1.md</code>. Prose CC BY 4.0; schemas MIT. Working name "HFCP".</footer>
 </main>
 <script>
 {

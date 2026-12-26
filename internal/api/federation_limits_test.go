@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/fed"
+	"homewren/internal/fed"
 )
 
 // fedPost sends a POST signed by id as from, with body read from r (the
@@ -31,7 +31,7 @@ func fedPost(t *testing.T, to *fedServer, id *fed.Identity, from, path string, s
 	return res.StatusCode, eb.Error.Code
 }
 
-// Finding 4: HCP-Fed-From is checked against known peers before the body is
+// Finding 4: HFCP-Fed-From is checked against known peers before the body is
 // read, and non-media bodies are capped at 1 MiB.
 func TestFedAuthBeforeBody(t *testing.T) {
 	a, _, _, _ := fedPair(t)
@@ -53,7 +53,7 @@ func TestFedAuthBeforeBody(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("hcpd read the body of an unknown server before answering")
+		t.Fatal("homewren read the body of an unknown server before answering")
 	}
 	if st != 403 || code != "federation.unpaired" {
 		t.Fatalf("unknown server: %d %s", st, code)

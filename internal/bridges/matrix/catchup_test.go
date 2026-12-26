@@ -13,10 +13,10 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
-	"hcpd/internal/bridges/hcp"
+	"homewren/internal/bridges/hfcp"
 )
 
-func texts(msgs []hcp.Message) []string {
+func texts(msgs []hfcp.Message) []string {
 	var out []string
 	for _, m := range msgs {
 		if m.Body != nil {
@@ -26,7 +26,7 @@ func texts(msgs []hcp.Message) []string {
 	return out
 }
 
-func notices(msgs []hcp.Message) []string {
+func notices(msgs []hfcp.Message) []string {
 	var out []string
 	for _, m := range msgs {
 		if m.From.Addr == "*matrix/alice" && m.Body != nil {
@@ -127,10 +127,10 @@ func TestCatchUpCap(t *testing.T) {
 	}
 }
 
-// While hcpd is down and the bridge keeps running, Matrix events are held:
+// While homewren is down and the bridge keeps running, Matrix events are held:
 // the sync position doesn't move past them, however long it lasts, and they
-// arrive in order when hcpd is back.
-func TestHCPDOutageHoldsEvents(t *testing.T) {
+// arrive in order when homewren is back.
+func TestHomewrenOutageHoldsEvents(t *testing.T) {
 	e := setup(t)
 	charlie := e.hs.Client(t, charlieMX)
 	room, conv := e.portal(charlie, "Held")
@@ -141,7 +141,7 @@ func TestHCPDOutageHoldsEvents(t *testing.T) {
 	}
 	for i := 0; i < 5; i++ { // longer than any retry: each round fails
 		if err := e.gw.SyncOnce(e.ctx, 0); err == nil {
-			t.Fatal("a sync succeeded while hcpd was down")
+			t.Fatal("a sync succeeded while homewren was down")
 		}
 	}
 	var saved string
@@ -226,11 +226,11 @@ func TestPresenceIn(t *testing.T) {
 	if got := e.h.Presence(charlieG); got != "" {
 		t.Fatalf("presence %q before any arrived (presence off shows nothing)", got)
 	}
-	for _, c := range []struct{ mx, hcp string }{{"online", "online"}, {"unavailable", "idle"}, {"offline", "offline"}} {
+	for _, c := range []struct{ mx, hfcp string }{{"online", "online"}, {"unavailable", "idle"}, {"offline", "offline"}} {
 		e.hs.SetPresence(charlieMX, c.mx)
 		e.pump()
-		if got := e.h.Presence(charlieG); got != c.hcp {
-			t.Fatalf("Matrix %s: HCP %q, want %q", c.mx, got, c.hcp)
+		if got := e.h.Presence(charlieG); got != c.hfcp {
+			t.Fatalf("Matrix %s: HFCP %q, want %q", c.mx, got, c.hfcp)
 		}
 	}
 	// Someone in no portal of hers is never reported.

@@ -7,11 +7,11 @@
 // server signs a statement with its long-term Ed25519 key (the federation
 // key), which the app pinned out of band or at first contact:
 //
-//   - tls "server": hcpd terminated this TLS connection itself. The
+//   - tls "server": homewren terminated this TLS connection itself. The
 //     statement carries the connection's RFC 9266 channel binding (the TLS
 //     1.3 exporter "EXPORTER-Channel-Binding", 32 bytes). The app computes
 //     the same value on its side of the connection. Equal values mean one
-//     TLS session from the app to hcpd: nobody in between decrypted it. A
+//     TLS session from the app to homewren: nobody in between decrypted it. A
 //     terminating proxy runs two sessions, so the values differ, and it can't
 //     re-sign the statement.
 //   - tls "proxy": a trusted reverse proxy on the operator's own machine
@@ -81,10 +81,10 @@ func ValidNonce(n string) bool {
 }
 
 // Text is what Sig covers, one field per line.
-func (s Statement) Text() string { return s.text("HCP-TLS-v1") }
+func (s Statement) Text() string { return s.text("HFCP-TLS-v1") }
 
 // NonceText is what NonceSig covers: the same fields and the nonce.
-func (s Statement) NonceText() string { return s.text("HCP-TLS-v2") + "\n" + s.Nonce }
+func (s Statement) NonceText() string { return s.text("HFCP-TLS-v2") + "\n" + s.Nonce }
 
 func (s Statement) text(kind string) string {
 	pins := append([]string(nil), s.SPKI...)
@@ -209,7 +209,7 @@ func Check(st Statement, pinned ed25519.PublicKey, seen Seen) Result {
 	}
 	switch st.TLS {
 	case AtServer:
-		// hcpd terminates only TLS 1.3, and always binds it.
+		// homewren terminates only TLS 1.3, and always binds it.
 		if seen.TLS != tls.VersionTLS13 || st.Binding == "" {
 			return Terminated
 		}

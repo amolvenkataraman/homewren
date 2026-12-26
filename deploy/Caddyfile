@@ -1,21 +1,21 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Caddy terminates TLS for hcpd (its WebSocket, call signalling included, passes through).
-# Call media doesn't go through Caddy: it goes straight to hcpd's media ports (7882/udp, 7881/tcp).
+# Caddy terminates TLS for homewren (its WebSocket, call signalling included, passes through).
+# Call media doesn't go through Caddy: it goes straight to homewren's media ports (7882/udp, 7881/tcp).
 # Local development: Caddy's own CA for localhost (clients warn until you trust it;
 # `docker compose exec proxy cat /data/caddy/pki/authorities/local/root.crt`).
 # For a real deployment, drop `local_certs` and use your hostnames, e.g.
 #   chat.home.example {
 #   	import strip_proxy_headers
-#   	reverse_proxy hcpd:8080
+#   	reverse_proxy homewren:8080
 #   }
-# then set HCP_PUBLIC_URL to match.
+# then set HOMEWREN_PUBLIC_URL to match.
 {
 	local_certs
 }
 
-# Third-party proxy headers (spec/third-party-hosts.json, proxy_headers): hcpd
+# Third-party proxy headers (spec/third-party-hosts.json, proxy_headers): homewren
 # reads them as a sign that a CDN or tunnel terminated TLS in front of it, so
-# drop whatever a client sends before the request reaches hcpd (spec §5.4).
+# drop whatever a client sends before the request reaches homewren (spec §5.4).
 # Caddy can't tell a client's header from one a real CDN in front of it
 # added, so a CDN in front of Caddy is caught by the apps' TLS-binding check
 # (GET /tls-binding: its certificate isn't Caddy's), not by these headers.
@@ -37,9 +37,9 @@
 	request_header -Fly-Request-Id
 }
 
-# hcpd. It accepts this plain-HTTP hop only from HCP_TRUSTED_PROXIES and only
+# homewren. It accepts this plain-HTTP hop only from HOMEWREN_TRUSTED_PROXIES and only
 # when Caddy reports X-Forwarded-Proto: https (Caddy sets it).
 localhost:8443 {
 	import strip_proxy_headers
-	reverse_proxy hcpd:8080
+	reverse_proxy homewren:8080
 }

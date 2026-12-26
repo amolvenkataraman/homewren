@@ -63,7 +63,7 @@ func (mach *OlmMachine) GetOrRequestSecret(ctx context.Context, name id.Secret, 
 	// best effort cancel request from all devices when returning
 	defer func() {
 		go func() {
-			defer mautrix.RecoverPanic("secret request cancellation") // HCP patch 4
+			defer mautrix.RecoverPanic("secret request cancellation") // HFCP patch 4
 			mach.sendToOneDevice(context.Background(), mach.Client.UserID, id.DeviceID("*"), event.ToDeviceSecretRequest, &event.SecretRequestEventContent{
 				Action:             event.SecretRequestCancellation,
 				RequestID:          requestID,

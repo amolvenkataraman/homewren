@@ -97,7 +97,7 @@ function ApprovalRow({ a }: { a: Approval }) {
           <ul className="mt-0.5 text-xs text-muted">
             {a.people.map((p) => (
               <li key={p.addr} className="truncate">
-                {/[@/]/.test(p.addr) ? `${displayAddr(p.addr)} · ${networkLabel(p.network || 'hcp')}` : 'On this server'}
+                {/[@/]/.test(p.addr) ? `${displayAddr(p.addr)} · ${networkLabel(p.network || 'hfcp')}` : 'On this server'}
               </li>
             ))}
           </ul>
@@ -446,7 +446,7 @@ function PersonRow({ p, busy, send, child }: { p: ChildPerson; busy: boolean; se
       <Avatar name={nameOf(p)} seed={p.addr} size="sm" />
       <div className="min-w-0 flex-1 basis-40">
         <p className="truncate text-sm font-medium">{nameOf(p)}</p>
-        <p className="truncate text-xs text-muted">{home ? 'On this server' : (p.display_name ? displayAddr(p.addr) + ' · ' : '') + networkLabel(p.network || 'hcp')}</p>
+        <p className="truncate text-xs text-muted">{home ? 'On this server' : (p.display_name ? displayAddr(p.addr) + ' · ' : '') + networkLabel(p.network || 'hfcp')}</p>
       </div>
       {p.trusted ? (
         <span className="ml-auto flex shrink-0 items-center gap-1">
@@ -568,7 +568,7 @@ function Log({ c }: { c: Child }) {
 
 // The removal of a trusted adult stays under the account name until the
 // child opened their rules in this browser (and in the rules after that).
-const SEEN = 'hcp.trustRemovedSeen'
+const SEEN = 'homewren.trustRemovedSeen'
 function lastSeen(): string {
   try {
     return localStorage.getItem(SEEN) || ''

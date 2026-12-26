@@ -92,7 +92,7 @@ export function addWarning(w: TpWarning | null) {
 
 // Accepted warnings, per server (the client's own are per browser).
 function storeKey(server: string) {
-  return 'hcp.tpAccepted:' + server
+  return 'hfcp.tpAccepted:' + server
 }
 function acceptedSet(server: string): Set<string> {
   try {

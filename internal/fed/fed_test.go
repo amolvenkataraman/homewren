@@ -52,7 +52,7 @@ func TestInviteRoundTrip(t *testing.T) {
 	if _, err := DecodeInvite(in.Encode()); err == nil {
 		t.Fatal("plain http invite accepted")
 	}
-	if _, err := DecodeInvite("hcpfed1:!!"); err == nil {
+	if _, err := DecodeInvite("hfcpfed1:!!"); err == nil {
 		t.Fatal("garbage accepted")
 	}
 }

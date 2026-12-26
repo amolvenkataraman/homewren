@@ -16,8 +16,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
 )
 
 // Person is someone in a child's settings.
@@ -526,7 +526,7 @@ func (s *Store) cleanPerson(ctx context.Context, childID, addr string) (key, nam
 	if err != nil || u.ID == childID || s.BridgeOfUser(u.ID) != nil {
 		return "", "", "", false, herr.NotFoundf("no such user: " + lp)
 	}
-	return u.Addr, u.DisplayName, NetworkHCP, s.BotOf(u.ID) == nil, nil
+	return u.Addr, u.DisplayName, NetworkHFCP, s.BotOf(u.ID) == nil, nil
 }
 
 // PersonInput is PUT /children/{addr}/people.

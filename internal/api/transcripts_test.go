@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // fakeSpeech stands in for the worker with a model: it says what the file

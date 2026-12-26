@@ -5,7 +5,7 @@ package api
 import (
 	"net/http"
 
-	"hcpd/internal/herr"
+	"homewren/internal/herr"
 )
 
 // Pinned messages (spec §6.14).

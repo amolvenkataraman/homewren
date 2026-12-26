@@ -19,8 +19,8 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/store"
+	"homewren/internal/herr"
+	"homewren/internal/store"
 )
 
 // argon2id parameters (RFC 9106 second recommended option, scaled for a home server).
@@ -66,7 +66,7 @@ func idKey(pw, salt []byte, t, m uint32, p uint8, n uint32) ([]byte, error) {
 }
 
 // The Go runtime keeps freed hash memory for reuse, so a burst of logins
-// would leave hcpd hundreds of MB larger for good. Five seconds after the
+// would leave homewren hundreds of MB larger for good. Five seconds after the
 // last hash, hand it back to the OS (one forced GC; cheap at that point).
 var (
 	releaseMu    sync.Mutex
@@ -167,7 +167,7 @@ type Principal struct {
 	DeviceID string
 	Token    string
 	// Bridges profile (spec §10.2): set when the token is a bridge's. With
-	// HCP-Act-As, User is the user acted as and ActAs is set; DeviceID stays
+	// HFCP-Act-As, User is the user acted as and ActAs is set; DeviceID stays
 	// the bridge's device.
 	Bridge *store.Bridge
 	ActAs  bool

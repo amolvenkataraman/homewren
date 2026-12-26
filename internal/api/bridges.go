@@ -4,7 +4,7 @@ package api
 
 // Bridges profile (spec §10): people's own bridges and admin oversight, the
 // bridge's own endpoints (/bridge/...), acting as its owner and bridged
-// people (HCP-Act-As), opening chats (bridge.open) and the per-bridge rate
+// people (HFCP-Act-As), opening chats (bridge.open) and the per-bridge rate
 // limit. A bridge is a separate program set up for one owner that connects
 // in with a token, like any app: the server never connects to it (§5.4).
 
@@ -18,21 +18,21 @@ import (
 	"strings"
 	"time"
 
-	"hcpd/internal/auth"
-	"hcpd/internal/bridgehost"
-	"hcpd/internal/config"
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
-	"hcpd/internal/limit"
-	"hcpd/internal/store"
+	"homewren/internal/auth"
+	"homewren/internal/bridgehost"
+	"homewren/internal/config"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
+	"homewren/internal/limit"
+	"homewren/internal/store"
 )
 
 // ActAsHeader makes a bridge's request act as its owner or one of its
 // network's bridged people (spec §10.2).
-const ActAsHeader = "HCP-Act-As"
+const ActAsHeader = "HFCP-Act-As"
 
 // bridgeTokenPrefix lets secret scanners spot bridge tokens (spec §10.2).
-const bridgeTokenPrefix = "hcp_bridge_"
+const bridgeTokenPrefix = "hfcp_bridge_"
 
 func newBridgeToken() (string, []byte, error) {
 	b := make([]byte, 32)
@@ -91,7 +91,7 @@ var ownerActs = map[string]bool{
 
 // bridgeAct runs after authentication: it marks bridge principals, applies
 // their rate limit, the endpoints they can't use and the owner's scope
-// (spec §10.2), and resolves HCP-Act-As. The event feed doesn't change
+// (spec §10.2), and resolves HFCP-Act-As. The event feed doesn't change
 // with it.
 func (s *Server) bridgeAct(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -100,8 +100,8 @@ func (s *Server) bridgeAct(next http.HandlerFunc) http.HandlerFunc {
 		b := s.st.BridgeOfUser(p.User.ID)
 		private := bridgehost.IsPrivate(r)
 		if private && (b == nil || b.Builtin == nil) {
-			// hcpd's private socket is for its own bridge worker (§10.10).
-			herr.Write(w, herr.Forbiddenf("only hcpd's built-in bridges use this socket"))
+			// homewren's private socket is for its own bridge worker (§10.10).
+			herr.Write(w, herr.Forbiddenf("only homewren's built-in bridges use this socket"))
 			return
 		}
 		if b == nil {
@@ -242,7 +242,7 @@ func (s *Server) bridgeOnly(h func(w http.ResponseWriter, r *http.Request, b *st
 // or an admin (POST /admin/bridges, approve). An admin's own bridge is
 // approved with allow_refused.
 func (s *Server) createBridge(w http.ResponseWriter, r *http.Request, owner store.User, req *bridgeCreateReq, approve bool) {
-	if req.Builtin != "" { // hcpd's own bridge (builtin.go)
+	if req.Builtin != "" { // homewren's own bridge (builtin.go)
 		s.createBuiltin(w, r, owner, req, approve)
 		return
 	}
@@ -379,7 +379,7 @@ func (s *Server) updateBridge(admin bool) http.HandlerFunc {
 			return
 		}
 		if b.Builtin != nil && (up.Reaches != nil || up.Features != nil) {
-			herr.Write(w, herr.Forbiddenf("hcpd sets a built-in bridge's hosts and features from its account (spec §10.10)"))
+			herr.Write(w, herr.Forbiddenf("homewren sets a built-in bridge's hosts and features from its account (spec §10.10)"))
 			return
 		}
 		nb, kill, err := s.st.UpdateBridge(r.Context(), b.ID, up, admin)
@@ -408,7 +408,7 @@ func (s *Server) bridgeToken(admin bool) http.HandlerFunc {
 			return
 		}
 		if b.Builtin != nil {
-			herr.Write(w, herr.Forbiddenf("hcpd keeps a built-in bridge's token to itself (spec §10.10)"))
+			herr.Write(w, herr.Forbiddenf("homewren keeps a built-in bridge's token to itself (spec §10.10)"))
 			return
 		}
 		tok, hash, err := newBridgeToken()

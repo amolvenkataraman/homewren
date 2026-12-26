@@ -15,7 +15,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/dbutil"
-	// HCP patch: no SQLite driver (see HCP-PATCHES.md); hcpd uses Postgres
+	// HFCP patch: no SQLite driver (see HOMEWREN-PATCHES.md); homewren uses Postgres
 
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/crypto"
@@ -283,7 +283,7 @@ func (helper *CryptoHelper) verifyDeviceKeysOnServer(ctx context.Context) error 
 
 var NoSessionFound = crypto.ErrNoSessionFound
 
-// HCP patch (HCP-PATCHES.md 3): variables, so tests can shorten them.
+// HFCP patch (HOMEWREN-PATCHES.md 3): variables, so tests can shorten them.
 var (
 	InitialSessionWaitTimeout  = 3 * time.Second
 	ExtendedSessionWaitTimeout = 22 * time.Second
@@ -352,7 +352,7 @@ func (helper *CryptoHelper) RequestSession(ctx context.Context, roomID id.RoomID
 }
 
 func (helper *CryptoHelper) waitForSession(ctx context.Context, evt *event.Event) {
-	defer mautrix.RecoverPanic("late room key") // HCP patch 4
+	defer mautrix.RecoverPanic("late room key") // HFCP patch 4
 	log := zerolog.Ctx(ctx)
 	content := evt.Content.AsEncrypted()
 
@@ -374,14 +374,14 @@ func (helper *CryptoHelper) waitForSession(ctx context.Context, evt *event.Event
 }
 
 func (helper *CryptoHelper) waitLongerForSession(ctx context.Context, evt *event.Event) {
-	defer mautrix.RecoverPanic("late room key") // HCP patch 4
+	defer mautrix.RecoverPanic("late room key") // HFCP patch 4
 	log := zerolog.Ctx(ctx)
 	content := evt.Content.AsEncrypted()
 	log.Debug().Int("wait_seconds", int(ExtendedSessionWaitTimeout.Seconds())).Msg("Couldn't find session, requesting keys and waiting longer...")
 
 	//lint:ignore SA1019 RequestSession will gracefully request from all devices if DeviceID is blank
 	go func() {
-		defer mautrix.RecoverPanic("room key request") // HCP patch 4
+		defer mautrix.RecoverPanic("room key request") // HFCP patch 4
 		//lint:ignore SA1019 RequestSession will gracefully request from all devices if DeviceID is blank
 		helper.RequestSession(context.TODO(), evt.RoomID, content.SenderKey, content.SessionID, evt.Sender, content.DeviceID)
 	}()

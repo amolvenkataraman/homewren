@@ -13,8 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/textfold"
+	"homewren/internal/herr"
+	"homewren/internal/textfold"
 )
 
 // SearchQuery is a search (spec §7, GET /search). At least one of Text and

@@ -18,9 +18,9 @@ import (
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/id"
 
-	"hcpd/internal/fed"
-	"hcpd/internal/media"
-	"hcpd/internal/store"
+	"homewren/internal/fed"
+	"homewren/internal/media"
+	"homewren/internal/store"
 )
 
 // Found in the December 2026 review: federation and the built-in Matrix bridge.
@@ -85,7 +85,7 @@ func TestFedStrangerLimits(t *testing.T) {
 	all := []*fedServer{v, p, e}
 	for _, x := range all {
 		for _, y := range all {
-			x.disc[y.domain] = y.tls.URL + "/.well-known/hcp"
+			x.disc[y.domain] = y.tls.URL + "/.well-known/hfcp"
 		}
 	}
 	va, pa := v.user("root"), p.user("boss")

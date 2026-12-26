@@ -10,7 +10,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // wsCallJoin opens a WebSocket with token, sends call.join and returns the

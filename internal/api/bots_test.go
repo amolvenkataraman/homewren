@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/store"
+	"homewren/internal/store"
 )
 
 // makeBot creates a bot owned by owner and returns a client holding its token.
@@ -27,7 +27,7 @@ func (e *env) makeBot(owner *client, body map[string]any) (*client, store.Bot) {
 	if st := owner.must("POST", "/v1/bots", body, &out); st != 201 {
 		e.t.Fatalf("make bot: %d", st)
 	}
-	if !strings.HasPrefix(out.Token, "hcp_bot_") {
+	if !strings.HasPrefix(out.Token, "hfcp_bot_") {
 		e.t.Fatalf("bot token %q", out.Token)
 	}
 	c := &client{e: e, token: out.Token, user: out.Bot.User}
@@ -154,7 +154,7 @@ func TestBOT1Registration(t *testing.T) {
 	}
 	// Discovery: the profile, the feature and who may make bots.
 	var d map[string]any
-	e.call("GET", "/.well-known/hcp", "", nil, &d)
+	e.call("GET", "/.well-known/hfcp", "", nil, &d)
 	if !strings.Contains(fmt.Sprint(d["profiles"]), "bots") || !strings.Contains(fmt.Sprint(d["features"]), "bots") ||
 		d["bots"].(map[string]any)["create"] != "everyone" {
 		t.Fatalf("discovery: %v %v %v", d["profiles"], d["features"], d["bots"])
@@ -175,7 +175,7 @@ func TestBOT1Registration(t *testing.T) {
 	if _, err := alice.call("PATCH", "/v1/admin/settings", map[string]any{"bots": "maybe"}, nil); err == nil || err.Code != "bad_request" {
 		t.Fatalf("bad bots setting: %+v", err)
 	}
-	e.call("GET", "/.well-known/hcp", "", nil, &d)
+	e.call("GET", "/.well-known/hfcp", "", nil, &d)
 	if d["bots"].(map[string]any)["create"] != "off" {
 		t.Fatalf("discovery bots: %v", d["bots"])
 	}
@@ -552,7 +552,7 @@ func TestBOT4Commands(t *testing.T) {
 	if _, err := e.pool.Exec(context.Background(), `UPDATE interactions SET created_at = now() - interval '2 days' WHERE id=$1`, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.st.PurgeInteractions(context.Background()); err != nil { // hcpd runs it hourly
+	if err := e.st.PurgeInteractions(context.Background()); err != nil { // homewren runs it hourly
 		t.Fatal(err)
 	}
 	invoke(bob, "i2", map[string]any{"item": "bread"})
@@ -653,7 +653,7 @@ func TestBOT6Lock(t *testing.T) {
 		return store.Party{}
 	}
 	home := add("home", nil)
-	if home.Security.Level != "local" || partyOf(home).Level != "local" || home.Tier != "hcp" || !strings.Contains(strings.Join(home.Features, ","), "bots") {
+	if home.Security.Level != "local" || partyOf(home).Level != "local" || home.Tier != "hfcp" || !strings.Contains(strings.Join(home.Features, ","), "bots") {
 		t.Fatalf("bot that reaches nothing: %+v %v %s", home.Security, home.Features, home.Tier)
 	}
 	if c := add("weather", []string{"weather.example.org"}); c.Security.Level != "platform" || partyOf(c).Host != "weather.example.org" {

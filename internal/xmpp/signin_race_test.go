@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"hcpd/internal/xmpp"
+	"homewren/internal/xmpp"
 )
 
 // A connection that has given its password but not chosen a resource yet has

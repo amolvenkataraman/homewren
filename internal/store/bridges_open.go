@@ -2,7 +2,7 @@
 
 package store
 
-// Bridges profile (spec §10.5, §10.6): opening a bridged chat from HCP
+// Bridges profile (spec §10.5, §10.6): opening a bridged chat from HFCP
 // (net/… in New chat), and who may put bridged people, bridges' own users
 // and household members into conversations.
 
@@ -14,8 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"hcpd/internal/herr"
-	"hcpd/internal/ids"
+	"homewren/internal/herr"
+	"homewren/internal/ids"
 )
 
 // OpenRequest is the data of bridge.open (§10.5): the owner asks their

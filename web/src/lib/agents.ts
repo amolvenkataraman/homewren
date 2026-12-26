@@ -76,7 +76,7 @@ export function addWarning(u: Who): AddWarning | null {
       lines.push('Its owner says it talks to nothing else, so the lock stays as it is.')
     } else {
       lines.push(`Its owner says it sends what it reads to ${reaches.map((r) => r.host).join(', ')}. The server can’t check this.`)
-      if (reaches.some((r) => r.action === 'refuse')) lines.push('One of those is a company HCP refuses: an admin approved this bot anyway.')
+      if (reaches.some((r) => r.action === 'refuse')) lines.push('One of those is a company HFCP refuses: an admin approved this bot anyway.')
     }
     return { title: `Add the bot ${name}?`, lines, level: botLevel(reaches), atLeast: false }
   }
