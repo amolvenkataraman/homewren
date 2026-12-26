@@ -173,7 +173,8 @@ func TestRQ1XMPPStranger(t *testing.T) {
 	}
 	waitTrue(t, "dave's request", func() bool { return len(alice.requests()) == 1 })
 	dconv := alice.requests()[0].Conv.ID
-	time.Sleep(700 * time.Millisecond)
+	waitTrue(t, "a full request", func() bool { return ea.storedMessages(dconv) >= store.MaxHeldMessages })
+	time.Sleep(700 * time.Millisecond) // the five more arrive, and aren't kept
 	if n := ea.storedMessages(dconv); n != store.MaxHeldMessages {
 		t.Fatalf("held %d messages", n)
 	}

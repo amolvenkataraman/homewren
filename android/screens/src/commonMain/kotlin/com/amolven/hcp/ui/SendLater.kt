@@ -91,7 +91,7 @@ fun LaterDialog(
         sending.error = if (words.isBlank() && file == null) "Write the message first." else SendTimes.error(chosen, now())
         if (sending.error == null) scope.launch { sending.send { onSave(it, chosen!!, words) } }
     }
-    NDialog(onDismiss = onDismiss, title = if (at == null) "Send later" else "Change") {
+    NDialog(onDismiss = sending.outside(onDismiss), title = if (at == null) "Send later" else "Change") {
         if (file != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             NIcon(NIcons.File, tint = Nilaya.colors.muted, size = 20.dp)
             NText(file, maxLines = 1)

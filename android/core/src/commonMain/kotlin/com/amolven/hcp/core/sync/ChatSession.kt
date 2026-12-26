@@ -1,5 +1,7 @@
 package com.amolven.hcp.core.sync
 
+import com.amolven.hcp.core.api.Interaction
+import com.amolven.hcp.core.api.BotCommand
 import com.amolven.hcp.core.Lock
 import com.amolven.hcp.core.text.now
 import com.amolven.hcp.core.text.nowMillis
@@ -183,19 +185,25 @@ class ChatSession(
 
     @Volatile private var childrenLoad: Job? = null
 
+    // How often someone new was announced, and up to which one the person has been told: a load that is replaced or
+    // fails before it got the list must not swallow the news.
+    @Volatile private var announced = 0
+    @Volatile private var told = 0
+
     /**
      * What I see of children's accounts (§6.13): the ones I look after and what waits for me, or my own rules when
      * this is one. The server says whether it is quiet, so it is asked again when that ends, and once a minute for
      * when it starts. An older server without them leaves everything empty.
      */
     override fun loadChildren(new: Boolean) {
+        if (new) announced++
         childrenLoad?.cancel()
         childrenLoad = scope.launch {
             delay(200)
-            var first = new
             while (true) {
+                val upTo = announced
                 val next = try {
-                    refreshChildren(first)
+                    refreshChildren(new = upTo > told).also { told = maxOf(told, upTo) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: HcpException) {
@@ -205,8 +213,7 @@ class ChatSession(
                     null
                 }
                 val (children, mine) = onStore { store.children to store.myChild }
-                if (children.isEmpty() && mine == null) return@launch
-                first = false
+                if (children.isEmpty() && mine == null && announced == told) return@launch
                 delay(if (next == null) MINUTE else (next - nowMillis() + 500).coerceIn(1_000, MINUTE))
             }
         }
@@ -231,7 +238,7 @@ class ChatSession(
     suspend fun changeChildren(change: suspend HcpApi.() -> Unit) {
         api.change()
         loadChildren(new = false)
-        refreshChildren()
+        afterwards { refreshChildren() }
     }
 
     /** Accepts a request ([allow] `addr`/`domain` also lets them in from now on); the conversation arrives by event. */
@@ -386,7 +393,7 @@ class ChatSession(
                             put("txn", txn)
                             put("type", p.type)
                             put("sent", p.sent)
-                            p.text?.let { put("body", Hcp.json.encodeToJsonElement(com.amolven.hcp.core.api.Body.serializer(), Texts.makeBody(it))) }
+                            p.text?.let { put("body", Hcp.json.encodeToJsonElement(com.amolven.hcp.core.api.Body.serializer(), body(conv, it))) }
                             p.replyTo?.let { put("reply_to", it) }
                             if (ref != null) put("files", JsonArray(listOf(buildJsonObject {
                                 put("id", ref.id)
@@ -432,7 +439,7 @@ class ChatSession(
     // ---------------------------------------------------------------- other writes
 
     suspend fun edit(m: Message, text: String) {
-        val r = api.edit(m.id, Texts.makeBody(text.trim()))
+        val r = api.edit(m.id, body(m.conv, text.trim()))
         onStore { store.upsertMessage(r.copy(conv = r.conv.ifBlank { m.conv })) }
     }
 
@@ -445,6 +452,48 @@ class ChatSession(
 
     /** Runs [block] to its end, also when the screen that asked for it is left. Started in the order they are asked for, up to their first wait. */
     fun finish(block: suspend () -> Unit): Job = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { block() }
+
+    /** What someone typed, with its links and the people here it mentions. */
+    private suspend fun body(conv: String, text: String) = Texts.makeBody(text, if ('@' in text) onStore { store.mentionable(conv) } else emptyList())
+
+    // ---------------------------------------------------------------- bots (§11.5–11.7)
+
+    private class KnownCommands(val at: Long, val bots: List<String>, val list: List<BotCommand>)
+
+    private val commands = HashMap<String, KnownCommands>()
+
+    /** The commands of the bots in [conv]; asked again after a minute, or when the bots change. */
+    suspend fun commands(conv: String): List<BotCommand> {
+        val bots = onStore { store.entry(conv)?.info?.members.orEmpty().filter { it.kind == "bot" }.map { it.addr } }
+        if (bots.isEmpty()) return emptyList()
+        val at = now().toEpochMilliseconds()
+        onStore { commands[conv]?.takeIf { it.bots == bots && at - it.at < 60_000 } }?.let { return it.list }
+        return api.commands(conv).also { onStore { commands[conv] = KnownCommands(at, bots, it) } }
+    }
+
+    /** Runs a bot's command. The caller keeps the [txn], so trying again never runs it twice. */
+    suspend fun runCommand(conv: String, txn: String, c: BotCommand, options: JsonObject) =
+        interact(Interaction(txn, conv, c.bot)) { api.runCommand(conv, txn, c, options) }
+
+    suspend fun pressButton(m: Message, action: String) =
+        interact(Interaction(Texts.newTxn(), m.conv, m.from.addr, message = m.id, action = action)) { api.pressButton(m.id, action) }
+
+    private suspend fun interact(i: Interaction, post: suspend () -> String) {
+        onStore { store.addInteraction(i) }
+        val id = try {
+            post()
+        } catch (e: Throwable) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { onStore { store.dropInteraction(i.key) } }
+            throw e
+        }
+        onStore { store.interactionStarted(i.key, id) }
+        scope.launch {
+            delay(SILENT_AFTER_MS)
+            onStore { store.interactionSilent(i.key) }
+            delay(FORGET_AFTER_MS)
+            onStore { store.dropInteraction(i.key) }
+        }
+    }
 
     private suspend fun landed(m: Message, conv: String) = onStore { store.upsertMessage(m.copy(conv = m.conv.ifBlank { conv })) }
 
@@ -495,27 +544,43 @@ class ChatSession(
 
     /** Leaves a message with my server to send at [at] (§7.1); an [upload] goes first. Trying again with the same [txn] is the same message. */
     suspend fun sendLater(conv: String, txn: String, at: kotlinx.datetime.Instant, text: String, replyTo: String? = null, upload: Upload? = null) {
-        val file = upload?.let { api.upload(it) }
+        // Trying again sends the same file: another copy would make it another message.
+        val file = upload?.let { u -> laterFile?.takeIf { it.first === u }?.second ?: api.upload(u).also { laterFile = u to it } }
         api.sendLater(conv, buildJsonObject {
             put("txn", txn)
             put("at", at.toString())
             put("type", if (file != null) Message.TYPE_FILE else Message.TYPE_TEXT)
-            text.trim().takeIf { it.isNotEmpty() }?.let { put("body", Hcp.json.encodeToJsonElement(com.amolven.hcp.core.api.Body.serializer(), Texts.makeBody(it))) }
+            text.trim().takeIf { it.isNotEmpty() }?.let { put("body", Hcp.json.encodeToJsonElement(com.amolven.hcp.core.api.Body.serializer(), body(conv, it))) }
             replyTo?.let { put("reply_to", it) }
             if (file != null) put("files", JsonArray(listOf(buildJsonObject { put("id", file.id); upload.name?.let { put("name", it) } })))
         })
-        refreshLater()
+        laterFile = null
+        afterwards { refreshLater() }
     }
+
+    @Volatile private var laterFile: Pair<Upload, FileRef>? = null
 
     /** Another time and, when [text] isn't null, other words. */
     suspend fun changeLater(id: String, at: kotlinx.datetime.Instant, text: String? = null) {
-        api.changeLater(id, at.toString(), text?.let { Texts.makeBody(it.trim()) })
-        refreshLater()
+        val conv = onStore { store.later.firstOrNull { it.id == id }?.conv }.orEmpty()
+        api.changeLater(id, at.toString(), text?.let { body(conv, it.trim()) })
+        afterwards { refreshLater() }
     }
 
     suspend fun cancelLater(id: String) {
         api.cancelLater(id)
-        refreshLater()
+        afterwards { refreshLater() }
+    }
+
+    /** Reads something again after a change the server took: that this fails doesn't mean the change did. */
+    private suspend fun afterwards(read: suspend () -> Unit) {
+        try {
+            read()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The server's event, or the next connection, brings it.
+        }
     }
 
     private suspend fun refreshLater() {
@@ -624,5 +689,9 @@ class ChatSession(
 
     private companion object {
         const val MINUTE = 60_000L
+
+        /** After this long without a word, the bot didn't respond; it may still answer until the second (§11.7). */
+        const val SILENT_AFTER_MS = 10_000L
+        const val FORGET_AFTER_MS = 15 * 60_000L
     }
 }

@@ -370,10 +370,12 @@ fun AccountsPage(cs: ChatSession?, host: String, open: String?, onOpen: (String?
     var users by remember { mutableStateOf<List<AdminUser>?>(null) }
     var bridgeCount by remember { mutableStateOf(0) }
     var start by remember { mutableStateOf<NewAccounts?>(null) }
+    var startError by remember { mutableStateOf(false) }
     LaunchedEffect(cs) {
         // Bridges' own users aren't people: they are counted here and listed under Bridges.
         bridgeCount = try { cs?.api?.adminBridges()?.count { !it.deleted } ?: 0 } catch (e: CancellationException) { throw e } catch (e: Exception) { 0 }
         start = try { cs?.api?.adminSettings()?.newAccounts } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+        startError = start == null
     }
     var error by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -414,10 +416,12 @@ fun AccountsPage(cs: ChatSession?, host: String, open: String?, onOpen: (String?
                 "For people you add and people who sign up. Accounts that exist stay as they are. New admins start without limits.",
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
             )
-            val now = start ?: NewAccounts()
-            LimitsForm(now.reach, now.limits, busy, onCancel = { onOpen(null) }) { r, l ->
+            // Never a form that starts from "no limits" because they weren't read yet: saving it would lift them.
+            val now = start
+            if (now == null) NMeta(if (startError) "Couldn’t read them from $host. Go back and try again." else "Loading…", modifier = Modifier.padding(horizontal = 16.dp))
+            else androidx.compose.runtime.key(now) { LimitsForm(now.reach, now.limits, busy, onCancel = { onOpen(null) }) { r, l ->
                 save("Saved for new accounts.") { api -> start = api.setNewAccounts(NewAccounts(r ?: Reaches.OPEN, l)).newAccounts; null }
-            }
+            } }
         }
         open != null && u != null -> AccountPage(
             u, users.orEmpty(), children, cs, host, busy, error, onCancel = { onOpen(null) },
@@ -462,7 +466,9 @@ private fun AccountPage(
         if (u.kind == "bot") Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             NMeta("Who this bot can talk to. What it sends counts as its owner's.")
             Reaches.all.forEach { r -> OptionCard(Reaches.label(r), null, selected = u.reach == r, enabled = !busy) { if (r != u.reach) onSave(r, AccountLimits()) } }
-        } else LimitsForm(if (child != null) null else u.reach, u.limits ?: AccountLimits(), busy, onCancel, onSave)
+        } else androidx.compose.runtime.key(u, child != null) {
+            LimitsForm(if (child != null) null else u.reach, u.limits ?: AccountLimits(), busy, onCancel, onSave)
+        }
     }
     if (marking) MarkChildDialog(u, users, children, cs?.store?.me?.addr, actions, onDone = { marking = false })
 }

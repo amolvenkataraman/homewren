@@ -64,7 +64,7 @@ object SendTimes {
         }
     }
 
-    private val clock = Regex("""^(\d{1,2})(?:[:.h ]?(\d{2}))?\s*([ap])?\.?(?:m\.?)?$""", RegexOption.IGNORE_CASE)
+    private val clock = Regex("""^(\d{1,2})(?:[:.h ]?(\d{2}))?\s*(?:([ap])\.?\s*(?:m\.?)?)?$""", RegexOption.IGNORE_CASE)
 
     /** A typed time: "18:30", "1830", "8", "6:30 pm", "8am"; null when it isn't one. */
     fun parseClock(text: String): LocalTime? {
@@ -78,9 +78,12 @@ object SendTimes {
         return if (hour in 0..23 && minute in 0..59) LocalTime(hour, minute) else null
     }
 
-    /** What the time field shows for [t]. */
-    fun clockText(t: LocalTime, use24: Boolean, names: DateNames = systemDateNames()): String =
-        Times.hm(LocalDateTime(LocalDate(2000, 1, 1), t), use24, names)
+    /** What a time field shows for [t]: always something [parseClock] reads, so not the phone language's own AM and PM. */
+    fun clockText(t: LocalTime, use24: Boolean): String {
+        val minute = t.minute.toString().padStart(2, '0')
+        if (use24) return "${t.hour.toString().padStart(2, '0')}:$minute"
+        return "${(t.hour + 11) % 12 + 1}:$minute ${if (t.hour < 12) "AM" else "PM"}"
+    }
 
     /** What is wrong with a chosen time, or null. */
     fun error(at: Instant?, now: Instant): String? = when {

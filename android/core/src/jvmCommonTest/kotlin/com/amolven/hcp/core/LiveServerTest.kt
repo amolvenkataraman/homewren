@@ -8,6 +8,10 @@ import com.amolven.hcp.core.state.ConnState
 import com.amolven.hcp.core.sync.ChatSession
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.request.header
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -163,6 +167,51 @@ class LiveServerTest {
         alice.sendLater(conv, "s2", soon.plus(kotlin.time.Duration.parse("2h")), "Never")
         alice.cancelLater(alice.see { later.single().id })
         assertTrue(alice.see { later.isEmpty() })
+
+        // A bot: Bob runs its command, presses its button, and mentions it.
+        suspend fun raw(method: String, path: String, token: String, body: String = ""): String {
+            val r = http.request(disc.api + path) {
+                this.method = io.ktor.http.HttpMethod.parse(method)
+                header("Authorization", "Bearer $token")
+                if (body.isNotEmpty()) {
+                    header("Content-Type", "application/json")
+                    setBody(body)
+                }
+            }
+            check(r.status.value < 300) { "$method $path: ${r.status} ${r.bodyAsText()}" }
+            return r.bodyAsText()
+        }
+        val botAddr = "chores$sfx"
+        val made = raw("POST", "/bots", root.token!!, """{"username":"$botAddr","display_name":"Chores"}""")
+        val botToken = Regex("\"token\":\\s*\"([^\"]+)\"").find(made)!!.groupValues[1]
+        raw("PUT", "/bots/$botAddr/commands", botToken, """[{"name":"chores","description":"Who does what","options":[{"name":"day","description":"Which day","type":"text","required":true}]}]""")
+        // Only its owner, in a chat of theirs, can bring a bot in.
+        val withBot = root.createConversation("group", listOf(names[0], names[1]), "Chores").id
+        root.addMember(withBot, botAddr)
+        waitFor("the bot") { bob.see { entry(withBot)?.info?.members?.any { it.addr == botAddr && it.kind == "bot" } == true } }
+        val command = bob.commands(withBot).single()
+        assertEquals("chores", command.name)
+        suspend fun asked(kind: String): String {
+            var id: String? = null
+            waitFor("the bot to be asked") {
+                val events = raw("GET", "/events?after=0", botToken)
+                val all = Regex("\"(i_[0-9a-f]+)\"").findAll(events).map { it.groupValues[1] }.distinct().toList()
+                id = all.lastOrNull { i -> events.substringAfter("\"$i\"").take(300).contains("\"$kind\"") || events.substringBefore("\"$i\"").takeLast(60).contains("\"$kind\"") }
+                id != null
+            }
+            return id!!
+        }
+        bob.runCommand(withBot, "cmd1", command, com.amolven.hcp.core.api.Bots.fill(command, mapOf("day" to "Monday")).options)
+        assertEquals(1, bob.see { interactionsIn(withBot).size })
+        raw("POST", "/interactions/${asked("command")}/respond", botToken, """{"type":"message","message":{"type":"msg.text","body":{"text":"Monday: Grace"},"actions":[{"id":"done","label":"Done","style":"primary"}]}}""")
+        waitFor("the answer") { bob.see { interactionsIn(withBot).isEmpty() && entry(withBot)!!.messages.any { it.interaction?.command == "chores" } } }
+        val answer = bob.see { entry(withBot)!!.messages.last { it.interaction != null } }
+        assertEquals(listOf("Done"), answer.actions?.map { it.label })
+        bob.pressButton(answer, "done")
+        raw("POST", "/interactions/${asked("action")}/respond", botToken, """{"type":"update","message":{"body":{"text":"Done by Bob"},"actions":[]}}""")
+        waitFor("the button gone") { bob.see { interactionsIn(withBot).isEmpty() && entry(withBot)!!.message(answer.id)?.actions.isNullOrEmpty() } }
+        withContext(storeThread) { bob.send(withBot, "@Chores thanks", txn = "men1") }!!.join()
+        waitFor("the mention") { alice.see { entry(withBot)!!.messages.any { m -> m.body?.spans?.any { it.t == "mention" && it.addr == botAddr } == true } } }
 
         // Limits: no calls outside this server, and Bob's app hears of it.
         val friend = com.amolven.hcp.core.api.AccountLimits.friend

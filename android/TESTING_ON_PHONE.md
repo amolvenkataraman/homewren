@@ -284,6 +284,11 @@ compare; things to look at:
 - [ ] Long-press a message › Pin: the line under the chat's name shows it, a tap jumps to it.
 - [ ] Write something, paperclip › Send later, a few minutes ahead; turn the phone off: the web gets it in time.
 
+## Bots
+
+- [ ] In a chat with a bot, type `/`: its commands show over the message box; pick one, fill it in, Run: it answers.
+- [ ] Press a button under a bot's message; type `@`, pick someone: the web shows the mention in bold.
+
 ## Children's accounts and limits
 
 Use an account made for this: while a child's account exists, nobody can sign up on the server.

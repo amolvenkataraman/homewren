@@ -114,6 +114,8 @@ skipped.
   tick shows at once and is put back if the server refuses it; pinned messages have a line under the chat's name; what
   waits to be sent has a line above the message box, and the server sends it, also when the phone is off. In chats with
   someone whose server or network can't show one of these, the app doesn't offer it (`core/api/Features.kt`).
+- **Bots** (§11.8, `screens/BotTools.kt`): the buttons under their messages, `/` in the message box for their commands
+  (with a form for the options), and `@` to mention someone. Making and managing bots is on the web app.
 - **Children's accounts** (§6.13, `screens/ChildrenScreens.kt`): a guardian gets a row above the chats and a
   notification when someone new waits for their yes, and Account › Children has the stage, rules, quiet hours, people
   and trusted adults. On the child's phone Account › Your rules says the same in plain words, with who set what and

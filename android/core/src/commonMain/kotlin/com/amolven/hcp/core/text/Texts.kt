@@ -33,8 +33,11 @@ object Texts {
         Span(t = "link", s = s, e = s + codePoints(url, 0, url.length), href = url)
     }.toList()
 
-    /** A body for what someone typed: the text plus spans for its links. */
-    fun makeBody(text: String): Body = Body(text, linkSpans(text))
+    /** A body for what someone typed: the text plus spans for its links and for the [people] (name to address) it mentions. */
+    fun makeBody(text: String, people: List<Pair<String, String>> = emptyList()): Body {
+        val links = linkSpans(text)
+        return Body(text, (links + com.amolven.hcp.core.api.Bots.mentions(text, people, links)).sortedBy { it.s })
+    }
 
     /** Under a message that didn't go out: why, when the server or the app said, and that a tap tries again. */
     fun notSent(why: String?): String = listOfNotNull("Not sent", why?.trim()?.trimEnd('.')?.ifBlank { null }).joinToString(": ") + ". Tap to retry"

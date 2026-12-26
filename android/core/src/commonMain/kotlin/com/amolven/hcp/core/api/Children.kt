@@ -4,6 +4,8 @@ package com.amolven.hcp.core.api
 import com.amolven.hcp.core.text.DateNames
 import com.amolven.hcp.core.text.Times
 import com.amolven.hcp.core.text.systemDateNames
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -172,7 +174,7 @@ object Children {
     }
 
     fun span(s: QuietSpan, use24: Boolean = true, names: DateNames = systemDateNames()): String {
-        fun show(t: String) = SendTimes.parseClock(t)?.let { SendTimes.clockText(it, use24, names) } ?: t
+        fun show(t: String) = SendTimes.parseClock(t)?.let { Times.hm(LocalDateTime(LocalDate(2000, 1, 1), it), use24, names) } ?: t
         return "${show(s.from)} to ${show(s.to)}"
     }
 

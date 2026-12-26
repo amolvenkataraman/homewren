@@ -43,6 +43,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.amolven.hcp.core.api.Interaction
+import com.amolven.hcp.core.api.BotCommand
 import com.amolven.hcp.core.api.Call
 import com.amolven.hcp.core.api.Feature
 import com.amolven.hcp.core.api.FileRef
@@ -75,6 +77,7 @@ import com.amolven.nilaya.ui.Nilaya
 import com.amolven.nilaya.ui.mutedBubbles
 import com.amolven.nilaya.ui.reducedBubbles
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -231,6 +234,7 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
     var attachment by rememberSaveable(conv, stateSaver = Saver<Attachment?, String>({ it?.preview.orEmpty() }, { if (it.isEmpty()) null else device.attachment(it) })) { mutableStateOf<Attachment?>(null) }
     var ephemeral by rememberSaveable(conv) { mutableStateOf(entry.ephemeralMode) }
     var menuFor by remember { mutableStateOf<Message?>(null) }
+    var command by remember { mutableStateOf<BotCommand?>(null) }
     var emojiFor by remember { mutableStateOf<Message?>(null) }
     var deleteFor by remember { mutableStateOf<Message?>(null) }
     var viewing by remember { mutableStateOf<Pair<Message, FileRef>?>(null) }
@@ -399,6 +403,9 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
         override fun leaveMessage(m: Message) {
             m.call?.let(device::leaveMessage)
         }
+        override fun press(m: Message, action: String) {
+            scope.launch { try { session.pressButton(m, action) } catch (e: Exception) { fail(e, "Couldn't press it") } }
+        }
         override fun placed(id: String, bounds: androidx.compose.ui.geometry.Rect) {
             bubbles[id] = bounds
         }
@@ -530,6 +537,7 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
             CallsOnlyBar(remember(version) { store.lines.firstOrNull { !it.own && it.net == net } }, store::personName, Modifier.windowInsetsPadding(bottom))
         } else {
             LaterLine(waiting, onClick = { laterOpen = true })
+            InteractionLines(remember(version) { store.interactionsIn(conv) }, { store.nameIn(entry, it) }) { i -> store.dropInteraction(i.key) }
             val quiet = store.myChild.takeIf { hushed }
             if (quiet != null) QuietBar(quiet, Modifier.windowInsetsPadding(bottom)) else device.Composer(ComposerState(
                 text = text,
@@ -558,6 +566,18 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
                     ComposerAdd(NIcons.Poll, "Poll", "Ask everyone here to choose") { adding = Feature.Polls }.takeIf { entry.info.has(Feature.Polls) },
                     ComposerAdd(NIcons.Clock, "Send later", "Your server sends it at a time you choose") { if (!tooBig(attachment)) adding = Feature.Later }.takeIf { entry.info.has(Feature.Later) },
                 ),
+                suggestions = { typed, cursor, set ->
+                    Suggestions(
+                        typed, cursor, entry.info.members.filter { !store.isMe(it.addr) }, { store.nameIn(entry, it) },
+                        // A bot's command is a message of its own: not in place of an edit.
+                        load = if (mode is ComposeMode.Edit) null else { -> session.commands(conv) },
+                        onCommand = { c ->
+                            set("", 0)
+                            if (!c.options.isNullOrEmpty()) command = c
+                            else scope.launch { try { session.runCommand(conv, Texts.newTxn(), c, JsonObject(emptyMap())) } catch (e: Exception) { fail(e, "Couldn't run /${c.name}") } }
+                        }, set = set,
+                    )
+                },
                 conv = conv,
                 onEditLast = {
                     // The newest message of mine that can be edited (up arrow in an empty field).
@@ -568,6 +588,11 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
         }
     }
 
+    command?.let { c ->
+        CommandDialog(
+            c, store.nameIn(entry, c.bot), entry.info.members.map { it.addr to store.nameIn(entry, it.addr) }, chat.saved?.host ?: "the server", onDismiss = { command = null },
+        ) { txn, options -> session.runCommand(conv, txn, c, options) }
+    }
     menuFor?.let { m ->
         val fresh = entry.message(m.id) ?: m
         MessageActionsSheet(
@@ -709,6 +734,9 @@ private fun messageItem(
             canClose = store.isMe(m.from.addr) || store.amOwner(e),
             active = !hushed && e.info.members.any { store.isMe(it.addr) } && e.info.has(if (m.poll != null) Feature.Polls else Feature.Lists),
         ),
+        used = m.interaction?.command?.let { "${if (store.isMe(m.interaction!!.by)) "You" else store.nameIn(e, m.interaction!!.by)} used /$it" },
+        pressed = store.interactions.firstOrNull { it.message == m.id && it.state != Interaction.State.Silent }?.action,
+        canPress = !hushed && e.info.members.any { store.isMe(it.addr) },
         nameTag = if (e.isGroup && e.info.external) member?.let { e.info.memberNetwork(it) }?.let { Networks.label(it) } else null,
         network = if (e.info.external && !store.isMe(m.from.addr)) member?.let { e.info.memberNetwork(it) } else null,
     )

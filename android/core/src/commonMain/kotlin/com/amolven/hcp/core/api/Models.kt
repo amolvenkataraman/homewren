@@ -363,6 +363,10 @@ data class Message(
     /** On `msg.poll` and `msg.list` (§6.5): the card, as everyone left it. [fallback] says it in words. */
     val poll: Poll? = null,
     val list: SharedList? = null,
+    /** A bot's buttons (§11.6). */
+    val actions: List<ButtonAction>? = null,
+    /** On a bot's answer to a command or a button (§11.7). */
+    val interaction: InteractionOf? = null,
 ) {
     val ephemeral: Boolean get() = !persist
     /** Sent by the server at a time its author chose (§7.1): it doesn't say that they have read the chat. */

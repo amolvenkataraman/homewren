@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
         chat.foreground = true
         chat.noteInput()
         chat.hold(HOLD)
+        chat.refreshAccount()
         // The app on screen may start the foreground service (Android 12+ allows it only from the foreground,
         // at boot and after an update).
         Delivery.update(this)

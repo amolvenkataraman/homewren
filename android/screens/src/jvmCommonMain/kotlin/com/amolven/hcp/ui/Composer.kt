@@ -105,6 +105,8 @@ data class ComposerState(
     val networkLabel: String? = null,
     /** What else the attach button offers: a list, a poll, sending later. */
     val adds: List<ComposerAdd> = emptyList(),
+    /** Over the field, for what is being typed at the cursor: a bot's commands, people to mention. [set] replaces the text and puts the cursor. */
+    val suggestions: @Composable (text: String, cursor: Int, set: (String, Int) -> Unit) -> Unit = { _, _, _ -> },
 )
 
 /** One of the things to add that aren't files. */
@@ -131,6 +133,10 @@ fun Composer(state: ComposerState, onPick: () -> Unit, field: (insert: (String) 
 
     // §3 Composer: on the screen's background, padding 8 8 8 4; attach · the sf2 pill field (timer inside) · send.
     Column(modifier = Modifier.fillMaxWidth().background(c.bg).windowInsetsPadding(insets).padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
+        suggestions(value.text, value.selection.end) { next, cursor ->
+            edited = TextFieldValue(next, TextRange(cursor))
+            onText(next)
+        }
         when (mode) {
             is ComposeMode.Reply -> ModeBar(NIcons.Reply, "Replying to ${mode.name}", mode.text, onCancelMode)
             is ComposeMode.Edit -> ModeBar(NIcons.Edit, "Editing message", mode.original, onCancelMode)

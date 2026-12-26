@@ -1,5 +1,7 @@
 package com.amolven.hcp.core.state
 
+import com.amolven.hcp.core.api.InteractionUpdate
+import com.amolven.hcp.core.api.Interaction
 import com.amolven.hcp.core.api.AccountLimits
 import com.amolven.hcp.core.api.Approval
 import com.amolven.hcp.core.api.Bridges
@@ -183,6 +185,53 @@ class ChatStore(
     fun mayCall(e: Entry): Boolean = others(e).let { !Children.quietStops(myChild, it) && !Children.stops(myChild, myChild?.rules?.calls, it) && !AccountLimits.stops(me?.limits?.calls, it) }
 
     fun mayAttach(e: Entry): Boolean = others(e).let { !Children.stops(myChild, myChild?.rules?.files, it) && !AccountLimits.stops(me?.limits?.files, it) }
+
+    /** Commands and buttons of mine that a bot hasn't answered (§11.7). */
+    var interactions: List<Interaction> = emptyList()
+        private set
+
+    // Answers can overtake the reply that tells an interaction's id: true, it was answered; false, the bot works on it.
+    private val early = HashMap<String, Boolean>()
+
+    fun interactionsIn(conv: String): List<Interaction> = interactions.filter { it.conv == conv }
+
+    /** A new press on a message replaces the one before. */
+    fun addInteraction(i: Interaction) {
+        interactions = interactions.filter { i.message == null || it.message != i.message } + i
+        changed()
+    }
+
+    /** The server's [id] for it; the answer may have been here already. */
+    fun interactionStarted(key: String, id: String) {
+        val answered = early[id]
+        if (answered == true) return dropInteraction(key)
+        interactions = interactions.map { if (it.key != key) it else it.copy(id = id, state = if (answered == false) Interaction.State.Working else it.state) }
+        if (interactions.none { it.id == null }) early.clear()
+        changed()
+    }
+
+    /** Nothing came back for a while. */
+    fun interactionSilent(key: String) {
+        interactions = interactions.map { if (it.key == key && it.state == Interaction.State.Waiting) it.copy(state = Interaction.State.Silent) else it }
+        changed()
+    }
+
+    fun dropInteraction(key: String) {
+        interactions = interactions.filter { it.key != key }
+        if (interactions.none { it.id == null }) early.clear()
+        changed()
+    }
+
+    private fun botAnswered(id: String? = null, edited: String? = null, working: Boolean = false) {
+        val hit = interactions.firstOrNull { if (id != null) it.id == id else it.message == edited }
+        if (hit != null) {
+            interactions = if (working) interactions.map { if (it === hit) it.copy(state = Interaction.State.Working) else it } else interactions - hit
+            changed()
+        } else if (id != null && interactions.any { it.id == null }) early[id] = !working
+    }
+
+    /** Who can be mentioned in a conversation: the name shown there, and the address. */
+    fun mentionable(conv: String): List<Pair<String, String>> = entries[conv]?.let { e -> e.info.members.filter { !isMe(it.addr) }.map { nameIn(e, it.addr) to it.addr } }.orEmpty()
 
     private val _version = MutableStateFlow(0L)
     val version: StateFlow<Long> = _version
@@ -591,6 +640,7 @@ class ChatStore(
             "msg.new", "msg.edited", "msg.deleted" -> {
                 val m = ev.payload(Message.serializer())
                 upsertMessage(m.copy(conv = m.conv.ifBlank { conv.orEmpty() }), live = true, kind = ev.type)
+                if (ev.type != "msg.new") botAnswered(edited = m.id) else m.interaction?.let { botAnswered(it.id) }
             }
             // What was said in a voicemail is written down now (§6.9): nothing to notify about.
             "msg.transcript" -> {
@@ -664,8 +714,10 @@ class ChatStore(
             "msg.new" -> {
                 val m = ev.payload(Message.serializer())
                 addEphemeral(m.copy(conv = m.conv.ifBlank { conv }, persist = false), live = true)
+                m.interaction?.let { botAnswered(it.id) }
                 listener.onBatch()
             }
+            "interaction.updated" -> botAnswered(ev.payload(InteractionUpdate.serializer()).id, working = true)
         }
     }
 

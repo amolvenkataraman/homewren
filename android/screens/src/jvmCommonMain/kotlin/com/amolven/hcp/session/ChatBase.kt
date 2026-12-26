@@ -148,6 +148,20 @@ abstract class ChatBase(protected val sessions: SessionVault, cacheDir: File) : 
     /** Whether the app is on screen. */
     var foreground by mutableStateOf(false)
 
+    /** Reads my account again, on every connection and when the app comes on screen: an admin may have changed its limits (§6.15), and no event says so. */
+    fun refreshAccount() {
+        val cs = session ?: return
+        scope?.launch {
+            try {
+                cs.refreshMe()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The next time does.
+            }
+        }
+    }
+
     /** Something to tell the person now, wherever they are. */
     protected open fun tell(message: String) = NNotices.show(message)
 
@@ -528,6 +542,7 @@ abstract class ChatBase(protected val sessions: SessionVault, cacheDir: File) : 
                     cs.loadLines()
                     cs.loadLater()
                     cs.loadChildren(new = false)
+                    refreshAccount()
                     launch {
                         checkTls()
                         refreshAddresses(cs)

@@ -62,8 +62,10 @@ import com.amolven.nilaya.ui.NRadio
 import com.amolven.nilaya.ui.NText
 import com.amolven.nilaya.ui.Nilaya
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 // Messages people change together (spec §6.5): the poll and the shared list as cards in the chat. A tap shows at once
 // and is sent in the order it was made; when the server refuses it, the card goes back and [CardEdits] says why.
@@ -117,14 +119,20 @@ class CardEdits(private val session: ChatSession?, private val fail: (Exception,
         val s = session ?: return done()
         s.finish {
             inOrder.withLock {
-                try {
+                val wrong = try {
                     s.block()
+                    null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    fail(e, what)
-                    failed()
-                } finally {
+                    e
+                }
+                // Where the taps are too: both change what is still unsent.
+                withContext(Dispatchers.Main) {
+                    if (wrong != null) {
+                        fail(wrong, what)
+                        failed()
+                    }
                     done()
                 }
             }

@@ -1534,6 +1534,24 @@ class ScreenshotsTest {
         for ((suffix, light) in listOf("dark" to false, "light" to true)) shot("cards-chat-$suffix", light = light, device = pixel7.copy(height = 1100, dpi = 280)) { App(chat, "c_family") }
         shot("cards-chat-font200", device = pixel7.copy(height = 1500, dpi = 280), fontScale = 2f) { App(chat, "c_family") }
 
+        // Bots: buttons, an answer to a command, what is offered while typing, the command's form.
+        val bot = """"from":{"addr":"chores","device":"d_chores"},"type":"msg.text""""
+        val withBot = snapshotOf("""{"seq":60,"conversations":[{"id":"c_family","type":"group","title":"Family","host":null,"federation":"off","history":"joined",$all
+            "members":[${member("alice", "Alice", 3, true)},${member("bob", "Bob", 3)},{"addr":"chores","display_name":"Chores","role":"member","read_n":3,"kind":"bot"}],"last_n":3,"created_at":"2026-12-01T10:00:00Z"}],
+            "messages":{"c_family":[${msg("c_family", 1, "bob", "15:40", "Whose turn is it?")},
+            {"id":"m_c_family_2","conv":"c_family","n":2,$bot,"ts":{"recv":"2026-12-14T15:41:00Z"},"body":{"text":"Monday: Grace does the dishes, Bob takes the bins out."},"interaction":{"id":"i_1","by":"bob","command":"chores"},
+             "actions":[{"id":"done","label":"Done","style":"primary"},{"id":"swap","label":"Swap with someone"},{"id":"skip","label":"Skip this week","style":"danger"}]}]}}""")
+        val chores = chat(home, homeMedia, data = withBot)
+        chores.store.addInteraction(com.amolven.hcp.core.api.Interaction("k1", "c_family", "chores", state = com.amolven.hcp.core.api.Interaction.State.Silent))
+        for ((suffix, light) in listOf("dark" to false, "light" to true)) shot("cards-bot-$suffix", light = light) { App(chores, "c_family") }
+        val chores2 = chat(home, homeMedia, data = withBot)
+        chores2.store.entry("c_family")!!.draft = "Thanks @"
+        shot("cards-mention-light", light = true) { App(chores2, "c_family") }
+        val command = com.amolven.hcp.core.api.BotCommand("chores", "chores", "Who does what", listOf(
+            com.amolven.hcp.core.api.CommandOption("day", "Which day", required = true), com.amolven.hcp.core.api.CommandOption("who", "Only this person", "user"), com.amolven.hcp.core.api.CommandOption("all", "Also what is done", "boolean"),
+        ))
+        shot("cards-command-dark") { App(chores, "c_family"); com.amolven.hcp.ui.CommandDialog(command, "Chores", listOf("alice" to "Alice", "bob" to "Bob"), "home", {}) { _, _ -> } }
+
         // Send later: the line above the message box, the list, the dialogs.
         fun iso(hours: Int) = kotlinx.datetime.Instant.fromEpochMilliseconds((System.currentTimeMillis() / 3_600_000 + hours) * 3_600_000).toString()
         fun later(id: String, hours: Int, text: String, state: String = "waiting", error: String? = null, file: String? = null) = com.amolven.hcp.core.api.Later(

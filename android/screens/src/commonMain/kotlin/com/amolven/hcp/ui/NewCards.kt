@@ -50,6 +50,9 @@ internal class Sending(private val host: String, private val onSent: () -> Unit)
         txn = Texts.newTxn()
     }
 
+    /** For a tap beside the dialog, or Back: while it is sending only Cancel stops it, since the server may have it already. */
+    fun outside(onDismiss: () -> Unit): () -> Unit = { if (!busy) onDismiss() }
+
     suspend fun send(block: suspend (txn: String) -> Unit) {
         busy = true
         try {
@@ -76,7 +79,7 @@ fun NewPollDialog(host: String, onDismiss: () -> Unit, onSend: suspend (txn: Str
         sending.error = if (question.isBlank()) "Write the question first." else typed.error
         if (sending.error == null) scope.launch { sending.send { onSend(it, question, typed.options, multiple) } }
     }
-    NDialog(onDismiss = onDismiss, title = "New poll") {
+    NDialog(onDismiss = sending.outside(onDismiss), title = "New poll") {
         NTextField(question, { question = it.upTo(Polls.MAX_QUESTION); sending.edited() }, label = "Question", placeholder = "Dinner on Saturday?", imeAction = ImeAction.Next)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEachIndexed { i, o ->
@@ -115,7 +118,7 @@ fun NewListDialog(host: String, onDismiss: () -> Unit, onSend: suspend (txn: Str
         }
         if (sending.error == null) scope.launch { sending.send { onSend(it, title, list) } }
     }
-    NDialog(onDismiss = onDismiss, title = "New list") {
+    NDialog(onDismiss = sending.outside(onDismiss), title = "New list") {
         NTextField(title, { title = it.upTo(Lists.MAX_TITLE); sending.edited() }, label = "Name", placeholder = "Shopping", imeAction = ImeAction.Next)
         NTextField(items, { items = it; sending.edited() }, label = "Items, one per line", placeholder = "Milk\nEggs", lines = 4)
         NMeta("Everyone here can add to it and tick things off.")

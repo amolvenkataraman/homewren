@@ -114,6 +114,12 @@ data class MessageItem(
     val network: String? = null,
     /** On a poll or a shared list (§6.5): what its card needs; null shows its words. */
     val card: CardView? = null,
+    /** "Alice used /weather", over a bot's answer. */
+    val used: String? = null,
+    /** The button of this message that was pressed and isn't answered yet. */
+    val pressed: String? = null,
+    /** Whether I can press a bot's buttons here (a member, and not in a child's quiet hours). */
+    val canPress: Boolean = true,
 )
 
 /** Called by a message row. */
@@ -127,6 +133,7 @@ interface MessageHandler {
     fun refresh(m: Message)
     fun callBack(m: Message)
     fun leaveMessage(m: Message) {}
+    fun press(m: Message, action: String) {}
     /** Where a bubble is on screen, so the actions overlay can draw it again in place. */
     fun placed(id: String, bounds: androidx.compose.ui.geometry.Rect) {}
 }
@@ -237,6 +244,7 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                 modifier = Modifier.padding(start = if (showAvatarSlot) 52.dp else 12.dp, top = 0.dp, bottom = 4.dp),
             )
         }
+        item.used?.let { NMeta(it, modifier = Modifier.padding(start = if (showAvatarSlot) 52.dp else 12.dp, bottom = 4.dp), maxLines = 1) }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (showAvatarSlot) {
                 Box(modifier = Modifier.width(32.dp)) {
@@ -318,6 +326,7 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                         }
                     }
                 }
+                if (!m.deleted) m.actions?.takeIf { it.isNotEmpty() }?.let { MessageButtons(it, item.pressed, item.canPress) { a -> handler.press(m, a) } }
                 if (reactions.isNotEmpty()) Reactions(m, reactions, item, mine, handler)
             }
             if (!mine) beside()

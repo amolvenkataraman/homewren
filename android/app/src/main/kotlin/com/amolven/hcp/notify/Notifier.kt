@@ -159,7 +159,7 @@ class Notifier(private val context: Context) : MessageNotices {
             .build()
     }
 
-    /** Who waits is in the app; the message they wrote is nobody's to see (spec §6.13). */
+    /** Says who waits, never what they wrote: that is nobody's to see before the yes (spec §6.13). */
     override fun approvals(text: String?) {
         if (text == null) return manager.cancel(APPROVALS_ID)
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return

@@ -266,6 +266,19 @@ class HcpApi(
     suspend fun changeCard(id: String, path: String, body: JsonObject): Message =
         call(HttpMethod.Post, "/messages/${enc(id)}/$path", body, Message.serializer())
 
+    /** The commands of the bots in a conversation (§11.5). */
+    suspend fun commands(conv: String): List<BotCommand> = call(HttpMethod.Get, "/conversations/${enc(conv)}/commands", null, ListSerializer(BotCommand.serializer()))
+
+    /** Runs a bot's command; the answer comes as a message. Returns the interaction's id. */
+    suspend fun runCommand(conv: String, txn: String, c: BotCommand, options: JsonObject): String =
+        call(HttpMethod.Post, "/conversations/${enc(conv)}/commands", buildJsonObject {
+            put("txn", txn); put("bot", c.bot); put("name", c.name); put("options", options)
+        }, InteractionStarted.serializer()).id
+
+    /** Presses a button under a bot's message (§11.6). */
+    suspend fun pressButton(message: String, action: String): String =
+        call(HttpMethod.Post, "/messages/${enc(message)}/actions/${enc(action)}", null, InteractionStarted.serializer()).id
+
     /** Pins a message for everyone in its conversation, or unpins it. */
     suspend fun pin(id: String, on: Boolean) = exec(if (on) HttpMethod.Put else HttpMethod.Delete, "/messages/${enc(id)}/pin", null)
 
