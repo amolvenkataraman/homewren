@@ -35,6 +35,7 @@ import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.amolven.hcp.core.api.Children
 import com.amolven.hcp.core.api.Device
 import com.amolven.hcp.core.api.Upload
 import com.amolven.hcp.core.api.userMessage
@@ -178,7 +179,20 @@ fun SettingsView(
     var lockSheet by remember { mutableStateOf(false) }
     // Admin › Bridges opens from Settings or from People's reach; back returns where it came from.
     var bridgesFrom by rememberSaveable { mutableStateOf("reach") }
-    com.amolven.nilaya.ui.PlatformBackHandler(enabled = page != start) { page = if (page == "adminBridges") bridgesFrom else "main" }
+    // Admin › Accounts: the account that is open on it.
+    var account by rememberSaveable { mutableStateOf<String?>(null) }
+    fun back() {
+        when {
+            page == "reach" && account != null -> account = null
+            page != start -> page = if (page == "adminBridges") bridgesFrom else "main"
+            else -> nav.pop()
+        }
+    }
+    com.amolven.nilaya.ui.PlatformBackHandler(enabled = page != start || account != null, onBack = ::back)
+    val children = remember(version) { store.children }
+    val approvals = remember(version) { store.approvals }
+    val myChild = remember(version) { store.myChild }
+    val childActions = rememberChildActions(cs, host)
     val c = Nilaya.colors
     val report = rememberSecurity(chat)
 
@@ -188,10 +202,11 @@ fun SettingsView(
                 when (page) {
                     "notifications" -> "Notifications"; "devices" -> "Devices"; "about" -> "About"
                     "local" -> "Works without internet"
-                    "who" -> "Who can message me"; "status" -> "Your status"; "requests" -> "Message requests"; "reach" -> "People's reach"; "adminBridges" -> "Bridges on this server"
+                    "who" -> "Who can message me"; "status" -> "Your status"; "requests" -> "Message requests"; "reach" -> account?.let { if (it == NEW_ACCOUNTS) "New accounts start with" else store.personName(it) } ?: "Accounts"
+                    "approvals" -> "Approvals"; "children" -> "Children"; "rules" -> "Your rules"; "adminBridges" -> "Bridges on this server"
                     else -> device.pages[page] ?: "Settings"
                 },
-                onBack = { if (page != start) page = if (page == "adminBridges") bridgesFrom else "main" else nav.pop() },
+                onBack = ::back,
             )
             Column(
                 modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
@@ -220,7 +235,15 @@ fun SettingsView(
                     "who" -> WhoCanMessagePage(cs, host)
                     "status" -> StatusSharingPage(cs, host)
                     "requests" -> RequestsPage(chat, host, onOpen = { nav.openChat(it) })
-                    "reach" -> PeopleReachPage(cs, host, onBridges = { bridgesFrom = "reach"; page = "adminBridges" })
+                    // Children's accounts (§6.13): ChildrenScreens.kt.
+                    "approvals" -> ApprovalsPage(approvals, childActions)
+                    "children" -> ChildrenPage(children, approvals, childActions, find = { cs?.api?.users(it).orEmpty() })
+                    "rules" -> {
+                        // Read here, the news about a trusted adult has been seen.
+                        LaunchedEffect(myChild?.trustRemoved) { myChild?.trustRemoved?.let { chat.acknowledgeWarnings(trustRemovedKey(it)) } }
+                        if (myChild != null) MyRulesPage(myChild, childActions) else NMeta("Your account has no rules any more.", modifier = Modifier.padding(16.dp))
+                    }
+                    "reach" -> AccountsPage(cs, host, account, onOpen = { account = it }, onBridges = { bridgesFrom = "reach"; page = "adminBridges" })
                     "adminBridges" -> AdminBridgesPage(cs, host)
                     "local" -> LocalAccessPage(chat)
                     "about" -> Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -304,6 +327,13 @@ fun SettingsView(
                         if (store.requests.isNotEmpty()) {
                             NListRow("Message requests", meta = "${store.requests.size} waiting", icon = NIcons.Chat, trailing = { NChevron() }, onClick = { page = "requests" })
                         }
+                        if (myChild != null) NListRow(
+                            "Your rules", meta = "Set by ${Children.guardians(myChild, "and")}", icon = NIcons.Shield, trailing = { NChevron() }, onClick = { page = "rules" },
+                        )
+                        if (approvals.isNotEmpty()) NListRow("Approvals", meta = "${approvals.size} waiting for your yes", icon = NIcons.PersonAdd, trailing = { NChevron() }, onClick = { page = "approvals" })
+                        if (children.isNotEmpty()) NListRow(
+                            "Children", meta = Children.list(children.map { it.name }, "and"), icon = NIcons.People, trailing = { NChevron() }, onClick = { page = "children" },
+                        )
                         NListRow("Notifications", meta = device.notificationsMeta, icon = NIcons.Bell, trailing = { NChevron() }, onClick = { page = "notifications" })
                         me?.voicemail?.let { on ->
                             com.amolven.nilaya.ui.NSwitchRow(
@@ -325,7 +355,7 @@ fun SettingsView(
                         NListRow("Who can message me", meta = "People outside your household", icon = NIcons.Shield, trailing = { NChevron() }, onClick = { page = "who" })
                         NListRow("Bridges", meta = "Chat with people on Matrix, Discord, WhatsApp…", icon = NIcons.NetBridge, trailing = { NChevron() }, onClick = { nav.push(Route.Bridges) })
                         if (me?.admin == true) {
-                            NListRow("People's reach", meta = "Who each account can talk to", icon = NIcons.People, trailing = { NChevron() }, onClick = { page = "reach" })
+                            NListRow("Accounts", meta = "Who each can talk to and what it may do", icon = NIcons.People, trailing = { NChevron() }, onClick = { page = "reach" })
                             NListRow(
                                 "Bridges on this server", meta = "Built-in bridges and everyone's bridges", icon = NIcons.Server, trailing = { NChevron() },
                                 onClick = { bridgesFrom = "main"; page = "adminBridges" },

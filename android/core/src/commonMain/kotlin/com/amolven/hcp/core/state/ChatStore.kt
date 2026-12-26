@@ -1,8 +1,13 @@
 package com.amolven.hcp.core.state
 
+import com.amolven.hcp.core.api.AccountLimits
+import com.amolven.hcp.core.api.Approval
 import com.amolven.hcp.core.api.Bridges
 import com.amolven.hcp.core.api.Networks
 import com.amolven.hcp.core.api.Call
+import com.amolven.hcp.core.api.Child
+import com.amolven.hcp.core.api.Children
+import com.amolven.hcp.core.api.Later
 import com.amolven.hcp.core.api.Conversation
 import com.amolven.hcp.core.api.Discovery
 import com.amolven.hcp.core.api.Event
@@ -47,6 +52,9 @@ interface ChatListener {
 
     /** `call.started`, `call.updated`, `call.ended` (§6.9), after the store's call list is updated. */
     fun onCallEvent(event: Event) {}
+
+    /** Someone new waits for me, a child's guardian (`approval.new`, §6.13), after the store has the list; empty once nobody does. */
+    fun onApprovals(list: List<Approval>) {}
 }
 
 /** Fetches the store asks for while applying events; the session runs them. */
@@ -65,6 +73,12 @@ interface StoreEffects {
 
     /** The lines I may call from changed (`lines.updated`, §10.11): fetch `GET /me/lines` for [ChatStore.setLines]. */
     fun loadLines() {}
+
+    /** My messages to send later changed (`later.updated`, §7.1): fetch them for [ChatStore.setLater]. */
+    fun loadLater() {}
+
+    /** Children's accounts changed (§6.13), or someone [new] waits: fetch them for [ChatStore.setChildren]. */
+    fun loadChildren(new: Boolean) {}
 }
 
 /**
@@ -134,6 +148,41 @@ class ChatStore(
         lines = list
         changed()
     }
+
+    /** What my server sends later for me (§7.1), soonest first. */
+    var later: List<Later> = emptyList()
+        private set
+
+    fun setLater(list: List<Later>) {
+        later = list
+        changed()
+    }
+
+    /** The children I look after (§6.13; every child for an admin), what waits for me about them, and my own rules on a child's account. */
+    var children: List<Child> = emptyList()
+        private set
+    var approvals: List<Approval> = emptyList()
+        private set
+    var myChild: Child? = null
+        private set
+
+    fun setChildren(children: List<Child>, approvals: List<Approval>, mine: Child?, new: Boolean = false) {
+        val waited = this.approvals.isNotEmpty()
+        this.children = children
+        this.approvals = approvals
+        myChild = mine
+        changed()
+        if (if (approvals.isEmpty()) waited else new) listener.onApprovals(approvals)
+    }
+
+    // What this account may do in a conversation (§6.13, §6.15). The server decides; the screens leave out what it would refuse.
+
+    /** Quiet hours stop me from writing here now. */
+    fun hushed(e: Entry): Boolean = Children.quietStops(myChild, others(e))
+
+    fun mayCall(e: Entry): Boolean = others(e).let { !Children.quietStops(myChild, it) && !Children.stops(myChild, myChild?.rules?.calls, it) && !AccountLimits.stops(me?.limits?.calls, it) }
+
+    fun mayAttach(e: Entry): Boolean = others(e).let { !Children.stops(myChild, myChild?.rules?.files, it) && !AccountLimits.stops(me?.limits?.files, it) }
 
     private val _version = MutableStateFlow(0L)
     val version: StateFlow<Long> = _version
@@ -374,6 +423,12 @@ class ChatStore(
         }
         val m = message
         val prev = e.msgs[m.id]
+        if (m.id in e.info.pins) {
+            // Deleting unpins, without another event (§6.14).
+            if (m.deleted) e.info = e.info.copy(pins = e.info.pins - m.id)
+            if (m.deleted) e.pinnedMsgs.remove(m.id) else if (m.id in e.pinnedMsgs) e.pinnedMsgs[m.id] = m
+            touch(e)
+        }
         if (quotes.containsKey(m.id)) quotes[m.id] = Quote.Loaded(m)
         // Our own message from this device: drop its pending copy. Matched exactly by (device, txn), which the
         // server echoes on our own messages (§6.5).
@@ -423,6 +478,14 @@ class ChatStore(
         e.hasMore = more && messages.isNotEmpty()
         e.loadingOlder = false
         recount(e)
+        touch(e)
+    }
+
+    /** The answer of `GET /conversations/{id}/pins` (§6.14). */
+    fun setPinned(convId: String, messages: List<Message>) {
+        val e = entries[convId] ?: return
+        e.pinnedMsgs.clear()
+        for (m in messages) e.pinnedMsgs[m.id] = m.copy(conv = m.conv.ifBlank { convId })
         touch(e)
     }
 
@@ -541,6 +604,8 @@ class ChatStore(
                 if (isMe(m.from.addr)) upsertMessage(m.copy(undelivered = if (d.status == "failed") d.reason.orEmpty() else null), kind = ev.type)
             }
             "lines.updated" -> effects.loadLines()
+            "later.updated" -> effects.loadLater()
+            "approval.new", "child.updated" -> effects.loadChildren(new = ev.type == "approval.new")
             "reaction.added", "reaction.removed" -> if (conv != null) applyReaction(conv, ev.payload(ReactionChange.serializer()), ev.type == "reaction.added")
             "read.updated" -> {
                 val d = ev.payload(ReadUpdate.serializer())
@@ -754,6 +819,10 @@ class ChatStore(
         callsByConv.clear()
         requests = emptyList()
         lines = emptyList()
+        later = emptyList()
+        children = emptyList()
+        approvals = emptyList()
+        myChild = null
         presence.clear()
         lastSeq = 0
         ready = false

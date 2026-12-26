@@ -47,6 +47,7 @@ import com.amolven.hcp.core.api.Call
 import com.amolven.hcp.core.api.Feature
 import com.amolven.hcp.core.api.FileRef
 import com.amolven.hcp.core.api.HcpException
+import com.amolven.hcp.core.api.Later
 import com.amolven.hcp.core.api.Message
 import com.amolven.hcp.core.api.Networks
 import com.amolven.hcp.core.api.Upload
@@ -219,7 +220,9 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
     val typingNames = remember(version) { store.typingNames(entry) }
     // What this chat supports (`features`; all when the server doesn't say).
     val canEphemeral = entry.info.has(Feature.Ephemeral)
-    val canFiles = entry.info.has(Feature.Files)
+    // A child's quiet hours (§6.13), and what the account may not do (§6.13, §6.15).
+    val hushed = remember(version) { store.hushed(entry) }
+    val canFiles = remember(version) { entry.info.has(Feature.Files) && store.mayAttach(entry) }
 
     // What is being written survives the screen being made again (ComposeMode.Saver says when), all of it: a reply
     // that became an ordinary message, or a disappearing one that became lasting, would be worse than a lost text.
@@ -328,6 +331,42 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
         jumpTarget = null
     }
 
+    val edits = remember(conv, session) { CardEdits(session, ::fail) }
+    // What to write besides a message: a new list or poll, or this one later.
+    var adding by rememberSaveable(conv) { mutableStateOf<Feature?>(null) }
+    val waiting = remember(version, conv) { store.later.filter { it.conv == conv } }
+    var laterOpen by remember { mutableStateOf(false) }
+    var laterChange by remember { mutableStateOf<Later?>(null) }
+    var laterDelete by remember { mutableStateOf<Later?>(null) }
+    // Pinned messages may be older than what is loaded (§6.14).
+    var pinsOpen by remember { mutableStateOf(false) }
+    val pins = remember(version, conv) {
+        entry.pinned.map { m ->
+            val at = Times.parse(m.ts.recv)?.let { Times.listTime(it, now(), zone, use24 = use24) }.orEmpty()
+            PinnedView(m.id, if (store.isMe(m.from.addr)) "You" else store.nameIn(entry, m.from.addr), at, store.preview(m))
+        }
+    }
+    LaunchedEffect(conv, entry.info.pins) {
+        if (entry.info.pins.all { entry.message(it) != null }) return@LaunchedEffect
+        try {
+            session.loadPins(conv)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The bar shows the ones that are loaded.
+        }
+    }
+    fun pin(id: String, on: Boolean) {
+        scope.launch {
+            try {
+                session.pin(id, on)
+                toast(if (on) "Pinned for everyone here" else "Unpinned")
+            } catch (e: Exception) {
+                fail(e, if (on) "Couldn't pin" else "Couldn't unpin")
+            }
+        }
+    }
+
     val bubbles = remember(conv) { HashMap<String, androidx.compose.ui.geometry.Rect>() }
     val handler = object : MessageHandler {
         override fun menu(m: Message) { menuFor = m }
@@ -372,6 +411,13 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
         attachment = null
     }
 
+    fun tooBig(a: Attachment?): Boolean {
+        val limit = store.discovery?.limits?.uploadBytes
+        if (a == null || limit == null || limit <= 0 || a.size <= limit) return false
+        toast("That file is ${Texts.bytes(a.size)}; this server takes up to ${Texts.bytes(limit)}.")
+        return true
+    }
+
     fun send() {
         val current = mode
         if (current is ComposeMode.Edit) {
@@ -386,11 +432,7 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
             return
         }
         val a = attachment
-        val limit = store.discovery?.limits?.uploadBytes
-        if (a != null && limit != null && limit > 0 && a.size > limit) {
-            toast("That file is ${Texts.bytes(a.size)}; this server takes up to ${Texts.bytes(limit)}.")
-            return
-        }
+        if (tooBig(a)) return
         val replyTo = (current as? ComposeMode.Reply)?.id
         val job = session.send(
             conv, text, replyTo = replyTo, persist = !(ephemeral && canEphemeral),
@@ -443,6 +485,7 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
         StatusBanners(chat)
         if (!entry.info.callsOnly) FeatureNotice(entry, chat::warningsAcknowledged, chat::acknowledgeWarnings, readMoreOpen = noticeOpen, own = store.discovery?.features)
         device.JoinCallBar(conv)
+        PinsBar(pins, onClick = { pinsOpen = true })
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             val bubbleMax = bubbleMax(maxWidth, desktop)
             val now = now()
@@ -464,7 +507,7 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
                         is Timeline.MessageRow -> Column {
                             if (unreadMark?.first == row.message.id) SeparatorView("${unreadMark.second} unread")
                             MessageView(
-                                messageItem(store, entry, row, zone, use24, canCall), highlighted = highlight == row.message.id,
+                                messageItem(store, entry, row, zone, use24, canCall && store.mayCall(entry), hushed, edits), highlighted = highlight == row.message.id,
                                 maxWidth = bubbleMax, handler = handler,
                             )
                         }
@@ -486,7 +529,9 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
             val net = entry.info.bridges.firstOrNull()?.net
             CallsOnlyBar(remember(version) { store.lines.firstOrNull { !it.own && it.net == net } }, store::personName, Modifier.windowInsetsPadding(bottom))
         } else {
-            device.Composer(ComposerState(
+            LaterLine(waiting, onClick = { laterOpen = true })
+            val quiet = store.myChild.takeIf { hushed }
+            if (quiet != null) QuietBar(quiet, Modifier.windowInsetsPadding(bottom)) else device.Composer(ComposerState(
                 text = text,
                 onText = {
                     text = it
@@ -507,6 +552,12 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
                 insets = bottom,
                 network = remember(version) { if (entry.info.external) entry.networks().let { n -> if (n.size == 1) n[0].net else com.amolven.hcp.core.api.Networks.OTHER } else null },
                 networkLabel = remember(version) { if (entry.info.external) entry.networks().singleOrNull()?.label ?: "other networks" else null },
+                // All three are stored: not for a message that disappears.
+                adds = if (ephemeral && canEphemeral) emptyList() else listOfNotNull(
+                    ComposerAdd(NIcons.Checklist, "List", "Everyone adds to it and ticks things off") { adding = Feature.Lists }.takeIf { entry.info.has(Feature.Lists) },
+                    ComposerAdd(NIcons.Poll, "Poll", "Ask everyone here to choose") { adding = Feature.Polls }.takeIf { entry.info.has(Feature.Polls) },
+                    ComposerAdd(NIcons.Clock, "Send later", "Your server sends it at a time you choose") { if (!tooBig(attachment)) adding = Feature.Later }.takeIf { entry.info.has(Feature.Later) },
+                ),
                 conv = conv,
                 onEditLast = {
                     // The newest message of mine that can be edited (up arrow in an empty field).
@@ -538,9 +589,56 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
                 edit(fresh)
             },
             onDelete = { menuFor = null; deleteFor = fresh },
-            can = MessageCan.of(entry.info),
+            onPin = { menuFor = null; pin(fresh.id, fresh.id !in entry.info.pins) },
+            pinned = fresh.id in entry.info.pins,
+            can = MessageCan.of(entry.info, write = !hushed),
             anchor = bubbles[fresh.id],
         )
+    }
+    val host = chat.saved?.host ?: "the server"
+    if (pinsOpen && pins.isEmpty()) pinsOpen = false
+    if (pinsOpen) PinsSheet(
+        pins, onDismiss = { pinsOpen = false }, onOpen = { pinsOpen = false; jumpTarget = it },
+        onUnpin = if (hushed || !entry.info.has(Feature.Pins)) null else { id -> pin(id, false) },
+    )
+    fun toBottom() = scope.launch { listState.scrollToItem(0) }
+    when (adding) {
+        Feature.Lists -> NewListDialog(host, onDismiss = { adding = null }) { txn, title, items -> session.sendList(conv, txn, title, items); toBottom() }
+        Feature.Polls -> NewPollDialog(host, onDismiss = { adding = null }) { txn, question, options, multiple -> session.sendPoll(conv, txn, question, options, multiple); toBottom() }
+        Feature.Later -> {
+            val a = attachment
+            LaterDialog(host, text.trim(), file = a?.let { it.name ?: "Photo" }, onDismiss = { adding = null }) { txn, at, words ->
+                session.sendLater(conv, txn, at, words, replyTo = (mode as? ComposeMode.Reply)?.id, upload = a)
+                text = ""
+                attachment = null
+                mode = null
+                entry.draft = ""
+                session.stoppedTyping(conv)
+            }
+        }
+        else -> {}
+    }
+    if (laterOpen && waiting.isEmpty()) laterOpen = false
+    if (laterOpen) LaterSheet(
+        waiting, onDismiss = { laterOpen = false }, onChange = { laterChange = it }, onDelete = { laterDelete = it },
+        onSendNow = { l -> scope.launch { try { session.changeLater(l.id, now()) } catch (e: Exception) { fail(e, "Couldn't send it") } } },
+    )
+    laterChange?.let { l ->
+        LaterDialog(host, l.body?.text.orEmpty(), file = l.files.firstOrNull()?.let { it.name ?: "File" }, at = l.at, onDismiss = { laterChange = null }) { _, at, words ->
+            session.changeLater(l.id, at, words.takeIf { it.trim() != l.body?.text.orEmpty() })
+        }
+    }
+    laterDelete?.let { l ->
+        ConfirmDialog("Delete this message?", "It won’t be sent.", "Delete", onDismiss = { laterDelete = null }, danger = true) {
+            scope.launch {
+                try {
+                    session.cancelLater(l.id)
+                    toast("Deleted. It won’t be sent.")
+                } catch (e: Exception) {
+                    fail(e, "Couldn't delete")
+                }
+            }
+        }
     }
     emojiFor?.let { m ->
         EmojiDialog(onDismiss = { emojiFor = null }, onPick = { key -> emojiFor = null; handler.react(m, key) })
@@ -575,7 +673,8 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
 }
 
 private fun messageItem(
-    store: ChatStore, e: com.amolven.hcp.core.state.Entry, row: Timeline.MessageRow, zone: TimeZone, use24: Boolean, canCall: Boolean,
+    store: ChatStore, e: com.amolven.hcp.core.state.Entry, row: Timeline.MessageRow, zone: TimeZone, use24: Boolean, canCall: Boolean, hushed: Boolean,
+    edits: CardEdits,
 ): MessageItem {
     val m = row.message
     val member = store.memberOf(e, m.from.addr)
@@ -603,7 +702,13 @@ private fun messageItem(
         callLine = if (m.isCall) Calls.line(m, store::isMe, store::personName) else null,
         canCallBack = m.isCall && canCall && !m.deleted && e.info.has(Feature.Calls),
         canLeaveMessage = m.isCall && canCall && com.amolven.hcp.core.calls.Voicemails.offers(e, m, store::isMe),
-        canReact = e.info.has(Feature.Reactions),
+        canReact = !hushed && e.info.has(Feature.Reactions),
+        card = if (!m.isCard) null else CardView(
+            edits, store.me?.addr.orEmpty(), store::isMe,
+            voter = { a -> store.memberOf(e, a).let { Voter(if (store.isMe(a)) "You" else store.nameIn(e, a), it?.displayName ?: a, it?.avatarUrl, it?.avatar) } },
+            canClose = store.isMe(m.from.addr) || store.amOwner(e),
+            active = !hushed && e.info.members.any { store.isMe(it.addr) } && e.info.has(if (m.poll != null) Feature.Polls else Feature.Lists),
+        ),
         nameTag = if (e.isGroup && e.info.external) member?.let { e.info.memberNetwork(it) }?.let { Networks.label(it) } else null,
         network = if (e.info.external && !store.isMe(m.from.addr)) member?.let { e.info.memberNetwork(it) } else null,
     )

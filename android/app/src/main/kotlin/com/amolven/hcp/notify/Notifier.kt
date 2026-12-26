@@ -159,6 +159,25 @@ class Notifier(private val context: Context) : MessageNotices {
             .build()
     }
 
+    /** Who waits is in the app; the message they wrote is nobody's to see (spec §6.13). */
+    override fun approvals(text: String?) {
+        if (text == null) return manager.cancel(APPROVALS_ID)
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        manager.notify(
+            APPROVALS_ID,
+            NotificationCompat.Builder(context, MESSAGES)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setColor(ContextCompat.getColor(context, R.color.ic_launcher_background))
+                .setContentTitle("Someone new for your child")
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+                .setContentIntent(openIntent(null))
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
     override fun cancel(conv: String) = manager.cancel(idFor(conv))
 
     /** Every message notification (the connection's stays while its service runs). */
@@ -204,5 +223,6 @@ class Notifier(private val context: Context) : MessageNotices {
         const val MESSAGES_QUIET = "messages-quiet"
         const val CONNECTION = "connection"
         const val CONNECTION_ID = 1
+        const val APPROVALS_ID = 2
     }
 }

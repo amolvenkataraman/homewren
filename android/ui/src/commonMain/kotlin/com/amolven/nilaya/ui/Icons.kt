@@ -102,6 +102,10 @@ enum class NIcons(internal val rotate: Float, internal vararg val parts: IconPar
     Video(0f, s("M5 6.5h8a2.5 2.5 0 0 1 2.5 2.5v6a2.5 2.5 0 0 1 -2.5 2.5h-8a2.5 2.5 0 0 1 -2.5 -2.5v-6a2.5 2.5 0 0 1 2.5 -2.5Z"), s("M15.5 10.5l5-3v9l-5-3z")),
     // Not in the design's set; drawn in the same style.
     Alert(0f, s("M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17Z"), s("M12 7.5v5M12 16v.5")),
+    Clock(0f, s("M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0 -17 0Z"), s("M12 7v5l3.2 2")),
+    Checklist(0f, s("M4 6.5l1.5 1.5L8 5.2"), s("M4 13l1.5 1.5L8 11.7"), s("M5 18.8h2"), s("M11 6.8h9"), s("M11 13.2h9"), s("M11 18.8h9")),
+    Poll(0f, s("M4 5h10v3.4H4z"), s("M4 10.3h16v3.4H4z"), s("M4 15.6h7V19H4z")),
+    Pushpin(0f, s("M9 4h6l-.7 6 3.2 3.5H6.5L9.7 10z"), s("M12 13.5V20.5")),
     Bot(0f, s("M5 9h14v10H5z"), s("M12 5v4M9 13.5h.01M15 13.5h.01M9.5 16.5h5")),
     Cloud(0f, s("M7 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 10.5a4 4 0 0 1-.5 8H7Z")),
     Headphones(0f, s("M4 15v-3a8 8 0 0 1 16 0v3"), s("M4 15h3v5H5.5A1.5 1.5 0 0 1 4 18.5zM20 15h-3v5h1.5a1.5 1.5 0 0 0 1.5-1.5z")),

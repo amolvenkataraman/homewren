@@ -64,6 +64,9 @@ class Recording : ChatListener, StoreEffects {
     override fun fetchQuote(id: String) { log += "quote $id" }
     override fun loadRequests() { log += "requests" }
     override fun loadLines() { log += "lines" }
+    override fun loadLater() { log += "later" }
+    override fun loadChildren(new: Boolean) { log += "children new=$new" }
+    override fun onApprovals(list: List<com.amolven.hcp.core.api.Approval>) { log += "approvals ${list.size}" }
 }
 
 /** A store bootstrapped from the recording's snapshot, as Asha on her first device. */

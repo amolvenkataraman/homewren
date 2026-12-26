@@ -1,5 +1,6 @@
 package com.amolven.hcp.ui
 
+import com.amolven.hcp.core.api.userMessage
 import com.amolven.hcp.core.thisDevice
 import com.amolven.hcp.core.state.Presence
 import com.amolven.hcp.core.state.PresenceState
@@ -221,3 +222,15 @@ fun shownAddr(addr: String, domain: String?): String =
 
 /** The phone itself forbade the direct way to the server at home (spec §4.1). */
 const val VPN_BLOCKS = "Your VPN keeps this app from reaching your server over the home Wi-Fi. While the internet at home is down, turn the VPN off."
+
+/** Runs [block], showing a failure in [onError] in the person's words. */
+internal suspend fun guarded(host: String, onError: (String?) -> Unit, block: suspend () -> Unit) {
+    onError(null)
+    try {
+        block()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        onError(e.userMessage(host))
+    }
+}

@@ -11,7 +11,7 @@ Android 11, the plain AOSP image without Google services, against a real hcpd wi
 - signing in with the home's own certificate and its code; chats, sending, replying from the notification
 - offline and back; three hours away and back, also on mobile data only; a restart; an update over the installed app
 - messages arriving with the screen off and Android in deep sleep (`dumpsys deviceidle force-idle`): within 5 seconds
-- attaching and opening pictures and files, saving to the phone; polls and lists shown as text
+- attaching and opening pictures and files, saving to the phone
 - turning the phone, and Android ending the app: what was being written or attached is still there
 - dark mode; calls that ring (full screen over the lock screen, a banner in use), missed calls, voicemail in the chat
 
@@ -276,6 +276,24 @@ compare; things to look at:
 - [ ] Search: results from all chats; tapping one opens the chat at that message, highlighted.
 - [ ] Info: rename, add someone, remove someone (owner), history setting (owner), leave.
 - [ ] Account: change name and picture (photo picker), change password, sign out another device.
+
+## Polls, lists, pins, send later
+
+- [ ] Paperclip › Poll: ask something with two choices; vote on the phone and the web: both show both votes at once.
+- [ ] Paperclip › List: add, tick and clear items on both sides; the keyboard's Done adds the item and stays open.
+- [ ] Long-press a message › Pin: the line under the chat's name shows it, a tap jumps to it.
+- [ ] Write something, paperclip › Send later, a few minutes ahead; turn the phone off: the web gets it in time.
+
+## Children's accounts and limits
+
+Use an account made for this: while a child's account exists, nobody can sign up on the server.
+
+- [ ] As an admin, Account › Accounts › a person › Make it a child's account, with yourself as guardian.
+- [ ] The child starts a chat with someone on another server: the guardian's phone shows a notification and a row above
+  the chats; Approve opens the chat on the child's phone.
+- [ ] Set quiet hours around now: the child's message box says until when, and no call rings, except from a guardian.
+- [ ] Account › Accounts › a friend's account › Fill in for a friend, Save: that phone offers no calls or attachments
+  where they were taken away.
 
 ## Calls
 

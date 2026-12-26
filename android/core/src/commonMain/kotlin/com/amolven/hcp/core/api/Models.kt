@@ -156,6 +156,10 @@ data class User(
     val reach: String? = null,
     /** `GET /me` only: people here may leave me a message when I don't answer (§6.9); null from an older server. */
     val voicemail: Boolean? = null,
+    /** `GET /me` only: what an admin took away from this account (§6.15). */
+    val limits: AccountLimits? = null,
+    /** `GET /me` only: a child's account (§6.13). */
+    val child: Boolean = false,
     /** `person`, `bot` (§11) or `bridged` (§10). */
     val kind: String = "person",
     /** A bridged person: their network and how they're known there (§10.3). */
@@ -222,6 +226,8 @@ data class Conversation(
     val security: ConvSecurity? = null,
     /** A chat that carries calls and their log, no messages (§10.11). */
     @SerialName("calls_only") val callsOnly: Boolean = false,
+    /** The pinned messages' ids, newest pin first (§6.14). */
+    val pins: List<String> = emptyList(),
 ) {
     val isGroup: Boolean get() = type == "group"
     val isDirect: Boolean get() = type == "direct"
@@ -354,18 +360,25 @@ data class Message(
     val transcript: Transcript? = null,
     /** Only on our own: a bridge couldn't deliver it, and why (may be empty, §10.4). */
     val undelivered: String? = null,
+    /** On `msg.poll` and `msg.list` (§6.5): the card, as everyone left it. [fallback] says it in words. */
+    val poll: Poll? = null,
+    val list: SharedList? = null,
 ) {
     val ephemeral: Boolean get() = !persist
     /** Sent by the server at a time its author chose (§7.1): it doesn't say that they have read the chat. */
     val sentLater: Boolean get() = txn?.startsWith("later:") == true
     val isCall: Boolean get() = type == TYPE_CALL
     val isRecording: Boolean get() = type == TYPE_RECORDING
+    /** A message people change together, shown as a card. */
+    val isCard: Boolean get() = !deleted && (poll != null || list != null)
 
     companion object {
         const val TYPE_TEXT = "msg.text"
         const val TYPE_FILE = "msg.file"
         const val TYPE_CALL = "hcp.call"
         const val TYPE_RECORDING = "hcp.recording"
+        const val TYPE_POLL = "msg.poll"
+        const val TYPE_LIST = "msg.list"
     }
 }
 

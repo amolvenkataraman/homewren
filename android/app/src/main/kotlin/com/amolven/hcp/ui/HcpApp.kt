@@ -112,7 +112,7 @@ private fun SignedIn(chat: Chat, openConv: MutableState<String?>) {
             is Route.ChatRoute -> ChatScreen(chat, nav, r.conv, r.jumpTo)
             is Route.Info -> {
                 val starter = rememberCallStarter(chat)
-                val canCall = chat.callManager.available() && chat.store.entry(r.conv)?.let { chat.store.others(it).isNotEmpty() } == true
+                val canCall = chat.callManager.available() && chat.store.entry(r.conv)?.let { chat.store.others(it).isNotEmpty() && chat.store.mayCall(it) } == true
                 InfoScreen(chat, nav, r.conv, onCall = if (canCall) { kind -> starter.start(r.conv, kind) } else null)
             }
             is Route.AddMember -> PeopleScreen(chat, nav, addTo = r.conv)
@@ -120,6 +120,8 @@ private fun SignedIn(chat: Chat, openConv: MutableState<String?>) {
             Route.NewChat -> PeopleScreen(chat, nav, addTo = null)
             Route.Account -> AccountScreen(chat, nav)
             Route.Requests -> AccountScreen(chat, nav, start = "requests")
+            Route.Approvals -> AccountScreen(chat, nav, start = "approvals")
+            Route.MyRules -> AccountScreen(chat, nav, start = "rules")
             Route.LockLevels -> LockLevelsScreen(nav)
             Route.DialPad -> {
                 val starter = rememberCallStarter(chat)

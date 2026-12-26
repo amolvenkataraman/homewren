@@ -260,6 +260,85 @@ class HcpApi(
             parameter("limit", limit)
         }
 
+    // ---- cards, pins and send later (§6.5, §6.14, §7.1) ----
+
+    /** Changes a card: `POST /messages/{id}/{path}`; the answer is the message as it is now. */
+    suspend fun changeCard(id: String, path: String, body: JsonObject): Message =
+        call(HttpMethod.Post, "/messages/${enc(id)}/$path", body, Message.serializer())
+
+    /** Pins a message for everyone in its conversation, or unpins it. */
+    suspend fun pin(id: String, on: Boolean) = exec(if (on) HttpMethod.Put else HttpMethod.Delete, "/messages/${enc(id)}/pin", null)
+
+    suspend fun pins(conv: String): List<Message> = call(HttpMethod.Get, "/conversations/${enc(conv)}/pins", null, SearchResult.serializer()).messages
+
+    /** Leaves a message with my server, to send at [payload]'s `at`; a retry with the same `txn` is the same one. */
+    suspend fun sendLater(conv: String, payload: JsonObject): Later =
+        call(HttpMethod.Post, "/conversations/${enc(conv)}/later", payload, Later.serializer())
+
+    suspend fun later(): List<Later> = call(HttpMethod.Get, "/me/later", null, LaterList.serializer()).later
+
+    /** A time that has passed sends it now. */
+    suspend fun changeLater(id: String, at: String? = null, body: Body? = null): Later =
+        call(HttpMethod.Patch, "/later/${enc(id)}", JsonObject(buildMap {
+            if (at != null) put("at", JsonPrimitive(at))
+            if (body != null) put("body", Hcp.json.encodeToJsonElement(Body.serializer(), body))
+        }), Later.serializer())
+
+    suspend fun cancelLater(id: String) = exec(HttpMethod.Delete, "/later/${enc(id)}", null)
+
+    // ---- children's accounts (§6.13) ----
+
+    /** The children I look after; every child for an admin. */
+    suspend fun children(): List<Child> = call(HttpMethod.Get, "/children", null, ListSerializer(Child.serializer()))
+
+    suspend fun approvals(): List<Approval> = call(HttpMethod.Get, "/approvals", null, ListSerializer(Approval.serializer()))
+
+    /** [decision]: `approve`, `later` or `block`. */
+    suspend fun decide(a: Approval, decision: String) = exec(HttpMethod.Post, "/approvals", JsonObject(buildMap {
+        put("child", JsonPrimitive(a.child.addr))
+        if (a.conv != null) put("conv", JsonPrimitive(a.conv)) else a.people.firstOrNull()?.let { put("addr", JsonPrimitive(it.addr)) }
+        if (a.trust) put("kind", JsonPrimitive(a.kind))
+        put("decision", JsonPrimitive(decision))
+    }))
+
+    /** Admin: makes [addr] a child's account, or changes its stage and guardians. */
+    suspend fun markChild(addr: String, stage: String, guardians: List<String>, timeZone: String) =
+        exec(HttpMethod.Put, "/children/${enc(addr)}", buildJsonObject {
+            put("stage", stage)
+            put("guardians", kotlinx.serialization.json.JsonArray(guardians.map(::JsonPrimitive)))
+            put("time_zone", timeZone)
+        })
+
+    /** Changes a child's rules; only the fields in [changes]. */
+    suspend fun updateChild(addr: String, changes: JsonObject) = exec(HttpMethod.Patch, "/children/${enc(addr)}", changes)
+
+    /** An ordinary account again. */
+    suspend fun unmarkChild(addr: String) = exec(HttpMethod.Delete, "/children/${enc(addr)}", null)
+
+    /** Decides about [person] for a child; null fields stay as they are. */
+    suspend fun setChildPerson(child: String, person: String, state: String, always: Boolean? = null, trusted: Boolean? = null) =
+        exec(HttpMethod.Put, "/children/${enc(child)}/people", JsonObject(buildMap {
+            put("addr", JsonPrimitive(person))
+            put("state", JsonPrimitive(state))
+            if (always != null) put("always", JsonPrimitive(always))
+            if (trusted != null) put("trusted", JsonPrimitive(trusted))
+        }))
+
+    /** They are new again. */
+    suspend fun forgetChildPerson(child: String, person: String) =
+        exec(HttpMethod.Delete, "/children/${enc(child)}/people", buildJsonObject { put("addr", person) })
+
+    /** Takes a trusted adult away; the child is told who did it. */
+    suspend fun removeTrusted(child: String, person: String) =
+        exec(HttpMethod.Delete, "/children/${enc(child)}/trusted", buildJsonObject { put("addr", person) })
+
+    /** My own rules, on a child's account; `not_found` on any other. */
+    suspend fun myChild(): Child = call(HttpMethod.Get, "/me/child", null, Child.serializer())
+
+    /** Asks my guardians for someone I can always reach, or lets one go. */
+    suspend fun askTrusted(addr: String) = exec(HttpMethod.Post, "/me/child/trusted", buildJsonObject { put("addr", addr) })
+    suspend fun dropTrusted(addr: String) = exec(HttpMethod.Delete, "/me/child/trusted", buildJsonObject { put("addr", addr) })
+
     // ---- reach, contact rules and requests (§6.10) ----
 
     /** How [addr] can be reached: HCP first, then other networks, each available or with the reason it isn't. */
@@ -377,6 +456,21 @@ class HcpApi(
     /** Sets an account's reach; lowering it makes the account leave chats outside it ([AdminUser.left]). */
     suspend fun setReach(addr: String, reach: String): AdminUser =
         call(HttpMethod.Patch, "/admin/users/${enc(addr)}", buildJsonObject { put("reach", reach) }, AdminUser.serializer())
+
+    /** Sets what an account may do (§6.15), all of it at once, and its reach when given (a child's guardians set that). */
+    suspend fun setLimits(addr: String, reach: String?, limits: AccountLimits): AdminUser =
+        call(HttpMethod.Patch, "/admin/users/${enc(addr)}", JsonObject(buildMap {
+            if (reach != null) put("reach", JsonPrimitive(reach))
+            put("limits", limits.json())
+        }), AdminUser.serializer())
+
+    suspend fun adminSettings(): AdminSettings = call(HttpMethod.Get, "/admin/settings", null, AdminSettings.serializer())
+
+    /** What new accounts start with. */
+    suspend fun setNewAccounts(start: NewAccounts): AdminSettings =
+        call(HttpMethod.Patch, "/admin/settings", buildJsonObject {
+            put("new_accounts", buildJsonObject { put("reach", start.reach); put("limits", start.limits.json()) })
+        }, AdminSettings.serializer())
 
     // ---- calls (§6.9, Calls profile) ----
 

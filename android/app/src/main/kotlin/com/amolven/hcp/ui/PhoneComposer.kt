@@ -58,13 +58,19 @@ fun PhoneComposer(state: ComposerState) {
     Composer(state, onPick = { attachMenu = true })
     if (attachMenu) {
         SheetOverlay(onDismiss = { attachMenu = false }) {
-            NActionRow(NIcons.Photo, "Photo or video", "From the phone's photo picker") {
+            if (state.canFiles) NActionRow(NIcons.Photo, "Photo or video", "From the phone's photo picker") {
                 attachMenu = false
                 photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             }
-            NActionRow(NIcons.File, "File", "Any document on the phone") {
+            if (state.canFiles) NActionRow(NIcons.File, "File", "Any document on the phone") {
                 attachMenu = false
                 document.launch(arrayOf("*/*"))
+            }
+            state.adds.forEach { add ->
+                NActionRow(add.icon, add.title, add.meta) {
+                    attachMenu = false
+                    add.onClick()
+                }
             }
         }
     }

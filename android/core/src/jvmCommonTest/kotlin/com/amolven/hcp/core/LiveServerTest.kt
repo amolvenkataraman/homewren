@@ -29,6 +29,8 @@ import kotlin.test.assertTrue
  *
  * Registers two fresh users and checks the real WebSocket path end to end: auth and sync frames, a message from
  * the other person, our own send matched by txn, typing, a disappearing message, and signing out on the server.
+ * With HCP_TEST_ADMIN=name:password, also polls, lists, pins, send later, a child's account and limits (the server must
+ * have no other child's account, and allow signing up).
  * With HCP_TEST_SERVER_2, the same server at another address (http://127.0.0.2:8090), also moving between the two.
  */
 class LiveServerTest {
@@ -86,6 +88,122 @@ class LiveServerTest {
         HcpApi(http, disc.api, ann.token).logout()
         waitFor("signed out") { signedOut }
         assertTrue(signedOut)
+        scope.cancel()
+    }
+
+    @Test
+    fun `cards, a child's account and limits on a real server`() {
+        val address = ServerAddress.parse(server ?: return) ?: error("bad HCP_TEST_SERVER")
+        val (root, password) = (System.getenv("HCP_TEST_ADMIN")?.takeIf { it.isNotBlank() } ?: return).split(":", limit = 2)
+        runBlocking { withTimeout(60_000) { cards(address, root, password) } }
+    }
+
+    private suspend fun cards(address: ServerAddress, rootName: String, rootPassword: String) {
+        val http = HttpClient(OkHttp) { configure() }
+        val disc = HcpApi.discover(http, address)
+        val anon = HcpApi.anonymous(http, disc.api)
+        val sfx = (1..6).map { ('a'..'z').random() }.joinToString("")
+        val storeThread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val names = listOf("alice", "bob", "grace").map { it + sfx }
+        names.forEach { anon.register(it, "password123", it.dropLast(6).replaceFirstChar(Char::uppercase)) }
+        suspend fun signIn(name: String, password: String): ChatSession {
+            val r = anon.login(name, password, "Test phone")
+            val store = ChatStore()
+            val session = ChatSession(HcpApi(http, disc.api, r.token), store, scope, storeThread, {})
+            withContext(storeThread) { store.setIdentity(r.user, r.device.id, disc) }
+            session.bootstrap()
+            session.loadLater()
+            session.loadChildren(new = false)
+            session.sync.start()
+            waitFor("$name live") { session.sync.state.value == ConnState.Live }
+            return session
+        }
+        val (alice, bob, grace) = names.map { signIn(it, "password123") }
+        val root = HcpApi(http, disc.api, anon.login(rootName, rootPassword, "Test admin").token)
+        val conv = alice.api.createConversation("group", listOf(names[1], names[2]), "Family").id
+        suspend fun <T> ChatSession.see(block: ChatStore.() -> T): T = withContext(storeThread) { store.block() }
+        suspend fun ChatSession.card(type: String) = see { entry(conv)?.messages?.lastOrNull { it.type == type } }
+
+        // A poll: Bob's vote reaches Alice, who closes it.
+        alice.sendPoll(conv, "p1", "Dinner?", listOf("Pizza", "Curry"), multiple = false)
+        waitFor("the poll") { bob.card("msg.poll") != null }
+        bob.vote(bob.card("msg.poll")!!, listOf(1))
+        waitFor("Bob's vote") { alice.card("msg.poll")?.poll?.options?.get(1)?.votes == listOf(names[1]) }
+        alice.closePoll(alice.card("msg.poll")!!)
+        waitFor("the poll closed") { bob.card("msg.poll")?.poll?.closed == true }
+
+        // A list both change: an item added, one ticked, the ticked ones cleared.
+        alice.sendList(conv, "l1", "Shopping", listOf("Milk", "Eggs"))
+        waitFor("the list") { bob.card("msg.list") != null }
+        bob.putItem(bob.card("msg.list")!!, "bread-1", com.amolven.hcp.core.api.ItemChange(text = "Bread"))
+        val milk = bob.card("msg.list")!!.list!!.items.first { it.text == "Milk" }
+        bob.putItem(bob.card("msg.list")!!, milk.id, com.amolven.hcp.core.api.ItemChange(done = true))
+        waitFor("the ticked list") { alice.card("msg.list")?.list?.items?.map { it.text to it.done } == listOf("Milk" to true, "Eggs" to false, "Bread" to false) }
+        alice.removeItems(alice.card("msg.list")!!, listOf(milk.id), ticked = true)
+        waitFor("the cleared list") { bob.card("msg.list")?.list?.items?.map { it.text } == listOf("Eggs", "Bread") }
+
+        // Pins reach the others, and go again.
+        val list = alice.card("msg.list")!!.id
+        alice.pin(list, true)
+        waitFor("the pin") { bob.see { entry(conv)!!.pinned.map { it.id } } == listOf(list) }
+        alice.pin(list, false)
+        waitFor("no pin") { bob.see { entry(conv)!!.pinned.isEmpty() } }
+
+        // Send later: it waits only with Alice, takes a change, and goes out when its time is now.
+        val soon = kotlinx.datetime.Clock.System.now()
+        alice.sendLater(conv, "s1", soon.plus(kotlin.time.Duration.parse("2h")), "Happy birthday")
+        waitFor("a waiting message") { alice.see { later.singleOrNull()?.text } == "Happy birthday" }
+        assertTrue(bob.see { later.isEmpty() })
+        alice.changeLater(alice.see { later.single().id }, soon.plus(kotlin.time.Duration.parse("3h")), "Happy birthday, Grace")
+        assertEquals("Happy birthday, Grace", alice.see { later.single().text })
+        alice.changeLater(alice.see { later.single().id }, soon)
+        waitFor("the message sent later") { bob.see { entry(conv)!!.messages.any { it.body?.text == "Happy birthday, Grace" } } }
+        waitFor("nothing waiting") { alice.see { later.isEmpty() } }
+        alice.sendLater(conv, "s2", soon.plus(kotlin.time.Duration.parse("2h")), "Never")
+        alice.cancelLater(alice.see { later.single().id })
+        assertTrue(alice.see { later.isEmpty() })
+
+        // Limits: no calls outside this server, and Bob's app hears of it.
+        val friend = com.amolven.hcp.core.api.AccountLimits.friend
+        assertEquals(friend, root.setLimits(names[1], "verified", friend).limits)
+        root.adminSettings().newAccounts?.let { assertEquals(it, root.setNewAccounts(it).newAccounts) }
+        assertEquals(friend, bob.api.me().limits)
+
+        // Grace becomes a child's account with Alice as guardian.
+        root.markChild(names[2], "approved", listOf(names[0]), "UTC")
+        try {
+            waitFor("Alice's child") { alice.see { children.map { it.addr } } == listOf(names[2]) }
+            waitFor("Grace's rules") { grace.see { myChild?.stage } == "approved" }
+            // She asks for Bob as her trusted adult; Alice hears of it and says yes.
+            grace.changeChildren { askTrusted(names[1]) }
+            waitFor("the question") { alice.see { approvals.singleOrNull()?.trust } == true }
+            val ask = alice.see { approvals.single() }
+            alice.changeChildren { decide(ask, "approve") }
+            waitFor("the trusted adult") { grace.see { myChild!!.trusted.map { it.addr } } == listOf(names[1]) }
+            assertTrue(alice.see { approvals.isEmpty() })
+            // Quiet hours around now: she can still write to Alice, and to Bob until Alice takes him away.
+            val withBob = grace.api.createConversation("direct", listOf(names[1])).id
+            val withAlice = grace.api.createConversation("direct", listOf(names[0])).id
+            fun clock(hours: Int) = "%02d:00".format((java.time.Instant.now().atOffset(java.time.ZoneOffset.UTC).hour + hours + 24) % 24)
+            alice.changeChildren {
+                updateChild(names[2], kotlinx.serialization.json.buildJsonObject {
+                    put("quiet", com.amolven.hcp.core.api.QuietTimes(clock(-2), clock(3)).json())
+                    put("time_zone", kotlinx.serialization.json.JsonPrimitive("UTC"))
+                })
+            }
+            waitFor("quiet hours") { grace.see { myChild!!.quiet.now } }
+            assertTrue(grace.see { !hushed(entry(withBob)!!) && !hushed(entry(withAlice)!!) })
+            alice.changeChildren { removeTrusted(names[2], names[1]) }
+            waitFor("the news") { grace.see { myChild!!.trustRemoved?.let { it.addr to it.by?.addr } } == names[1] to names[0] }
+            assertTrue(grace.see { hushed(entry(withBob)!!) && !hushed(entry(withAlice)!!) })
+            val refused = runCatching { grace.api.send(withBob, buildSend("g1", "still up")) }.exceptionOrNull() as? com.amolven.hcp.core.api.HcpException
+            assertEquals("quiet.hours", refused?.code)
+            grace.api.send(withAlice, buildSend("g2", "good night"))
+        } finally {
+            root.unmarkChild(names[2])
+        }
+        waitFor("no rules") { grace.see { myChild == null } && alice.see { children.isEmpty() } }
         scope.cancel()
     }
 

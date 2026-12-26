@@ -103,7 +103,12 @@ data class ComposerState(
      */
     val network: String? = null,
     val networkLabel: String? = null,
+    /** What else the attach button offers: a list, a poll, sending later. */
+    val adds: List<ComposerAdd> = emptyList(),
 )
+
+/** One of the things to add that aren't files. */
+data class ComposerAdd(val icon: NIcons, val title: String, val meta: String, val onClick: () -> Unit)
 
 /**
  * The composer itself. [onPick] opens the device's file pickers; [field] is added to the text field (the desktop's
@@ -156,9 +161,10 @@ fun Composer(state: ComposerState, onPick: () -> Unit, field: (insert: (String) 
             }
         }
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (canFiles) {
+            if (canFiles || adds.isNotEmpty()) {
                 NIconButton(
-                    NIcons.Attach, if (ephemeral) "Disappearing messages can't carry files" else "Attach a photo or file",
+                    if (canFiles) NIcons.Attach else NIcons.Plus,
+                    if (ephemeral) "Disappearing messages can't carry files" else if (adds.isEmpty()) "Attach a photo or file" else "Add a file and more",
                     onClick = onPick, enabled = !ephemeral && !editing, tint = c.muted,
                 )
             } else {

@@ -14,6 +14,10 @@ sealed interface Route {
     data object LockLevels : Route
     /** Settings opened on its "Message requests" page (§6.10), from the chat list. */
     data object Requests : Route
+    /** Settings opened on "Approvals": who waits for me about a child (§6.13), from the chat list. */
+    data object Approvals : Route
+    /** Settings opened on "Your rules", on a child's account. */
+    data object MyRules : Route
     /** Settings › Bridges (§10.1). */
     data object Bridges : Route
     /** Call a number (§10.11). */
@@ -29,6 +33,8 @@ sealed interface Route {
         Account -> "account"
         LockLevels -> "levels"
         Requests -> "requests"
+        Approvals -> "approvals"
+        MyRules -> "rules"
         Bridges -> "bridges"
         DialPad -> "dial"
     }
@@ -45,6 +51,8 @@ sealed interface Route {
                 "account" -> Account
                 "levels" -> LockLevels
                 "requests" -> Requests
+                "approvals" -> Approvals
+                "rules" -> MyRules
                 "bridges" -> Bridges
                 "dial" -> DialPad
                 else -> Conversations

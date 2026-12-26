@@ -40,6 +40,7 @@ class ServerReach(private val api: () -> HcpApi?) : ReachLookup {
                     else -> "$domain offers one way to reach them"
                 },
                 options = options,
+                approval = r.options.firstOrNull()?.takeIf { it.code == "approval.needed" }?.let { it.why ?: "Your guardians have to say yes first." },
                 paired = if (state == PickState.Paired) "$domain is paired with your server, so chats with its people always use HCP. Other protocols aren't offered for a paired server." else null,
                 footnote = if (hcp?.available == true && hcp.trust == "open") "Pair with $domain to make HCP chats Secure. Your server's admin can do this in Federation." else null,
             )

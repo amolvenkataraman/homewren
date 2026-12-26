@@ -32,12 +32,12 @@ class FeaturesTest {
     private fun conv(json: String): Conversation = Hcp.json.decodeFromString(Conversation.serializer(), json)
 
     @Test
-    fun `an older server's conversation is an HCP chat with every feature`() {
+    fun `an older server's conversation is an HCP chat with every feature of its time`() {
         val c = conv("""{"id":"c_1","type":"direct","members":[{"addr":"asha","display_name":"Asha","role":"owner","read_n":3}]}""")
         assertNull(c.tier)
         assertNull(c.features)
         assertFalse(c.external)
-        Feature.entries.forEach { assertTrue(c.has(it), it.wire) }
+        Feature.entries.forEach { assertEquals(!it.listed, c.has(it), it.wire) }
         assertEquals(emptyList(), c.missing())
         assertEquals("person", c.members[0].kind)
         assertNull(c.members[0].network)
@@ -48,17 +48,18 @@ class FeaturesTest {
     @Test
     fun `features gate exactly what is listed, and unknown names and fields are ignored`() {
         val c = conv(
-            """{"id":"c_2","type":"direct","tier":"external","features":["edit","replies","files","teleport"],"future_field":{"x":1},
+            """{"id":"c_2","type":"direct","tier":"external","features":["edit","replies","files","polls","teleport"],"future_field":{"x":1},
                "members":[{"addr":"maya@home.example","display_name":"Maya"},{"addr":"sam@jabber.org","display_name":"Sam","network":"xmpp","kind":"person"}]}""",
         )
         assertTrue(c.external)
         assertTrue(c.has(Feature.Edit))
         assertTrue(c.has(Feature.Replies))
         assertTrue(c.has(Feature.Files))
+        assertTrue(c.has(Feature.Polls))
         assertFalse(c.has(Feature.Reactions))
         assertFalse(c.has(Feature.Calls))
         assertEquals(
-            listOf(Feature.Reactions, Feature.Delete, Feature.Read, Feature.Ephemeral, Feature.Calls, Feature.SharedHistory, Feature.Bots),
+            listOf(Feature.Reactions, Feature.Delete, Feature.Read, Feature.Pins, Feature.Ephemeral, Feature.Calls, Feature.Lists, Feature.SharedHistory, Feature.Later, Feature.Bots),
             c.missing(),
         )
         // An empty list means nothing beyond plain messages; a null tier or an unknown one means hcp.
@@ -155,6 +156,6 @@ class FeaturesTest {
         // A server without calls or bots: a local chat lacks nothing.
         assertEquals(emptyList(), c.missing(listOf("edit", "delete", "reactions", "replies", "read", "files", "shared_history", "ephemeral", "search")))
         // Without discovery features (older server), everything the app knows counts.
-        assertEquals(listOf(Feature.Calls, Feature.Bots), c.missing())
+        assertEquals(listOf(Feature.Pins, Feature.Polls, Feature.Calls, Feature.Lists, Feature.Later, Feature.Bots), c.missing())
     }
 }

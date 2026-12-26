@@ -48,6 +48,7 @@ import com.amolven.hcp.core.api.Bridges
 import com.amolven.hcp.core.api.Networks
 import com.amolven.hcp.core.api.PortalAdd
 import com.amolven.hcp.core.api.User
+import com.amolven.hcp.core.api.HcpException
 import com.amolven.hcp.core.api.userMessage
 import com.amolven.nilaya.ui.NAppBar
 import com.amolven.nilaya.ui.NButton
@@ -94,6 +95,8 @@ fun PeopleScreen(
     val picked = remember { mutableStateListOf<User>() }
     val scope = rememberCoroutineScope()
     val host = chat.host ?: "the server"
+    // The address the guardians were just asked about (a child's account, §6.13).
+    var awaited by remember { mutableStateOf<String?>(null) }
     val existing = remember(addTo) { addTo?.let { store.entry(it)?.info?.members?.map { m -> store.canon(m.addr) }?.toSet() }.orEmpty() }
     // An address on another domain: ask the server how it can be reached (the protocol picker), for a new chat and
     // for adding someone to a group alike.
@@ -225,6 +228,29 @@ fun PeopleScreen(
             if (remote != null) {
                 NSearchField(query, "Name or address", Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp), onValueChange = { query = it }, outlined = true)
                 val state = rememberReach(lookup!!, query.trim(), attempt)
+                val approval = (state as? PickerState.Found)?.reach?.approval
+                if (approval != null) {
+                    error?.let { NBanner(it, modifier = Modifier.padding(horizontal = 16.dp), tone = NTone.Danger) }
+                    val addr = query.trim()
+                    AskGuardians(store.myChild, addr, approval, busy, asked = awaited == addr) {
+                        val cs = chat.session ?: return@AskGuardians
+                        busy = true
+                        scope.launch {
+                            try {
+                                // Trying to write to them is what asks (§6.13).
+                                if (addTo != null) { cs.addMember(addTo, addr); nav.pop() } else cs.createConversation("direct", listOf(addr), null)?.let { nav.openChat(it.id) }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                if ((e as? HcpException)?.code == "approval.needed") awaited = addr else error = e.userMessage(host)
+                                cs.loadChildren(new = false)
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                    return@Column
+                }
                 ProtocolPicker(
                     state, modifier = Modifier.weight(1f),
                     onStart = { protocol ->

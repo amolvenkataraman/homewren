@@ -123,7 +123,7 @@ fun rememberCallStarter(chat: Chat): CallStarter {
 fun CallButtons(chat: Chat, conv: String, starter: CallStarter) {
     val store = chat.store
     val e = store.entry(conv) ?: return
-    if (!chat.callManager.available() || store.others(e).isEmpty() || !e.info.has(Feature.Calls)) return
+    if (!chat.callManager.available() || store.others(e).isEmpty() || !e.info.has(Feature.Calls) || !store.mayCall(e)) return
     val busy = chat.callManager.state.collectAsState().value.active
     // Through a bridge (§10.11): voice only, and with several lines a choice of which one.
     val net = e.info.bridges.firstOrNull()?.net

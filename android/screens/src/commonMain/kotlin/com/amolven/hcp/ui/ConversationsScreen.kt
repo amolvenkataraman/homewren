@@ -32,6 +32,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.amolven.hcp.core.state.ChatStore
 import com.amolven.hcp.core.state.Entry
+import com.amolven.hcp.core.api.Child
+import com.amolven.hcp.core.api.Children
+import com.amolven.hcp.core.api.TrustRemoved
 import com.amolven.hcp.core.text.Times
 import com.amolven.nilaya.ui.NAppBar
 import com.amolven.nilaya.ui.NFab
@@ -157,6 +160,13 @@ fun ConversationsScreen(chat: ChatHost, nav: Nav, selected: String? = null) {
                 LoadingRows()
                 return@Column
             }
+            // Children's accounts (§6.13): who waits for my yes; on a child's own account, its rules.
+            val approvals = remember(version) { chat.store.approvals }
+            if (approvals.isNotEmpty()) NoticeRow(
+                NIcons.People, "For ${Children.list(approvals.map { it.child.name }.distinct().sorted(), "and")}",
+                if (approvals.size == 1) Children.approvalText(approvals[0]) else "${approvals.size} people or groups wait for your yes", approvals.size, onClick = { nav.push(Route.Approvals) },
+            )
+            remember(version) { chat.store.myChild }?.let { MyRulesRow(it, chat, use24) { nav.push(Route.MyRules) } }
             if (requests.isNotEmpty()) RequestsRow(requests, onClick = { nav.push(Route.Requests) })
             if (empty) {
                 Column(
@@ -195,29 +205,56 @@ fun ConversationsScreen(chat: ChatHost, nav: Nav, selected: String? = null) {
  */
 @Composable
 private fun RequestsRow(requests: List<com.amolven.hcp.core.api.RequestInfo>, onClick: () -> Unit) {
-    val c = Nilaya.colors
     val names = requests.map { r -> r.from.displayName.ifBlank { r.from.addr } }.distinct()
     val who = when (names.size) {
         1 -> "From ${names[0]}"
         2 -> "From ${names[0]} and ${names[1]}"
         else -> "From ${names[0]}, ${names[1]} and ${names.size - 2} more"
     }
+    NoticeRow(NIcons.PersonAdd, "Message requests", who, requests.size, onClick)
+}
+
+/**
+ * On a child's account (§6.13): the way to the rules, and that it is quiet now. When a guardian took a trusted adult
+ * away, it says so until the rules were opened: the child must hear it without looking for it.
+ */
+@Composable
+private fun MyRulesRow(child: Child, chat: ChatHost, use24: Boolean, onClick: () -> Unit) {
+    val news = child.trustRemoved?.takeIf { !chat.warningsAcknowledged(trustRemovedKey(it)) }
+    NoticeRow(
+        NIcons.Shield, "Your rules",
+        when {
+            news != null -> "${news.byName} removed ${news.name} as your trusted adult."
+            child.quiet.now -> "Quiet hours until ${Children.clock(child.quiet.until, child.quiet.timeZone, use24)}"
+            else -> "Set by ${Children.guardians(child, "and")}"
+        },
+        count = 0, onClick, strong = news != null,
+    )
+}
+
+/** Under this the app remembers that the child has read who took their trusted adult away. */
+internal fun trustRemovedKey(r: TrustRemoved): String = "trust-removed ${r.addr} ${r.at}"
+
+/** A row above the chats for something that waits: an icon, what it is, a line about it and how many. */
+@Composable
+private fun NoticeRow(icon: NIcons, title: String, text: String, count: Int, onClick: () -> Unit, strong: Boolean = false) {
+    val c = Nilaya.colors
     Row(
         modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 72.dp)
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "Message requests, ${requests.size} waiting. $who" }
+            .semantics(mergeDescendants = true) { contentDescription = "$title${if (count > 0) ", $count waiting" else ""}. $text" }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(modifier = Modifier.size(48.dp).clip(CircleShape).background(c.accentSoft), contentAlignment = Alignment.Center) {
-            NIcon(NIcons.PersonAdd, tint = c.onAccentSoft, size = 24.dp)
+            NIcon(icon, tint = c.onAccentSoft, size = 24.dp)
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            NText("Message requests", style = Nilaya.type.bodyLargeStrong, maxLines = 1)
-            NText(who, style = Nilaya.type.body, color = c.muted, maxLines = 1)
+            NText(title, style = Nilaya.type.bodyLargeStrong, maxLines = 1)
+            NText(text, style = if (strong) Nilaya.type.bodyStrong else Nilaya.type.body, color = if (strong) c.fg else c.muted, maxLines = if (strong) 3 else 1)
         }
-        UnreadBadge(requests.size)
+        UnreadBadge(count)
         NIcon(NIcons.ChevRight, tint = c.muted, size = 20.dp)
     }
 }

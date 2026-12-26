@@ -92,7 +92,8 @@ provider is in the path and the app shows a warning). Calls need the phone to re
 7882, or ICE over TCP 7881, at the addresses in `HCP_MEDIA_IPS`): there is no STUN or TURN.
 
 Core tests against a real server: start hcpd in test mode on 127.0.0.1:8090 (see the top-level README) and run
-`HCP_TEST_SERVER=http://127.0.0.1:8090 ./gradlew :core:testDebugUnitTest`; without the variable the live test is
+`HCP_TEST_SERVER=http://127.0.0.1:8090 ./gradlew :core:testDebugUnitTest` (with `HCP_TEST_ADMIN=name:password` also
+cards, a child's account and limits); without the variable the live test is
 skipped.
 
 ## What it does
@@ -109,6 +110,17 @@ skipped.
   keyboard), copy; photos and files from the system photo picker or file picker, uploaded to `/media`, shown as
   thumbnails with a zoomable full-size viewer; disappearing messages (not saved anywhere, dashed outline); history
   pages back as you scroll; read markers move as messages come on screen; call log rows for `hcp.call` messages.
+- **Polls, lists, pins, send later** (spec §6.5, §6.14, §7.1), behind the paperclip and in a message's menu: a vote or a
+  tick shows at once and is put back if the server refuses it; pinned messages have a line under the chat's name; what
+  waits to be sent has a line above the message box, and the server sends it, also when the phone is off. In chats with
+  someone whose server or network can't show one of these, the app doesn't offer it (`core/api/Features.kt`).
+- **Children's accounts** (§6.13, `screens/ChildrenScreens.kt`): a guardian gets a row above the chats and a
+  notification when someone new waits for their yes, and Account › Children has the stage, rules, quiet hours, people
+  and trusted adults. On the child's phone Account › Your rules says the same in plain words, with who set what and
+  when. In quiet hours the message box says until when. The server enforces all of it; the app only shows it.
+- **Accounts, for admins** (§6.10, §6.15, `screens/LimitsForm.kt`): who each account can talk to, its calls,
+  attachments, bots and bridges, new people a day and messages an hour outside; what new accounts start with; and
+  making an account a child's. The person sees their own limits under Who can message me.
 - **Conversation info:** members, rename, add, remove, leave, the history setting (owners).
 - **Account:** name, picture, password, your devices (sign one out), background delivery, sign out; after a crash,
   "Send crash log to…" (below).

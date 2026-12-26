@@ -15,6 +15,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.amolven.hcp.core.api.NewAccounts
+import com.amolven.hcp.core.api.HcpApi
+import com.amolven.hcp.core.api.Children
+import com.amolven.hcp.core.api.Child
+import com.amolven.hcp.core.api.AccountLimits
 import com.amolven.hcp.core.api.AdminUser
 import com.amolven.hcp.core.api.ContactRules
 import com.amolven.hcp.core.api.Reaches
@@ -49,18 +54,6 @@ import kotlinx.coroutines.launch
  * Reach, contact rules and requests in Settings (spec §6.10): "Who can message me", "Message requests" and, for
  * admins, each account's reach. Built from the design's list rows and choice cells; no new styling.
  */
-
-/** Runs [block], showing a failure in [onError] in the person's words. */
-private suspend fun guarded(host: String, onError: (String?) -> Unit, block: suspend () -> Unit) {
-    onError(null)
-    try {
-        block()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        onError(e.userMessage(host))
-    }
-}
 
 /** "Your status": whether it also shows on other servers and networks (§6.12), and where. */
 @Composable
@@ -116,6 +109,11 @@ fun WhoCanMessagePage(cs: ChatSession?, host: String) {
             return@Column
         }
         NMeta("Your account reaches: ${Reaches.label(r.reach).replaceFirstChar { it.lowercase() }}. An admin sets this.", modifier = Modifier.padding(horizontal = 16.dp))
+        cs?.store?.me?.limits?.lines()?.takeIf { it.isNotEmpty() }?.let { lines ->
+            NSectionLabel("Your account’s limits", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+            lines.forEach { NText(it, modifier = Modifier.padding(horizontal = 16.dp)) }
+            NMeta("Set by an admin of this server.", modifier = Modifier.padding(horizontal = 16.dp))
+        }
         val networks = r.networks.filter { it.reachable }
         if (networks.isEmpty()) NMeta("Only people on this server can message you.", modifier = Modifier.padding(16.dp))
         networks.forEach { n ->
@@ -216,6 +214,11 @@ fun PeopleReachList(
     note: String? = null,
     onBridges: () -> Unit = {},
     onEdit: (AdminUser) -> Unit = {},
+    /** Addresses of children's accounts: their guardians set who they talk to (§6.13). */
+    children: Set<String> = emptySet(),
+    /** What new accounts start with (§6.15); null on an older server. */
+    newAccounts: NewAccounts? = null,
+    onNewAccounts: () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         error?.let { NBanner(it, modifier = Modifier.padding(horizontal = 16.dp), tone = NTone.Danger) }
@@ -224,8 +227,17 @@ fun PeopleReachList(
         if (users == null && error == null) NMeta("Loading…", modifier = Modifier.padding(16.dp))
         users?.filter { it.reach != null && com.amolven.hcp.core.api.Bridges.inPeopleLists(it.addr, it.kind) }?.forEach { u ->
             NListRow(
-                u.displayName.ifBlank { u.addr }, meta = Reaches.label(u.reach) + if (u.kind == "bot") " · Bot" else "",
+                u.displayName.ifBlank { u.addr },
+                meta = (if (u.addr in children) "Child's account" else Reaches.label(u.reach) + if (u.kind == "bot") " · Bot" else "") +
+                    (u.limits?.words()?.takeIf { it.isNotEmpty() }?.let { "\nLimited: " + it.joinToString(", ") } ?: ""),
                 icon = if (u.kind == "bot") NIcons.Bot else NIcons.Person, onClick = { onEdit(u) },
+            )
+        }
+        newAccounts?.let { n ->
+            val less = listOfNotNull(Reaches.label(n.reach).takeIf { n.reach != Reaches.OPEN }) + n.limits.words()
+            NListRow(
+                "New accounts", meta = if (less.isEmpty()) "Start without limits" else "Start with: " + less.joinToString(", "),
+                icon = NIcons.PersonAdd, trailing = { com.amolven.nilaya.ui.NChevron() }, onClick = onNewAccounts,
             )
         }
         if (bridgeCount > 0) {
@@ -347,56 +359,110 @@ fun AdminBridgesList(
     }
 }
 
-/** For admins: every account's reach. Lowering one makes it leave chats outside the new reach, so it asks first. */
+/**
+ * For admins: every account, who it can talk to (§6.10), what it may do (§6.15), and children's accounts (§6.13).
+ * [open]: the account whose page is shown, [NEW_ACCOUNTS], or null for the list. Lowering reach makes an account leave
+ * the chats outside it, so it asks first.
+ */
 @Composable
-fun PeopleReachPage(cs: ChatSession?, host: String, onBridges: () -> Unit = {}) {
+fun AccountsPage(cs: ChatSession?, host: String, open: String?, onOpen: (String?) -> Unit, onBridges: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var users by remember { mutableStateOf<List<AdminUser>?>(null) }
     var bridgeCount by remember { mutableStateOf(0) }
+    var start by remember { mutableStateOf<NewAccounts?>(null) }
     LaunchedEffect(cs) {
         // Bridges' own users aren't people: they are counted here and listed under Bridges.
         bridgeCount = try { cs?.api?.adminBridges()?.count { !it.deleted } ?: 0 } catch (e: CancellationException) { throw e } catch (e: Exception) { 0 }
+        start = try { cs?.api?.adminSettings()?.newAccounts } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
     }
     var error by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf<AdminUser?>(null) }
-    var confirm by remember { mutableStateOf<Pair<AdminUser, String>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<Triple<AdminUser, String, AccountLimits>?>(null) }
     LaunchedEffect(cs) { if (cs != null) guarded(host, { error = it }) { users = cs.api.adminUsers() } }
-    fun set(u: AdminUser, reach: String) {
+    val children = cs?.store?.let { store -> store.version.collectAsState().let { v -> remember(v.value) { store.children } } }.orEmpty()
+
+    fun save(done: String, block: suspend (HcpApi) -> String?) {
+        busy = true
         scope.launch {
-            guarded(host, { error = it }) {
-                val out = cs?.api?.setReach(u.addr, reach) ?: return@guarded
-                val name = u.displayName.ifBlank { u.addr }
-                note = if (out.left.isNotEmpty()) "$name left ${out.left.size} ${if (out.left.size == 1) "conversation" else "conversations"}." else "Reach changed for $name."
-                users = cs.api.adminUsers()
+            try {
+                guarded(host, { error = it }) {
+                    val api = cs?.api ?: return@guarded
+                    note = block(api) ?: done
+                    users = api.adminUsers()
+                    onOpen(null)
+                }
+            } finally {
+                busy = false
             }
+        }
+    }
+    fun set(u: AdminUser, reach: String?, limits: AccountLimits) {
+        val name = u.displayName.ifBlank { u.addr }
+        save("Saved for $name.") { api ->
+            // A bot's messages count as its owner's: it has a reach of its own, and no limits.
+            val left = if (u.kind == "bot") api.setReach(u.addr, reach!!).left else api.setLimits(u.addr, reach, limits).left
+            if (left.isEmpty()) null else "$name left ${left.size} ${if (left.size == 1) "conversation" else "conversations"}."
         }
     }
 
-    PeopleReachList(users, bridgeCount, error, note, onBridges = onBridges, onEdit = { editing = it })
-    editing?.let { u ->
-        NDialog(onDismiss = { editing = null }, title = "${u.displayName.ifBlank { u.addr }} can talk to") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Reaches.all.forEach { r ->
-                    NChoiceCell(Reaches.label(r), selected = u.reach == r, modifier = Modifier.fillMaxWidth()) {
-                        editing = null
-                        if (r == u.reach) return@NChoiceCell
-                        if (Reaches.lowers(u.reach, r)) confirm = u to r else set(u, r)
-                    }
-                }
+    val u = users?.firstOrNull { it.addr == open }
+    when {
+        open == NEW_ACCOUNTS -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            error?.let { NBanner(it, modifier = Modifier.padding(horizontal = 16.dp), tone = NTone.Danger) }
+            NMeta(
+                "For people you add and people who sign up. Accounts that exist stay as they are. New admins start without limits.",
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            )
+            val now = start ?: NewAccounts()
+            LimitsForm(now.reach, now.limits, busy, onCancel = { onOpen(null) }) { r, l ->
+                save("Saved for new accounts.") { api -> start = api.setNewAccounts(NewAccounts(r ?: Reaches.OPEN, l)).newAccounts; null }
             }
         }
+        open != null && u != null -> AccountPage(
+            u, users.orEmpty(), children, cs, host, busy, error, onCancel = { onOpen(null) },
+            onSave = { r, l -> if (r != null && Reaches.lowers(u.reach, r)) confirm = Triple(u, r, l) else set(u, r, l) },
+        )
+        else -> PeopleReachList(
+            users, bridgeCount, error, note, onBridges = onBridges, onEdit = { note = null; onOpen(it.addr) }, children = children.map { it.addr }.toSet(), newAccounts = start,
+            onNewAccounts = { note = null; onOpen(NEW_ACCOUNTS) },
+        )
     }
-    confirm?.let { (u, r) ->
-        NDialog(onDismiss = { confirm = null }, title = "Limit ${u.displayName.ifBlank { u.addr }}?") {
-            NMeta("They will leave any conversation with someone outside “${Reaches.label(r).replaceFirstChar { it.lowercase() }}”, here and on other servers.")
-            NButtonRow(modifier = Modifier.padding(top = 12.dp)) {
-                NButton("Cancel", onClick = { confirm = null }, style = NButtonStyle.Text)
-                NButton("Change reach", style = NButtonStyle.Danger, onClick = {
-                    confirm = null
-                    set(u, r)
-                })
-            }
-        }
+    confirm?.let { (who, r, l) ->
+        ConfirmDialog(
+            "Limit ${who.displayName.ifBlank { who.addr }}?",
+            "They will leave any conversation with someone outside “${Reaches.label(r).replaceFirstChar { it.lowercase() }}”, here and on other servers.",
+            "Change reach", onDismiss = { confirm = null }, danger = true,
+        ) { set(who, r, l) }
     }
+}
+
+/** [AccountsPage] on what new accounts start with. No account has this name. */
+const val NEW_ACCOUNTS = "*new"
+
+/** One account: who it can talk to and what it may do; and making it a child's account. */
+@Composable
+private fun AccountPage(
+    u: AdminUser, users: List<AdminUser>, children: List<Child>, cs: ChatSession?, host: String, busy: Boolean, error: String?, onCancel: () -> Unit,
+    onSave: (reach: String?, limits: AccountLimits) -> Unit,
+) {
+    val child = children.firstOrNull { it.addr == u.addr }
+    val actions = rememberChildActions(cs, host)
+    var marking by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        error?.let { NBanner(it, modifier = Modifier.padding(horizontal = 16.dp), tone = NTone.Danger) }
+        // An admin can't be a child's account, and neither can someone's guardian or a bot.
+        val guardian = children.any { c -> c.guardians.any { it.addr == u.addr } }
+        if (child != null) NListRow(
+            "Child's account", meta = "${Children.stageName(child.stage)} · guardians: ${Children.guardians(child, "and")}", icon = NIcons.People, trailing = { com.amolven.nilaya.ui.NChevron() },
+            onClick = { marking = true },
+        ) else if (!u.admin && u.kind == "person" && !guardian) NListRow(
+            "Make it a child's account", meta = "Guardians decide who from outside can talk to them", icon = NIcons.People, trailing = { com.amolven.nilaya.ui.NChevron() }, onClick = { marking = true },
+        )
+        if (u.kind == "bot") Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NMeta("Who this bot can talk to. What it sends counts as its owner's.")
+            Reaches.all.forEach { r -> OptionCard(Reaches.label(r), null, selected = u.reach == r, enabled = !busy) { if (r != u.reach) onSave(r, AccountLimits()) } }
+        } else LimitsForm(if (child != null) null else u.reach, u.limits ?: AccountLimits(), busy, onCancel, onSave)
+    }
+    if (marking) MarkChildDialog(u, users, children, cs?.store?.me?.addr, actions, onDone = { marking = false })
 }

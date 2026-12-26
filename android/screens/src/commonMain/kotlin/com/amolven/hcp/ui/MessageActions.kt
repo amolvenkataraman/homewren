@@ -83,6 +83,9 @@ fun MessageActionsSheet(
     onCopy: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    /** Pins it for everyone here, or unpins it when [pinned]. */
+    onPin: () -> Unit = {},
+    pinned: Boolean = false,
     /** What this chat supports (`features`): actions it doesn't are left out. */
     can: MessageCan = MessageCan(),
     anchor: Rect? = null,
@@ -130,6 +133,7 @@ fun MessageActionsSheet(
                     if (stored && can.reply) MenuItem(NIcons.Reply, "Reply", onClick = onReply)
                     if (stored && mine && hasText && can.edit) MenuItem(NIcons.Edit, "Edit", onClick = onEdit)
                     if (hasText) MenuItem(NIcons.Copy, "Copy text", onClick = onCopy)
+                    if (stored && can.pin) MenuItem(NIcons.Pushpin, if (pinned) "Unpin" else "Pin", onClick = onPin)
                     if (stored && (mine || owner) && can.delete) {
                         NDivider(Modifier.padding(vertical = 4.dp))
                         MenuItem(NIcons.Trash, "Delete", danger = true, onClick = onDelete)
@@ -179,10 +183,10 @@ private fun PressedBubble(m: Message, mine: Boolean, anchor: Rect?) {
     val text = m.body?.text?.takeIf { it.isNotEmpty() } ?: m.files.firstOrNull()?.let { it.name ?: "Photo" } ?: m.fallback.orEmpty()
     Box(
         modifier = Modifier.then(if (width != null) Modifier.width(width) else Modifier.widthIn(max = 296.dp)).clip(shape)
-            .background(if (mine) c.bubbleOut else c.bubbleIn).padding(horizontal = 12.dp, vertical = 8.dp),
+            .background(if (m.isCard) c.surface else if (mine) c.bubbleOut else c.bubbleIn).padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         BasicText(
-            text, style = TextStyle(fontFamily = com.amolven.nilaya.ui.NilayaFont, fontSize = 16.sp, lineHeight = 22.sp, color = if (mine) c.onBubbleOut else c.fg),
+            text, style = TextStyle(fontFamily = com.amolven.nilaya.ui.NilayaFont, fontSize = 16.sp, lineHeight = 22.sp, color = if (mine && !m.isCard) c.onBubbleOut else c.fg),
             maxLines = 12,
         )
     }
@@ -202,10 +206,12 @@ private fun MenuItem(icon: NIcons, title: String, danger: Boolean = false, onCli
 }
 
 /** Which message actions a chat supports (its `features`); all by default. */
-data class MessageCan(val react: Boolean = true, val reply: Boolean = true, val edit: Boolean = true, val delete: Boolean = true) {
+data class MessageCan(val react: Boolean = true, val reply: Boolean = true, val edit: Boolean = true, val delete: Boolean = true, val pin: Boolean = true) {
     companion object {
-        fun of(c: Conversation) = MessageCan(
-            react = c.has(Feature.Reactions), reply = c.has(Feature.Replies), edit = c.has(Feature.Edit), delete = c.has(Feature.Delete),
+        /** [write]: I can write here now (a child in quiet hours can only delete, §6.13). */
+        fun of(c: Conversation, write: Boolean = true) = MessageCan(
+            react = write && c.has(Feature.Reactions), reply = write && c.has(Feature.Replies), edit = write && c.has(Feature.Edit),
+            delete = c.has(Feature.Delete), pin = write && c.has(Feature.Pins),
         )
     }
 }

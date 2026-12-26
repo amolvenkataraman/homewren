@@ -80,6 +80,8 @@ data class Reach(
     val paired: String? = null,
     /** A line under the options: "Pair with example.com to make HCP chats Secure. …". */
     val footnote: String? = null,
+    /** On a child's account (§6.13): someone new, so the guardians have to say yes first; in the server's words. */
+    val approval: String? = null,
 )
 
 /**

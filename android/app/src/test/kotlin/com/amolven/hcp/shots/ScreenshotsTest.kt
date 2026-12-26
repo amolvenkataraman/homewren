@@ -604,6 +604,12 @@ class ScreenshotsTest {
             callRecords()
             return
         }
+        // HCP_SHOTS_ONLY=cards: polls, lists, pins, send later, children's accounts and account limits (cards-*.png).
+        if (System.getenv("HCP_SHOTS_ONLY") == "cards") {
+            cards()
+            return
+        }
+        cards()
         chats()
         external()
         // The lock's sheets before the levels: the third-party explanation shows only until it has been read.
@@ -1507,6 +1513,105 @@ class ScreenshotsTest {
         shot("62b-chats-requests-light", light = true) { App(home) }
         home.store.setRequests(emptyList())
     }
+
+    /** Polls and lists (§6.5), pins (§6.14), send later (§7.1), children's accounts (§6.13) and account limits (§6.15). */
+    private fun cards() {
+        val all = """"features":["edit","delete","reactions","replies","read","files","shared_history","ephemeral","calls","bots","polls","lists","pins","later"],"""
+        fun card(n: Int, from: String, at: String, type: String, body: String) =
+            """{"id":"m_c_family_$n","conv":"c_family","n":$n,"from":{"addr":"$from","device":"d_$from"},"ts":{"recv":"2026-12-14T$at:00Z"},"type":"$type","fallback":"Poll: where do we eat?",$body}"""
+        val poll = """"poll":{"question":"Where do we eat on Saturday?","options":[{"text":"The Thai place by the station","votes":["bob","charlie"]},{"text":"Pizza at home","votes":["alice"]},{"text":"Dave cooks","votes":[]}],"multiple":false,"closed":false}"""
+        val closed = """"poll":{"question":"Movie night?","options":[{"text":"Friday","votes":["alice","bob","charlie","dave"]},{"text":"Sunday","votes":["bob"]}],"multiple":true,"closed":true}"""
+        val list = """"list":{"title":"Shopping","items":[{"id":"a","text":"Milk","done":true},{"id":"b","text":"Eggs, the big box if they have it","done":false},{"id":"c","text":"Bread","done":false}]}"""
+        fun family(extra: String = all, pins: String = """"pins":["m_c_family_1","m_c_family_4"],""") = """{"id":"c_family","type":"group","title":"Family","host":null,"federation":"off","history":"joined",$extra$pins
+            "members":[${member("alice", "Alice", 5, true)},${member("bob", "Bob", 5)},${member("charlie", "Charlie", 5)},${member("dave", "Dave", 3)}],"last_n":5,"created_at":"2026-12-01T10:00:00Z"}"""
+        val msgs = listOf(
+            msg("c_family", 1, "bob", "15:40", "The Wi-Fi password is correct-horse-battery"), card(2, "alice", "15:55", "msg.poll", closed), card(3, "bob", "16:02", "msg.poll", poll),
+            msg("c_family", 4, "charlie", "16:05", "Grandma's train gets in at 17:42 on Friday"), card(5, "alice", "16:20", "msg.list", list),
+        )
+        val grandma = """{"id":"c_dave","type":"direct","title":null,"host":null,"tier":"hcp","federation":"on","history":"joined",$all"members":[${member("alice", "Alice", 1, true)},{"addr":"dave@d.example","display_name":"Dave","role":"member","read_n":1,"avatar":null,"network":"hcp","trust":"paired"}],"last_n":1,"created_at":"2026-12-01T10:00:00Z"}"""
+        fun data(f: String = family()) = snapshotOf("""{"seq":60,"conversations":[$f,$grandma],"messages":{"c_family":[${msgs.joinToString(",")}],"c_dave":[${msg("c_dave", 1, "dave@d.example", "14:10", "See you at practice")}]}}""")
+        val chat = chat(home, homeMedia, data = data())
+        for ((suffix, light) in listOf("dark" to false, "light" to true)) shot("cards-chat-$suffix", light = light, device = pixel7.copy(height = 1100, dpi = 280)) { App(chat, "c_family") }
+        shot("cards-chat-font200", device = pixel7.copy(height = 1500, dpi = 280), fontScale = 2f) { App(chat, "c_family") }
+
+        // Send later: the line above the message box, the list, the dialogs.
+        fun iso(hours: Int) = kotlinx.datetime.Instant.fromEpochMilliseconds((System.currentTimeMillis() / 3_600_000 + hours) * 3_600_000).toString()
+        fun later(id: String, hours: Int, text: String, state: String = "waiting", error: String? = null, file: String? = null) = com.amolven.hcp.core.api.Later(
+            id, "c_family", iso(hours), state, error, body = com.amolven.hcp.core.api.Body(text), files = listOfNotNull(file?.let { com.amolven.hcp.core.api.FileRef(id = "f1", name = it) }),
+        )
+        val waiting = listOf(later("l1", 20, "Happy birthday, Charlie!"), later("l2", 90, "Tickets for tonight", file = "tickets.pdf"), later("l3", -30, "Bins out!", "failed", "You are not in this chat any more."))
+        chat.store.setLater(waiting.take(1))
+        shot("cards-later-line-dark") { App(chat, "c_family") }
+        shot("cards-later-list-light", light = true) { App(chat, "c_family"); com.amolven.hcp.ui.LaterSheet(waiting, {}, {}, {}, {}) }
+        shot("cards-later-new-dark") { App(chat, "c_family"); com.amolven.hcp.ui.LaterDialog("home", "Happy birthday, Charlie!", onDismiss = {}) { _, _, _ -> } }
+        shot("cards-poll-new-light", light = true, keyboard = 300) { App(chat, "c_family"); com.amolven.hcp.ui.NewPollDialog("home", {}) { _, _, _, _ -> } }
+        shot("cards-poll-new-dark") { App(chat, "c_family"); com.amolven.hcp.ui.NewPollDialog("home", {}) { _, _, _, _ -> } }
+        shot("cards-list-new-dark") { App(chat, "c_family"); com.amolven.hcp.ui.NewListDialog("home", {}) { _, _, _ -> } }
+        val pinned = listOf(com.amolven.hcp.ui.PinnedView("1", "Bob", "15:40", "The Wi-Fi password is correct-horse-battery"), com.amolven.hcp.ui.PinnedView("2", "Charlie", "16:05", "Grandma's train gets in at 17:42 on Friday"))
+        shot("cards-pins-light", light = true) { App(chat, "c_family"); com.amolven.hcp.ui.PinsSheet(pinned, {}, {}, {}) }
+        chat.store.setLater(emptyList())
+
+        // Children's accounts: Alice is Grace's guardian.
+        val grace = Hcp.json.decodeFromString(
+            com.amolven.hcp.core.api.Child.serializer(),
+            """{"addr":"grace","display_name":"Grace","stage":"approved","rules":{"new_people":"guardians","group_people":true,"paired":false,"links":false,"calls":"close","files":"everyone"},
+               "quiet":{"hours":{"from":"21:00","to":"07:00","weekend":{"from":"22:00","to":"08:00"}},"time_zone":"UTC","now":true,"until":"2026-12-15T07:00:00Z"},
+               "guardians":[{"addr":"alice","display_name":"Alice"},{"addr":"bob","display_name":"Bob"}],"mine":true,
+               "people":[{"addr":"heidi@h.example","display_name":"Heidi","network":"hcp","state":"approved","trusted":true},{"addr":"dave@d.example","display_name":"Dave","network":"hcp","state":"approved"},
+                         {"addr":"xmpp:ivan@jabber.org","display_name":"Ivan","network":"xmpp","state":"blocked","decided_by":{"addr":"alice","display_name":"Alice"}},{"addr":"judy@j.example","display_name":"Judy","network":"hcp","state":"asked"}],
+               "groups":[],"waiting":1,"trust_removed":null,
+               "log":[{"at":"2026-12-14T16:00:00Z","by":{"addr":"alice","display_name":"Alice"},"what":"rules","data":{"calls":"close"}},{"at":"2026-12-13T18:20:00Z","by":{"addr":"bob","display_name":"Bob"},"what":"person","data":{"addr":"dave@d.example","name":"Dave","state":"approved"}},
+                      {"at":"2026-12-13T18:00:00Z","by":{"addr":"alice","display_name":"Alice"},"what":"quiet","data":{"quiet":{"from":"21:00","to":"07:00"}}},{"at":"2026-12-12T10:00:00Z","by":{"addr":"alice","display_name":"Alice"},"what":"stage","data":{"stage":"approved"}},{"at":"2026-12-12T10:00:00Z","by":{"addr":"alice","display_name":"Alice"},"what":"marked","data":{"stage":"family"}}]}""",
+        )
+        fun who(addr: String, name: String, net: String? = null) = com.amolven.hcp.core.api.ChildContact(addr, name, net)
+        val asks = listOf(
+            com.amolven.hcp.core.api.Approval(who("grace", "Grace"), people = listOf(who("judy@j.example", "Judy", "hcp")), askedBy = who("grace", "Grace")),
+            com.amolven.hcp.core.api.Approval(who("grace", "Grace"), "group", "c_chess", "Chess club", listOf(who("erin@school.example", "Erin", "hcp"), who("xmpp:frank@jabber.org", "Frank", "xmpp"))),
+            com.amolven.hcp.core.api.Approval(who("grace", "Grace"), "trusted", people = listOf(who("bob", "Bob")), askedBy = who("grace", "Grace")),
+        )
+        chat.store.setChildren(listOf(grace), asks, null)
+        shot("cards-approvals-row-dark") { App(chat) }
+        val none = com.amolven.hcp.ui.ChildActions(null, "home", kotlinx.coroutines.MainScope())
+        @Composable fun page(title: String, content: @Composable () -> Unit) = Insets {
+            Column(Modifier.fillMaxSize().background(Nilaya.colors.bg).verticalScroll(rememberScrollState())) {
+                com.amolven.nilaya.ui.NAppBar(title, onBack = {})
+                content()
+            }
+        }
+        for ((suffix, light) in listOf("dark" to false, "light" to true)) {
+            shot("cards-approvals-$suffix", light = light) { page("Approvals") { com.amolven.hcp.ui.ApprovalsPage(asks, none) } }
+            shot("cards-child-$suffix", light = light, device = pixel7.copy(height = 2300, dpi = 280)) { page("Children") { com.amolven.hcp.ui.ChildrenPage(listOf(grace, grace.copy(addr = "ivan", displayName = "Ivan")), asks.take(1), none) } }
+        }
+        val removed = com.amolven.hcp.core.api.TrustRemoved("heidi@h.example", "Heidi", who("bob", "Bob"), "2026-12-14T16:00:00Z")
+        val mine = grace.copy(people = grace.people.filter { !it.trusted }, trustRemoved = removed)
+        shot("cards-rules-light", light = true, device = pixel7.copy(height = 1700, dpi = 280)) { page("Your rules") { com.amolven.hcp.ui.MyRulesPage(mine, none) } }
+        shot("cards-mark-child-dark", device = pixel7.copy(height = 1100, dpi = 280)) {
+            App(chat)
+            com.amolven.hcp.ui.MarkChildDialog(people[2], people, emptyList(), "alice", none) {}
+        }
+        // The child's own app, in quiet hours: the row, the bar instead of the message box, and asking for someone new.
+        chat.store.setChildren(emptyList(), emptyList(), mine)
+        shot("cards-child-list-light", light = true) { App(chat) }
+        shot("cards-quiet-dark") { App(chat, "c_family") }
+        shot("cards-ask-dark") {
+            Insets {
+                PeopleScreen(chat, nav(), null, lookup = { com.amolven.hcp.ui.Reach("judy2@j.example", summary = "", options = emptyList(), approval = "Alice or Bob has to say yes before you can chat with them.") }, initialQuery = "judy2@j.example")
+            }
+        }
+        chat.store.setChildren(emptyList(), emptyList(), null)
+
+        // Accounts and their limits.
+        val starts = com.amolven.hcp.core.api.NewAccounts("verified", com.amolven.hcp.core.api.AccountLimits.friend)
+        shot("cards-accounts-dark") { page("Accounts") { com.amolven.hcp.ui.PeopleReachList(people, bridgeCount = 2, children = setOf("grace"), newAccounts = starts) } }
+        shot("cards-limits-light", light = true, device = pixel7.copy(height = 1300, dpi = 280)) { page("Dave") { com.amolven.hcp.ui.LimitsForm("verified", com.amolven.hcp.core.api.AccountLimits.friend.copy(calls = "home"), false, {}) { _, _ -> } } }
+    }
+
+    private val people = listOf(
+        com.amolven.hcp.core.api.AdminUser(addr = "alice", displayName = "Alice", admin = true, reach = "open"),
+        com.amolven.hcp.core.api.AdminUser(addr = "bob", displayName = "Bob", reach = "open"),
+        com.amolven.hcp.core.api.AdminUser(addr = "grace", displayName = "Grace", reach = "open"),
+        com.amolven.hcp.core.api.AdminUser(addr = "dave", displayName = "Dave", reach = "verified", limits = com.amolven.hcp.core.api.AccountLimits.friend),
+    )
 
     /** A placeholder for a camera picture (live video can't render on the JVM). */
     @Composable

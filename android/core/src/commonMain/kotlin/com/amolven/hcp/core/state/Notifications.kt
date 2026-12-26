@@ -54,8 +54,9 @@ class NotificationTracker(private val store: ChatStore) {
         }
         if (kind == "msg.edited") {
             val i = lines?.indexOfFirst { it.id == m.id } ?: -1
-            if (i >= 0) {
-                lines!![i] = lines[i].copy(text = text(m))
+            // A vote or a ticked item changes the message, not what its line says.
+            if (i >= 0 && lines!![i].text != text(m)) {
+                lines[i] = lines[i].copy(text = text(m))
                 dirty += e.id
             }
             return

@@ -28,6 +28,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.coroutines.CoroutineContext
@@ -71,6 +73,8 @@ class ChatSession(
         }
         loadRequests()
         loadLines()
+        loadLater()
+        loadChildren(new = false)
     }
 
     /**
@@ -164,6 +168,70 @@ class ChatSession(
                 }
             }
         }
+    }
+
+    @Volatile private var laterLoad: Job? = null
+
+    /** What my server sends later (§7.1); an older server without it leaves the list empty. */
+    override fun loadLater() {
+        laterLoad?.cancel()
+        laterLoad = scope.launch {
+            delay(200)
+            runCatching { api.later() }.onSuccess { list -> onStore { store.setLater(list) } }
+        }
+    }
+
+    @Volatile private var childrenLoad: Job? = null
+
+    /**
+     * What I see of children's accounts (§6.13): the ones I look after and what waits for me, or my own rules when
+     * this is one. The server says whether it is quiet, so it is asked again when that ends, and once a minute for
+     * when it starts. An older server without them leaves everything empty.
+     */
+    override fun loadChildren(new: Boolean) {
+        childrenLoad?.cancel()
+        childrenLoad = scope.launch {
+            delay(200)
+            var first = new
+            while (true) {
+                val next = try {
+                    refreshChildren(first)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: HcpException) {
+                    if (!e.isRetryable) return@launch
+                    null
+                } catch (_: Exception) {
+                    null
+                }
+                val (children, mine) = onStore { store.children to store.myChild }
+                if (children.isEmpty() && mine == null) return@launch
+                first = false
+                delay(if (next == null) MINUTE else (next - nowMillis() + 500).coerceIn(1_000, MINUTE))
+            }
+        }
+    }
+
+    /** Reads them once, now (after changing something); returns when quiet hours change next, if they are on or lifted. */
+    suspend fun refreshChildren(new: Boolean = false): Long? {
+        val children = api.children()
+        val approvals = api.approvals()
+        // A child looks after nobody, and only a child has rules.
+        val mine = if (children.isNotEmpty()) null else try {
+            api.myChild()
+        } catch (e: HcpException) {
+            if (e.status != 404) throw e
+            null
+        }
+        onStore { store.setChildren(children, approvals, mine, new) }
+        return com.amolven.hcp.core.api.Children.nextChange(children + listOfNotNull(mine))
+    }
+
+    /** Runs a change to a child's account and reads them again. */
+    suspend fun changeChildren(change: suspend HcpApi.() -> Unit) {
+        api.change()
+        loadChildren(new = false)
+        refreshChildren()
     }
 
     /** Accepts a request ([allow] `addr`/`domain` also lets them in from now on); the conversation arrives by event. */
@@ -373,6 +441,88 @@ class ChatSession(
         onStore { store.upsertMessage(r.copy(conv = r.conv.ifBlank { m.conv })) }
     }
 
+    // ---------------------------------------------------------------- cards, pins, send later
+
+    /** Runs [block] to its end, also when the screen that asked for it is left. Started in the order they are asked for, up to their first wait. */
+    fun finish(block: suspend () -> Unit): Job = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { block() }
+
+    private suspend fun landed(m: Message, conv: String) = onStore { store.upsertMessage(m.copy(conv = m.conv.ifBlank { conv })) }
+
+    /** Sends a poll (§6.5). The caller keeps the [txn], so trying again never asks twice. */
+    suspend fun sendPoll(conv: String, txn: String, question: String, options: List<String>, multiple: Boolean) =
+        sendCard(conv, txn, Message.TYPE_POLL, "poll", buildJsonObject {
+            put("question", question.trim())
+            put("options", JsonArray(options.map(::JsonPrimitive)))
+            put("multiple", multiple)
+        })
+
+    suspend fun sendList(conv: String, txn: String, title: String, items: List<String>) =
+        sendCard(conv, txn, Message.TYPE_LIST, "list", buildJsonObject {
+            put("title", title.trim())
+            put("items", JsonArray(items.map(::JsonPrimitive)))
+        })
+
+    private suspend fun sendCard(conv: String, txn: String, type: String, field: String, card: JsonObject) =
+        landed(api.send(conv, buildJsonObject { put("txn", txn); put("type", type); put("sent", now().toString()); put(field, card) }), conv)
+
+    /** My whole choice in a poll; none takes it back. */
+    suspend fun vote(m: Message, options: List<Int>) =
+        landed(api.changeCard(m.id, "vote", buildJsonObject { put("options", JsonArray(options.map(::JsonPrimitive))) }), m.conv)
+
+    /** Nobody votes after this. */
+    suspend fun closePoll(m: Message) = landed(api.changeCard(m.id, "close", buildJsonObject {}), m.conv)
+
+    /** Adds a list item under an [item] id of mine, or changes it. Each change names one item, so people don't undo each other. */
+    suspend fun putItem(m: Message, item: String, change: com.amolven.hcp.core.api.ItemChange) = landed(api.changeCard(m.id, "items", buildJsonObject {
+        put("item", item)
+        change.text?.let { put("text", it) }
+        change.done?.let { put("done", it) }
+    }), m.conv)
+
+    /** Removes items; [ticked]: only the ones still ticked. */
+    suspend fun removeItems(m: Message, items: List<String>, ticked: Boolean = false) = landed(api.changeCard(m.id, "items/remove", buildJsonObject {
+        put("items", JsonArray(items.map(::JsonPrimitive)))
+        if (ticked) put("done", true)
+    }), m.conv)
+
+    /** Pins for everyone in the chat; the new list arrives as `conv.updated`. */
+    suspend fun pin(message: String, on: Boolean) = api.pin(message, on)
+
+    suspend fun loadPins(conv: String) {
+        val list = api.pins(conv)
+        onStore { store.setPinned(conv, list) }
+    }
+
+    /** Leaves a message with my server to send at [at] (§7.1); an [upload] goes first. Trying again with the same [txn] is the same message. */
+    suspend fun sendLater(conv: String, txn: String, at: kotlinx.datetime.Instant, text: String, replyTo: String? = null, upload: Upload? = null) {
+        val file = upload?.let { api.upload(it) }
+        api.sendLater(conv, buildJsonObject {
+            put("txn", txn)
+            put("at", at.toString())
+            put("type", if (file != null) Message.TYPE_FILE else Message.TYPE_TEXT)
+            text.trim().takeIf { it.isNotEmpty() }?.let { put("body", Hcp.json.encodeToJsonElement(com.amolven.hcp.core.api.Body.serializer(), Texts.makeBody(it))) }
+            replyTo?.let { put("reply_to", it) }
+            if (file != null) put("files", JsonArray(listOf(buildJsonObject { put("id", file.id); upload.name?.let { put("name", it) } })))
+        })
+        refreshLater()
+    }
+
+    /** Another time and, when [text] isn't null, other words. */
+    suspend fun changeLater(id: String, at: kotlinx.datetime.Instant, text: String? = null) {
+        api.changeLater(id, at.toString(), text?.let { Texts.makeBody(it.trim()) })
+        refreshLater()
+    }
+
+    suspend fun cancelLater(id: String) {
+        api.cancelLater(id)
+        refreshLater()
+    }
+
+    private suspend fun refreshLater() {
+        val list = api.later()
+        onStore { store.setLater(list) }
+    }
+
     /** Adds our reaction, or removes it if we already reacted with that key. */
     suspend fun toggleReaction(m: Message, key: String) {
         val mine = onStore { m.reactions[key].orEmpty().any(store::isMe) }
@@ -470,5 +620,9 @@ class ChatSession(
     /** The person stopped typing, sent, or left the chat. */
     fun stoppedTyping(conv: String) {
         if (typingSent.remove(conv) != null) sync.sendTyping(conv, false)
+    }
+
+    private companion object {
+        const val MINUTE = 60_000L
     }
 }

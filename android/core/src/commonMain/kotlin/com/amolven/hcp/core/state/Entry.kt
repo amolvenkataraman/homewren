@@ -72,6 +72,12 @@ class Entry internal constructor(info: Conversation) {
     var lastMessage: Message? = null
         internal set
 
+    /** The pinned messages as fetched ([ChatStore.setPinned]): they may be older than what is loaded. */
+    internal val pinnedMsgs = HashMap<String, Message>()
+
+    /** The pinned messages I can read, newest pin first; ones from before I joined aren't here (§6.14). */
+    val pinned: List<Message> get() = info.pins.mapNotNull { msgs[it] ?: pinnedMsgs[it] }.filter { !it.deleted }
+
     /** Bumped on every change, so the cache rewrites only conversations that changed. */
     var rev: Long = 0
         internal set

@@ -78,6 +78,9 @@ interface MessageNotices {
 
     /** A reply typed into a notification that the server doesn't have yet. */
     fun notSent(conv: String, title: String, text: String, txn: String)
+
+    /** Someone new waits for a guardian's yes (§6.13); null takes it away. */
+    fun approvals(text: String?) {}
 }
 
 /**
@@ -520,8 +523,11 @@ abstract class ChatBase(protected val sessions: SessionVault, cacheDir: File) : 
                 // §5.4: the server's third-party list, after sign-in and on every reconnect; and where TLS ends.
                 if (it == ConnState.Live && was != ConnState.Live) {
                     launch { checkRefused(cs) }
-                    // The lines I may call from (§10.11), after a cached start too.
+                    // What only the server keeps, after a cached start too: the lines I may call from (§10.11), what it
+                    // sends later (§7.1), children's accounts (§6.13).
                     cs.loadLines()
+                    cs.loadLater()
+                    cs.loadChildren(new = false)
                     launch {
                         checkTls()
                         refreshAddresses(cs)
@@ -936,6 +942,12 @@ abstract class ChatBase(protected val sessions: SessionVault, cacheDir: File) : 
 
     override fun onRead(conv: String, addr: String, n: Long, mine: Boolean) {
         if (mine) tracker.read(conv, n)
+    }
+
+    override fun onApprovals(list: List<com.amolven.hcp.core.api.Approval>) {
+        if (list.isEmpty()) return notices.approvals(null)
+        val text = list.singleOrNull()?.let(com.amolven.hcp.core.api.Children::approvalText) ?: "${list.size} people or groups wait for your yes"
+        if (foreground) tell(text) else notices.approvals(text)
     }
 
     override fun onBatch() {

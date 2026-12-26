@@ -6,7 +6,8 @@ import kotlinx.serialization.json.JsonPrimitive
 // What a conversation supports, and which other network it reaches (spec §6.2 `tier` and `features`, §10.7).
 //  - tier "hcp": everyone is on this server or another HCP server. Absent (older servers) means hcp.
 //  - tier "external": someone is reached through XMPP, Matrix or a bridge.
-//  - features: what every party supports. Absent means everything this app knows; names it doesn't know are ignored.
+//  - features: what every party supports. Absent (a server older than the list) means what servers did before there
+//    was one, so never the ones marked [Feature.listed]; names the app doesn't know are ignored.
 // Every piece of UI for a feature asks `conv.has(Feature.X)` and is left out (not greyed) when it's false. A new
 // feature is one more entry in [Feature] (and its label in the screens) plus a `has` check where its UI lives.
 //
@@ -14,29 +15,34 @@ import kotlinx.serialization.json.JsonPrimitive
 // the conversation's `bridges`.
 
 /** The features the app knows, by their names on the wire, in the order the "Read more" list shows them. */
-enum class Feature(val wire: String) {
+enum class Feature(val wire: String, /** Newer than the list itself: there only when it is listed. */ val listed: Boolean = false) {
     Reactions("reactions"),
     Replies("replies"),
     Edit("edit"),
     Delete("delete"),
     Read("read"),
+    Pins("pins", listed = true),
     Ephemeral("ephemeral"),
     Files("files"),
+    Polls("polls", listed = true),
     Calls("calls"),
+    Lists("lists", listed = true),
     SharedHistory("shared_history"),
+    Later("later", listed = true),
     Bots("bots"),
 }
 
 /** May this conversation show the UI for [f]? */
-fun Conversation.has(f: Feature): Boolean = features?.contains(f.wire) ?: true
+fun Conversation.has(f: Feature): Boolean = features?.contains(f.wire) ?: !f.listed
 
 /**
  * Features your own server offers ([own], discovery's `features`) that this conversation lacks, in [Feature] order:
  * what the people or servers in it take away, not what your server never had (a server without calls doesn't make
- * every chat "missing" calls). A null [own] (older servers) means everything this app knows.
+ * every chat "missing" calls). A null [own] (older servers) means everything this app knows; without the
+ * conversation's own list nothing is known to be missing.
  */
 fun Conversation.missing(own: List<String>? = null): List<Feature> =
-    Feature.entries.filter { (own == null || it.wire in own) && !has(it) }
+    if (features == null) emptyList() else Feature.entries.filter { (own == null || it.wire in own) && !has(it) }
 
 /** Someone here is reached through another network (only what the server says; absent means hcp). */
 val Conversation.external: Boolean get() = tier == TIER_EXTERNAL

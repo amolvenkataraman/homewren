@@ -125,6 +125,8 @@ data class AdminUser(
     val admin: Boolean = false,
     val disabled: Boolean = false,
     val reach: String? = null,
+    /** What the account may not do (§6.15). */
+    val limits: AccountLimits? = null,
     val left: List<LeftConv> = emptyList(),
     /** `person` or `bot`; the server lists no bridge users or bridged people here. */
     val kind: String = "person",

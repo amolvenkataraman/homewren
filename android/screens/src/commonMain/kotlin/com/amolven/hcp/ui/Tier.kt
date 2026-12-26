@@ -59,10 +59,14 @@ val Feature.title: String
         Feature.Edit -> "Editing messages"
         Feature.Delete -> "Deleting for everyone"
         Feature.Read -> "Read receipts"
+        Feature.Pins -> "Pinned messages"
         Feature.Ephemeral -> "Disappearing messages"
         Feature.Files -> "Photos and files"
+        Feature.Polls -> "Polls"
         Feature.Calls -> "Voice and video calls"
+        Feature.Lists -> "Shared lists"
         Feature.SharedHistory -> "Sharing earlier history"
+        Feature.Later -> "Send later"
         Feature.Bots -> "Bots and commands"
     }
 
@@ -73,10 +77,14 @@ val Feature.icon: NIcons
         Feature.Edit -> NIcons.Edit
         Feature.Delete -> NIcons.Trash
         Feature.Read -> NIcons.Check
+        Feature.Pins -> NIcons.Pushpin
         Feature.Ephemeral -> NIcons.Timer
         Feature.Files -> NIcons.Attach
+        Feature.Polls -> NIcons.Poll
         Feature.Calls -> NIcons.Phone
+        Feature.Lists -> NIcons.Checklist
         Feature.SharedHistory -> NIcons.People
+        Feature.Later -> NIcons.Clock
         Feature.Bots -> NIcons.Bot
     }
 

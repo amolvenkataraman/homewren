@@ -30,13 +30,14 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 
 /**
- * A single-line text field (§3 TextField): its label above (14 sp medium), a 56 dp box with radius 12 and a 1 dp ol
+ * A text field (§3 TextField), one line or, with [lines], a box that many lines high that grows: its label above (14 sp medium), a 56 dp box with radius 12 and a 1 dp ol
  * border on sf (2 dp accent when focused, 2 dp err with [error]), an optional 20 dp [icon] at the start and
  * [trailing] content at the end, and [helper] text below (the [error] text in err with an info icon instead).
  * [imeAction] and [onSubmit] give the keyboard's action key a meaning ("Next", "Go", "Search"). [contentType]
@@ -61,6 +62,7 @@ fun NTextField(
     error: String? = null,
     trailing: (@Composable () -> Unit)? = null,
     textStyle: TextStyle = Nilaya.type.bodyLarge,
+    lines: Int = 1,
 ) {
     val c = Nilaya.colors
     val shape = RoundedCornerShape(12.dp)
@@ -79,7 +81,9 @@ fun NTextField(
             value = value,
             onValueChange = onValueChange,
             enabled = enabled,
-            singleLine = true,
+            singleLine = lines == 1,
+            minLines = lines,
+            maxLines = if (lines == 1) 1 else 8,
             textStyle = textStyle.copy(color = c.fg, fontFamily = textStyle.fontFamily ?: NilayaFont),
             cursorBrush = SolidColor(c.accent),
             interactionSource = interaction,
@@ -87,6 +91,7 @@ fun NTextField(
             keyboardOptions = KeyboardOptions(
                 keyboardType = if (password) KeyboardType.Password else keyboardType,
                 imeAction = imeAction,
+                capitalization = if (lines > 1) KeyboardCapitalization.Sentences else KeyboardCapitalization.Unspecified,
                 autoCorrectEnabled = !password && keyboardType == KeyboardType.Text,
             ),
             keyboardActions = if (onSubmit != null) KeyboardActions(onAny = { onSubmit() }) else KeyboardActions.Default,
@@ -107,7 +112,7 @@ fun NTextField(
                 ) {
                     if (icon != null) NIcon(icon, tint = c.muted, size = 20.dp)
                     Box(modifier = Modifier.weight(1f).padding(vertical = 14.dp)) {
-                        if (value.isEmpty() && placeholder != null) NText(placeholder, style = textStyle, color = c.muted, maxLines = 1)
+                        if (value.isEmpty() && placeholder != null) NText(placeholder, style = textStyle, color = c.muted, maxLines = lines)
                         field()
                     }
                     if (password) {

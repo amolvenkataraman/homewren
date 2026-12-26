@@ -112,6 +112,8 @@ data class MessageItem(
     val nameTag: String? = null,
     /** The sender's network for the badge on their avatar (chat marks), or null on HCP. */
     val network: String? = null,
+    /** On a poll or a shared list (§6.5): what its card needs; null shows its words. */
+    val card: CardView? = null,
 )
 
 /** Called by a message row. */
@@ -245,7 +247,10 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                 if (desktop && m.persist && !m.deleted) PointerActions(hovered, item.canReact, mine, onReact = { handler.menu(m) }, onReply = { handler.reply(m) })
             }
             if (mine) beside()
-            Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start, modifier = Modifier.widthIn(max = maxWidth).weight(1f, fill = false)) {
+            // A card is a little wider than a bubble, and always as wide as it may be.
+            val card = item.card.takeIf { m.isCard }
+            val cardWidth = (maxWidth * 1.12f).coerceAtMost(336.dp)
+            Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start, modifier = Modifier.widthIn(max = if (card != null) cardWidth else maxWidth).weight(1f, fill = false)) {
                 val click = if (desktop) Modifier.onRightClick(!m.deleted) { handler.menu(m) } else Modifier.combinedClickable(
                     enabled = !m.deleted,
                     role = Role.Button,
@@ -253,7 +258,11 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                     onClick = { handler.menu(m) },
                     onLongClick = { handler.menu(m) },
                 )
-                Column(
+                if (card != null) Column(
+                    // Its rows and buttons take their own taps; anywhere else opens the message's actions.
+                    modifier = Modifier.width(cardWidth).onGloballyPositioned { handler.placed(m.id, it.boundsInWindow()) }.cardPanel().then(click),
+                ) { CardContent(m, card) }
+                else Column(
                     modifier = Modifier
                         .onGloballyPositioned { handler.placed(m.id, it.boundsInWindow()) }
                         .clip(shape)
