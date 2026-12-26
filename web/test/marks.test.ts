@@ -81,6 +81,12 @@ test('badges: people on other networks, never you, never HFCP people', () => {
   assert.equal(badgeNet({ tier: 'hfcp', members: [] } as any, member('frank@jabber.org', { network: 'xmpp' }), isMe), null)
 })
 
+test('another server’s bridged person gets a badge and counts in the subtitle', () => {
+  const c = { type: 'group', tier: 'external', members: [member('alice@home.example'), member('matrix/bob:matrix.org@b.example', { network: 'matrix' })] } as any
+  assert.deepEqual(externalPeople(c, isMe).map((x) => x.net), ['matrix'])
+  assert.equal(headerSubtitle(c, isMe), '2 people · on Matrix too')
+})
+
 test('conversation avatars: the network for a direct chat, a count for a group', () => {
   assert.deepEqual(convAvatarMark(xmppDirect, isMe), { kind: 'net', net: 'xmpp' })
   assert.deepEqual(convAvatarMark(mixedGroup, isMe), { kind: 'count', n: 2 })

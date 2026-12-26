@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/bridge-open",
+  "$id": "https://hfcp.example/schemas/0.1/bridge-open",
   "title": "HFCP bridge.open and its answer",
   "description": "SPDX-License-Identifier: MIT. Spec §10.5: starting a chat with <net>/<text>. request is the data of the bridge.open event (user-scoped to the bridge); answer is the body of POST /bridge/opens/{id}; the portal the bridge creates for it names the request with \"open\" in POST /bridge/conversations.",
   "$defs": {

@@ -1,7 +1,9 @@
 # HFCP protocol, draft v0.1
 
 Status: draft for the reference prototype, revised 21 December 2026 (push, administration, thumbnails, calls, no third parties, bridges, bots and presence). Licence: CC BY 4.0 (this document), MIT (schemas in `schemas/`).
-The key words MUST, SHOULD and MAY are as in RFC 2119. "HFCP" is a working name.
+The key words MUST, SHOULD and MAY are as in RFC 2119. HFCP stands for Household Federated Communication Protocol.
+
+> **The definition of the protocol is the [`hfcp`](https://github.com/amolvenkataraman/hfcp) repository.** This is the copy that Homewren's code comments and tests point at. The section numbers are the same, and it adds details of this server: "the reference server" here is Homewren. Where the two disagree about the protocol, `hfcp` is right. Changes go there first.
 
 ## 1. Design principles
 1. **One server is the truth.** Clients are views. A client MAY drop its cache at any time and rebuild from the server.
@@ -58,7 +60,7 @@ Discovery (§4) carries the protocol `version` (`0.1`) and `features`, the featu
 - Every server implements the base features. Optional features are the ones not every server can afford, such as calls, which relay media.
 - **Per conversation.** A conversation's `features` (§6.2) are what every party in it supports:
   - this server's `features`;
-  - narrowed by each HFCP server with members in it, to what that server carries across servers (`GET /fed/info`, §12.5). An older server lacks newer features, so a newer server degrades to what an older one supports. Federation v0.1 doesn't carry `ephemeral`, `calls` or `shared_history`;
+  - narrowed by each HFCP server with members in it, to what that server carries across servers (`GET /fed/info`, §12.5). An older server lacks newer features, so a newer server degrades to what an older one supports. Federation v0.1 doesn't carry `ephemeral` or `shared_history`; it carries `calls` between servers that both list it (§12.11);
   - narrowed by each other network in it. XMPP: `edit`, `reactions`, `replies`, `read` and `files`, and in direct conversations `calls` (§14.14). Each bridge declares what it carries (§10.1); Matrix is a bridge.
   - `search` runs on this server's copy of the conversation, so other parties don't narrow it.
 - Apps show a feature only when the conversation lists it. A new optional feature, or a new optional transport, slots into the same list.
@@ -82,6 +84,16 @@ Discovery (§4) carries the protocol `version` (`0.1`) and `features`, the featu
 - **Comparing addresses:** clients compare canonical forms. To canonicalize a bare address, append `@` and the server's domain from discovery; if the server has no domain, the bare form is canonical. People are shown by display name, so the two forms rarely matter to users.
 - Mapping to other networks (once the server has a domain): XMPP `alice@home.example`, Matrix `@alice:home.example`.
 - **Bridged addresses.** A person reached through a bridge (§10.3) is `<net>/<id>`: the bridge's network code, a `/`, and how that network names them, such as `matrix/bob:matrix.org`, `discord/80351110224678912` or `whatsapp/+15551234567`. A bridge's own user is `*<net>/<owner>`, such as `*discord/alice` (§10.1). Both are users of this server, and qualify like any other (`matrix/bob:matrix.org@home.example`: the server's domain after the last `@`). They are case-insensitive; the `id` is opaque to the server, and may contain `/` and `:` but not `@` or whitespace.
+  - **To parse one**, whether or not the server has bridges (a server that implements Federation has to, §12.8):
+    1. Split at the last `@`. What follows is the domain of the server the user belongs to; what precedes is the local part. A bare address has no `@` and is all local part.
+    2. If the local part starts with `*`, it is a bridge's own user. Drop the `*` and split at the first `/`: the network code, then the owner's username.
+    3. Otherwise, if it contains a `/`, it is a bridged person. Split at the first `/`: the network code, then the `id`, which may contain more `/`.
+    4. Otherwise it is not a bridged address: it is a username (§3.1), which never contains `/` or `*`, or it carries another network's scheme, such as `xmpp:` (below).
+
+    | Address | Network | `id` or owner | Domain |
+    |---|---|---|---|
+    | `matrix/bob:matrix.org@home.example` | `matrix` | `id` `bob:matrix.org` | `home.example` |
+    | `*discord/alice@home.example` | `discord` | owner `alice` | `home.example` |
   - **In URLs** an address is one path segment, so its `/` is percent-encoded: `DELETE /conversations/{id}/members/matrix%2Fbob%3Amatrix.org`. Clients encode every address they put in a path.
   - **In XMPP** they are escaped with XEP-0106 (§14.3): `matrix\2fbob\3amatrix.org@home.example`, `*discord\2falice@home.example`.
   - **Typed by a person** in New chat, `<net>/<text>` asks the person's own bridge for that network to open the chat (§10.5).
@@ -188,7 +200,7 @@ Web clients run on their own origins, so servers MUST support CORS on every endp
 ### 5.4 Third parties
 Principle 10 is enforced with a shared list and two actions.
 - **The list.** [`third-party-hosts.json`](third-party-hosts.json) (MIT) names hosts by category. An entry matches that domain and every subdomain, and the most specific entry wins. Each category has an action and a level:
-  - **`refuse`** is enforced like plaintext, and no setting turns it off. Categories: vendor push, hosted messaging and SMS APIs, messaging platforms run by one company (`platforms`: big tech, or chats that aren't end-to-end encrypted, such as WhatsApp, Telegram, Discord, Bluesky's chat service; `platforms-e2ee`: end-to-end encrypted, such as Signal, Wire, Threema, and matrix.org, the big public Matrix server run by one organisation), public STUN/TURN and hosted media (LiveKit Cloud included), telemetry and ads, code, font and avatar CDNs, hosted AI and translation, and big-tech services. Their level is `compromised`, except `platforms-e2ee`, which is `middleman`: homewren never contacts them either, but a bridge to one, a household member's bridged account on one, or a bridged chat with people on one is amber, because the company sees who talks to whom and not what is said. **That holds only while the chat is end-to-end encrypted:** a bridged chat on such a host that isn't is `compromised`, because the company can then read it (§10.7). The owner's rule: one company is allowed when the chat is end-to-end encrypted (amber), and red when it isn't.
+  - **`refuse`** is enforced like plaintext, and no setting turns it off. Categories: vendor push, hosted messaging and SMS APIs, messaging platforms run by one company (`platforms`: big tech, or chats that aren't end-to-end encrypted, such as WhatsApp, Telegram, Discord, Bluesky's chat service; `platforms-e2ee`: end-to-end encrypted, such as Signal, Wire, Threema, and matrix.org, the big public Matrix server run by one organisation), public STUN/TURN and hosted media (LiveKit Cloud included), telemetry and ads, code, font and avatar CDNs, hosted AI and translation, and big-tech services. Their level is `compromised`, except `platforms-e2ee`, which is `middleman`: Homewren never contacts them either, but a bridge to one, a household member's bridged account on one, or a bridged chat with people on one is amber, because the company sees who talks to whom and not what is said. **That holds only while the chat is end-to-end encrypted:** a bridged chat on such a host that isn't is `compromised`, because the company can then read it (§10.7). The owner's rule: one company is allowed when the chat is end-to-end encrypted (amber), and red when it isn't.
   - **`warn`** is allowed but shown to people. Its `level` says how much the provider can see, and so which lock it sets. **Anything that decrypts is red; a managed tunnel that keeps the encryption end to end is amber.**
 
     | Category | Level | What the provider can see | Examples |
@@ -549,7 +561,7 @@ External links are HFCP federation (§12), XMPP server to server (§14.10), brid
   - a direct conversation between one person on this server and that party, or
   - a group with an owner who is a person on this server (unheld, or with a pending request).
 
-  An external party is someone on another server or network, or a bridged person. Such a group may hold several external parties, and they may talk to each other in it.
+  An external party is someone on another server or network, or a bridged person. Such a group may hold several external parties, and they may talk to each other in it: a friend on Matrix and a brother on his own server can both be in your group (§10.6, §12.8).
 - **What it rules out.** The server never carries:
   - a direct conversation between two external parties;
   - its own bridged people, bots or bridges' users in a conversation hosted elsewhere;
@@ -809,7 +821,7 @@ An event: `{ "seq": 48211, "type": "msg.new", "conv": "c_…", "at": "…", "dat
 - **A position from another history:** a server restored from a backup has lost what came after it, and goes on from there. If `after` is a position from the lost part, or past the server's latest `seq`, the server answers `events.resync` (409) to the long-poll, or as an `error` frame to `sync` and then sends nothing more until the next `sync`. The client MUST then call `GET /sync`, replace what it holds, and follow from the returned `seq`.
 - **Restoring a server.** A server restored from a backup MUST NOT give a `seq` out a second time: before it serves anything it raises its counter past every `seq` it can have given out, and remembers the jump. A position inside the jump then belongs to the lost history, whichever client or server brings it, so nothing more is needed from them than the `seq` they already keep. `seq` stays below 2^53, exact in JavaScript. (The reference server jumps to the time in seconds times 2^20. It notices a restored dump by itself at start; after a disk snapshot the admin runs `homewren new-history` once.)
 
-**Long-poll:** `GET /events?after=N&timeout=30` returns at once if events exist after N, or holds until one arrives or the timeout passes (then `events: []`). It returns at most 500 events, and MAY return fewer than there are, so that huge messages don't make a huge answer (homewren ends a batch at about 4 MB): a client goes on from `next` until a batch is empty. A WebSocket sends such a rest at once, in further `events` frames. `next` is the `seq` to use next time (the last returned, or N when there are none).
+**Long-poll:** `GET /events?after=N&timeout=30` returns at once if events exist after N, or holds until one arrives or the timeout passes (then `events: []`). It returns at most 500 events, and MAY return fewer than there are, so that huge messages don't make a huge answer (Homewren ends a batch at about 4 MB): a client goes on from `next` until a batch is empty. A WebSocket sends such a rest at once, in further `events` frames. `next` is the `seq` to use next time (the last returned, or N when there are none).
 
 **WebSocket frames (JSON text):**
 - Client → server: `{"op":"auth","token":"…"}`, `{"op":"sync","after":N}`, `{"op":"typing","conv":"…","on":true}`, `{"op":"presence",…}` (§6.12), `{"op":"ping"}`, and the Calls profile's `call.join`, `call.answer`, `call.candidate`, `call.mute`, `call.leave` (§6.9).
@@ -1004,6 +1016,10 @@ A person starts a bridged chat by typing a bridged address, such as `discord/803
 - **No past messages.** A bridge and its users always see a conversation's history as `joined`, whatever the `history` setting (§6.4). A WhatsApp contact added to the family group never receives the family's earlier messages.
 - **External links serve the household (§6.11).** A bridged person is in a conversation only when it is hosted here and is either a direct conversation with a household person or a group (or portal) that a household person owns. People on other servers can't reach bridged people.
 - **Other household members in a bridged chat.** The owner can add household members (with `open` reach) to their group portals, when the bridge relays them (`relays_household`, §10.1; `forbidden` otherwise). The bridge never acts as them: their messages go out through the owner's account, **labelled with their name**: on Discord the webhook's username, on Matrix a `**Name**: text` prefix sent by the owner's account. The bridge reports `msg.status` for them as for any message. Apps MUST warn before adding someone to a portal that from then on their messages also go to that network, under the owner's account. Direct portals stay between the owner and one bridged user.
+- **People from other HFCP servers in a bridged chat.** The owner can also add people from other servers to a group portal, when its federation is `on` and the usual rules let them in (§12.4).
+  - The rules for household members above apply to them too: only when the bridge relays them (`relays_household`; `forbidden` otherwise), labelled with their name, and with a warning first.
+  - They see the bridged people by name and can talk to them in that chat, but can't reach them outside it (§12.8).
+  - Homewren doesn't check `relays_household` for people from other servers yet, only for household members.
 - **Bounded reading.** A bridge reads only its own portals and its chat with its owner (§10.2). It can't list people, search other conversations, or act as anyone but its owner and the bridged users of its network.
 - **Deletes.** Deleting a message in HFCP asks the bridge to delete it remotely where the network allows. Apps say that a remote copy may remain.
 
@@ -1403,6 +1419,29 @@ Federation lets people on different HFCP servers share conversations. It keeps t
   - A stranger's add is a held request that nobody else sees until it is accepted.
   - A conversation hosted here that stores messages only for full requests takes no more sends from other servers (`forbidden`). A server holds a stranger's first contact as a request on its side, whatever the calling server did.
 - An XMPP contact's record is keyed `xmpp:<jid>` (§3.2), separate from an HFCP person with the same address.
+
+#### Bridged addresses
+A server that implements Federation MUST parse bridged addresses (§3.2), even if it implements no bridges:
+
+| Form | Names |
+|---|---|
+| `<net>/<id>@domain` | A bridged person of the server at that domain |
+| `*<net>/<owner>@domain` | A bridge's own user on the server at that domain |
+
+It MUST recognise them as such, and MUST NOT mistake one for a username or for a malformed address.
+
+**In shared conversations.** A group can hold a server's bridged people and people from other servers at the same time (§6.11, §10.6). For example, Alice's server bridges Matrix. Her group has Bob, who is on Matrix, and Charlie, who is on his own server. Charlie's server sees Bob as `matrix/bob:matrix.org@home.example`. So a server that implements Federation, for a conversation hosted elsewhere:
+- MUST accept the host's bridged people as members, senders and reactors, like anyone else. It MUST NOT refuse the conversation, or drop an event, because one is in it.
+- MUST give them to its apps with their display name and, as `network`, the network code from the address (§6.2), so that apps can show them as people on that network. The conversation's `tier` is `external`.
+- needs no bridge for that network, and doesn't need to know the network code.
+
+**Not reachable directly.** Being in the same conversation doesn't make a bridged person reachable. Someone on another server can't start a direct conversation with them, look them up or add them anywhere: they are `not_found` (§6.11). Apps SHOULD NOT offer to message them.
+
+A bridged person is only ever in conversations that their own server hosts, so the domain in the address is the host's.
+
+Running bridges (§10) and speaking XMPP (§14) are not required for federation.
+
+Homewren takes in the host's bridged people as above, but still gives them `network: "hfcp"`, and leaves `tier` at `hfcp` when nobody else makes it `external`.
 
 ### 12.9 Not yet supported
 - Typing and ephemeral messages between servers, and recording a call between servers (§12.11).

@@ -9,7 +9,7 @@ import com.amolven.homewren.session.Chat
 import com.amolven.homewren.session.Reach
 import okio.Path.Companion.toOkioPath
 
-class HfcpApplication : Application() {
+class HomewrenApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         // Our own crash log, on the phone only (Account › Send crash log to…); no crash-reporting service.

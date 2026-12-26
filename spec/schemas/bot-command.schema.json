@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/bot-command",
+  "$id": "https://hfcp.example/schemas/0.1/bot-command",
   "title": "HFCP bot command",
   "description": "SPDX-License-Identifier: MIT. Spec §11.5. PUT /bots/{addr}/commands takes an array of at most 50 of these.",
   "type": "object",

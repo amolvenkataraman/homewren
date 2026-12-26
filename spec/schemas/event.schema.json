@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/event.json",
+  "$id": "https://hfcp.example/schemas/0.1/event.json",
   "title": "HFCP Event",
   "description": "SPDX-License-Identifier: MIT. data depends on type (spec \u00a78); msg.* events carry the message's current state.",
   "type": "object",

@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
  * Spec §5.4, detecting TLS termination: the server's signed statement of where this connection's TLS ended
  * (`GET /tls-binding`), and what the app concludes by comparing it with its own side of the connection.
  *
- * - `tls: "server"`: homewren terminated TLS itself and signs the connection's RFC 9266 channel binding (the TLS 1.3
+ * - `tls: "server"`: the server terminated TLS itself and signs the connection's RFC 9266 channel binding (the TLS 1.3
  *   exporter `EXPORTER-Channel-Binding`, 32 bytes). The app computes the same value on its socket. Equal: one TLS
  *   session from the phone to the server, so nobody in between decrypted it. A terminating proxy (Cloudflare, ngrok
  *   HTTP) runs two sessions, so the values differ, and it can't re-sign the statement without the server's key.

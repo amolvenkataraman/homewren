@@ -56,6 +56,6 @@ class AllowlistInterceptor(private val allowlist: HostAllowlist) : Interceptor {
     }
 
     companion object {
-        const val TAG = "HfcpAllowlist"
+        const val TAG = "HomewrenAllowlist"
     }
 }

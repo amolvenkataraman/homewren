@@ -294,12 +294,12 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         /* already there */
       } else if (onDialogEntry()) {
         // Opened from a dialog: the chat takes the place of its entry.
-        history.replaceState(readHash() ? null : { hfcpOpened: true }, '', url)
+        history.replaceState(readHash() ? null : { homewrenOpened: true }, '', url)
       } else if (readHash()) history.replaceState(history.state, '', url)
-      else history.pushState({ hfcpOpened: true }, '', url)
+      else history.pushState({ homewrenOpened: true }, '', url)
     } else if (readHash()) {
       // Back to the list: pop our own history entry if there is one.
-      if (history.state?.hfcpOpened) history.back()
+      if (history.state?.homewrenOpened) history.back()
       else history.replaceState(null, '', location.pathname + location.search)
     }
     setConv(id)

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/bridge",
+  "$id": "https://hfcp.example/schemas/0.1/bridge",
   "title": "HFCP Bridge",
   "description": "SPDX-License-Identifier: MIT. Spec §10.1: a bridge belongs to one owner.",
   "type": "object",

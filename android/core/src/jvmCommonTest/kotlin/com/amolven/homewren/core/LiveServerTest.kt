@@ -27,7 +27,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Against a running homewren, when one is named (skipped otherwise):
+ * Against a running server, when one is named (skipped otherwise):
  *
  *     HOMEWREN_TEST_SERVER=http://127.0.0.1:8090 ./gradlew :core:test
  *

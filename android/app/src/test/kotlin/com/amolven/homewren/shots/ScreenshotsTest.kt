@@ -167,7 +167,7 @@ class ScreenshotsTest {
     }
 
     private fun render(name: String, device: Device, call: Boolean, keyboard: Int, waitMs: Long, content: @Composable () -> Unit) {
-        val theme = if (call) com.amolven.homewren.R.style.Theme_Hfcp_Call else com.amolven.nilaya.ui.R.style.Theme_Nilaya
+        val theme = if (call) com.amolven.homewren.R.style.Theme_Homewren_Call else com.amolven.nilaya.ui.R.style.Theme_Nilaya
         val intent = Intent(RuntimeEnvironment.getApplication(), ShotActivity::class.java).putExtra("theme", theme)
         val controller = Robolectric.buildActivity(ShotActivity::class.java, intent).setup()
         val activity = controller.get()

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/message.json",
+  "$id": "https://hfcp.example/schemas/0.1/message.json",
   "title": "HFCP Message",
   "description": "SPDX-License-Identifier: MIT",
   "type": "object",
@@ -37,7 +37,7 @@
       "properties": {
         "addr": {
           "type": "string",
-          "pattern": "^[a-z0-9._-]{1,64}(@[^@\\s]+)?$",
+          "pattern": "^([a-z0-9._-]{1,64}(@[^@\\s]+)?|\\*?[a-z0-9-]{1,32}/[^@\\s]+(@[^@\\s]+)?|xmpp:\\S+)$",
           "description": "Bare in local-only conversations, qualified once federation is on or locked (spec §3.2)."
         },
         "device": {

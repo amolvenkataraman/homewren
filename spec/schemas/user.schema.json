@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/user",
+  "$id": "https://hfcp.example/schemas/0.1/user",
   "title": "HFCP User",
   "description": "SPDX-License-Identifier: MIT. Spec §6.1, §10.3, §11.1.",
   "type": "object",

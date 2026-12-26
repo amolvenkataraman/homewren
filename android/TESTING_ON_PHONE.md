@@ -1,13 +1,13 @@
 # Testing on a phone
 
 None of this was run on a phone. What an emulator could show was tried (below), it compiles (debug and release), the
-unit tests pass (including one against a real homewren over the WebSocket, the call rules, the host allowlist and the ICE
+unit tests pass (including one against a real Homewren server over the WebSocket, the call rules, the host allowlist and the ICE
 guard), lint has no errors, and both checks pass (no Google services; no third-party host in the release APK).
 This list is what only a phone can confirm. Each item says what to do and what should happen.
 
 ## Tried on an emulator (25 December 2026)
 
-Android 11, the plain AOSP image without Google services, against a real homewren with its own certificate:
+Android 11, the plain AOSP image without Google services, against a real Homewren server with its own certificate:
 - signing in with the home's own certificate and its code; chats, sending, replying from the notification
 - offline and back; three hours away and back, also on mobile data only; a restart; an update over the installed app
 - messages arriving with the screen off and Android in deep sleep (`dumpsys deviceidle force-idle`): within 5 seconds
@@ -25,8 +25,8 @@ wasn't tried either.
 the earpiece and proximity sensor, a real camera and microphone, how fast anything is.
 
 To run it: `emulator -avd <name> -no-window -gpu swiftshader_indirect`, a build with
-`./gradlew :app:assembleDebug -Phfcp.abi=x86_64` (only for this: normal builds are for phones), and from inside it the
-computer is `10.0.2.2`: start homewren with `HOMEWREN_LOCAL_LISTEN=:8444 HOMEWREN_LOCAL_URLS=10.0.2.2 HOMEWREN_MEDIA_IPS=10.0.2.2` and
+`./gradlew :app:assembleDebug -Phomewren.abi=x86_64` (only for this: normal builds are for phones), and from inside it the
+computer is `10.0.2.2`: start Homewren with `HOMEWREN_LOCAL_LISTEN=:8444 HOMEWREN_LOCAL_URLS=10.0.2.2 HOMEWREN_MEDIA_IPS=10.0.2.2` and
 sign in to `10.0.2.2:8444`. Without hardware virtualisation (`/dev/kvm`), set `ANDROID_I_WANT_MY_TCG=yes`, add
 `-accel off -cores 1`, and allow five minutes for the start.
 
@@ -36,7 +36,9 @@ sign in to `10.0.2.2:8444`. Without hardware virtualisation (`/dev/kvm`), set `A
   `adb install -r app/build/outputs/apk/debug/app-debug.apk`. The **debug** build is the one that can talk to a
   test-mode server over plain http (the USB cable option and option (a) below); the release build refuses http
   entirely.
-- A server the phone can reach (homewren carries calls itself): see "Server for phone testing" below.
+- If the old app (`com.amolven.hcp`) is on the phone, sign out in it and uninstall it first: both are called "Chat",
+  and nothing moves from one to the other ([README.md](README.md), Build).
+- A server the phone can reach (Homewren carries calls itself): see "Server for phone testing" below.
 - A second account signed in on the web client (or a second phone), to send messages and calls to the phone. For the
   group call check, a third (another browser profile works).
 - Phone settings to flip during the checks: dark theme, font size and display size (largest), 24-hour time,
@@ -44,13 +46,13 @@ sign in to `10.0.2.2:8444`. Without hardware virtualisation (`/dev/kvm`), set `A
 
 ## Server for phone testing
 
-The phone needs to reach homewren on the laptop: its API and WebSocket (which also carries call signalling), and its
+The phone needs to reach Homewren on the laptop: its API and WebSocket (which also carries call signalling), and its
 media ports for calls, 7882/udp and 7881/tcp. Nothing else runs. All options run from the repo root with Postgres up
 (`podman-compose up -d db`) and Go on the path (`export PATH=$HOME/.local/go/bin:$PATH`).
 
-**Calls need a direct path to homewren's media ports.** There is no STUN or TURN at all (spec §6.9): every call's media
-goes phone → homewren (its built-in SFU) → the other phones, and the app hands WebRTC an empty ICE server list. So the
-phone must reach homewren itself, at the address homewren announces (`HOMEWREN_MEDIA_IPS`; by default the laptop's IPv4
+**Calls need a direct path to the server's media ports.** There is no STUN or TURN at all (spec §6.9): every call's media
+goes phone → Homewren (its built-in SFU) → the other phones, and the app hands WebRTC an empty ICE server list. So the
+phone must reach Homewren itself, at the address it announces (`HOMEWREN_MEDIA_IPS`; by default the laptop's IPv4
 addresses): UDP 7882 first, and ICE over TCP on 7881 as the fallback when UDP is blocked. On the LAN that is the server's LAN IP; over WireGuard or Tailscale it is
 the server's tunnel IP; on a public domain it is your public IP with both ports forwarded. If the API works but calls
 stay on "Connecting…" and then fail, that address or those two ports are the problem. A TURN relay on the operator's
@@ -76,7 +78,7 @@ HOMEWREN_PUBLIC_URL=http://localhost:8080 HOMEWREN_MEDIA_IPS=127.0.0.1 \
 go run ./cmd/homewren -insecure-plaintext-for-testing
 ```
 
-On the phone, with the **debug** APK, sign in to `http://localhost:8080`. homewren is still in test mode (it needs the
+On the phone, with the **debug** APK, sign in to `http://localhost:8080`. Homewren is still in test mode (it needs the
 flag, as always), but because the address is a loopback address the app shows the connection like a normal secure
 one: a green lock, and no red "test mode" banner. That is spec §5.4's loopback test-mode display exception, there so
 other features can be tested without the red in the way; loopback traffic never leaves the device, which is also why
@@ -139,9 +141,9 @@ name>:51820`, allowed IPs `10.8.0.0/24` (only the server goes through the tunnel
 `LAN_IP=10.8.0.1`, open the ports to `10.8.0.0/24` instead of the LAN, and sign in to `http://10.8.0.1:8080` with
 the debug build. Afterwards: `sudo wg-quick down wg0`.
 
-For the release build, give homewren a certificate the phone trusts. Either your own CA (made with `openssl` or
+For the release build, give Homewren a certificate the phone trusts. Either your own CA (made with `openssl` or
 `step-ca`): install its root certificate on the phone under Settings › Security › Encryption & credentials ›
-Install a certificate › CA certificate (the app trusts CAs you install), and run homewren with `HOMEWREN_TLS_CERT` and
+Install a certificate › CA certificate (the app trusts CAs you install), and run Homewren with `HOMEWREN_TLS_CERT` and
 `HOMEWREN_TLS_KEY` for a certificate naming `10.8.0.1` or a name that resolves to it, and `HOMEWREN_MEDIA_IPS=10.8.0.1`. Or use option (c)'s public certificate over the tunnel.
 
 ### (c) A public domain, a reverse proxy and a public-CA certificate
@@ -149,8 +151,8 @@ Install a certificate › CA certificate (the app trusts CAs you install), and r
 The deployment in `docker-compose.yml` and `deploy/Caddyfile`, with real hostnames instead of `localhost`:
 `chat.example.org { reverse_proxy homewren:8080 }`. Caddy gets certificates from Let's Encrypt; a public CA is fine
 under the rule, and every phone trusts it. Point the name at your public address; forward 443/tcp to Caddy, and
-7881/tcp and 7882/udp to homewren itself (media never goes through the proxy); set `HOMEWREN_MEDIA_IPS=<your public IP>`
-(homewren has no STUN, so it can't find that address by itself) and `HOMEWREN_PUBLIC_URL=https://chat.example.org`. Either
+7881/tcp and 7882/udp to Homewren itself (media never goes through the proxy); set `HOMEWREN_MEDIA_IPS=<your public IP>`
+(Homewren has no STUN, so it can't find that address by itself) and `HOMEWREN_PUBLIC_URL=https://chat.example.org`. Either
 build works; sign in to `chat.example.org`. Don't put the server behind a CDN or cloud proxy (Cloudflare's orange
 cloud, CloudFront): it would end TLS and see every message, and the app warns about it (the server reports the
 proxy's headers in discovery).
@@ -174,7 +176,7 @@ echo "$TS_NAME $TS_IP"                     # e.g. laptop.tail1234.ts.net 100.101
 # A real certificate for that name (Let's Encrypt through Tailscale); writes $TS_NAME.crt and $TS_NAME.key here
 sudo tailscale cert "$TS_NAME" && sudo chown "$USER" "$TS_NAME".crt "$TS_NAME".key
 
-# homewren with TLS on 8443, call media announced at the tailnet address
+# Homewren with TLS on 8443, call media announced at the tailnet address
 DATABASE_URL='postgres://homewren:homewren@localhost:5432/homewren?sslmode=disable' \
 HOMEWREN_LISTEN=:8443 HOMEWREN_TLS_CERT="$TS_NAME.crt" HOMEWREN_TLS_KEY="$TS_NAME.key" \
 HOMEWREN_PUBLIC_URL="https://$TS_NAME:8443" HOMEWREN_MEDIA_IPS="$TS_IP" \
@@ -186,7 +188,7 @@ works. Call media goes to `$TS_IP` on 7882/udp or 7881/tcp inside the tailnet.
 
 A Cloudflare Tunnel (`cloudflared`, a `*.trycloudflare.com` or your own name routed through Cloudflare) also works
 for the API, with the same warning, and Cloudflare ends TLS so it can read the traffic. It carries no UDP, so calls
-still need a direct path to homewren's 7882/udp or 7881/tcp.
+still need a direct path to Homewren's 7882/udp or 7881/tcp.
 
 ## De-Googled phones
 
@@ -207,6 +209,7 @@ The app needs no Google services: test it on GrapheneOS, /e/OS or LineageOS with
 
 ## Signing in
 
+- [ ] The icon in the launcher, the permission prompts and Settings › Apps all say "Chat".
 - [ ] Type a bare address (`chat.home.example`): the app uses https. It never tries http on its own.
 - [ ] Type `http://<laptop-ip>:8090` for a test-mode server: a red "test mode" note shows under the form, and after
       signing in a red banner stays at the top of the chat list.

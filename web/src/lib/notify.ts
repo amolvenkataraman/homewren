@@ -24,7 +24,7 @@ const PREF = 'homewren.notify' // 'on' | 'off'; unset follows the permission
 const HINT = 'homewren.notifyHint' // 'dismissed' once the in-app hint is closed
 
 // Earlier versions used browser push: they copied this device's token into
-// IndexedDB ("hfcp") for the service worker and kept a prompt flag. Remove both.
+// IndexedDB ("hcp") for the service worker and kept a prompt flag. Remove both.
 try {
   localStorage.removeItem('hcp.pushPrompt')
   if ('indexedDB' in window) indexedDB.deleteDatabase('hcp')

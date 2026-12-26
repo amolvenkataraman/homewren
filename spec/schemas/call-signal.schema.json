@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/call-signal.json",
+  "$id": "https://hfcp.example/schemas/0.1/call-signal.json",
   "title": "HFCP call signalling frame",
   "description": "SPDX-License-Identifier: MIT. A call.* frame on the HFCP WebSocket (spec §6.9, Calls profile v2): client ops call.join, call.answer, call.candidate, call.mute, call.leave, call.dtmf (also server → bridge), call.recording_ok; server frames call.offer, call.roster, call.speakers, call.quality, call.small, call.recording, call.closed. Errors use the WebSocket's error frame with call and sid added.",
   "type": "object",

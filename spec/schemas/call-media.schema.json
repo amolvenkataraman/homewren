@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/call-media.json",
+  "$id": "https://hfcp.example/schemas/0.1/call-media.json",
   "title": "HFCP call media",
   "description": "SPDX-License-Identifier: MIT. The media object of POST /conversations/{id}/call and POST /calls/{id}/join (spec §6.9, Calls profile v2): media goes through the HFCP server itself, negotiated on the HFCP WebSocket (call-signal.schema.json), with no ICE servers.",
   "type": "object",

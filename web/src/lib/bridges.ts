@@ -10,7 +10,7 @@
 //   - adding household members to a portal (owner only, when it relays them).
 
 import type { ConvLevel } from './security'
-import type { BridgeObj, Conversation, ReachedHost } from './types'
+import type { BridgeObj, Conversation, Member, ReachedHost } from './types'
 import type { LookupOption } from './reach'
 
 // ---------------------------------------------------------------------------
@@ -91,6 +91,19 @@ export function stripDomain(addr: string, domain?: string | null): string {
   const d = (domain || '').toLowerCase()
   if (d && addr.toLowerCase().endsWith('@' + d)) return addr.slice(0, -(d.length + 1))
   return addr
+}
+
+/**
+ * The member an address names when they are another server's bridged person,
+ * here only through a chat we share (§12.8): `matrix/bob:matrix.org@home.example`.
+ * Nobody here can message or call them directly, our own bridge included.
+ */
+export function guestAt<M extends Pick<Member, 'addr' | 'bridged'>>(addr: string, members: Iterable<M>, domain?: string | null): M | undefined {
+  const a = addr.trim().toLowerCase()
+  if (!isBridgedAddr(a) || !stripDomain(a, domain).includes('@')) return undefined
+  // Our own bridges' people come with `bridged`.
+  for (const m of members) if (!m.bridged && m.addr.toLowerCase() === a) return m
+  return undefined
 }
 
 /**

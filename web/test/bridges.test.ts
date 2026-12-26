@@ -14,6 +14,7 @@ import {
   bridgedTarget,
   configNote,
   exampleFor,
+  guestAt,
   hintsFor,
   homeserverHost,
   hostsOf,
@@ -65,6 +66,20 @@ test('addresses: bridged ones, a bridge’s own user, and how they show', () => 
   assert.equal(addrLine('matrix/bob:matrix.org@home.example', 'home.example'), 'matrix/bob:matrix.org')
   assert.equal(addrLine('alice'), '@alice')
   assert.equal(addrLine('xmpp:charlie@jabber.org'), '@charlie@jabber.org')
+})
+
+test('another server’s bridged person: shown whole, found by address, never one of ours (§12.8)', () => {
+  const bob = { addr: 'matrix/bob:matrix.org@home.example', display_name: 'Bob', network: 'matrix' }
+  const charlie = { addr: 'matrix/charlie:matrix.org@b.example', kind: 'bridged', bridged: { net: 'matrix', remote: '@charlie:matrix.org' } } as any
+  const all = [{ addr: 'alice@b.example' }, bob, charlie]
+  assert.equal(addrLine(bob.addr, 'b.example'), 'matrix/bob:matrix.org@home.example')
+  assert.equal(memberPath('c_1', bob.addr), '/conversations/c_1/members/matrix%2Fbob%3Amatrix.org%40home.example')
+  assert.equal(guestAt(' Matrix/bob:matrix.org@home.example', all, 'b.example'), bob)
+  // My own bridge may still find the same person, and anyone nobody shares a chat with.
+  assert.equal(guestAt('matrix/bob:matrix.org', all, 'b.example'), undefined)
+  assert.equal(guestAt('matrix/dave:matrix.org@home.example', all, 'b.example'), undefined)
+  assert.equal(guestAt(charlie.addr, all, 'b.example'), undefined)
+  assert.equal(guestAt('alice@b.example', all, 'b.example'), undefined)
 })
 
 test('an address in a URL path is one percent-encoded segment (§3.2)', () => {

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/presence",
+  "$id": "https://hfcp.example/schemas/0.1/presence",
   "title": "HFCP Presence",
   "description": "SPDX-License-Identifier: MIT. Spec §6.12: GET /presence and the presence.snapshot event's data. $defs.person is a presence event's data about someone else; $defs.self is GET and PUT /me/status, and a presence event's data about yourself.",
   "type": "object",

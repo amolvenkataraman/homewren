@@ -26,9 +26,9 @@ test('on a phone line the person who answered here counts as the starter', () =>
 })
 
 test('the tab’s title says so while a call is recorded, once, and goes back', () => {
-  const on = markedTitle('HFCP Chat', true)
-  assert.equal(on, '● Recording · HFCP Chat')
+  const on = markedTitle('Chat', true)
+  assert.equal(on, '● Recording · Chat')
   assert.equal(markedTitle(on, true), on)
-  assert.equal(markedTitle(on, false), 'HFCP Chat')
-  assert.equal(markedTitle('HFCP Chat', false), 'HFCP Chat')
+  assert.equal(markedTitle(on, false), 'Chat')
+  assert.equal(markedTitle('Chat', false), 'Chat')
 })

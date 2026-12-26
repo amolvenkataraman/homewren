@@ -1,8 +1,10 @@
-# homewren: a household chat server
+# Homewren: a household chat server
 
-The reference server for **HFCP**, an open chat protocol for households (working name). One server in your house holds every message, and phones and laptops are windows onto it. It's one program and one Postgres database.
+Chat and calls for a household, on a server of its own. One server in your house holds every message, and phones and laptops are windows onto it. It's one program and one Postgres database.
 
-**A secure channel, not a wiretap.** Your devices talk to your server and nothing else: no Google, Apple or Mozilla push relays, no STUN or TURN servers, no CDNs, analytics or telemetry. Calls too: homewren is its own media server.
+**Homewren** is the server and its apps; the apps are called just "Chat" in a browser tab and on a phone. They speak **HFCP** (Household Federated Communication Protocol), an open protocol that anyone can implement and that has its own repository, [`hfcp`](https://github.com/amolvenkataraman/hfcp).
+
+**A secure channel, not a wiretap.** Your devices talk to your server and nothing else: no Google, Apple or Mozilla push relays, no STUN or TURN servers, no CDNs, analytics or telemetry. Calls too: Homewren is its own media server.
 
 **What it does**
 - Chats and groups with replies, edits, reactions, files, search and disappearing messages, on the web and Android
@@ -18,38 +20,38 @@ Everything above is built and tested. Phone numbers have been tested only agains
 | | |
 |---|---|
 | [`docs/00-HOW-IT-WORKS.md`](docs/00-HOW-IT-WORKS.md) | **Start here:** the whole system in a few pages |
-| [`docs/03-ARCHITECTURE.md`](docs/03-ARCHITECTURE.md) | Every setting, the tables, how writes stay in order |
+| [`docs/03-ARCHITECTURE.md`](docs/03-ARCHITECTURE.md) | Every setting, [upgrading from before the new names](docs/03-ARCHITECTURE.md#upgrading-from-before-the-new-names), the tables, how writes stay in order |
 | [`docs/12-LOCAL-ACCESS.md`](docs/12-LOCAL-ACCESS.md) | Using it at home without the internet |
 | [`docs/13-XMPP.md`](docs/13-XMPP.md), [`docs/06-PHONE.md`](docs/06-PHONE.md), [`docs/11-MATRIX-CUTOVER.md`](docs/11-MATRIX-CUTOVER.md) | XMPP, phone numbers, moving from the old Matrix gateway |
 | [`web/README.md`](web/README.md), [`android/README.md`](android/README.md) | The apps |
-| [`spec/PROTOCOL-v0.1.md`](spec/PROTOCOL-v0.1.md) | The protocol (CC BY 4.0) and its [schemas](spec/schemas) (MIT) |
+| [`spec/PROTOCOL-v0.1.md`](spec/PROTOCOL-v0.1.md) | This server's copy of the protocol (CC BY 4.0) and its [schemas](spec/schemas) (MIT). The definition is in the [`hfcp`](https://github.com/amolvenkataraman/hfcp) repository |
 | [`docs/01-PROJECT.md`](docs/01-PROJECT.md), [`docs/09-DECISIONS.md`](docs/09-DECISIONS.md) | Why it is this way |
 
 ## Compliance
-HFCP ships no compliance features: no scanning, no intercept hooks, no ID or age checks, no mandated retention. Its bot, bridge and admin APIs are open, so an operator can build what their jurisdiction requires. Compliance is the job of whoever runs the server; the developers take no part in it and no liability for it (see the AGPL's warranty and liability sections).
+Homewren ships no compliance features: no scanning, no intercept hooks, no ID or age checks, no mandated retention. Its bot, bridge and admin APIs are open, so an operator can build what their jurisdiction requires. Compliance is the job of whoever runs the server; the developers take no part in it and no liability for it (see the AGPL's warranty and liability sections).
 
 Parental controls are a different thing: children's accounts restrict what a child's account can do (who can reach them, which networks, calls, attachments, quiet hours; spec §6.13), and an admin can limit any account, such as a friend's (spec §6.15). They don't log or report. The web client has the screens for them; the Android app doesn't yet.
 
 ## Run it
-homewren accepts only encrypted connections. Either put it behind a reverse proxy that has the certificate:
+Homewren accepts only encrypted connections. Either put it behind a reverse proxy that has the certificate:
 ```
 DATABASE_URL=postgres://… HOMEWREN_PUBLIC_URL=https://chat.example.org HOMEWREN_TRUSTED_PROXIES=127.0.0.1 HOMEWREN_LISTEN=127.0.0.1:8443 \
 HOMEWREN_TLS_PROXY_CERT=/etc/ssl/chat.example.org/fullchain.pem ./homewren
 ```
-`HOMEWREN_TLS_PROXY_CERT` is the certificate your proxy uses (not its key), in a place homewren can read. Without it the phone app shows a red lock on every chat, because it can't tell your proxy from a company that decrypts. Or give homewren a certificate of its own (`HOMEWREN_TLS_CERT`, `HOMEWREN_TLS_KEY`). Then:
+`HOMEWREN_TLS_PROXY_CERT` is the certificate your proxy uses (not its key), in a place Homewren can read. Without it the phone app shows a red lock on every chat, because it can't tell your proxy from a company that decrypts. Or give Homewren a certificate of its own (`HOMEWREN_TLS_CERT`, `HOMEWREN_TLS_KEY`). Then:
 1. **Make the admin:** `echo 'a good password' | ./homewren -create-admin alice`, with the same settings. Admins make the other accounts in the web app.
-2. **Open UDP 7882 and TCP 7881** to homewren itself for calls, and set `HOMEWREN_MEDIA_IPS` to the addresses your devices reach the machine at. A proxy doesn't carry them.
+2. **Open UDP 7882 and TCP 7881** to Homewren itself for calls, and set `HOMEWREN_MEDIA_IPS` to the addresses your devices reach the machine at. A proxy doesn't carry them.
 3. **Put the web app** (`web/dist`) on any HTTPS web server and enter your server's address.
 4. **Back up** the database and `HOMEWREN_DATA_DIR` together. Keep that folder somewhere permanent: it holds uploads and keys.
 
-`docker compose up -d` starts Postgres, homewren and Caddy with a local certificate, to try it out (`curl -k https://localhost:8443/.well-known/hfcp`).
+`docker compose up -d` starts Postgres, Homewren and Caddy with a local certificate, to try it out (`curl -k https://localhost:8443/.well-known/hfcp`).
 
 ## Work on it
 Go 1.24+, Postgres 16, Node 20.19+:
 ```
 docker compose up -d db
 export DATABASE_URL='postgres://homewren:homewren@localhost:5432/homewren?sslmode=disable'
-go run ./cmd/homewren -insecure-plaintext-for-testing     # plain HTTP on 127.0.0.1:8443, for testing only
+go run ./cmd/homewren -insecure-plaintext-for-testing # plain HTTP on 127.0.0.1:8443, for testing only
 cd web && npm ci && npm run dev                       # http://localhost:5173
 go test ./...                                         # integration tests need DATABASE_URL
 ```

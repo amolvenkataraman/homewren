@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/file.json",
+  "$id": "https://hfcp.example/schemas/0.1/file.json",
   "title": "HFCP file reference",
   "description": "SPDX-License-Identifier: MIT",
   "type": "object",
@@ -14,6 +14,7 @@
     "h": { "type": "integer", "minimum": 1 },
     "duration_ms": { "type": "integer", "minimum": 0 },
     "url": { "type": "string", "description": "Short-lived signed download URL. Added by the server when serving; never sent by clients and never stored." },
+    "thumb": { "type": "string", "description": "Short-lived signed URL of the thumbnail, for images the server can decode. Added by the server when serving." },
     "blocked": { "type": "boolean", "description": "The viewer's account may not open it, so there is no url. Added by the server when serving." }
   },
   "additionalProperties": false

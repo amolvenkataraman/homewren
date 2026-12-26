@@ -682,7 +682,7 @@ private fun BridgeDialog(b: Bridge, busy: Boolean, onDismiss: () -> Unit, onToke
                 val refused = Bridges.refusedHosts(b.reaches)
                 if (b.needsApproval) {
                     NMeta(
-                        "${refused.joinToString(", ") { it.host }.ifEmpty { "A host it reaches" }} is a company HFCP refuses, so an admin " +
+                        "${refused.joinToString(", ") { it.host }.ifEmpty { "A host it reaches" }} is a company Chat refuses, so an admin " +
                             "has to approve this bridge before it works.",
                         color = c.fg,
                     )
@@ -833,7 +833,7 @@ private fun AddBridgeForm(
             }
             if (refused.isNotEmpty()) {
                 NText(
-                    "${refused.joinToString(", ") { it.host }} ${if (refused.size == 1) "is a company" else "are companies"} HFCP refuses " +
+                    "${refused.joinToString(", ") { it.host }} ${if (refused.size == 1) "is a company" else "are companies"} Chat refuses " +
                         "(${refused.first().category?.let(::categoryShort) ?: "listed"}). An admin has to approve this bridge before it works.",
                     style = Nilaya.type.body,
                 )
@@ -900,7 +900,7 @@ class PreviewBridges(private val mine: List<Bridge> = PREVIEW_MINE, private val 
 
     companion object {
         /** What the server says about its built-in Matrix bridge. */
-        const val MATRIX_ABOUT = "Your own Matrix account, run by this server: its rooms and direct chats appear in HFCP, end-to-end encrypted rooms included."
+        const val MATRIX_ABOUT = "Your own Matrix account, run by this server: its rooms and direct chats appear in the app, end-to-end encrypted rooms included."
 
         /** Alice's built-in Matrix bridge in [state], on her own homeserver. */
         fun builtinBridge(state: String, device: String? = "HFCPBRIDGE7Q", verified: Boolean = true, note: String? = null, disabled: Boolean = false) = Bridge(

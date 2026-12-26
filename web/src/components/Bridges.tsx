@@ -15,7 +15,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, api, getSession } from '../lib/api'
 import { openBridged } from '../lib/actions'
-import { S, avatarOf, loadMyBridges, presenceFor, useStore } from '../lib/store'
+import { S, avatarOf, loadMyBridges, presenceFor, shownName, useStore } from '../lib/store'
 import { bridgePeople, bridgeRunningText, stateText } from '../lib/presence'
 import {
   NO_BRIDGES,
@@ -26,6 +26,7 @@ import {
   bridgeRow,
   bridgeStatus,
   bridgedTarget,
+  guestAt,
   hintsFor,
   homeserverHost,
   hostsOf,
@@ -147,6 +148,9 @@ export function BridgedTarget({ q, group, onOpened, onSettings }: { q: string; g
   useStore()
   const target = bridgedTarget(q)
   const p = parseBridged(q)
+  // Someone else's bridge brings them into a chat we share: mine can't reach them (§12.8).
+  const guest = guestAt(q, [...S.convs.values()].flatMap((c) => c.info.members), S.disc?.domain)
+  const skip = !target || group || !!guest
   const [res, setRes] = useState<LookupResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState('')
@@ -158,7 +162,7 @@ export function BridgedTarget({ q, group, onOpened, onSettings }: { q: string; g
     setRes(null)
     setErr(null)
     setFailed('')
-    if (!target || group) {
+    if (skip) {
       setBusy(false)
       return
     }
@@ -178,10 +182,16 @@ export function BridgedTarget({ q, group, onOpened, onSettings }: { q: string; g
       live = false
       clearTimeout(t)
     }
-  }, [target, group, tries])
+  }, [target, skip, tries])
 
   if (!p) return null
   const l = label(p.net)
+  if (guest)
+    return (
+      <p className="mt-2 rounded-xl bg-raised px-3 py-2.5 text-sm text-muted">
+        {shownName(guest)} is on {l} through another server ({guest.addr.slice(guest.addr.lastIndexOf('@') + 1)}). You can talk in the chats you share, but not message or call them directly.
+      </p>
+    )
   if (group)
     return (
       <p className="mt-2 rounded-xl bg-raised px-3 py-2.5 text-sm text-muted">

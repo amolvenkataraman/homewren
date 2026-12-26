@@ -195,12 +195,12 @@ object Builtin {
         else -> Bridges.sentence(e.message).ifEmpty { "Couldn’t connect $label." }
     }
 
-    /** What an admin must do, when the account's server is a company HFCP refuses (matrix.org and the like). */
+    /** What an admin must do, when the account's server is a company Chat refuses (matrix.org and the like). */
     fun approvalLine(b: Bridge): String {
         val refused = Bridges.refusedHosts(b.reaches)
-        if (refused.isEmpty()) return "A server it connects to is run by a company HFCP refuses, so an admin has to approve this bridge before it works."
+        if (refused.isEmpty()) return "A server it connects to is run by a company Chat refuses, so an admin has to approve this bridge before it works."
         val what = if (refused.size == 1) "is a company" else "are companies"
-        return "${refused.joinToString(", ") { it.host }} $what HFCP refuses, so an admin has to approve this bridge before it works."
+        return "${refused.joinToString(", ") { it.host }} $what Chat refuses, so an admin has to approve this bridge before it works."
     }
 
     // ---------------------------------------------------------------- Admin

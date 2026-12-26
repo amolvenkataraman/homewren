@@ -37,10 +37,10 @@ import com.amolven.nilaya.ui.Nilaya
 
 /** What each status means, under its name in the picker. */
 fun statusExplanation(s: OwnStatus): String = when (s) {
-    OwnStatus.Auto -> "Online while you use HFCP, away when you don't."
-    OwnStatus.Away -> "You'll appear away, even while you use HFCP."
+    OwnStatus.Auto -> "Online while you use the app, away when you don't."
+    OwnStatus.Away -> "You'll appear away, even while you use the app."
     OwnStatus.Dnd -> "No notification sounds or pop-ups; calls show in the app without ringing. Mentions still count as unread."
-    OwnStatus.Invisible -> "You'll appear offline to everyone, here and on other servers, but you can still use HFCP as usual."
+    OwnStatus.Invisible -> "You'll appear offline to everyone, here and on other servers, but you can still use the app as usual."
 }
 
 /**

@@ -68,7 +68,7 @@ fun AppFrame(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> U
 
 /**
  * The call window: always dark (in a light phone too), so the system bar icons are always light; its window theme
- * (Theme.Hfcp.Call) is dark too, so it never flashes white over the lock screen.
+ * (Theme.Homewren.Call) is dark too, so it never flashes white over the lock screen.
  */
 fun ComponentActivity.showCall(content: @Composable () -> Unit) {
     enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))

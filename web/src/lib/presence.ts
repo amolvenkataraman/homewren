@@ -250,7 +250,7 @@ export const STATUS_CHOICES: { status: Status; label: string; about?: string }[]
     label: 'Do not disturb',
     about: 'No notification sounds or pop-ups; calls show in the app without ringing. Mentions still count as unread.',
   },
-  { status: 'invisible', label: 'Invisible', about: 'You’ll appear offline to everyone, here and on other servers, but you can still use HFCP as usual.' },
+  { status: 'invisible', label: 'Invisible', about: 'You’ll appear offline to everyone, here and on other servers, but you can still use the app as usual.' },
 ]
 
 export interface UntilChoice {

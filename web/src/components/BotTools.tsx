@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { commandOptions, type BotCommand } from '../lib/botcmd'
+import { memberNetwork, networkLabel } from '../lib/features'
 import { dismiss, interactionsIn, pressButton, runCommand } from '../lib/interactions'
 import { avatarOf, nameIn, type Entry } from '../lib/store'
 import type { Member, Message } from '../lib/types'
@@ -55,6 +56,7 @@ export function Suggestions({ e, list, at, onPick, id }: { e: Entry; list: Sugge
               <Avatar name={nameIn(e, s.member!.addr)} seed={s.member!.addr} url={avatarOf(s.member!.addr)} size="sm" />
               <span className="min-w-0 flex-1 truncate font-medium">{nameIn(e, s.member!.addr)}</span>
               {s.member!.kind === 'bot' && <BotTag />}
+              {memberNetwork(e.info, s.member!) && <span className="shrink-0 text-xs text-muted">{networkLabel(memberNetwork(e.info, s.member!))}</span>}
             </>
           )}
         </li>

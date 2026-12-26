@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // First: wrap the page's network APIs before any other module can use them.
 import './lib/guard-install'
+// Then: api.ts reads the session as it loads.
+import './lib/storedkeys'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter'

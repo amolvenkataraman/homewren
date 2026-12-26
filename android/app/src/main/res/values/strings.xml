@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Working name; the app will be renamed. -->
+    <!-- The name people see: under the icon, in notifications and in Settings › Apps. -->
     <string name="app_name">Chat</string>
 </resources>

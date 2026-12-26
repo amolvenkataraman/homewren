@@ -74,6 +74,12 @@ test('networks: member.network first, then bridges, then origins, then "another 
   assert.equal(networkSummary(networks(bare)), 'Another network')
 })
 
+test('another server’s bridged person has their network, without a bridge here', () => {
+  const c = { tier: 'external', members: [member('alice@b.example'), member('matrix/bob:matrix.org@home.example', { network: 'matrix' }), member('zulip/77@home.example', { network: 'zulip' })] } as any
+  assert.equal(memberNetwork(c, c.members[1]), 'matrix')
+  assert.deepEqual(networks(c).map((n) => [n.label, n.servers]), [['Matrix', ['matrix.org']], ['Zulip', []]])
+})
+
 test('network labels', () => {
   assert.equal(networkLabel('xmpp'), 'XMPP')
   assert.equal(networkLabel('WhatsApp'), 'WhatsApp')

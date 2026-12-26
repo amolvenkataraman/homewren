@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/call.json",
+  "$id": "https://hfcp.example/schemas/0.1/call.json",
   "title": "HFCP Call",
   "description": "SPDX-License-Identifier: MIT. A call in a conversation (spec §6.9): the data of call.* events, the call of an hfcp.call message, GET /conversations/{id}/call, and the calls in GET /sync.",
   "type": "object",

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Service worker for the HFCP web client. This file is a template: the build
+// Service worker for the web client. This file is a template: the build
 // (vite.config.ts) replaces the two placeholders below with the list of
 // built files and a version. The dev server serves it with an empty list.
 //
@@ -10,7 +10,7 @@
 
 const SHELL = self.__SHELL__
 const VERSION = self.__VERSION__
-const CACHE = 'hfcp-shell-' + VERSION
+const CACHE = 'homewren-shell-' + VERSION
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -28,7 +28,8 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       for (const key of await caches.keys()) {
-        if (key.startsWith('hfcp-shell-') && key !== CACHE) await caches.delete(key)
+        // hcp-shell-: the name before the app was called Homewren.
+        if (/^(homewren|hcp)-shell-/.test(key) && key !== CACHE) await caches.delete(key)
       }
       await self.clients.claim()
     })(),

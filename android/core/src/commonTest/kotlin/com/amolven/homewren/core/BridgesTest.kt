@@ -5,15 +5,22 @@ import com.amolven.homewren.core.api.BridgeStatus
 import com.amolven.homewren.core.api.Bridges
 import com.amolven.homewren.core.api.BridgedQuery
 import com.amolven.homewren.core.api.Conversation
+import com.amolven.homewren.core.api.Discovery
 import com.amolven.homewren.core.api.Hfcp
 import com.amolven.homewren.core.api.HfcpException
 import com.amolven.homewren.core.api.HfcpNetworkException
 import com.amolven.homewren.core.api.LookupResult
+import com.amolven.homewren.core.api.Networks
 import com.amolven.homewren.core.api.NewBridge
 import com.amolven.homewren.core.api.PortalAdd
 import com.amolven.homewren.core.api.ReachedHost
+import com.amolven.homewren.core.api.Reaching
+import com.amolven.homewren.core.api.User
+import com.amolven.homewren.core.api.memberNetwork
+import com.amolven.homewren.core.api.networks
 import com.amolven.homewren.core.net.ConvLevel
 import com.amolven.homewren.core.state.Addresses
+import com.amolven.homewren.core.state.ChatStore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -271,5 +278,46 @@ class BridgesTest {
             "Their messages will go to Discord through your bridge, labelled with their name.",
             Bridges.relayWarning("Discord"),
         )
+    }
+
+    /** Alice's server bridges Matrix; her group has Bob, who is on Matrix, and Charlie, whose own server is ours here. */
+    @Test
+    fun `someone else's bridged contact in a shared chat has a name and a network, and can't be reached directly`() {
+        val bob = "matrix/bob:matrix.org@home.example"
+        val c = Hfcp.json.decodeFromString(
+            Conversation.serializer(),
+            """{"id":"c_s","type":"group","host":"home.example","federation":"on","tier":"external","members":[
+                {"addr":"alice@home.example","display_name":"Alice","role":"owner","network":"hfcp","trust":"paired"},
+                {"addr":"$bob","display_name":"Bob","network":"matrix","trust":"paired"},
+                {"addr":"loop/dave@home.example","display_name":"","network":"loop"},
+                {"addr":"charlie@other.example","display_name":"Charlie"}]}""",
+        )
+        val store = ChatStore { 0L }
+        store.setIdentity(User(addr = "charlie", displayName = "Charlie"), "d_1", Discovery("0.1", domain = "other.example"))
+        val e = store.mergeConv(c)!!
+        val (_, member, unnamed, me) = e.info.members
+
+        assertEquals("Bob", store.memberName(member))
+        assertEquals("Bob", store.nameIn(e, bob))
+        assertEquals("matrix", e.info.memberNetwork(member))
+        assertEquals("Matrix", Networks.label(e.info.memberNetwork(member)))
+        assertEquals("matrix.org", e.info.networks().single { it.net == "matrix" }.servers.single())
+        assertNull(store.presenceOf(member.addr, member.kind, member.network))
+        // A network this app has never heard of, and no name.
+        assertEquals("dave", store.memberName(unnamed))
+        assertEquals("Loop", Networks.label(e.info.memberNetwork(unnamed)))
+        assertTrue(store.isMe(me.addr))
+
+        // The address keeps the other server's domain, and isn't our own Matrix contact of the same name.
+        assertEquals(bob, Bridges.addrLine(bob, "other.example"))
+        assertTrue(store.same(bob, bob.uppercase()))
+        assertFalse(store.same(bob, "matrix/bob:matrix.org"))
+        assertEquals("bob:matrix.org", Addresses.localpart(bob))
+        assertEquals("matrix%2Fbob%3Amatrix.org%40home.example", Bridges.addrSegment(bob))
+
+        // Never offered as someone to message, call or add: not in people lists, not looked up as a remote address.
+        assertFalse(Bridges.inPeopleLists(bob, "person"))
+        assertFalse(Reaching.looksRemote(bob, "other.example"))
+        assertEquals(emptyList(), store.bridgedPeople("matrix"))
     }
 }

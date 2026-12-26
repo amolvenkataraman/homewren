@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/interaction",
+  "$id": "https://hfcp.example/schemas/0.1/interaction",
   "title": "HFCP interaction and response",
   "description": "SPDX-License-Identifier: MIT. Spec §11.5–11.7. The interaction.new event's data, and the body of POST /interactions/{id}/respond under $defs.response.",
   "type": "object",

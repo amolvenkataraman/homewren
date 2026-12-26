@@ -22,7 +22,7 @@ import okhttp3.TlsVersion
  * signalling included) and images. Each host is checked once per certificate.
  */
 object TlsObserver {
-    private const val TAG = "HfcpTls"
+    private const val TAG = "HomewrenTls"
 
     private val _userCaHosts = MutableStateFlow<Set<String>>(emptySet())
 

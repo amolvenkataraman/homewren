@@ -14,7 +14,7 @@ import org.webrtc.PeerConnection
  * party) is the rule to switch to.
  */
 object IceGuard {
-    private const val TAG = "HfcpIceGuard"
+    private const val TAG = "HomewrenIceGuard"
 
     /** The configuration for a call's PeerConnection: no ICE servers, one bundled transport. */
     fun rtcConfig(): PeerConnection.RTCConfiguration = check(

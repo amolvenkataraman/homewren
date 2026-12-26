@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/body.json",
+  "$id": "https://hfcp.example/schemas/0.1/body.json",
   "title": "HFCP message body",
   "description": "SPDX-License-Identifier: MIT. Offsets count Unicode code points; e is exclusive. No HTML.",
   "type": "object",

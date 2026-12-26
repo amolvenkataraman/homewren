@@ -763,7 +763,7 @@ abstract class ChatBase(protected val sessions: SessionVault, cacheDir: File) : 
 
     /**
      * Battery: the WebSocket pings every 25 s while the app is on screen or a call is ringing or on, and every 3
-     * minutes when only the background service holds it (SyncEngine.Timing). homewren and the proxy keep an idle socket
+     * minutes when only the background service holds it (SyncEngine.Timing). The server and the proxy keep an idle socket
      * open far longer than that.
      */
     protected fun updatePingRate() {

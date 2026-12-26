@@ -4,8 +4,8 @@
 A chat server for a household that's as easy to host as a website: one HTTPS port, one hostname, and no federation needed to start. Your own server is the single source of truth for every message, and phones and laptops are thin windows onto it. Federation is optional and paired: each outside server must be approved, and each account gets its own reach (parental controls). The server also speaks XMPP and Matrix, and through bridges it reaches the big messengers, so one app can talk to everyone while every message lands in your own archive.
 
 It's two things:
-1. **An open protocol (HFCP).** Anyone can implement it, including other servers (an XMPP server, Matrix server, Mattermost or Rocket.Chat could add it as a client API).
-2. **A reference server** (AGPL-3.0, with a commercial licence available) that implements HFCP and also XMPP, Matrix and bridges.
+1. **An open protocol, HFCP** (Household Federated Communication Protocol), defined in its own repository. Anyone can implement it, including other servers (an XMPP server, Matrix server, Mattermost or Rocket.Chat could add it as a client API).
+2. **Homewren**, its reference server and apps (AGPL-3.0, with a commercial licence available). The server implements HFCP and also XMPP, Matrix and bridges.
 
 ## Why
 - **Discord:** messages sit readable on someone else's servers.

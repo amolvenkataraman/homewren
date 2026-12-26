@@ -18,7 +18,7 @@ val releaseSigning = listOf("HOMEWREN_RELEASE_STORE_FILE", "HOMEWREN_RELEASE_STO
 
 // versionCode must rise with every release a phone installs over the last: HOMEWREN_VERSION_CODE (a property or the
 // environment) wins; otherwise the number of commits on HEAD; 1 outside a git checkout.
-val hfcpVersionCode: Int = releaseSetting("HOMEWREN_VERSION_CODE")?.toInt()
+val homewrenVersionCode: Int = releaseSetting("HOMEWREN_VERSION_CODE")?.toInt()
     ?: runCatching {
         providers.exec { commandLine("git", "rev-list", "--count", "HEAD"); isIgnoreExitValue = true }
             .standardOutput.asText.get().trim().toInt()
@@ -28,12 +28,12 @@ android {
     namespace = "com.amolven.homewren"
 
     defaultConfig {
-        // "Chat" is a working name; the app ID stays when it is renamed.
+        // People see the app as "Chat" (strings.xml); the app ID has the project's name and never changes.
         applicationId = "com.amolven.homewren"
         targetSdk = 34
-        versionCode = hfcpVersionCode
+        versionCode = homewrenVersionCode
         versionName = "0.1.0"
-        // Phones only: WebRTC's native library is large. -Phfcp.abi=x86_64 builds for an emulator instead (see
+        // Phones only: WebRTC's native library is large. -Phomewren.abi=x86_64 builds for an emulator instead (see
         // TESTING_ON_PHONE.md); never ship that one.
         ndk { abiFilters += (findProperty("homewren.abi") as String?)?.split(",") ?: listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -54,7 +54,7 @@ android {
     testOptions.unitTests.all { test ->
         val shots = System.getenv("HOMEWREN_SHOTS_DIR")
         if (shots != null) test.systemProperty("homewren.shots.dir", shots) else test.exclude("**/shots/**")
-        test.inputs.property("hfcpShotsDir", System.getenv("HOMEWREN_SHOTS_DIR") ?: "")
+        test.inputs.property("homewrenShotsDir", System.getenv("HOMEWREN_SHOTS_DIR") ?: "")
     }
 
     lint {
@@ -107,7 +107,7 @@ val archiveMapping by tasks.registering(Copy::class) {
     description = "Copies the release build's R8 mapping to build/mappings/<versionCode>.txt."
     from(layout.buildDirectory.file("outputs/mapping/release/mapping.txt"))
     into(layout.buildDirectory.dir("mappings"))
-    rename { "$hfcpVersionCode.txt" }
+    rename { "$homewrenVersionCode.txt" }
 }
 
 tasks.matching { it.name == "assembleRelease" }.configureEach {
@@ -117,10 +117,10 @@ tasks.matching { it.name == "assembleRelease" }.configureEach {
             logger.lifecycle(
                 "Release APK is UNSIGNED (app-release-unsigned.apk): set HOMEWREN_RELEASE_STORE_FILE, HOMEWREN_RELEASE_STORE_PASSWORD, " +
                     "HOMEWREN_RELEASE_KEY_ALIAS and HOMEWREN_RELEASE_KEY_PASSWORD in ~/.gradle/gradle.properties or the environment to " +
-                    "sign it, or sign it with apksigner. versionCode $hfcpVersionCode.",
+                    "sign it, or sign it with apksigner. versionCode $homewrenVersionCode.",
             )
         } else {
-            logger.lifecycle("Release APK signed with ${releaseSigning["HOMEWREN_RELEASE_KEY_ALIAS"]} from ${releaseSigning["HOMEWREN_RELEASE_STORE_FILE"]}. versionCode $hfcpVersionCode.")
+            logger.lifecycle("Release APK signed with ${releaseSigning["HOMEWREN_RELEASE_KEY_ALIAS"]} from ${releaseSigning["HOMEWREN_RELEASE_STORE_FILE"]}. versionCode $homewrenVersionCode.")
         }
     }
 }
@@ -136,7 +136,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.telephoto.coil3)
-    implementation(libs.webrtc.android) // calls: PeerConnection to homewren's own media server (no STUN, no TURN)
+    implementation(libs.webrtc.android) // calls: PeerConnection to the server's own media server (no STUN, no TURN)
 
     testImplementation(kotlin("test"))
     testImplementation(libs.junit)

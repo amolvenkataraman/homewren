@@ -157,7 +157,7 @@ object Reach {
     /** Ends a client made for one address, with the connections it kept. */
     internal fun end(client: OkHttpClient) {
         client.dispatcher.cancelAll()
-        Thread({ client.connectionPool.evictAll() }, "hfcp-drop").start() // closing sockets writes to them
+        Thread({ client.connectionPool.evictAll() }, "homewren-drop").start() // closing sockets writes to them
     }
 
     /** The public name at a local IP address: only where to dial changes; the name and certificate checks don't. */

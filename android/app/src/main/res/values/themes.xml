@@ -2,7 +2,7 @@
 <resources>
     <!-- The call screen is dark in a light phone too: its window (before Compose draws, and behind the system
          bars) is the call's background, so answering over the lock screen never flashes white. -->
-    <style name="Theme.Hfcp.Call" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.Homewren.Call" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/call_bg</item>
         <item name="android:colorBackground">@color/call_bg</item>
         <item name="android:colorAccent">@color/nilaya_accent</item>

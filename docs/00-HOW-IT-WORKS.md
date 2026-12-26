@@ -1,6 +1,6 @@
 # How it all works
 
-A tour of the whole system in one sitting. The exact rules are in [`spec/PROTOCOL-v0.1.md`](../spec/PROTOCOL-v0.1.md); settings and tables are in [`03-ARCHITECTURE.md`](03-ARCHITECTURE.md); the reasons are in [`09-DECISIONS.md`](09-DECISIONS.md).
+A tour of the whole system in one sitting. **Homewren** is the server and its apps, which people see as "Chat". **HFCP** is the protocol they speak, and other servers and apps can speak it too. The exact rules are in [`spec/PROTOCOL-v0.1.md`](../spec/PROTOCOL-v0.1.md); settings and tables are in [`03-ARCHITECTURE.md`](03-ARCHITECTURE.md); the reasons are in [`09-DECISIONS.md`](09-DECISIONS.md).
 
 ## The pieces
 ```
@@ -12,9 +12,9 @@ A tour of the whole system in one sitting. The exact rules are in [`spec/PROTOCO
    other HFCP servers, XMPP servers   built-in Matrix bridge   external bridges
    (off until you turn it on)        (a second homewren process)  (phone numbers, Discord: homewren-bridges repo)
 ```
-- **homewren** is one program. It serves only the API: the web app is separate files on any web server, like webmail beside a mail server.
+- **Homewren** is one program. It serves only the API: the web app is separate files on any web server, like webmail beside a mail server.
 - **The server holds the truth.** Apps keep a copy to show you, and ask what they missed when they reconnect.
-- **Nobody else is in the path.** No Google or Apple push, no STUN or TURN servers, no CDN, no analytics. homewren refuses hosts on [a list](../spec/third-party-hosts.json) or warns about them, and the apps show it as the colour of the lock.
+- **Nobody else is in the path.** No Google or Apple push, no STUN or TURN servers, no CDN, no analytics. Homewren refuses hosts on [a list](../spec/third-party-hosts.json) or warns about them, and the apps show it as the colour of the lock.
 
 ## What happens when you send a message
 1. The app shows it at once and posts it with a random `txn`. If the reply is lost it posts again with the same `txn`, and the server returns the message it already has. Nothing is ever doubled.
@@ -45,32 +45,32 @@ Each conversation shows the worst thing on its path:
 | Amber | A company can see who talks and when (a tunnel, matrix.org) |
 | Red | A company can read or control it (phone carriers, Discord, WhatsApp) |
 
-**Every chat red on the phone ("TLS ends before your server")?** If homewren is behind a reverse proxy, one setting is probably missing. The phone checks that the certificate it got is your proxy's, so tell homewren which one that is: set `HOMEWREN_TLS_PROXY_CERT` to the proxy's certificate file (not its key), in a place homewren can read. homewren's log says at start whether it could.
+**Every chat red on the phone ("TLS ends before your server")?** If Homewren is behind a reverse proxy, one setting is probably missing. The phone checks that the certificate it got is your proxy's, so tell Homewren which one that is: set `HOMEWREN_TLS_PROXY_CERT` to the proxy's certificate file (not its key), in a place Homewren can read. Homewren's log says at start whether it could.
 
 ## Calls
-homewren is the media server too (an SFU: it passes each person's sound and picture to the others). Joining goes over the WebSocket; the media goes straight to UDP 7882 (or TCP 7881), encrypted. Devices must therefore reach one of the addresses in `HOMEWREN_MEDIA_IPS` directly: at home, over your VPN, or through a forwarded port.
+Homewren is the media server too (an SFU: it passes each person's sound and picture to the others). Joining goes over the WebSocket; the media goes straight to UDP 7882 (or TCP 7881), encrypted. Devices must therefore reach one of the addresses in `HOMEWREN_MEDIA_IPS` directly: at home, over your VPN, or through a forwarded port.
 - **Not answered** after 45 seconds is a missed call, and the caller can leave a voicemail.
 - **Recording** happens on the server. Nothing is recorded until every device in the call has shown the notice and played the sound.
 - **Between HFCP servers**, each side's people connect to their own server, and one encrypted link joins the two.
-- **With XMPP apps**, homewren speaks their call protocol (Jingle), one to one.
+- **With XMPP apps**, Homewren speaks their call protocol (Jingle), one to one.
 - **Phone numbers** come through the phone bridge, below.
 
 ## Other servers and networks
 All of this is off until an admin turns it on.
 - **HFCP federation:** the server a conversation was made on is its *host* and numbers its messages. The others keep a copy, send writes to the host and follow its event log. *Paired* servers exchanged an invite and pinned each other's keys. The *open* tier accepts any server that proves its domain.
 - **XMPP:** XMPP apps sign in as your people, and other XMPP servers can be reached ([`13-XMPP.md`](13-XMPP.md)).
-- **Bridges** connect one person's account on another network. Contacts there appear as people, and each chat becomes a conversation. A bridge is a program with its own token that can touch only its own conversations. **Matrix** ships inside homewren and runs as a separate, supervised process with its keys sealed on disk. Matrix encryption ends there, on your server. **Phone numbers** and **Discord** are in the `homewren-bridges` repo, with a guide each.
+- **Bridges** connect one person's account on another network. Contacts there appear as people, and each chat becomes a conversation. A bridge is a program with its own token that can touch only its own conversations. **Matrix** ships inside Homewren and runs as a separate, supervised process with its keys sealed on disk. Matrix encryption ends there, on your server. **Phone numbers** and **Discord** are in the `homewren-bridges` repo, with a guide each.
 - **Bots** are accounts run by programs. By default they read only messages that mention them, replies to them, and their commands (`/`).
 
 ## Without the internet
-Phones also know the server's home addresses. They learn them, and the key of homewren's own certificate, while signed in, so they switch over by themselves when the public address fails: [`12-LOCAL-ACCESS.md`](12-LOCAL-ACCESS.md).
+Phones also know the server's home addresses. They learn them, and the key of Homewren's own certificate, while signed in, so they switch over by themselves when the public address fails: [`12-LOCAL-ACCESS.md`](12-LOCAL-ACCESS.md).
 
 ## Running it
 - **Start:** [`README.md`](../README.md). **All settings:** [`03-ARCHITECTURE.md`](03-ARCHITECTURE.md).
-- **Ports:** the HTTPS port (through your proxy), and UDP 7882 with TCP 7881 for calls straight to homewren. Federation uses the HTTPS port. XMPP needs 5222, 5223 and 5269 if you turn it on.
+- **Ports:** the HTTPS port (through your proxy), and UDP 7882 with TCP 7881 for calls straight to Homewren. Federation uses the HTTPS port. XMPP needs 5222, 5223 and 5269 if you turn it on.
 - **Back up the database and `HOMEWREN_DATA_DIR` together.** The folder holds uploads and recordings, and also `bridges.key` and `component.key`. Without `bridges.key` everyone must log in to Matrix again; without `component.key` XMPP gateways need new secrets. Keep it off `/tmp`.
-- **Restoring:** put both back, then start homewren. It notices a restored `pg_dump` by itself, so phones and paired servers that were ahead of the backup catch up instead of silently missing messages. After a disk snapshot or a copied Postgres folder it can't tell: run `homewren new-history` once before starting it.
-- **Updating:** replace the binary and restart. Database changes are applied at start, and an older binary refuses a newer database, so back up first.
+- **Restoring:** put both back, then start Homewren. It notices a restored `pg_dump` by itself, so phones and paired servers that were ahead of the backup catch up instead of silently missing messages. After a disk snapshot or a copied Postgres folder it can't tell: run `homewren new-history` once before starting it.
+- **Updating:** replace the binary and restart. Database changes are applied at start, and an older binary refuses a newer database, so back up first. Coming from the version called `hcpd`, there is more to do: [Upgrading from before the new names](03-ARCHITECTURE.md#upgrading-from-before-the-new-names).
 
 ## Where to look in the code
 | Question | Place |

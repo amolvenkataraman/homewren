@@ -282,6 +282,7 @@ test('people on other HFCP servers: only what their server reported; XMPP contac
   assert.equal(presenceOf(m, { addr: 'bob@b.example', network: 'xmpp' }, ME, D), null)
   assert.equal(presenceOf(m, { addr: 'xmpp:bob@b.example' }, ME, D), null)
   assert.equal(presenceOf(m, { addr: 'erin@b.example', network: 'hfcp' }, ME, D), null)
+  assert.equal(presenceOf(m, { addr: 'matrix/bob:matrix.org@b.example', network: 'matrix' }, ME, D), null)
   const off = applyPresenceEvent(m, { addr: 'bob@b.example', state: 'offline' }, ME, D)
   assert.equal(presenceOf(off, { addr: 'bob@b.example', network: 'hfcp' }, ME, D), null)
 })

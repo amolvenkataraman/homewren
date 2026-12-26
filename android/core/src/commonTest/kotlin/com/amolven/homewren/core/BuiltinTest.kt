@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
 
 /** Built-in bridges (spec §10.10): the server's answers, the states in words, the forms' checks, the admin's limits. */
 class BuiltinTest {
-    private fun bridge(state: String, device: String? = "HOMEWRENEV1", note: String? = null, approval: Boolean = false, disabled: Boolean = false, verified: Boolean = false) =
+    private fun bridge(state: String, device: String? = "HFCPDEV1", note: String? = null, approval: Boolean = false, disabled: Boolean = false, verified: Boolean = false) =
         Bridge(
             id = "b_mx", net = "matrix", name = "Matrix", user = "*matrix/alice", federated = true, needsApproval = approval, disabled = disabled,
             builtin = BuiltinInfo("matrix", "@alice:example.org", "https://matrix.example.org", device, state, note, verified),
@@ -73,7 +73,7 @@ class BuiltinTest {
         assertNull(a.bridge.builtin!!.device)
         assertEquals("pending", Builtin.state(a.bridge))
         assertFalse(Builtin.loggedIn(a.bridge))
-        assertEquals("matrix.org is a company HFCP refuses, so an admin has to approve this bridge before it works.", Builtin.approvalLine(a.bridge))
+        assertEquals("matrix.org is a company Chat refuses, so an admin has to approve this bridge before it works.", Builtin.approvalLine(a.bridge))
         val w = Hfcp.json.decodeFromString(BuiltinAnswer.serializer(), """{"bridge":{"id":"b_1","net":"matrix"},"warning":"Logged in, but unverified."}""")
         assertEquals("Logged in, but unverified.", w.warning)
     }
@@ -200,7 +200,7 @@ class BuiltinTest {
             reaches = listOf(ReachedHost("matrix.org", "platforms", "refuse", "middleman"), ReachedHost("matrix-client.matrix.org", "platforms", "refuse", "middleman")),
         )
         assertEquals(
-            "matrix.org, matrix-client.matrix.org are companies HFCP refuses, so an admin has to approve this bridge before it works.",
+            "matrix.org, matrix-client.matrix.org are companies Chat refuses, so an admin has to approve this bridge before it works.",
             Builtin.approvalLine(b),
         )
     }

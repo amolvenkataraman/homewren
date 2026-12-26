@@ -1,11 +1,12 @@
 # Chat for Android
 
-The Android app for HFCP servers (working name "Chat", package `com.amolven.homewren`). Kotlin Multiplatform and Compose
-(Multiplatform), in the look of the Nilaya apps. No Google services, no SMS, no push through Google: it is sideloaded
-and keeps its own connection to your server, and it talks to nobody else (see "No third party" below). It runs on
-de-Googled phones (GrapheneOS, /e/OS, LineageOS without gapps).
+Homewren's Android app, for any HFCP server. On the phone it is called just "Chat"; its application ID and package are
+`com.amolven.homewren`. Kotlin Multiplatform and Compose (Multiplatform), in the look of the Nilaya apps. No Google
+services, no SMS, no push through Google: it is sideloaded and keeps its own connection to your server, and it talks
+to nobody else (see "No third party" below). It runs on de-Googled phones (GrapheneOS, /e/OS, LineageOS without
+gapps).
 
-Texts and calls. Calls go through the HFCP server itself (homewren is its own media server), with the plain WebRTC library
+Texts and calls. Calls go through the server itself (Homewren is its own media server), with the plain WebRTC library
 (`io.github.webrtc-sdk:android`, BSD-3, no dependencies) and nothing else in between.
 
 ## Build
@@ -85,13 +86,23 @@ debugging) with
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`-r` keeps the sign-in and cache across updates. Phone checks are in [TESTING_ON_PHONE.md](TESTING_ON_PHONE.md),
+`-r` keeps the sign-in and cache across updates.
+
+**With the old app (`com.amolven.hcp`) on the phone:** to Android this is another app. It installs next to the old
+one, both are called "Chat", and nothing moves over: sign in again, and give it notifications, the microphone,
+background use and full-screen calls again. The choice of background delivery, and texts that were still waiting to be
+sent, stay in the old app. Chats are on the server, so they are all there after signing in. The old app uses the
+protocol's old names, so it can't sign in to a server that speaks HFCP, and it gets no more updates: sign out in it,
+uninstall it, and remove its entry from your devices if it is still listed. Pairing codes made before the rename
+(`hcppair1:`) don't open in this app; make a new one.
+
+Phone checks are in [TESTING_ON_PHONE.md](TESTING_ON_PHONE.md),
 with four ways to reach a test server, self-hosted first: the same Wi-Fi (LAN test mode), your own WireGuard, a
 public domain with a reverse proxy and a public-CA certificate, or Tailscale/Cloudflare Tunnel (works, but the
-provider is in the path and the app shows a warning). Calls need the phone to reach homewren's media ports directly (UDP
+provider is in the path and the app shows a warning). Calls need the phone to reach the server's media ports directly (UDP
 7882, or ICE over TCP 7881, at the addresses in `HOMEWREN_MEDIA_IPS`): there is no STUN or TURN.
 
-Core tests against a real server: start homewren in test mode on 127.0.0.1:8090 (see the top-level README) and run
+Core tests against a real server: start Homewren in test mode on 127.0.0.1:8090 (see the top-level README) and run
 `HOMEWREN_TEST_SERVER=http://127.0.0.1:8090 ./gradlew :core:testDebugUnitTest` (with `HOMEWREN_TEST_ADMIN=name:password` also
 cards, a child's account and limits); without the variable the live test is
 skipped.
@@ -199,7 +210,7 @@ reporting, no remote fonts or CDNs, no region or cloud lookups, no link previews
   goes to the same server's media ports over WebRTC (DTLS-SRTP), not through these HTTP clients. Two checks consult it: a Ktor plugin in core (every
   API request and the WebSocket, on any engine), and an OkHttp interceptor in the app (`session/Http.kt`) on the one
   shared client that the API, the WebSocket (calls' signalling included) and Coil's image loading all use. A refused request fails before
-  any DNS lookup or connection and is logged (tag `HfcpAllowlist`, scheme, host and port only). Neither client
+  any DNS lookup or connection and is logged (tag `HomewrenAllowlist`, scheme, host and port only). Neither client
   follows redirects, so nothing connects to a URL the checks didn't see.
 - **The third-party list** (spec §5.4, `core/.../net/ThirdParty.kt`). The build copies `../spec/third-party-hosts.json`
   into core's resources (`hfcp/third-party-hosts.json`), so the app ships the spec's list and can't drift from it; the
@@ -273,9 +284,9 @@ into a release build. `./gradlew :app:assembleRelease` makes an unsigned APK, to
 `app-release.apk` itself:
 
 ```
-HOMEWREN_RELEASE_STORE_FILE=/path/to/hfcp-release.jks
+HOMEWREN_RELEASE_STORE_FILE=/path/to/homewren-release.jks
 HOMEWREN_RELEASE_STORE_PASSWORD=…
-HOMEWREN_RELEASE_KEY_ALIAS=hfcp
+HOMEWREN_RELEASE_KEY_ALIAS=homewren
 HOMEWREN_RELEASE_KEY_PASSWORD=…
 ```
 

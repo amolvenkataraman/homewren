@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://homewren.example/schemas/0.1/conversation.json",
+  "$id": "https://hfcp.example/schemas/0.1/conversation.json",
   "title": "HFCP Conversation",
   "description": "SPDX-License-Identifier: MIT",
   "type": "object",
@@ -80,7 +80,7 @@
         "properties": {
           "addr": {
             "type": "string",
-            "pattern": "^[a-z0-9._-]{1,64}(@[^@\\s]+)?$"
+            "pattern": "^([a-z0-9._-]{1,64}(@[^@\\s]+)?|\\*?[a-z0-9-]{1,32}/[^@\\s]+(@[^@\\s]+)?|xmpp:\\S+)$"
           },
           "display_name": {
             "type": "string"
@@ -100,6 +100,16 @@
               "person",
               "bot",
               "bridged"
+            ]
+          },
+          "network": {
+            "type": "string",
+            "description": "On a member from another server: hfcp, xmpp, or a bridge's network code (spec §6.2)."
+          },
+          "trust": {
+            "enum": [
+              "paired",
+              "open"
             ]
           },
           "bridged": {

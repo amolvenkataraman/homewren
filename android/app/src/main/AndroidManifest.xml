@@ -42,7 +42,7 @@
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
 
     <application
-        android:name=".HfcpApplication"
+        android:name=".HomewrenApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
@@ -81,7 +81,7 @@
              it doesn't bring the chat list along. -->
         <activity
             android:name=".calls.CallActivity"
-            android:theme="@style/Theme.Hfcp.Call"
+            android:theme="@style/Theme.Homewren.Call"
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleTask"

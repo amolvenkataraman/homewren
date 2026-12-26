@@ -1,7 +1,7 @@
 {
-  "name": "HFCP Chat",
+  "name": "Chat",
   "short_name": "Chat",
-  "description": "Web client for an HFCP household chat server",
+  "description": "Chat and calls on your own server",
   "id": "./",
   "start_url": "./",
   "scope": "./",

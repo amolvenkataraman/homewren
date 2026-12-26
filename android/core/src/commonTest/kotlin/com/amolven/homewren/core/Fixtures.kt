@@ -14,7 +14,7 @@ import com.amolven.homewren.core.state.StoreEffects
 import kotlinx.serialization.Serializable
 
 /**
- * A session recorded from a real homewren (android/core/src/androidUnitTest/resources/recorded-session.json, made by driving the
+ * A session recorded from a real server (android/core/src/androidUnitTest/resources/recorded-session.json, made by driving the
  * dev server's API as three users): Asha's `/sync` snapshot after one message in a direct chat with Bob, then every
  * event Asha's stream got while: Asha sent "Bring bread" (txn t-second, from this device); Bob replied, replied to
  * it, reacted 👍, edited his reply and deleted the second; Asha made the group "Family" with Bob; Bob added Carol;

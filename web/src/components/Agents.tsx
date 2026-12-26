@@ -581,7 +581,7 @@ function Bots() {
   const approve = (b: Bot) =>
     run(b, async () => {
       const on = !b.allow_refused
-      if (on && !(await confirmAction({ title: `Approve ${b.display_name}?`, body: 'It sends what it reads to a company HFCP refuses. Every conversation it joins turns red, and everyone there is told.', action: 'Approve', danger: true })))
+      if (on && !(await confirmAction({ title: `Approve ${b.display_name}?`, body: 'It sends what it reads to a company this server refuses. Every conversation it joins turns red, and everyone there is told.', action: 'Approve', danger: true })))
         return
       if (!on && !(await confirmAction({ title: `Withdraw approval for ${b.display_name}?`, body: 'It leaves every conversation it is in.', action: 'Withdraw', danger: true }))) return
       const out = await api<Bot>('PATCH', `/admin/bots/${enc(b.addr)}`, { body: { allow_refused: on } })
