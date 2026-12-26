@@ -32,6 +32,30 @@ func TestKnownMatchesSource(t *testing.T) {
 	}
 }
 
+// A setting under its old name stops the start and names the new one;
+// another program's variable, or an empty one, doesn't.
+func TestOldEnv(t *testing.T) {
+	t.Setenv("HCP_CLIENT_ID", "another program's")
+	t.Setenv("HCP_DOMAIN", "")
+	if err := OldEnv(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HCP_TLS_CERT", "cert.pem")
+	t.Setenv("HCP_GROUP_LIMIT", "5")
+	err := OldEnv()
+	if err == nil {
+		t.Fatal("started with old settings")
+	}
+	for _, want := range []string{"HCP_TLS_CERT is now HOMEWREN_TLS_CERT", "HCP_GROUP_LIMIT is now HOMEWREN_GROUP_LIMIT"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q doesn't say %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "CLIENT_ID") || strings.Contains(err.Error(), "HCP_DOMAIN") {
+		t.Errorf("names variables that aren't in the way: %v", err)
+	}
+}
+
 func TestUnknownEnv(t *testing.T) {
 	t.Setenv("HOMEWREN_ALLOW_REGISTRATION", "true")
 	t.Setenv("HOMEWREN_ALLOW_REGISTER", "false")

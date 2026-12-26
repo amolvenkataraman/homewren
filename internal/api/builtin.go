@@ -46,7 +46,7 @@ type builtinNet struct {
 // builtinNets are the built-in networks. Every other bridge is external.
 var builtinNets = []builtinNet{{
 	Net: "matrix", Name: "Matrix", Federated: true,
-	About: "Your own Matrix account, run by this server: its rooms and direct chats appear in HFCP, end-to-end encrypted rooms included.",
+	About: "Your own Matrix account, run by this server: its rooms and direct chats appear in the app, end-to-end encrypted rooms included.",
 }}
 
 func builtinByNet(net string) *builtinNet {

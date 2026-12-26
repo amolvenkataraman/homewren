@@ -479,7 +479,7 @@ func TestRE7MigrationKeys(t *testing.T) {
 	}
 	for _, q := range []string{
 		`INSERT INTO users (id, localpart, display_name, password_hash, domain, network, trust) VALUES ('u_x', 'bob@x.test', 'Bob', '', 'x.test', 'xmpp', 'open')`,
-		`INSERT INTO users (id, localpart, display_name, password_hash, domain, network, trust) VALUES ('u_h', 'bob@h.test', 'Bob', '', 'h.test', 'hfcp', 'open')`,
+		`INSERT INTO users (id, localpart, display_name, password_hash, domain, network, trust) VALUES ('u_h', 'bob@h.test', 'Bob', '', 'h.test', 'hcp', 'open')`,
 		`INSERT INTO users (id, localpart, display_name, password_hash) VALUES ('u_a', 'alice', 'Alice', '')`,
 		`INSERT INTO events (seq, user_id, type, data) VALUES (1, 'u_a', 'member.added', '{"addr":"bob@x.test","by":"alice"}'),
 			(2, 'u_a', 'member.added', '{"addr":"bob@h.test","by":"bob@x.test"}')`,

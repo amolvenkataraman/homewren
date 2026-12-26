@@ -252,7 +252,7 @@ func (s *Server) callFromRemote(ctx context.Context, el, m *Element, lu store.Us
 
 // callInfo is disco#info of the resource calls come from and go to.
 func callInfo() *Element {
-	return features(E(nsDiscoI, "query").Add(identity("client", "pc", "HFCP")), nsDiscoI, nsJingle, nsJMI, nsJICE, nsJRTP,
+	return features(E(nsDiscoI, "query").Add(identity("client", "pc", "Homewren")), nsDiscoI, nsJingle, nsJMI, nsJICE, nsJRTP,
 		"urn:xmpp:jingle:apps:rtp:audio", "urn:xmpp:jingle:apps:rtp:video", nsJDTLS, nsJExt, nsJFB, "urn:ietf:rfc:5888", "urn:ietf:rfc:5576")
 }
 

@@ -1,4 +1,4 @@
-// HFCP patch (HOMEWREN-PATCHES.md 4). Not part of upstream mautrix-go.
+// homewren patch (HOMEWREN-PATCHES.md 4). Not part of upstream mautrix-go.
 
 package mautrix
 

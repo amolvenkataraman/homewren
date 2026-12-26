@@ -78,11 +78,11 @@ type Link struct {
 	ConvID   string   `json:"conv_id"`
 	MsgID    string   `json:"msg_id"`
 	N        int64    `json:"n,omitempty"`
-	Sender   string   `json:"sender"`          // Matrix user ID
-	Label    string   `json:"label,omitempty"` // the household member's name, for a message relayed labelled (§10.6)
-	Extra    []string `json:"extra,omitempty"` // more events of the same message (further files)
-	Edits    []string `json:"edits,omitempty"` // m.replace events
-	FromHFCP bool     `json:"from_hfcp,omitempty"`
+	Sender   string   `json:"sender"`             // Matrix user ID
+	Label    string   `json:"label,omitempty"`    // the household member's name, for a message relayed labelled (§10.6)
+	Extra    []string `json:"extra,omitempty"`    // more events of the same message (further files)
+	Edits    []string `json:"edits,omitempty"`    // m.replace events
+	FromHFCP bool     `json:"from_hcp,omitempty"` // the name in the standalone gateway's state file
 }
 
 // Reaction ties an HFCP reaction to its m.reaction event.
@@ -609,7 +609,7 @@ func (s *Store) Seen(ctx context.Context, ev string) (bool, error) {
 
 // --- links ---
 
-const linkCols = `event_id, room_id, conv_id, msg_id, n, sender, label, extra, edits, from_hfcp`
+const linkCols = `event_id, room_id, conv_id, msg_id, n, sender, label, extra, edits, from_hcp`
 
 func scanLink(row interface{ Scan(...any) error }) (*Link, error) {
 	l := &Link{}

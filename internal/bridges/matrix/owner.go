@@ -54,7 +54,7 @@ func (g *Gateway) open(ctx context.Context, openID, target string) (conv, code, 
 		return "", "bad_request", err.Error()
 	}
 	if kind != mxid.TargetUser {
-		return "", "bridge.not_allowed", "Opening Matrix rooms from HFCP isn't supported yet. Ask someone in " + ident +
+		return "", "bridge.not_allowed", "Opening Matrix rooms from the app isn't supported yet. Ask someone in " + ident +
 			" to invite your Matrix account, or type a person's Matrix ID, such as bob:matrix.org."
 	}
 	a := g.ownerAcct()
@@ -194,7 +194,7 @@ func (g *Gateway) tellOwner(ctx context.Context, text string) error {
 const helpText = `Commands:
 • status: what the bridge is logged in as
 
-To log in, log out or change the Matrix account, use Settings › Bridges in the HFCP app: never type a password here.
+To log in, log out or change the Matrix account, use Settings › Bridges in the app: never type a password here.
 
 To chat with someone on Matrix, type matrix/ and their Matrix ID in New chat, such as matrix/bob:matrix.org. Other people you add to your Matrix group chats are sent through your account, with their name in front.`
 
@@ -209,7 +209,7 @@ func (g *Gateway) command(ctx context.Context, text string) string {
 	case "status":
 		return g.statusText()
 	case "login", "logout":
-		return "Logging in and out is in Settings › Bridges in the HFCP app, so no password is ever sent as a message. If you typed a password here, delete that message now."
+		return "Logging in and out is in Settings › Bridges in the app, so no password is ever sent as a message. If you typed a password here, delete that message now."
 	}
 	return "I don't know “" + word + "”. Send help for the commands."
 }

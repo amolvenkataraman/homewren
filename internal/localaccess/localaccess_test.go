@@ -259,7 +259,7 @@ func TestVPNCompanies(t *testing.T) {
 
 func TestParseOrigin(t *testing.T) {
 	for in, want := range map[string]string{
-		"192.168.1.10": "https://192.168.1.10:8443", "HFCP.lan": "https://homewren.lan:8443", "https://homewren.lan": "https://homewren.lan:8443",
+		"192.168.1.10": "https://192.168.1.10:8443", "HOMEWREN.lan": "https://homewren.lan:8443", "https://homewren.lan": "https://homewren.lan:8443",
 		"homewren.lan:443": "https://homewren.lan", "fd00::5": "https://[fd00::5]:8443", "[fd00::5]:9": "https://[fd00::5]:9",
 		"http://homewren.lan": "", "https://a@homewren.lan": "", "https://homewren.lan/x": "", "": "",
 	} {

@@ -26,9 +26,9 @@ can shorten them. Their values are unchanged.
 
 mautrix starts goroutines of its own for key sharing, key requests and
 decryption. A panic in one would end homewren's bridge worker, which serves every
-account. `hfcp_recover.go` (new) adds `RecoverPanic`, deferred at the start of
+account. `homewren_recover.go` (new) adds `RecoverPanic`, deferred at the start of
 those goroutines in `crypto/sharing.go`, `crypto/decryptolm.go`,
 `crypto/keysharing.go`, `crypto/machine.go` and
-`crypto/cryptohelper/cryptohelper.go` (each marked "HFCP patch 4"), and
+`crypto/cryptohelper/cryptohelper.go` (each marked "homewren patch 4"), and
 `OnPanic`, which homewren sets to log it. When updating, look for new `go`
 statements.

@@ -160,6 +160,20 @@ var cryptoShared = []string{"crypto_device", "crypto_tracked_user", "crypto_cros
 // movedSuffix is added to a moved gateway's state file.
 const movedSuffix = ".moved-to-homewren"
 
+// movedFile is where a moved gateway's state file is: earlier releases used
+// another ending.
+func movedFile(path string) string {
+	if old := path + ".moved-to-hcpd"; fileExists(old) {
+		return old
+	}
+	return path + movedSuffix
+}
+
+func fileExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
 const movedNote = `This Matrix gateway was moved into homewren's built-in Matrix bridge, so it must
 not run any more: its Matrix device now belongs to homewren, and running both
 would break its encrypted chats. (This note is deliberately not a state file,
@@ -182,8 +196,8 @@ func isMovedNote(raw []byte) bool {
 // without a file, or with a state file the gateway could start from, after
 // the rename: the lock is held.
 func moveAside(path string) error {
-	if _, err := os.Lstat(path + movedSuffix); err == nil {
-		return fmt.Errorf("%s exists already: an earlier import was interrupted or not undone; move it away first", path+movedSuffix)
+	if old := movedFile(path); fileExists(old) {
+		return fmt.Errorf("%s exists already: an earlier import was interrupted or not undone; move it away first", old)
 	}
 	if err := os.Rename(path, path+movedSuffix); err != nil {
 		return err
@@ -197,7 +211,7 @@ func moveAside(path string) error {
 
 // moveBack undoes moveAside.
 func moveBack(path string) error {
-	err := os.Rename(path+movedSuffix, path)
+	err := os.Rename(movedFile(path), path)
 	syncDir(path)
 	return err
 }
@@ -250,7 +264,7 @@ func Import(ctx context.Context, src ImportSource, dst *DB, bridgeID, owner stri
 		return nil, err
 	}
 	if isMovedNote(raw) {
-		return nil, fmt.Errorf("this gateway was moved already (its state is in %s). To import it again, undo the first import (-undo)", src.StateFile+movedSuffix)
+		return nil, fmt.Errorf("this gateway was moved already (its state is in %s). To import it again, undo the first import (-undo)", movedFile(src.StateFile))
 	}
 	var ls legacyState
 	if err := json.Unmarshal(raw, &ls); err != nil {
@@ -463,7 +477,8 @@ func Undo(ctx context.Context, stateFile string, dst *DB, bridgeID string, forge
 	if err != nil {
 		return err
 	}
-	if _, serr := os.Stat(stateFile + movedSuffix); serr != nil || !isMovedNote(raw) {
+	moved := movedFile(stateFile)
+	if !fileExists(moved) || !isMovedNote(raw) {
 		return fmt.Errorf("%s isn't a moved gateway's: there is nothing to undo here", stateFile)
 	}
 	tx, err := dst.Main.BeginTx(ctx, nil)
@@ -498,7 +513,7 @@ func Undo(ctx context.Context, stateFile string, dst *DB, bridgeID string, forge
 		return fmt.Errorf("undoing the import failed; run it again: %w", err)
 	}
 	if err := moveBack(stateFile); err != nil {
-		return fmt.Errorf("the import is undone, but the gateway's state file couldn't be put back: rename %s to %s yourself: %w", stateFile+movedSuffix, stateFile, err)
+		return fmt.Errorf("the import is undone, but the gateway's state file couldn't be put back: rename %s to %s yourself: %w", moved, stateFile, err)
 	}
 	return nil
 }

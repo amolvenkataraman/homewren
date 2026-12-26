@@ -3,6 +3,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -26,9 +27,28 @@ var Known = []string{
 	// Read only to refuse them with a helpful message (calls no longer use LiveKit).
 	"HOMEWREN_LIVEKIT_API_KEY", "HOMEWREN_LIVEKIT_API_SECRET", "HOMEWREN_LIVEKIT_API_URL", "HOMEWREN_LIVEKIT_URL",
 	// homewren bridge matrix (an external run of the built-in Matrix bridge): its token.
-	"HOMEWREN_BRIDGE_TOKEN",
+	"HOMEWREN_BRIDGE_TOKEN", "HOMEWREN_BRIDGE_WORKER",
 	// homewren bridge-import matrix: the external gateway's crypto database URL.
 	"HOMEWREN_IMPORT_CRYPTO_DB",
+}
+
+// OldEnv refuses to go on while a setting still has the name it had before
+// this server was called Homewren (HCP_TLS_CERT): ignored, it would leave the
+// server without its certificate or its limits. Other programs' HCP_*
+// variables are none of ours.
+func OldEnv() error {
+	var old []string
+	for _, k := range Known {
+		was := "HCP_" + strings.TrimPrefix(k, "HOMEWREN_")
+		if os.Getenv(was) != "" {
+			old = append(old, was+" is now "+k)
+		}
+	}
+	if len(old) == 0 {
+		return nil
+	}
+	sort.Strings(old)
+	return fmt.Errorf("settings have new names; rename them and start again:\n  %s", strings.Join(old, "\n  "))
 }
 
 // UnknownEnv returns the HOMEWREN_* variables in the environment that homewren

@@ -56,7 +56,7 @@ func (mach *OlmMachine) RequestRoomKey(ctx context.Context, toUser id.UserID, to
 
 	resChan := make(chan bool, 1)
 	go func() {
-		defer mautrix.RecoverPanic("room key request") // HFCP patch 4
+		defer mautrix.RecoverPanic("room key request") // homewren patch 4
 		select {
 		case <-keyResponseReceived:
 			// key request successful

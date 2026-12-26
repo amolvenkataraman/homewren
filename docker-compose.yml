@@ -13,19 +13,21 @@ services:
   db:
     image: docker.io/library/postgres:16
     environment:
-      POSTGRES_USER: hfcp
-      POSTGRES_PASSWORD: hfcp
-      POSTGRES_DB: hfcp
+      # Postgres reads these only when it makes a new volume. An existing one keeps its
+      # own user and database: put those in homewren's DATABASE_URL below.
+      POSTGRES_USER: homewren
+      POSTGRES_PASSWORD: homewren
+      POSTGRES_DB: homewren
       PGDATA: /pgdata/16
     volumes:
       - pgdata:/pgdata
     ports:
       - "127.0.0.1:5432:5432"   # for local development and tests
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U hfcp"]
+      test: ["CMD-SHELL", "pg_isready -U homewren"]
       interval: 2s
       retries: 30
-    networks: [hfcp]
+    networks: [homewren]
 
   homewren:
     build: .
@@ -52,7 +54,7 @@ services:
     ports:
       - "7882:7882/udp"    # call media (HOMEWREN_MEDIA_UDP)
       - "7881:7881/tcp"    # call media over TCP, when UDP is blocked (HOMEWREN_MEDIA_TCP)
-    networks: [hfcp]
+    networks: [homewren]
 
   proxy:
     image: docker.io/library/caddy:2
@@ -64,10 +66,10 @@ services:
       - caddydata:/data
     ports:
       - "8443:8443"
-    networks: [hfcp]
+    networks: [homewren]
 
 networks:
-  hfcp:
+  homewren:
     ipam:
       config:
         - subnet: 172.28.0.0/24

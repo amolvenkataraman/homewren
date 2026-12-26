@@ -135,9 +135,11 @@ func componentKey(path string) ([]byte, error) {
 // componentSecret derives a component's secret from the key and its nonce.
 func componentSecret(key []byte, bridgeID string, nonce []byte) string {
 	m := hmac.New(sha256.New, key)
-	m.Write([]byte("hfcp-component-v1\x00" + bridgeID + "\x00"))
+	// The old spelling stays, here and in the prefix: gateways have this secret
+	// in their own settings, and another label would derive another one.
+	m.Write([]byte("hcp-component-v1\x00" + bridgeID + "\x00"))
 	m.Write(nonce)
-	return "hfcp_component_" + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+	return "hcp_component_" + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
 func secretHash(secret string) []byte {

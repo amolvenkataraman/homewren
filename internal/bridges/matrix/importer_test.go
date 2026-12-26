@@ -317,7 +317,7 @@ func TestLegacyStateDecodes(t *testing.T) {
 	const state = `{"cursor":199,"started":true,"bridge_device":"d_1",
 	 "accounts":{"alice":{"addr":"alice","user_id":"@alice:home.example","device_id":"DEV","homeserver":"https://home.example","token":"x","next_batch":"s1","created":1}},
 	 "portals":{"!r:home.example":{"room_id":"!r:home.example","conv_id":"c_1","owner":"alice","direct":true,"encrypted":true,"servers":["home.example"],"reported_encrypted":true,"members":{"alice":true,"matrix/charlie:home.example":true},"created":5}},
-	 "links":{"$e":{"event_id":"$e","room_id":"!r:home.example","conv_id":"c_1","msg_id":"m_1","n":3,"sender":"@charlie:home.example","extra":["$f"],"from_hfcp":true}},
+	 "links":{"$e":{"event_id":"$e","room_id":"!r:home.example","conv_id":"c_1","msg_id":"m_1","n":3,"sender":"@charlie:home.example","extra":["$f"],"from_hcp":true}},
 	 "reactions":{"$x":{"event_id":"$x","room_id":"!r:home.example","msg_id":"m_1","key":"👍","addr":"alice","sender":"@alice:home.example"}},
 	 "ghosts":{"@charlie:home.example":{"user_id":"@charlie:home.example","username":"matrix/charlie:home.example","display_name":"Charlie"}},
 	 "handled":{"$e":1,"cmd:$c":2},"echoes":{"k":1}}`

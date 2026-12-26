@@ -15,7 +15,7 @@ import (
 	"homewren/internal/store"
 )
 
-// Calls between two servers (spec §12.11): two whole homewrens with their own
+// Calls between two servers (spec §12.11): two whole servers with their own
 // databases and media servers, and real media between Pion clients that each
 // talk only to their own.
 

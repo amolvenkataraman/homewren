@@ -146,7 +146,7 @@ type account struct {
 // New makes a Gateway over a bridge's store. Call Hello, then Start.
 func New(cfg Config, h *hfcp.Client, st *Store) *Gateway {
 	if cfg.DeviceName == "" {
-		cfg.DeviceName = "HFCP (built in)"
+		cfg.DeviceName = "Homewren (built in)"
 	}
 	if cfg.SyncTimeout == 0 {
 		cfg.SyncTimeout = 30 * time.Second

@@ -44,7 +44,11 @@ import (
 
 func main() {
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") { // bridge subcommands (bridges.go)
-		if err := subcommand(os.Args[1], os.Args[2:]); err != nil {
+		err := config.OldEnv()
+		if err == nil {
+			err = subcommand(os.Args[1], os.Args[2:])
+		}
+		if err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -65,6 +69,9 @@ func run() error {
 	if *showVersion {
 		fmt.Println("homewren", api.Version)
 		return nil
+	}
+	if err := config.OldEnv(); err != nil {
+		return err
 	}
 	warnUnknownEnv()
 	// -create-admin serves nothing, so it needs no TLS settings.

@@ -11,14 +11,14 @@ The `bridge-*` scenarios (`bridges.go`) run the Discord bridge and the Matrix ga
 
 The tool registers the household (alice, bob, charlie…), creates each owner's bridges with `POST /me/bridges`, and starts the bridges itself, pinned with `taskset` and `GOMAXPROCS=1`, so it can measure them and kill -9 them. Each message carries `t=<unix ns> k=<id>`: latency runs from asking the fake network to send until the other end has it, and `k` is how lost or duplicated messages are counted.
 
-Build everything into one directory, add a certificate, and run `bridges.sh`. Each run gets a fresh throwaway database (`hfcp_ltb`, plus `hfcp_ltb_mx_<owner>` for the gateways' crypto stores) and drops it afterwards:
+Build everything into one directory, add a certificate, and run `bridges.sh`. Each run gets a fresh throwaway database (`homewren_ltb`, plus `homewren_ltb_mx_<owner>` for the gateways' crypto stores) and drops it afterwards:
 
 ```
 BUILD=/tmp/ltb; mkdir -p $BUILD
 go build -o $BUILD/homewren ./cmd/homewren && go build -o $BUILD/loadtest ./tools/loadtest
 (cd ../homewren-bridges/discord && go build -o $BUILD/homewren-discord ./cmd/homewren-discord && go build -o $BUILD/fakediscord ./cmd/fakediscord)
 (cd ../homewren-bridges/matrix && CGO_ENABLED=0 go build -tags goolm -o $BUILD/hcp-matrix ./cmd/hcp-matrix && CGO_ENABLED=0 go build -tags goolm -o $BUILD/fakehs ./fakehs)
-(cd $BUILD && ../path/to/hfcp/tools/dev-cert.sh)
+(cd $BUILD && ../path/to/homewren/tools/dev-cert.sh)
 
 # <tag> <homewren cpu> <bridge cpus> <loadtest flags>
 BUILD=$BUILD tools/loadtest/bridges.sh in-shared 2 2 -only bridge-inout -nets discord,matrix -rate 50 -dur 15s

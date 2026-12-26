@@ -179,6 +179,11 @@ func (g *Gateway) notLoggedIn() string {
 	return "Not sent to Matrix: the Matrix bridge isn't logged in. " + g.Owner() + " can log it in in Settings › Bridges."
 }
 
+// txnPrefix starts every transaction id sent to Matrix. It must never change:
+// after a restart, what may have been sent already is sent again, and the
+// homeserver knows it by this id.
+const txnPrefix = "hcp."
+
 func (g *Gateway) hfcpNew(ctx context.Context, p *Portal, ev hfcp.Event) error {
 	var m hfcp.Message
 	if err := json.Unmarshal(ev.Data, &m); err != nil {
@@ -325,7 +330,7 @@ func (g *Gateway) hfcpNew(ctx context.Context, p *Portal, ev hfcp.Event) error {
 		if i == 0 {
 			c.RelatesTo = reply
 		}
-		txn := "hfcp." + m.ID
+		txn := txnPrefix + m.ID
 		if i > 0 {
 			txn += ".f" + strconv.Itoa(i)
 		}
@@ -533,7 +538,7 @@ func (g *Gateway) hfcpEdited(ctx context.Context, p *Portal, ev hfcp.Event) erro
 		c.Format, c.FormattedBody = event.FormatHTML, "* "+html
 	}
 	resp, err := a.cli.SendMessageEvent(ctx, id.RoomID(p.RoomID), event.EventMessage, c,
-		mautrix.ReqSendEvent{TransactionID: "hfcp.e." + strconv.FormatInt(ev.Seq, 10)})
+		mautrix.ReqSendEvent{TransactionID: txnPrefix + "e." + strconv.FormatInt(ev.Seq, 10)})
 	if err != nil {
 		return err
 	}
@@ -563,7 +568,7 @@ func (g *Gateway) hfcpDeleted(ctx context.Context, p *Portal, ev hfcp.Event) err
 	targets = append(targets, l.Edits...)
 	for _, t := range targets {
 		_, err := a.cli.RedactEvent(ctx, id.RoomID(p.RoomID), id.EventID(t),
-			mautrix.ReqRedact{TxnID: "hfcp.d." + shortHash(t), Reason: "Deleted in HFCP"})
+			mautrix.ReqRedact{TxnID: txnPrefix + "d." + shortHash(t), Reason: "Deleted in HFCP"})
 		if err != nil {
 			if transient(err) {
 				return err
@@ -611,7 +616,7 @@ func (g *Gateway) hfcpReaction(ctx context.Context, p *Portal, ev hfcp.Event, ad
 			return nil
 		}
 		if _, err := a.cli.RedactEvent(ctx, id.RoomID(p.RoomID), id.EventID(r.EventID),
-			mautrix.ReqRedact{TxnID: "hfcp.u." + strconv.FormatInt(ev.Seq, 10)}); err != nil {
+			mautrix.ReqRedact{TxnID: txnPrefix + "u." + strconv.FormatInt(ev.Seq, 10)}); err != nil {
 			return err
 		}
 		return g.st.DeleteReaction(ctx, r.EventID)
@@ -638,7 +643,7 @@ func (g *Gateway) hfcpReaction(ctx context.Context, p *Portal, ev hfcp.Event, ad
 		evType, payload = event.EventEncrypted, enc
 	}
 	resp, err := a.cli.SendMessageEvent(ctx, id.RoomID(p.RoomID), evType, payload,
-		mautrix.ReqSendEvent{TransactionID: "hfcp.r." + strconv.FormatInt(ev.Seq, 10)})
+		mautrix.ReqSendEvent{TransactionID: txnPrefix + "r." + strconv.FormatInt(ev.Seq, 10)})
 	if err != nil {
 		return err
 	}

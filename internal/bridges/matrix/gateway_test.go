@@ -447,7 +447,7 @@ func TestLabelledRelay(t *testing.T) {
 		t.Fatal("Bob couldn't be added to Alice's portal")
 	}
 	e.pump()
-	msg := e.h.Say(t, conv, "bob", "hello from HFCP", hfcp.Span{T: "italic", S: 11, E: 14})
+	msg := e.h.Say(t, conv, "bob", "hello from HFCP", hfcp.Span{T: "italic", S: 11, E: 15})
 	e.pump()
 	out := matrixMsgs(e.hs, room, aliceMX)
 	last := out[len(out)-1]
