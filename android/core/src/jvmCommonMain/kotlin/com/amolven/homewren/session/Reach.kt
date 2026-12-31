@@ -88,15 +88,25 @@ object Reach {
     /** Where requests go now, and the public API prefix the server writes file URLs with. Null: signed out. */
     @Volatile var way: Way? = null
     @Volatile var publicApi: String = ""
+    @Volatile var token: String? = null
 
-    /** For images and downloads: a file URL is fetched at the address in use. */
+    /** For images and downloads: a file URL is fetched at the address in use, with Bearer auth fallback. */
     val files = Call.Factory { request ->
         val w = way
         val url = request.url.toString()
         val here = if (w == null) url else Routes.fileUrl(url, publicApi, w.api)
+        val tok = token
+        val ownServer = (w != null && here.startsWith(w.api.trimEnd('/') + "/")) ||
+            (publicApi.isNotEmpty() && url.startsWith(publicApi.trimEnd('/') + "/"))
+        val req = request.newBuilder().apply {
+            if (here != url) url(here)
+            if (ownServer && !tok.isNullOrEmpty() && request.header("Authorization") == null) {
+                header("Authorization", "Bearer $tok")
+            }
+        }.build()
         // Only this server's own files go to the local client; it would refuse anything else.
-        if (w?.route == null || !here.startsWith(w.api.trimEnd('/') + "/")) Http.okhttp.newCall(request)
-        else w.client.newCall(request.newBuilder().url(here).build())
+        if (w?.route == null || !here.startsWith(w.api.trimEnd('/') + "/")) Http.okhttp.newCall(req)
+        else w.client.newCall(req)
     }
 
     // ---------------------------------------------------------------- clients

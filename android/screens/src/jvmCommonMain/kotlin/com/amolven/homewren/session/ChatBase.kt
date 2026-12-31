@@ -148,12 +148,13 @@ abstract class ChatBase(protected val sessions: SessionVault, cacheDir: File) : 
     /** Whether the app is on screen. */
     var foreground by mutableStateOf(false)
 
-    /** Reads my account again, on every connection and when the app comes on screen: an admin may have changed its limits (§6.15), and no event says so. */
+    /** Reads my account and conversation list again, on every connection and when the app comes on screen: refreshes limits (§6.15) and signed avatar URLs. */
     fun refreshAccount() {
         val cs = session ?: return
         scope?.launch {
             try {
                 cs.refreshMe()
+                cs.refreshList()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -479,6 +480,7 @@ abstract class ChatBase(protected val sessions: SessionVault, cacheDir: File) : 
         _tls.value = null
         _reach.value = null
         Reach.way = null
+        Reach.token = null
         session?.sync?.stop()
         scope?.cancel()
         scope = null
@@ -511,6 +513,7 @@ abstract class ChatBase(protected val sessions: SessionVault, cacheDir: File) : 
         // From here on: this server's origins (HostAllowlist). Calls' media goes to the same server (§6.9 v2).
         allow(s)
         Reach.publicApi = s.files ?: s.api
+        Reach.token = s.token
         // With several addresses (§4.1), nothing goes anywhere until one of them has been checked.
         val first = if (s.routes.isEmpty()) Reach.publicWay(s.origin, s.api) else null
         Reach.way = first

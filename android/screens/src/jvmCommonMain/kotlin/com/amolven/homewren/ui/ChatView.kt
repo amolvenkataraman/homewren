@@ -766,11 +766,12 @@ private fun messageItem(
         }
     }
     val at = if (m.persist) Times.parse(m.ts.recv) else Instant.fromEpochMilliseconds(store.arrivedAt(e, m))
+    val mine = store.isMe(m.from.addr)
     return MessageItem(
         row = row,
         senderName = store.nameIn(e, m.from.addr),
-        avatarUrl = member?.avatarUrl,
-        avatarId = member?.avatar,
+        avatarUrl = if (mine) store.me?.avatarUrl ?: member?.avatarUrl else member?.avatarUrl,
+        avatarId = if (mine) store.me?.avatar ?: member?.avatar else member?.avatar,
         quote = quote,
         myReactions = m.reactions.filterValues { who -> who.any(store::isMe) }.keys,
         time = at?.let { Times.time(it, zone, use24 = use24) }.orEmpty(),
