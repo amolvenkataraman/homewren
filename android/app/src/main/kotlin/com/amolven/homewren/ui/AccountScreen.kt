@@ -88,13 +88,45 @@ private class PhoneSettings(
     private val searchPeople: (suspend (String) -> List<com.amolven.homewren.core.api.User>)?,
 ) : SettingsDevice {
     private var background by mutableStateOf(chat.settings.backgroundDelivery)
+    private var discordLayout by mutableStateOf(chat.settings.discordLayout)
     private var crashLog by mutableStateOf(com.amolven.homewren.CrashLog.read(context))
     private var crashDialog by mutableStateOf(crashPicker)
 
     override val version: String = appVersion(context)
+    override val pages: Map<String, String> = mapOf("appearance" to "Chat layout")
     override val notificationsMeta: String get() = if (background) "Stay connected" else "Only while the app is open"
 
+    @Composable override fun Rows(open: (String) -> Unit) {
+        NListRow(
+            "Chat layout",
+            meta = if (discordLayout) "Discord · left-aligned cozy rows" else "Bubbles · iMessage & Google Messages style",
+            icon = NIcons.Chat,
+            trailing = { NChevron() },
+            onClick = { open("appearance") },
+        )
+    }
+
     @Composable override fun Page(id: String) {
+        if (id == "appearance") {
+            Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NSectionLabel("Message style", Modifier.padding(top = 8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    NChoiceCell("Bubbles", selected = !discordLayout, modifier = Modifier.weight(1f)) {
+                        discordLayout = false
+                        chat.settings.discordLayout = false
+                    }
+                    NChoiceCell("Discord", selected = discordLayout, modifier = Modifier.weight(1f)) {
+                        discordLayout = true
+                        chat.settings.discordLayout = true
+                    }
+                }
+                NMeta(
+                    if (discordLayout) "All messages align on the left with avatars, bold names, and inline timestamps."
+                    else "Your messages appear in blue bubbles on the right, and others on the left.",
+                )
+            }
+            return
+        }
         Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             NSectionLabel("Messages with the app closed", Modifier.padding(top = 8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -117,6 +149,14 @@ private class PhoneSettings(
                 NActionRow(NIcons.Bell, "Let it run in the background", "Exempt the app from battery optimisation so the phone doesn't cut the connection") {
                     requestBatteryExemption(context)
                 }
+            }
+            if (background) {
+                NActionRow(NIcons.Bell, "Hide persistent notification", "Turn off the \"Background connection\" category while keeping message & call alerts") {
+                    openChannelSettings(context, com.amolven.homewren.notify.Notifier.CONNECTION)
+                }
+            }
+            NActionRow(NIcons.Bell, "Notification categories", "Configure message, call, and background notification channels") {
+                openAppNotificationSettings(context)
             }
             if (!canUseFullScreenIntent(context)) {
                 NActionRow(NIcons.Phone, "Show calls on the lock screen", "Allow full-screen notifications, so incoming calls fill the screen") {
@@ -206,6 +246,21 @@ private fun requestBatteryExemption(context: android.content.Context) {
     runCatching { context.startActivity(direct) }.onFailure {
         runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
     }
+}
+
+private fun openChannelSettings(context: android.content.Context, channelId: String) {
+    val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+    }
+    runCatching { context.startActivity(intent) }.onFailure { openAppNotificationSettings(context) }
+}
+
+private fun openAppNotificationSettings(context: android.content.Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    }
+    runCatching { context.startActivity(intent) }
 }
 
 private fun appVersion(context: android.content.Context): String =

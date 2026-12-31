@@ -151,7 +151,7 @@ export function LaterLine({ e }: { e: Entry }) {
   async function run(l: Later, method: 'PATCH' | 'DELETE', body?: unknown) {
     try {
       await api(method, `/later/${enc(l.id)}`, body ? { body } : undefined)
-      if (method === 'DELETE') toast('Deleted. It won’t be sent.')
+      if (method === 'DELETE') toast('Deleted. It won’t be sent.', 'info')
     } catch (err) {
       showError(err)
     }

@@ -11,6 +11,17 @@ class Settings(context: Context) {
         get() = prefs.getBoolean(BACKGROUND, true)
         set(value) = prefs.edit().putBoolean(BACKGROUND, value).apply()
 
+    /** Chat message layout: false = Bubbles (iMessage/Google Messages), true = Discord-style left-aligned rows. */
+    var discordLayout: Boolean
+        get() = prefs.getBoolean(DISCORD_LAYOUT, false)
+        set(value) {
+            prefs.edit().putBoolean(DISCORD_LAYOUT, value).apply()
+            _discordLayoutState.value = value
+        }
+
+    private val _discordLayoutState = androidx.compose.runtime.mutableStateOf(prefs.getBoolean(DISCORD_LAYOUT, false))
+    val discordLayoutState: androidx.compose.runtime.State<Boolean> get() = _discordLayoutState
+
     /** Whether the app has asked for the notification permission once already (Android 13+). */
     var askedNotifications: Boolean
         get() = prefs.getBoolean(ASKED_NOTIFY, false)
@@ -38,6 +49,7 @@ class Settings(context: Context) {
         const val ASKED_FSI = "asked_full_screen_intent"
         const val FSI_DUE = "full_screen_prompt_due"
         const val BACKGROUND = "background_delivery"
+        const val DISCORD_LAYOUT = "discord_layout"
         const val ASKED_NOTIFY = "asked_notifications"
     }
 }

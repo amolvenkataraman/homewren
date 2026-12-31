@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/rivo/uniseg"
@@ -108,6 +109,7 @@ type Span struct {
 	E    int    `json:"e"`
 	Href string `json:"href,omitempty"`
 	Addr string `json:"addr,omitempty"`
+	Lang string `json:"lang,omitempty"`
 }
 
 type Body struct {
@@ -378,7 +380,10 @@ func (b *Body) Validate() error {
 			return herr.BadRequestf("span offsets out of range")
 		}
 		switch sp.T {
-		case "bold", "italic", "code":
+		case "bold", "italic", "underline", "strike", "spoiler", "code", "codeblock":
+			if len(sp.Lang) > 32 {
+				return herr.BadRequestf("span lang too long")
+			}
 		case "link":
 			u, err := url.Parse(sp.Href)
 			if err != nil || (u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "mailto") {
@@ -392,7 +397,46 @@ func (b *Body) Validate() error {
 			return herr.BadRequestf("unknown span type")
 		}
 	}
+	b.Trim()
 	return nil
+}
+
+// Trim removes leading and trailing whitespace from b.Text and shifts any
+// formatting/mention span offsets to match the trimmed text.
+func (b *Body) Trim() {
+	if b == nil || b.Text == "" {
+		return
+	}
+	trimmedLeft := strings.TrimLeftFunc(b.Text, unicode.IsSpace)
+	leadRunes := utf8.RuneCountInString(b.Text) - utf8.RuneCountInString(trimmedLeft)
+	trimmed := strings.TrimRightFunc(trimmedLeft, unicode.IsSpace)
+	if trimmed == b.Text {
+		return
+	}
+	b.Text = trimmed
+	if len(b.Spans) == 0 {
+		return
+	}
+	newLen := utf8.RuneCountInString(trimmed)
+	kept := b.Spans[:0]
+	for _, sp := range b.Spans {
+		sp.S -= leadRunes
+		sp.E -= leadRunes
+		if sp.S < 0 {
+			sp.S = 0
+		}
+		if sp.E > newLen {
+			sp.E = newLen
+		}
+		if sp.S < sp.E {
+			kept = append(kept, sp)
+		}
+	}
+	if len(kept) == 0 {
+		b.Spans = nil
+	} else {
+		b.Spans = kept
+	}
 }
 
 // MaxReactions is how many different reactions one person puts on a message

@@ -15,6 +15,7 @@ import type { FileRef, Message } from '../lib/types'
 import { Icon, Spinner, openViewer } from './ui'
 import { MarkedAvatar, RING } from './Marks'
 import { mineToneClass, type BubbleTone } from '../lib/marks'
+import type { ChatLayout } from '../lib/layout'
 import { MessageButtons } from './BotTools'
 import { Card, cardView } from './Cards'
 
@@ -62,6 +63,7 @@ export interface RowProps {
   highlighted: boolean
   /** Arrived while the chat was open: animate it in. */
   fresh: boolean
+  layout?: ChatLayout
   myReactions: string // keys we reacted with, joined by \n (stable for memo)
   reactionNames: string // per-key names for titles, joined (stable for memo)
   onAction: (a: MsgAction, m: Message, arg?: string | HTMLElement | MenuAt) => void
@@ -77,11 +79,12 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
   const tail = last ? (mine ? 'rounded-br-[5px]' : 'rounded-bl-[5px]') : ''
   const files = m.deleted ? [] : m.files || []
   const images = files.filter((f) => f.mime?.startsWith('image/') && safeMediaUrl(f.url))
-  const others = files.filter((f) => !images.includes(f))
+  const videos = files.filter((f) => f.mime?.startsWith('video/') && safeMediaUrl(f.url))
+  const others = files.filter((f) => !images.includes(f) && !videos.includes(f))
   const recording = m.type === 'hfcp.recording'
   const hasText = !m.deleted && !!(m.body?.text || (!recording && m.type !== 'msg.text' && m.type !== 'msg.file' && m.fallback))
   const card = cardView(m)
-  const mediaOnly = !m.deleted && images.length > 0 && !hasText && !m.reply_to && others.length === 0
+  const mediaOnly = !m.deleted && (images.length > 0 || videos.length > 0) && !hasText && !m.reply_to && others.length === 0
 
   let tone: string
   if (m.deleted) tone = 'border border-line bg-transparent text-muted italic'
@@ -102,7 +105,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
     if (Date.now() - pressed.current < 800) return
     // On touch screens, tapping a bubble opens its menu too (no hover there).
     if (!interactive || !isCoarse()) return
-    if ((ev.target as HTMLElement).closest('a,button,input,label')) return
+    if ((ev.target as HTMLElement).closest('a,button,input,label,video')) return
     p.onAction('menu', m, bubbleRef.current || undefined)
   }
   const openAt = (x?: number, y?: number) => {
@@ -135,7 +138,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
   }
   const onPointerDown = (ev: React.PointerEvent) => {
     if (!interactive || ev.pointerType === 'mouse') return
-    if ((ev.target as HTMLElement).closest('a,button,input,label')) return
+    if ((ev.target as HTMLElement).closest('a,button,input,label,video')) return
     cancelPress()
     const x = ev.clientX
     const y = ev.clientY
@@ -155,6 +158,171 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
     if (pr && Math.hypot(ev.clientX - pr.x, ev.clientY - pr.y) > LONG_PRESS_SLOP) cancelPress()
   }
   const pressHandlers = { onPointerDown, onPointerMove, onPointerUp: cancelPress, onPointerCancel: cancelPress, onContextMenu }
+
+  if (p.layout === 'discord') {
+    return (
+      <li
+        id={`m-${m.id}`}
+        data-n={m.n > 0 ? m.n : undefined}
+        onKeyDown={onKeyDown}
+        className={`group/msg relative flex flex-col px-4 py-0.5 hover:bg-raised/60 ${first ? 'mt-3 pt-1' : ''} ${
+          p.highlighted ? 'flash' : ''
+        } ${p.fresh ? 'motion-safe:animate-[rise_180ms_ease-out]' : ''}`}
+      >
+        {m.reply_to && !m.deleted && (
+          <button
+            type="button"
+            onClick={() => p.onAction('jump', m, m.reply_to!)}
+            className="mb-1 ml-12 flex max-w-[min(40rem,82cqw)] items-center gap-1.5 text-left text-xs text-muted hover:text-fg"
+          >
+            <Icon name="reply" className="size-3.5 shrink-0 opacity-75" />
+            <span className="shrink-0 font-semibold">{p.quoted ? p.quotedName : 'Reply'}</span>
+            <span className={`truncate ${p.quoted ? '' : 'italic'}`}>
+              {p.quoted ? previewText(p.quoted) : p.quoteNote || 'Earlier message'}
+            </span>
+          </button>
+        )}
+        <div className="flex items-start gap-3">
+          <div className="w-10 shrink-0 pt-0.5">
+            {first ? (
+              <MarkedAvatar
+                name={p.name}
+                seed={m.from.addr}
+                url={p.avatarUrl}
+                size="md"
+                mark={p.badgeNet ? { kind: 'net', net: p.badgeNet } : p.isBot ? { kind: 'bot' } : null}
+                ring={RING.bg}
+              />
+            ) : (
+              <span className="block text-right text-[10px] leading-5 tabular-nums text-muted opacity-0 transition-opacity group-hover/msg:opacity-100">
+                {time}
+              </span>
+            )}
+          </div>
+          <div ref={bubbleRef} onClick={onBubbleClick} {...pressHandlers} className="min-w-0 flex-1" title={full}>
+            {first && (
+              <div className="mb-0.5 flex flex-wrap items-baseline gap-2">
+                <span className={`text-[15px] font-semibold leading-snug ${mine ? 'text-accent dark:text-[#8db4ff]' : 'text-fg'}`}>
+                  {p.name}
+                </span>
+                {p.nameTag && <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] font-medium text-muted">{p.nameTag}</span>}
+                <span className="text-[11px] tabular-nums text-muted">{time}</span>
+              </div>
+            )}
+            {p.usedLine && <div className="mb-0.5 text-xs text-muted">{p.usedLine}</div>}
+            {m.deleted ? (
+              <div className="text-[15px] italic text-muted">Message deleted</div>
+            ) : card ? (
+              <div className="mt-1 max-w-md">
+                <Card m={m} view={card} />
+              </div>
+            ) : (
+              <div className={`space-y-1.5 text-[15px] leading-relaxed text-fg ${eph ? 'rounded-xl border border-dashed border-accent/60 bg-accent-soft/40 px-2.5 py-1.5' : ''}`}>
+                {hasText && (
+                  <div className="whitespace-pre-wrap break-words">
+                    {m.body?.text ? renderBody(m.body) : m.fallback}
+                    {m.edited && <span className="ml-1.5 text-[11px] text-muted">(edited)</span>}
+                  </div>
+                )}
+                {images.length > 0 && <Images files={images} m={m} className="rounded-xl" />}
+                {videos.map((f) => (
+                  <VideoEmbed key={f.id} f={f} m={m} className="rounded-xl" />
+                ))}
+                {others.map((f) =>
+                  f.mime?.startsWith('audio/') && safeMediaUrl(f.url) ? (
+                    <div key={f.id} className="max-w-sm rounded-xl border border-line bg-panel px-2.5 py-1.5">
+                      <VoiceMessage f={f} seconds={m.voicemail?.seconds} voicemail={!!m.voicemail} transcript={m.transcript} recording={recording} mine={false} />
+                    </div>
+                  ) : (
+                    <div key={f.id} className="max-w-sm rounded-xl border border-line bg-panel px-2 py-1">
+                      <FileLink f={f} mine={false} />
+                    </div>
+                  ),
+                )}
+                {recording && others.length === 0 && (
+                  <div className="rounded-xl border border-line bg-panel px-3 py-2 text-sm">
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <Icon name="record" className="size-4" /> {m.fallback || 'Call recording'}
+                    </span>
+                    <span className="block text-xs text-muted">Only people who were in the call can play it.</span>
+                  </div>
+                )}
+              </div>
+            )}
+            <MessageButtons m={m} busy={p.busyButton || ''} />
+            {reactions.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {reactions.map(([key, list]) => {
+                  const minePressed = mineKeys.includes(key)
+                  if (p.canReact === false)
+                    return (
+                      <span
+                        key={key}
+                        title={namesByKey.get(key)}
+                        className="inline-flex h-7 items-center gap-1 rounded-full border border-line bg-panel px-2 text-sm"
+                      >
+                        <span>{key}</span>
+                        <span className="text-xs font-medium tabular-nums text-muted">{list.length}</span>
+                      </span>
+                    )
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={minePressed}
+                      title={namesByKey.get(key)}
+                      onClick={() => p.onAction('react', m, key)}
+                      className={`inline-flex h-7 items-center gap-1 rounded-full border px-2 text-sm transition-colors ${
+                        minePressed ? 'border-accent bg-accent-soft' : 'border-line bg-panel hover:bg-raised'
+                      }`}
+                    >
+                      <span>{key}</span>
+                      <span className="text-xs font-medium tabular-nums text-muted">{list.length}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            {eph && !m.deleted && (
+              <span className="mt-0.5 flex items-center gap-1 text-[11px] text-muted">
+                {m.private ? <Icon name="lock" className="size-3" /> : <Icon name="timer" className="size-3" />}{' '}
+                {m.private ? 'Only you can see this · not saved' : 'Disappearing · not saved'}
+              </span>
+            )}
+            {mine && !m.deleted && m.undelivered !== undefined && (
+              <span role="status" className="mt-1 flex items-start gap-1 text-xs text-red-600 dark:text-red-400">
+                <Icon name="alert" className="mt-px size-3.5 shrink-0" />
+                <span>Not delivered{m.undelivered ? `: ${m.undelivered}` : ''}</span>
+              </span>
+            )}
+            {p.seen && <span className="mt-0.5 block text-[11px] text-muted">{p.seen}</span>}
+          </div>
+        </div>
+        {interactive && (
+          <div className="pointer-events-none absolute -top-3.5 right-4 z-[2] flex items-center gap-0.5 rounded-lg border border-line bg-panel px-0.5 opacity-0 shadow-md transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 pointer-coarse:hidden">
+            {p.canReact && m.persist !== false && (
+              <button type="button" className="icon-btn size-8" aria-label="Add reaction" title="Add reaction" onClick={(ev) => p.onAction('reactions', m, ev.currentTarget)}>
+                <Icon name="smile" className="size-4" />
+              </button>
+            )}
+            {p.canReply && (
+              <button type="button" className="icon-btn size-8" aria-label="Reply" title="Reply" onClick={() => p.onAction('reply', m)}>
+                <Icon name="reply" className="size-4" />
+              </button>
+            )}
+            {p.canEdit && (
+              <button type="button" className="icon-btn size-8" aria-label="Edit" title="Edit" onClick={() => p.onAction('edit', m)}>
+                <Icon name="edit" className="size-4" />
+              </button>
+            )}
+            <button type="button" className="icon-btn size-8" aria-label="More actions" title="More" onClick={(ev) => p.onAction('menu', m, ev.currentTarget)}>
+              <Icon name="more" className="size-4" />
+            </button>
+          </div>
+        )}
+      </li>
+    )
+  }
 
   return (
     <li
@@ -177,7 +345,10 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
         <div className={`flex min-w-0 max-w-[min(34rem,78cqw)] flex-col ${mine ? 'items-end' : 'items-start'}`}>
           {mediaOnly ? (
             <div ref={bubbleRef} onClick={onBubbleClick} {...pressHandlers} className={`flex flex-col gap-1 ${mine ? 'items-end' : 'items-start'}`} title={full}>
-              <Images files={images} m={m} className={`rounded-[18px] ${tail}`} />
+              {images.length > 0 && <Images files={images} m={m} className={`rounded-[18px] ${tail}`} />}
+              {videos.map((f) => (
+                <VideoEmbed key={f.id} f={f} m={m} className={`rounded-[18px] ${tail}`} />
+              ))}
             </div>
           ) : card ? (
             <div ref={bubbleRef} onClick={onBubbleClick} {...pressHandlers} title={full}>
@@ -189,7 +360,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
               onClick={onBubbleClick}
               {...pressHandlers}
               title={full}
-              className={`min-w-0 max-w-full rounded-[20px] ${tail} ${tone} ${images.length ? 'p-1' : 'px-3.5 py-2'} text-[15px] leading-snug`}
+              className={`min-w-0 max-w-full rounded-[20px] ${tail} ${tone} ${images.length || videos.length ? 'p-1' : 'px-3.5 py-2'} text-[15px] leading-snug`}
             >
               {m.deleted ? (
                 <span>Message deleted</span>
@@ -201,7 +372,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
                       onClick={() => p.onAction('jump', m, m.reply_to!)}
                       className={`mb-1.5 block w-full rounded-xl border-l-[3px] px-2.5 py-1 text-left text-[13px] ${
                         mine && !eph ? 'border-white/70 bg-white/15' : 'border-accent bg-black/5 dark:bg-white/5'
-                      } ${images.length ? 'mx-1 mt-1 w-[calc(100%-0.5rem)]' : ''}`}
+                      } ${images.length || videos.length ? 'mx-1 mt-1 w-[calc(100%-0.5rem)]' : ''}`}
                     >
                       <span className="block font-semibold">{p.quoted ? p.quotedName : 'Reply'}</span>
                       <span className={`line-clamp-2 opacity-90 ${p.quoted ? '' : 'italic'}`}>
@@ -210,6 +381,9 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
                     </button>
                   )}
                   {images.length > 0 && <Images files={images} m={m} className="rounded-2xl" />}
+                  {videos.map((f) => (
+                    <VideoEmbed key={f.id} f={f} m={m} className="rounded-2xl" />
+                  ))}
                   {others.map((f) =>
                     f.mime?.startsWith('audio/') && safeMediaUrl(f.url) ? (
                       <VoiceMessage key={f.id} f={f} seconds={m.voicemail?.seconds} voicemail={!!m.voicemail} transcript={m.transcript} recording={recording} mine={mine && !eph} />
@@ -226,7 +400,7 @@ export const MessageRow = memo(function MessageRow(p: RowProps) {
                     </span>
                   )}
                   {hasText && (
-                    <div className={`whitespace-pre-wrap break-words ${images.length ? 'w-0 min-w-full px-2.5 pb-1.5 pt-1.5' : ''}`}>
+                    <div className={`whitespace-pre-wrap break-words ${images.length || videos.length ? 'w-0 min-w-full px-2.5 pb-1.5 pt-1.5' : ''}`}>
                       {m.body?.text ? renderBody(m.body) : m.fallback}
                     </div>
                   )}
@@ -385,6 +559,31 @@ function Img({ f, m, className, open, tile }: { f: FileRef; m: Message; classNam
   )
 }
 
+/** Inline video player from a signed URL, with one refresh on expired link. */
+function VideoEmbed({ f, m, className }: { f: FileRef; m: Message; className: string }) {
+  const src = safeMediaUrl(f.url)!
+  const retried = useRef(false)
+  const [gen, setGen] = useState(0)
+  return (
+    <video
+      key={gen}
+      src={src}
+      controls
+      playsInline
+      preload="metadata"
+      aria-label={f.name || 'Video'}
+      className={`block max-h-80 w-[min(22rem,72cqw)] max-w-full bg-black ${className}`}
+      onError={() => {
+        if (retried.current) return
+        retried.current = true
+        refreshMessage(m)
+          .catch(() => {})
+          .finally(() => setGen((g) => g + 1))
+      }}
+    />
+  )
+}
+
 function FileLink({ f, mine }: { f: FileRef; mine: boolean }) {
   const url = safeMediaUrl(f.url)
   const inner = (
@@ -412,16 +611,41 @@ export function PendingRow({
   first,
   last,
   tone,
+  layout,
   onAction,
 }: {
   p: Pending
   first: boolean
   last: boolean
   tone?: BubbleTone
+  layout?: ChatLayout
   onAction: (a: 'retry' | 'discard', p: Pending) => void
 }) {
   const tail = last ? 'rounded-br-[5px]' : ''
   const eph = !p.persist
+  if (layout === 'discord') {
+    return (
+      <li className={`flex flex-col px-4 py-0.5 opacity-70 ${first ? 'mt-2' : ''}`}>
+        <div className="ml-[52px] text-[15px] leading-relaxed text-fg">
+          {p.body?.text && <div className="whitespace-pre-wrap break-words">{p.body.text}</div>}
+          {p.fileName && <div className="text-xs text-muted">{p.fileName}</div>}
+          <div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted">
+            <span>{p.status === 'failed' ? p.error || 'Not sent' : 'Sending…'}</span>
+            {p.status === 'failed' && (
+              <>
+                <button type="button" className="font-medium text-accent hover:underline" onClick={() => onAction('retry', p)}>
+                  Retry
+                </button>
+                <button type="button" className="text-muted hover:underline" onClick={() => onAction('discard', p)}>
+                  Discard
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </li>
+    )
+  }
   return (
     <li className={`flex flex-col items-end px-3 sm:px-5 ${first ? 'mt-3' : 'mt-0.5'}`}>
       <div

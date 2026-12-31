@@ -1,13 +1,27 @@
 package com.amolven.homewren.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.amolven.nilaya.ui.NIconButton
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -87,6 +101,9 @@ import com.amolven.nilaya.ui.NPill
 import com.amolven.nilaya.ui.NText
 import com.amolven.nilaya.ui.Nilaya
 
+/** True when the user chose the Discord-style left-aligned message layout instead of bubbles. */
+val LocalDiscordLayout = compositionLocalOf { false }
+
 /** A reply's quoted message as shown in the bubble. */
 data class QuoteView(val name: String?, val text: String, val available: Boolean)
 
@@ -129,6 +146,7 @@ interface MessageHandler {
     fun react(m: Message, key: String)
     fun jump(id: String)
     fun openImage(m: Message, file: FileRef)
+    fun openVideo(m: Message, file: FileRef) { openFile(file) }
     fun openFile(file: FileRef)
     fun refresh(m: Message)
     fun callBack(m: Message)
@@ -170,23 +188,157 @@ fun SeparatorView(label: String) {
     }
 }
 
-/** A message's text with its spans (§6.5): bold, italic, code, safe links and mentions. Never HTML. */
-fun annotated(body: Body, linkColor: Color): AnnotatedString = buildAnnotatedString {
+/** Accent horizontal divider marking where new / unread messages begin. */
+@Composable
+fun UnreadDivider(count: Int) {
+    val c = Nilaya.colors
+    val label = if (count == 1) "New message" else "$count new messages"
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+            .semantics(mergeDescendants = true) { heading(); contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(modifier = Modifier.weight(1f).height(1.dp).background(c.accent.copy(alpha = 0.45f)))
+        NText(
+            label, style = Nilaya.type.label, color = c.onAccentSoft, maxLines = 1,
+            modifier = Modifier.clip(RoundedCornerShape(50)).background(c.accentSoft).padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+        Box(modifier = Modifier.weight(1f).height(1.dp).background(c.accent.copy(alpha = 0.45f)))
+    }
+}
+
+/** A message's text with its spans (§6.5): bold, italic, underline, strike, spoiler, code, codeblock, safe links and mentions. Never HTML. */
+fun annotated(
+    body: Body,
+    linkColor: Color,
+    codeBg: Color = Color.Black.copy(alpha = 0.14f),
+    spoilerBg: Color = Color.Black.copy(alpha = 0.35f),
+    revealSpoilers: Boolean = false,
+): AnnotatedString = buildAnnotatedString {
     val text = body.text
     for (seg in Texts.segments(body)) {
         val piece = text.substring(seg.start, seg.end)
+        val hasUnder = Texts.Style.Underline in seg.styles
+        val hasStrike = Texts.Style.Strike in seg.styles
+        val deco = when {
+            hasUnder && hasStrike -> TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+            hasUnder -> TextDecoration.Underline
+            hasStrike -> TextDecoration.LineThrough
+            else -> null
+        }
+        val isSpoilerHidden = Texts.Style.Spoiler in seg.styles && !revealSpoilers
+        val isCode = Texts.Style.Code in seg.styles || Texts.Style.CodeBlock in seg.styles
         val style = SpanStyle(
             fontWeight = if (Texts.Style.Bold in seg.styles || Texts.Style.Mention in seg.styles) FontWeight.SemiBold else null,
             fontStyle = if (Texts.Style.Italic in seg.styles) FontStyle.Italic else null,
-            fontFamily = if (Texts.Style.Code in seg.styles) FontFamily.Monospace else null,
+            fontFamily = if (isCode) FontFamily.Monospace else null,
+            textDecoration = deco,
+            background = when {
+                isSpoilerHidden -> spoilerBg
+                Texts.Style.Spoiler in seg.styles -> codeBg
+                isCode -> codeBg
+                else -> Color.Unspecified
+            },
+            color = if (isSpoilerHidden) Color.Transparent else Color.Unspecified,
         )
         val href = seg.href
-        if (href != null) {
+        if (href != null && !isSpoilerHidden) {
             withLink(LinkAnnotation.Url(href, TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)))) {
                 withStyle(style) { append(piece) }
             }
         } else {
             withStyle(style) { append(piece) }
+        }
+    }
+}
+
+/** Renders a message body with fenced code blocks in scrollable boxes and tap-to-reveal spoilers. */
+@Composable
+private fun MessageBodyText(body: Body, fg: Color, linkColor: Color, onOut: Boolean, desktop: Boolean, modifier: Modifier = Modifier) {
+    val c = Nilaya.colors
+    val hasSpoiler = remember(body) { body.spans.any { it.t == "spoiler" } }
+    var revealSpoilers by remember(body) { mutableStateOf(false) }
+    val codeBlocks = remember(body) { body.spans.filter { it.t == "codeblock" }.sortedBy { it.s } }
+    val codeBg = if (onOut) Color.Black.copy(alpha = 0.18f) else c.surface3
+    val spoilerBg = if (onOut) Color.Black.copy(alpha = 0.35f) else c.fg.copy(alpha = 0.75f)
+    val tapSpoiler = if (hasSpoiler && !revealSpoilers) Modifier.clickable(role = Role.Button, onClickLabel = "Reveal spoiler") { revealSpoilers = true } else Modifier
+
+    if (codeBlocks.isEmpty()) {
+        Selectable(desktop) {
+            BasicText(
+                annotated(body, linkColor, codeBg = codeBg, spoilerBg = spoilerBg, revealSpoilers = revealSpoilers),
+                style = bubbleText.copy(color = fg),
+                modifier = modifier.then(tapSpoiler),
+            )
+        }
+        return
+    }
+
+    val text = body.text
+    val points = Texts.codePoints(text, 0, text.length)
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        var pos = 0
+        for (blk in codeBlocks) {
+            val s = blk.s.coerceIn(0, points)
+            val e = blk.e.coerceIn(s, points)
+            if (s < pos) continue
+            if (s > pos) {
+                val startIdx = Texts.offsetByCodePoints(text, pos)
+                val endIdx = Texts.offsetByCodePoints(text, s)
+                val subText = text.substring(startIdx, endIdx).trimEnd('\n')
+                if (subText.isNotEmpty()) {
+                    val subSpans = body.spans.mapNotNull { sp ->
+                        if (sp.t == "codeblock" || sp.e <= pos || sp.s >= s) null
+                        else sp.copy(s = (sp.s - pos).coerceAtLeast(0), e = (sp.e - pos).coerceAtMost(s - pos))
+                    }
+                    Selectable(desktop) {
+                        BasicText(
+                            annotated(Body(subText, subSpans), linkColor, codeBg = codeBg, spoilerBg = spoilerBg, revealSpoilers = revealSpoilers),
+                            style = bubbleText.copy(color = fg),
+                            modifier = tapSpoiler,
+                        )
+                    }
+                }
+            }
+            val codeText = text.substring(Texts.offsetByCodePoints(text, s), Texts.offsetByCodePoints(text, e))
+            Column(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(if (onOut) Color.Black.copy(alpha = 0.25f) else c.surface2)
+                    .border(1.dp, if (onOut) Color.White.copy(alpha = 0.14f) else c.border, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                blk.lang?.takeIf { it.isNotBlank() }?.let { lang ->
+                    NText(lang.uppercase(), style = Nilaya.type.meta, color = if (onOut) fg.copy(alpha = 0.7f) else c.muted, maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
+                }
+                Selectable(desktop) {
+                    BasicText(
+                        codeText,
+                        style = bubbleText.copy(color = fg, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    )
+                }
+            }
+            pos = e
+        }
+        if (pos < points) {
+            val startIdx = Texts.offsetByCodePoints(text, pos)
+            val subText = text.substring(startIdx).trimStart('\n')
+            if (subText.isNotEmpty()) {
+                val leadTrim = Texts.codePoints(text.substring(startIdx), 0, text.substring(startIdx).length - subText.length)
+                val base = pos + leadTrim
+                val subSpans = body.spans.mapNotNull { sp ->
+                    if (sp.t == "codeblock" || sp.e <= base) null
+                    else sp.copy(s = (sp.s - base).coerceAtLeast(0), e = (sp.e - base).coerceAtMost(points - base))
+                }
+                Selectable(desktop) {
+                    BasicText(
+                        annotated(Body(subText, subSpans), linkColor, codeBg = codeBg, spoilerBg = spoilerBg, revealSpoilers = revealSpoilers),
+                        style = bubbleText.copy(color = fg),
+                        modifier = tapSpoiler,
+                    )
+                }
+            }
         }
     }
 }
@@ -213,7 +365,9 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
     }
     val files = if (m.deleted) emptyList() else m.files
     val images = files.filter { it.isImage && (it.thumb ?: it.url) != null }
-    val others = files.filter { it !in images }
+    val videos = files.filter { it.isVideo && !it.blocked && it.url != null }
+    val others = files.filter { it !in images && it !in videos }
+    val hasVisualMedia = images.isNotEmpty() || videos.isNotEmpty()
     val text = when {
         m.deleted -> null
         m.body?.text?.isNotEmpty() == true -> m.body
@@ -227,17 +381,154 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
     // A computer has a pointer: the text can be selected, the right button opens the actions, and two of them show
     // beside the message under the pointer. A phone: tap or hold.
     val desktop = LocalDesktop.current
+    val discord = LocalDiscordLayout.current
     val pointer = remember { MutableInteractionSource() }
     val hovered by pointer.collectIsHoveredAsState()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val swipeScope = rememberCoroutineScope()
+    val canSwipeReply = !desktop && !m.deleted && m.persist
+    val swipeThresholdPx = with(density) { 56.dp.toPx() }
+    val swipeMaxPx = with(density) { 78.dp.toPx() }
+    val swipeOffset = remember(m.id) { Animatable(0f) }
+    var swipeTriggered by remember(m.id) { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier.fillMaxWidth()
-            .then(if (highlighted) Modifier.background(c.accentSoft) else Modifier)
-            .then(if (desktop) Modifier.hoverable(pointer) else Modifier)
-            .padding(horizontal = 12.dp)
-            .padding(top = if (row.first) 8.dp else 2.dp),
-        horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
-    ) {
+    val swipeModifier = if (!canSwipeReply) Modifier else Modifier.pointerInput(m.id) {
+        detectHorizontalDragGestures(
+            onDragEnd = {
+                val fire = swipeOffset.value >= swipeThresholdPx
+                swipeTriggered = false
+                swipeScope.launch { swipeOffset.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)) }
+                if (fire) handler.reply(m)
+            },
+            onDragCancel = {
+                swipeTriggered = false
+                swipeScope.launch { swipeOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
+            },
+            onHorizontalDrag = { _, dragAmount ->
+                val next = (swipeOffset.value + dragAmount).coerceIn(0f, swipeMaxPx)
+                if (next >= swipeThresholdPx && !swipeTriggered) {
+                    swipeTriggered = true
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                } else if (next < swipeThresholdPx * 0.85f && swipeTriggered) {
+                    swipeTriggered = false
+                }
+                swipeScope.launch { swipeOffset.snapTo(next) }
+            },
+        )
+    }
+
+    Box(modifier = Modifier.fillMaxWidth().then(swipeModifier)) {
+        if (canSwipeReply && swipeOffset.value > 2f) {
+            val progress = (swipeOffset.value / swipeThresholdPx).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 14.dp)
+                    .size(32.dp).alpha(progress).clip(CircleShape)
+                    .background(if (progress >= 1f) c.accent else c.surface2),
+                contentAlignment = Alignment.Center,
+            ) {
+                NIcon(NIcons.Reply, tint = if (progress >= 1f) c.accentFg else c.muted, size = 18.dp)
+            }
+        }
+        if (discord) {
+            val click = if (desktop) Modifier.onRightClick(!m.deleted) { handler.menu(m) } else Modifier.combinedClickable(
+                enabled = !m.deleted,
+                role = Role.Button,
+                onClickLabel = "Message actions",
+                onClick = { handler.menu(m) },
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    handler.menu(m)
+                },
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .offset { IntOffset(swipeOffset.value.roundToInt(), 0) }
+                    .then(if (highlighted) Modifier.background(c.accentSoft) else Modifier)
+                    .then(if (desktop) Modifier.hoverable(pointer) else Modifier)
+                    .then(click)
+                    .padding(horizontal = 14.dp, vertical = if (row.first) 6.dp else 2.dp),
+            ) {
+                item.quote?.let { q ->
+                    Row(
+                        modifier = Modifier.padding(start = 48.dp, bottom = 3.dp).clickable(role = Role.Button, onClickLabel = "Show the quoted message") { m.replyTo?.let(handler::jump) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        NIcon(NIcons.Reply, tint = c.muted, size = 14.dp)
+                        NText(q.name ?: "Reply", style = Nilaya.type.label, color = c.muted, maxLines = 1)
+                        NText(q.text, style = Nilaya.type.meta, color = c.muted, maxLines = 1)
+                    }
+                }
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(modifier = Modifier.width(36.dp), contentAlignment = Alignment.TopCenter) {
+                        if (row.first) PersonAvatar(item.senderName, item.avatarUrl, item.avatarId, size = 36.dp, key = m.from.addr, network = item.network)
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f).onGloballyPositioned { handler.placed(m.id, it.boundsInWindow()) },
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (row.first) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                NText(
+                                    if (mine) "You" else item.senderName,
+                                    style = Nilaya.type.bodyLargeStrong,
+                                    color = if (mine) c.accent else c.fg,
+                                    maxLines = 1,
+                                )
+                                item.nameTag?.let { NText(it, style = Nilaya.type.meta, color = c.muted, maxLines = 1) }
+                                NText(item.time, style = Nilaya.type.meta, color = c.muted, maxLines = 1)
+                            }
+                        }
+                        item.used?.let { NMeta(it, maxLines = 1) }
+                        val card = item.card.takeIf { m.isCard }
+                        if (m.deleted) {
+                            NText("Message deleted", style = bubbleText.copy(fontStyle = FontStyle.Italic), color = c.muted)
+                        } else if (card != null) {
+                            Column(modifier = Modifier.widthIn(max = 336.dp).cardPanel()) { CardContent(m, card) }
+                        } else {
+                            if (text != null) {
+                                MessageBodyText(text, fg = c.fg, linkColor = c.accent, onOut = false, desktop = desktop)
+                            }
+                            if (images.size == 1) InlineImage(m, images[0], RoundedCornerShape(12.dp), handler)
+                            else if (images.size > 1) ImageGrid(m, images, handler)
+                            videos.forEach { f -> InlineVideo(m, f, RoundedCornerShape(12.dp), handler) }
+                            others.forEach { f ->
+                                if (f.isAudio && f.url != null) {
+                                    Box(modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(c.surface2)) {
+                                        VoiceMessageRow(f, m.voicemail?.seconds, voicemail = m.voicemail != null, fg = c.fg, onOut = false, recording = m.isRecording, onFailed = { handler.refresh(m) })
+                                    }
+                                    if (f === others.first { it.isAudio }) m.transcript?.let { TranscriptText(it, c.fg, false) }
+                                } else {
+                                    Box(modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(c.surface2)) {
+                                        FileRow(f, c.fg, false, onClick = { handler.openFile(f) })
+                                    }
+                                }
+                            }
+                        }
+                        if (!m.deleted) m.actions?.takeIf { it.isNotEmpty() }?.let { MessageButtons(it, item.pressed, item.canPress) { a -> handler.press(m, a) } }
+                        if (reactions.isNotEmpty()) Reactions(m, reactions, item, false, handler)
+                        m.undelivered?.takeIf { mine && !m.deleted }?.let { why ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                NIcon(NIcons.Alert, tint = c.danger, size = 16.dp)
+                                NText("Not delivered" + if (why.isBlank()) "" else ": $why", style = Nilaya.type.meta, color = c.danger)
+                            }
+                        }
+                        if (m.edited && !m.deleted || row.seen.isNotEmpty() || (eph && !m.deleted)) {
+                            MetaLine(item, eph, Modifier)
+                        }
+                    }
+                }
+            }
+        } else Column(
+            modifier = Modifier.fillMaxWidth()
+                .offset { IntOffset(swipeOffset.value.roundToInt(), 0) }
+                .then(if (highlighted) Modifier.background(c.accentSoft) else Modifier)
+                .then(if (desktop) Modifier.hoverable(pointer) else Modifier)
+                .padding(horizontal = 12.dp)
+                .padding(top = if (row.first) 8.dp else 2.dp),
+            horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+        ) {
         if (row.showName) {
             NText(
                 listOfNotNull(item.senderName, item.nameTag).joinToString(" · "), style = Nilaya.type.label, color = c.muted, maxLines = 1,
@@ -264,7 +555,10 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                     role = Role.Button,
                     onClickLabel = "Message actions",
                     onClick = { handler.menu(m) },
-                    onLongClick = { handler.menu(m) },
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        handler.menu(m)
+                    },
                 )
                 if (card != null) Column(
                     // Its rows and buttons take their own taps; anywhere else opens the message's actions.
@@ -290,14 +584,21 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                             },
                         )
                         .then(click)
-                        .padding(if (images.isNotEmpty()) 4.dp else 0.dp),
+                        .padding(if (hasVisualMedia) 4.dp else 0.dp),
                 ) {
                     if (m.deleted) {
                         NText("Message deleted", style = bubbleText.copy(fontStyle = FontStyle.Italic), color = c.muted,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                     } else {
                         item.quote?.let { q -> QuoteBlock(q, onOut, onClick = { m.replyTo?.let(handler::jump) }) }
-                        images.forEach { f -> InlineImage(m, f, RoundedCornerShape(16.dp), handler) }
+                        if (images.size == 1) {
+                            InlineImage(m, images[0], RoundedCornerShape(16.dp), handler)
+                        } else if (images.size > 1) {
+                            ImageGrid(m, images, handler)
+                        }
+                        videos.forEach { f ->
+                            InlineVideo(m, f, RoundedCornerShape(16.dp), handler)
+                        }
                         others.forEach { f ->
                             if (f.isAudio && f.url != null) {
                                 VoiceMessageRow(f, m.voicemail?.seconds, voicemail = m.voicemail != null, fg = fg, onOut = onOut, recording = m.isRecording, onFailed = { handler.refresh(m) })
@@ -314,15 +615,14 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
                             }
                         }
                         if (text != null) {
-                            Selectable(desktop) { BasicText(
-                                annotated(text, if (onOut) c.onBubbleOut else c.accent),
-                                style = bubbleText.copy(color = fg),
+                            MessageBodyText(
+                                text, fg = fg, linkColor = if (onOut) c.onBubbleOut else c.accent, onOut = onOut, desktop = desktop,
                                 modifier = Modifier.padding(
-                                    start = if (images.isNotEmpty()) 8.dp else 12.dp, end = if (images.isNotEmpty()) 8.dp else 12.dp,
-                                    top = if (images.isNotEmpty()) 8.dp else if (item.quote != null) 0.dp else 8.dp,
-                                    bottom = if (images.isNotEmpty()) 4.dp else 8.dp,
+                                    start = if (hasVisualMedia) 8.dp else 12.dp, end = if (hasVisualMedia) 8.dp else 12.dp,
+                                    top = if (hasVisualMedia) 8.dp else if (item.quote != null) 0.dp else 8.dp,
+                                    bottom = if (hasVisualMedia) 4.dp else 8.dp,
                                 ),
-                            ) }
+                            )
                         }
                     }
                 }
@@ -339,6 +639,7 @@ fun MessageView(item: MessageItem, highlighted: Boolean, maxWidth: Dp, handler: 
             }
         }
         MetaLine(item, eph, Modifier.padding(start = if (showAvatarSlot) 44.dp else 4.dp, end = 4.dp))
+        }
     }
 }
 
@@ -476,6 +777,75 @@ private fun InlineImage(m: Message, f: FileRef, shape: RoundedCornerShape, handl
     )
 }
 
+/** Multiple photos in a message: a compact 2-column grid matching the web app. */
+@Composable
+private fun ImageGrid(m: Message, files: List<FileRef>, handler: MessageHandler) {
+    val context = LocalPlatformContext.current
+    val tileShape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = Modifier.width(264.dp).clip(RoundedCornerShape(16.dp)),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        var idx = 0
+        if (files.size % 2 == 1) {
+            val f = files[0]
+            val url = f.thumb ?: f.url
+            if (url != null) {
+                AsyncImage(
+                    model = remember(url) { imageRequest(context, url, "${f.id}:${if (f.thumb != null) "thumb" else "full"}") },
+                    contentDescription = f.name ?: "Photo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().height(160.dp).clip(tileShape).background(Nilaya.colors.surface3)
+                        .clickable(role = Role.Image, onClickLabel = "Open photo") { handler.openImage(m, f) },
+                )
+            }
+            idx = 1
+        }
+        while (idx < files.size) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (j in idx until (idx + 2).coerceAtMost(files.size)) {
+                    val f = files[j]
+                    val url = f.thumb ?: f.url
+                    if (url != null) {
+                        AsyncImage(
+                            model = remember(url) { imageRequest(context, url, "${f.id}:${if (f.thumb != null) "thumb" else "full"}") },
+                            contentDescription = f.name ?: "Photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.weight(1f).height(130.dp).clip(tileShape).background(Nilaya.colors.surface3)
+                                .clickable(role = Role.Image, onClickLabel = "Open photo") { handler.openImage(m, f) },
+                        )
+                    }
+                }
+            }
+            idx += 2
+        }
+    }
+}
+
+/** A video in a message: an inline preview card with a play badge; tap opens the in-app video viewer. */
+@Composable
+private fun InlineVideo(m: Message, f: FileRef, shape: RoundedCornerShape, handler: MessageHandler) {
+    val label = listOfNotNull(f.name?.takeIf { it.isNotBlank() } ?: "Video", Texts.bytes(f.size).ifEmpty { null }).joinToString(" · ")
+    Box(
+        modifier = Modifier.size(256.dp, 152.dp).clip(shape).background(Color(0xFF12151C))
+            .clickable(role = Role.Button, onClickLabel = "Play video") { handler.openVideo(m, f) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier.size(52.dp).clip(CircleShape).background(Color(0xB3000000)),
+            contentAlignment = Alignment.Center,
+        ) {
+            NIcon(NIcons.Video, tint = Color.White, size = 26.dp)
+        }
+        Box(
+            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0x99000000))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            NText(label, style = Nilaya.type.meta, color = Color.White, maxLines = 1)
+        }
+    }
+}
+
 /** A file in a message (§3 File): a 44 dp tile with the file icon, the name, then size and type. */
 @Composable
 private fun FileRow(f: FileRef, fg: Color, onOut: Boolean, onClick: () -> Unit) {
@@ -556,7 +926,28 @@ fun PendingView(row: Timeline.PendingRow, maxWidth: Dp, onRetry: () -> Unit, onD
                 .background(if (p.persist) c.bubbleOut else c.accentSoft).padding(if (p.previewIsImage) 4.dp else 0.dp),
         ) {
             val preview = p.previewUri
-            if (preview != null && p.previewIsImage) {
+            if (p.previewUris.size > 1) {
+                Row(modifier = Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    p.previewUris.take(3).forEach { (uri, isImg) ->
+                        if (isImg) {
+                            AsyncImage(
+                                model = remember(uri) { coil3.request.ImageRequest.Builder(context).data(uri).build() },
+                                contentDescription = "Photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) { NIcon(NIcons.File, tint = fg) }
+                        }
+                    }
+                }
+                if (p.previewUris.size > 3) {
+                    NText("+${p.previewUris.size - 3} more", style = Nilaya.type.meta, color = fg.copy(alpha = 0.9f), modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                }
+            } else if (preview != null && p.previewIsImage) {
                 AsyncImage(
                     model = remember(preview) { coil3.request.ImageRequest.Builder(context).data(preview).build() },
                     contentDescription = p.fileName ?: "Photo",
@@ -584,7 +975,14 @@ fun PendingView(row: Timeline.PendingRow, maxWidth: Dp, onRetry: () -> Unit, onD
             ) {
                 when (p.status) {
                     Pending.Status.Sending -> {
-                        NText(if (p.upload != null && p.fileRef == null) "Uploading" else "Sending", style = Nilaya.type.meta, color = c.muted)
+                        val total = p.allUploads.size
+                        val done = p.allFileRefs.size
+                        val label = when {
+                            total > 1 && done < total -> "Uploading ${done + 1}/$total"
+                            total == 1 && done == 0 -> "Uploading"
+                            else -> "Sending"
+                        }
+                        NText(label, style = Nilaya.type.meta, color = c.muted)
                         NIcon(NIcons.History, tint = c.muted, size = 16.dp)
                     }
                     Pending.Status.Retrying -> {

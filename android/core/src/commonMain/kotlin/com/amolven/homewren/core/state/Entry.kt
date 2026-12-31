@@ -24,10 +24,15 @@ data class Pending(
     val persist: Boolean,
     val sent: String,
     val upload: Upload? = null,
+    /** Multiple files on a single message (up to 20, §6.6). */
+    val uploads: List<Upload> = emptyList(),
     /** A local URI the UI can show while the file uploads (content://…). */
     val previewUri: String? = null,
     val previewIsImage: Boolean = false,
+    /** Local previews (uri to isImage) when sending multiple attachments. */
+    val previewUris: List<Pair<String, Boolean>> = emptyList(),
     val fileRef: FileRef? = null,
+    val fileRefs: List<FileRef> = emptyList(),
     /** The unanswered call this file is a message for (§6.9). */
     val voicemail: com.amolven.homewren.core.api.Voicemail? = null,
     val status: Status = Status.Sending,
@@ -36,7 +41,9 @@ data class Pending(
 ) {
     enum class Status { Sending, Retrying, Failed }
 
-    val fileName: String? get() = upload?.name
+    val allUploads: List<Upload> get() = uploads.ifEmpty { listOfNotNull(upload) }
+    val allFileRefs: List<FileRef> get() = fileRefs.ifEmpty { listOfNotNull(fileRef) }
+    val fileName: String? get() = upload?.name ?: uploads.firstOrNull()?.name
 }
 
 /**

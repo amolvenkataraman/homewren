@@ -3,6 +3,7 @@ package com.amolven.homewren.calls
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
+import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -46,7 +47,9 @@ class Ringer(private val context: Context) {
 
     init {
         val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannelGroup(NotificationChannelGroup(com.amolven.homewren.notify.Notifier.GROUP_CHATS, "Chats & calls"))
         nm.createNotificationChannel(NotificationChannel(RING, "Incoming calls", NotificationManager.IMPORTANCE_HIGH).apply {
+            group = com.amolven.homewren.notify.Notifier.GROUP_CHATS
             description = "Rings for incoming voice and video calls"
             setSound(
                 RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
@@ -58,6 +61,7 @@ class Ringer(private val context: Context) {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         })
         nm.createNotificationChannel(NotificationChannel(ONGOING, "Ongoing call", NotificationManager.IMPORTANCE_LOW).apply {
+            group = com.amolven.homewren.notify.Notifier.GROUP_CHATS
             description = "Shown during a call, with Hang up"
             setShowBadge(false)
         })

@@ -249,7 +249,7 @@ data class ConvParty(
 
 /** A formatting or mention span over a body's text; [s] and [e] count Unicode code points, [e] exclusive (§6.5). */
 @Serializable
-data class Span(val t: String, val s: Int, val e: Int, val href: String? = null, val addr: String? = null)
+data class Span(val t: String, val s: Int, val e: Int, val href: String? = null, val addr: String? = null, val lang: String? = null)
 
 @Serializable
 data class Body(val text: String = "", val spans: List<Span> = emptyList())
@@ -270,6 +270,7 @@ data class FileRef(
     val blocked: Boolean = false,
 ) {
     val isImage: Boolean get() = mime?.startsWith("image/") == true
+    val isVideo: Boolean get() = mime?.startsWith("video/") == true
     val isAudio: Boolean get() = mime?.startsWith("audio/") == true
 }
 

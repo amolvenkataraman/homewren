@@ -1,0 +1,16 @@
+[build]
+# Keep laptop CPU/RAM calm and prevent multi-GB incremental debug bloat.
+jobs = 2
+incremental = false
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"
+incremental = false

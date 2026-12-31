@@ -312,16 +312,22 @@ class ChatSession(
         upload: Upload? = null,
         previewUri: String? = null,
         previewIsImage: Boolean = false,
+        uploads: List<Upload> = emptyList(),
+        previewUris: List<Pair<String, Boolean>> = emptyList(),
         voicemail: com.amolven.homewren.core.api.Voicemail? = null,
         txn: String = Texts.newTxn(),
     ): Job? {
         val trimmed = text.trim()
-        if (trimmed.isEmpty() && upload == null) return null
+        val allUploads = uploads.ifEmpty { listOfNotNull(upload) }
+        if (trimmed.isEmpty() && allUploads.isEmpty()) return null
         if (store.entry(conv) == null) return null
+        val previews = previewUris.ifEmpty { previewUri?.let { listOf(it to previewIsImage) } ?: emptyList() }
         val p = Pending(
-            txn = txn, conv = conv, type = if (upload != null) Message.TYPE_FILE else Message.TYPE_TEXT,
+            txn = txn, conv = conv, type = if (allUploads.isNotEmpty()) Message.TYPE_FILE else Message.TYPE_TEXT,
             text = trimmed.ifEmpty { null }, replyTo = replyTo, persist = persist, sent = now().toString(),
-            upload = upload, previewUri = previewUri, previewIsImage = previewIsImage, voicemail = voicemail,
+            upload = allUploads.singleOrNull(), uploads = allUploads,
+            previewUri = previews.firstOrNull()?.first, previewIsImage = previews.firstOrNull()?.second == true,
+            previewUris = previews, voicemail = voicemail,
         )
         store.addPending(p)
         return run(conv, txn)
@@ -377,17 +383,20 @@ class ChatSession(
                 while (true) {
                     val p = onStore { store.pending(conv, txn) } ?: return@launch
                     try {
-                        var ref = p.fileRef
-                        val upload = p.upload
-                        if (upload != null && ref == null) {
+                        val allUploads = p.allUploads
+                        val refs = p.allFileRefs.toMutableList()
+                        if (allUploads.isNotEmpty() && refs.size < allUploads.size) {
                             val limit = onStore { store.discovery?.limits?.uploadBytes }
-                            if (limit != null && upload.size > limit) {
-                                throw HfcpException(413, "limit.upload_size", "That file is too big (the limit is ${limit / 1024 / 1024} MB).")
+                            for (idx in refs.size until allUploads.size) {
+                                val u = allUploads[idx]
+                                if (limit != null && u.size > limit) {
+                                    throw HfcpException(413, "limit.upload_size", "That file is too big (the limit is ${limit / 1024 / 1024} MB).")
+                                }
+                                val stored = api.upload(u)
+                                refs += FileRef(id = stored.id, name = u.name)
+                                val snapshot = refs.toList()
+                                onStore { store.updatePending(conv, txn) { it.copy(fileRef = snapshot.firstOrNull(), fileRefs = snapshot) } }
                             }
-                            val stored = api.upload(upload)
-                            ref = FileRef(id = stored.id, name = upload.name)
-                            val kept = ref
-                            onStore { store.updatePending(conv, txn) { it.copy(fileRef = kept) } }
                         }
                         val payload = buildJsonObject {
                             put("txn", txn)
@@ -395,10 +404,12 @@ class ChatSession(
                             put("sent", p.sent)
                             p.text?.let { put("body", Hfcp.json.encodeToJsonElement(com.amolven.homewren.core.api.Body.serializer(), body(conv, it))) }
                             p.replyTo?.let { put("reply_to", it) }
-                            if (ref != null) put("files", JsonArray(listOf(buildJsonObject {
-                                put("id", ref.id)
-                                ref.name?.let { put("name", it) }
-                            })))
+                            if (refs.isNotEmpty()) put("files", JsonArray(refs.map { ref ->
+                                buildJsonObject {
+                                    put("id", ref.id)
+                                    ref.name?.let { put("name", it) }
+                                }
+                            }))
                             p.voicemail?.let { put("voicemail", buildJsonObject { put("call", it.call); put("seconds", it.seconds) }) }
                             if (!p.persist) put("persist", false)
                         }

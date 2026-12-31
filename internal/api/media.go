@@ -84,11 +84,12 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 	allowed := false
 	if q.Get("sig") != "" {
 		allowed = s.st.Signer.Verify(id, q, time.Now())
-		if !allowed {
+		if !allowed && auth.BearerToken(r) == "" {
 			herr.Write(w, herr.Forbiddenf("bad or expired link"))
 			return
 		}
-	} else {
+	}
+	if !allowed {
 		p, err := auth.Resolve(r.Context(), s.st, auth.BearerToken(r))
 		if err != nil {
 			herr.Write(w, err)
@@ -127,7 +128,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "private, max-age=31536000, immutable")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	if strings.HasPrefix(info.Mime, "image/") {
+	if strings.HasPrefix(info.Mime, "image/") || strings.HasPrefix(info.Mime, "video/") || strings.HasPrefix(info.Mime, "audio/") {
 		h.Set("Content-Disposition", "inline")
 	} else {
 		h.Set("Content-Disposition", "attachment")

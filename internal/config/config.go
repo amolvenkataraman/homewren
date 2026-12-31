@@ -26,6 +26,7 @@ type Config struct {
 	GroupLimit     int
 	UploadMax      int64
 	SpeechModel    string         // HOMEWREN_SPEECH_MODEL: folder of a Whisper model that writes down voicemails (internal/speech); "" = off
+	SearchIndex    bool           // HOMEWREN_SEARCH_INDEX: on = full GIN + message_words indexing; off (default) = lean DB without search indexes
 	UploadQuota    int64          // HOMEWREN_UPLOAD_QUOTA: bytes of files one account may hold (default 2 GiB; 0 = no cap)
 	AuthBurst      int            // login/register attempts per client address before rate limiting (refills one per 6 s)
 	CORSOrigins    []string       // web client origins allowed to call the API; "*" allows any (safe: auth is bearer tokens, no cookies)
@@ -214,6 +215,16 @@ func FromEnv(insecure bool) (Config, error) {
 		return c, fmt.Errorf("HOMEWREN_PUBLIC_URL must be https:// (the server only serves TLS)")
 	}
 	var err error
+	if v := os.Getenv("HOMEWREN_SEARCH_INDEX"); v != "" {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "on", "true", "1", "yes":
+			c.SearchIndex = true
+		case "off", "false", "0", "no":
+			c.SearchIndex = false
+		default:
+			return c, fmt.Errorf("HOMEWREN_SEARCH_INDEX must be on or off")
+		}
+	}
 	if v := os.Getenv("HOMEWREN_ALLOW_REGISTER"); v != "" {
 		if c.AllowRegister, err = strconv.ParseBool(v); err != nil {
 			return c, fmt.Errorf("HOMEWREN_ALLOW_REGISTER: %w", err)

@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -85,8 +87,11 @@ data class ComposerState(
     val onText: (String) -> Unit,
     val mode: ComposeMode?,
     val onCancelMode: () -> Unit,
-    val attachment: Attachment?,
-    val onAttach: (Attachment?) -> Unit,
+    val attachment: Attachment? = null,
+    val onAttach: (Attachment?) -> Unit = {},
+    val attachments: List<Attachment> = emptyList(),
+    val onAddAttachments: (List<Attachment>) -> Unit = { list -> list.firstOrNull()?.let(onAttach) },
+    val onRemoveAttachment: (Int) -> Unit = { onAttach(null) },
     val ephemeral: Boolean,
     val onEphemeral: (Boolean) -> Unit,
     val onSend: () -> Unit,
@@ -129,7 +134,8 @@ fun Composer(state: ComposerState, onPick: () -> Unit, field: (insert: (String) 
         edited = TextFieldValue(next, TextRange(at.min + piece.length))
         onText(next)
     }
-    val canSend = text.isNotBlank() || (attachment != null && !editing)
+    val allAttachments = attachments.ifEmpty { listOfNotNull(attachment) }
+    val canSend = text.isNotBlank() || (allAttachments.isNotEmpty() && !editing)
 
     // §3 Composer: on the screen's background, padding 8 8 8 4; attach · the sf2 pill field (timer inside) · send.
     Column(modifier = Modifier.fillMaxWidth().background(c.bg).windowInsetsPadding(insets).padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
@@ -142,28 +148,61 @@ fun Composer(state: ComposerState, onPick: () -> Unit, field: (insert: (String) 
             is ComposeMode.Edit -> ModeBar(NIcons.Edit, "Editing message", mode.original, onCancelMode)
             null -> {}
         }
-        if (attachment != null) {
+        if (allAttachments.isNotEmpty()) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 52.dp, end = 56.dp).clip(RoundedCornerShape(16.dp, 16.dp, 0.dp, 0.dp))
-                    .background(c.surface2).padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 48.dp, end = 52.dp, bottom = 6.dp)
+                    .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (attachment.isImage) {
-                    AsyncImage(
-                        model = attachment.preview, contentDescription = attachment.name ?: "Photo", contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(Nilaya.radiusSm)),
-                    )
-                } else {
-                    Box(modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(c.surface3), contentAlignment = Alignment.Center) {
-                        NIcon(NIcons.File, tint = c.muted)
+                allAttachments.forEachIndexed { idx, att ->
+                    Box(modifier = Modifier.size(68.dp)) {
+                        if (att.isImage || att.mime.startsWith("video/")) {
+                            AsyncImage(
+                                model = att.preview,
+                                contentDescription = att.name ?: if (att.isImage) "Photo" else "Video",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(64.dp).align(Alignment.BottomStart).clip(RoundedCornerShape(12.dp)).background(c.surface3),
+                            )
+                            if (att.mime.startsWith("video/")) {
+                                Box(
+                                    modifier = Modifier.size(24.dp).align(Alignment.Center).clip(CircleShape).background(androidx.compose.ui.graphics.Color(0x99000000)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    NIcon(NIcons.Video, tint = androidx.compose.ui.graphics.Color.White, size = 14.dp)
+                                }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier.size(64.dp).align(Alignment.BottomStart).clip(RoundedCornerShape(12.dp)).background(c.surface2)
+                                    .border(1.dp, c.border, RoundedCornerShape(12.dp)).padding(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                NIcon(NIcons.File, tint = c.muted, size = 20.dp)
+                                NText(att.name ?: "File", style = Nilaya.type.meta, color = c.fg, maxLines = 1)
+                            }
+                        }
+                        Box(
+                            modifier = Modifier.size(22.dp).align(Alignment.TopEnd).clip(CircleShape)
+                                .background(c.fg.copy(alpha = 0.82f))
+                                .clickable(role = Role.Button, onClickLabel = "Remove attachment") { onRemoveAttachment(idx) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            NIcon(NIcons.Close, tint = c.bg, size = 13.dp)
+                        }
                     }
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    NText(attachment.name ?: if (attachment.isImage) "Photo" else "File", maxLines = 1)
-                    NMeta(com.amolven.homewren.core.text.Texts.bytes(attachment.size.takeIf { it >= 0 }), maxLines = 1)
+                if (canFiles && allAttachments.size < 20) {
+                    Box(
+                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(c.surface2)
+                            .border(1.dp, c.border, RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button, onClickLabel = "Add more files", onClick = onPick),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        NIcon(NIcons.Plus, tint = c.muted, size = 22.dp)
+                    }
                 }
-                NIconButton(NIcons.Close, "Remove attachment", onClick = { onAttach(null) }, tint = c.muted)
             }
         }
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -176,7 +215,7 @@ fun Composer(state: ComposerState, onPick: () -> Unit, field: (insert: (String) 
             } else {
                 androidx.compose.foundation.layout.Spacer(Modifier.size(4.dp))
             }
-            val joined = mode != null || attachment != null
+            val joined = mode != null || allAttachments.isNotEmpty()
             val shape = if (joined && mode != null) RoundedCornerShape(0.dp, 0.dp, 24.dp, 24.dp) else RoundedCornerShape(24.dp)
             Row(
                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).clip(shape).background(c.surface2)

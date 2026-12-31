@@ -33,10 +33,188 @@ object Texts {
         Span(t = "link", s = s, e = s + codePoints(url, 0, url.length), href = url)
     }.toList()
 
-    /** A body for what someone typed: the text plus spans for its links and for the [people] (name to address) it mentions. */
+    /** A body for what someone typed: Discord-style Markdown spans, links, and mentions for [people]. */
     fun makeBody(text: String, people: List<Pair<String, String>> = emptyList()): Body {
-        val links = linkSpans(text)
-        return Body(text, (links + com.amolven.homewren.core.api.Bots.mentions(text, people, links)).sortedBy { it.s })
+        val (plain, mdSpans) = parseMarkdown(text)
+        val codeRanges = mdSpans.filter { it.t == "code" || it.t == "codeblock" }
+        fun inCode(s: Int, e: Int) = codeRanges.any { s < it.e && e > it.s }
+        val links = linkSpans(plain).filter { !inCode(it.s, it.e) }
+        val mentions = com.amolven.homewren.core.api.Bots.mentions(plain, people, links + codeRanges)
+        return Body(plain, (mdSpans + links + mentions).sortedBy { it.s })
+    }
+
+    private val mdUrlPattern = Regex("""^(?:https?://|mailto:)[^\s<>"]+""", RegexOption.IGNORE_CASE)
+    private fun isWordChar(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_'
+
+    /**
+     * Parses Discord-style Markdown into plain text + HFCP codepoint spans:
+     * ```lang\n...\n```, `...`, ***...***, **...**, *...*, _..._ (word-boundary single underline), ~~...~~, ||...||.
+     */
+    fun parseMarkdown(input: String): Pair<String, List<Span>> {
+        val buf = StringBuilder()
+        val spans = ArrayList<Span>()
+        var cp = 0
+
+        fun appendPlain(s: String) {
+            if (s.isEmpty()) return
+            buf.append(s)
+            cp += codePoints(s, 0, s.length)
+        }
+
+        fun findClose(src: String, from: Int, delim: String, allowNewline: Boolean): Int {
+            var i = from
+            while (i <= src.length - delim.length) {
+                if (!allowNewline && src[i] == '\n') return -1
+                if (src[i] == '\\' && i + 1 < src.length) {
+                    i += 2
+                    continue
+                }
+                if (src.startsWith(delim, i)) {
+                    if (delim == "*" && i + 1 < src.length && src[i + 1] == '*') {
+                        if (i + 2 < src.length && src[i + 2] == '*') return i
+                        i += 2
+                        continue
+                    }
+                    if (delim == "_" && i + 1 < src.length && src[i + 1] == '_') {
+                        i += 2
+                        continue
+                    }
+                    return i
+                }
+                i++
+            }
+            return -1
+        }
+
+        fun parse(src: String) {
+            var i = 0
+            while (i < src.length) {
+                if (src[i] == '\\' && i + 1 < src.length && src[i + 1] in "*_~|`\\") {
+                    appendPlain(src[i + 1].toString())
+                    i += 2
+                    continue
+                }
+                if (src.startsWith("```", i)) {
+                    val close = src.indexOf("```", i + 3)
+                    if (close != -1) {
+                        var inner = src.substring(i + 3, close)
+                        var lang: String? = null
+                        val nl = inner.indexOf('\n')
+                        if (nl != -1) {
+                            val first = inner.substring(0, nl).trim()
+                            if (first.isNotEmpty() && first.length <= 32 && first.all { it.isLetterOrDigit() || it in "_+#.-" }) {
+                                lang = first
+                                inner = inner.substring(nl + 1)
+                            } else if (first.isEmpty()) {
+                                inner = inner.substring(nl + 1)
+                            }
+                        }
+                        if (inner.endsWith("\n")) inner = inner.dropLast(1)
+                        if (inner.isNotEmpty()) {
+                            val s = cp
+                            appendPlain(inner)
+                            spans += Span(t = "codeblock", s = s, e = cp, lang = lang)
+                            i = close + 3
+                            continue
+                        }
+                    }
+                }
+                if (src[i] == '`') {
+                    val close = src.indexOf('`', i + 1)
+                    if (close > i + 1 && !src.substring(i + 1, close).contains('\n')) {
+                        val s = cp
+                        appendPlain(src.substring(i + 1, close))
+                        spans += Span(t = "code", s = s, e = cp)
+                        i = close + 1
+                        continue
+                    }
+                }
+                if ((src[i] == 'h' || src[i] == 'H' || src[i] == 'm' || src[i] == 'M') &&
+                    (i == 0 || src[i - 1].isWhitespace() || src[i - 1] in "([{\"'<")
+                ) {
+                    val m = mdUrlPattern.find(src.substring(i))
+                    if (m != null) {
+                        appendPlain(m.value)
+                        i += m.value.length
+                        continue
+                    }
+                }
+                if (src.startsWith("***", i) && i + 3 < src.length && !src[i + 3].isWhitespace()) {
+                    val close = findClose(src, i + 3, "***", true)
+                    if (close > i + 3 && !src[close - 1].isWhitespace()) {
+                        val s = cp
+                        parse(src.substring(i + 3, close))
+                        if (cp > s) {
+                            spans += Span(t = "bold", s = s, e = cp)
+                            spans += Span(t = "italic", s = s, e = cp)
+                        }
+                        i = close + 3
+                        continue
+                    }
+                }
+                if (src.startsWith("**", i) && i + 2 < src.length && src[i + 2] != '*' && !src[i + 2].isWhitespace()) {
+                    val close = findClose(src, i + 2, "**", true)
+                    if (close > i + 2 && !src[close - 1].isWhitespace()) {
+                        val s = cp
+                        parse(src.substring(i + 2, close))
+                        if (cp > s) spans += Span(t = "bold", s = s, e = cp)
+                        i = close + 2
+                        continue
+                    }
+                }
+                if (src[i] == '*' && i + 1 < src.length && src[i + 1] != '*' && !src[i + 1].isWhitespace()) {
+                    val close = findClose(src, i + 1, "*", false)
+                    if (close > i + 1 && !src[close - 1].isWhitespace()) {
+                        val s = cp
+                        parse(src.substring(i + 1, close))
+                        if (cp > s) spans += Span(t = "italic", s = s, e = cp)
+                        i = close + 1
+                        continue
+                    }
+                }
+                if (src[i] == '_' && i + 1 < src.length && src[i + 1] != '_' && !src[i + 1].isWhitespace() &&
+                    (i == 0 || !isWordChar(src[i - 1]))
+                ) {
+                    val close = findClose(src, i + 1, "_", false)
+                    if (close > i + 1 && !src[close - 1].isWhitespace() && src[close - 1] != '_' &&
+                        (close + 1 >= src.length || !isWordChar(src[close + 1]))
+                    ) {
+                        val s = cp
+                        parse(src.substring(i + 1, close))
+                        if (cp > s) spans += Span(t = "underline", s = s, e = cp)
+                        i = close + 1
+                        continue
+                    }
+                }
+                val pair = when {
+                    src.startsWith("~~", i) -> "~~" to "strike"
+                    src.startsWith("||", i) -> "||" to "spoiler"
+                    else -> null
+                }
+                if (pair != null && i + 2 < src.length && src[i + 2] != pair.first[0]) {
+                    val close = findClose(src, i + 2, pair.first, true)
+                    if (close > i + 2) {
+                        val s = cp
+                        parse(src.substring(i + 2, close))
+                        if (cp > s) spans += Span(t = pair.second, s = s, e = cp)
+                        i = close + 2
+                        continue
+                    }
+                }
+                if (src[i].isHighSurrogate() && i + 1 < src.length) {
+                    buf.append(src[i]).append(src[i + 1])
+                    cp += 1
+                    i += 2
+                } else {
+                    buf.append(src[i])
+                    cp += 1
+                    i += 1
+                }
+            }
+        }
+
+        parse(input)
+        return buf.toString() to spans
     }
 
     /** Under a message that didn't go out: why, when the server or the app said, and that a tap tries again. */
@@ -56,6 +234,8 @@ object Texts {
                 val f = m.files.firstOrNull()
                 when {
                     f == null || f.isImage -> if (m.files.size > 1) "${m.files.size} photos" else "Photo"
+                    f.isVideo -> if (m.files.size > 1) "${m.files.size} videos" else "Video"
+                    f.isAudio -> "Audio"
                     else -> f.name ?: "File"
                 }
             }
@@ -113,7 +293,7 @@ object Texts {
     fun newTxn(): String = Uuid.random().toString()
 
     /** What a span does to the text it covers. */
-    enum class Style { Bold, Italic, Code, Link, Mention }
+    enum class Style { Bold, Italic, Underline, Strike, Spoiler, Code, CodeBlock, Link, Mention }
 
     /** A run of text with the styles that cover it; [start] and [end] are UTF-16 indices into the body's text. */
     data class Segment(val start: Int, val end: Int, val styles: Set<Style>, val href: String? = null, val mention: String? = null)
@@ -131,7 +311,11 @@ object Texts {
             val style = when (span.t) {
                 "bold" -> Style.Bold
                 "italic" -> Style.Italic
+                "underline" -> Style.Underline
+                "strike" -> Style.Strike
+                "spoiler" -> Style.Spoiler
                 "code" -> Style.Code
+                "codeblock" -> Style.CodeBlock
                 "link" -> if (safeHref(span.href) != null) Style.Link else return@mapNotNull null
                 "mention" -> Style.Mention
                 else -> return@mapNotNull null

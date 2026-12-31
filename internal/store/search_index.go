@@ -28,10 +28,51 @@ const (
 	wordsAnyID  = "mz" // sorts after every message id, in any collation
 )
 
+// ConfigureSearchIndex turns full-text / trigram / spelling indexing on or off.
+// When off (the server default), bulky GIN indexes and message_words rows are
+// dropped so the database stays lean; recent-message ILIKE search still works.
+func (s *Store) ConfigureSearchIndex(ctx context.Context, enabled bool) error {
+	s.SearchIndexOff = !enabled
+	if !enabled {
+		stmts := []string{
+			`DROP INDEX IF EXISTS messages_tsv`,
+			`DROP INDEX IF EXISTS messages_trgm`,
+			`DROP INDEX IF EXISTS messages_fallback_trgm`,
+			`DROP INDEX IF EXISTS messages_transcript_tsv`,
+			`DROP INDEX IF EXISTS messages_transcript_trgm`,
+			`DROP INDEX IF EXISTS message_words_keys`,
+			`TRUNCATE message_words`,
+		}
+		for _, q := range stmts {
+			if _, err := s.Pool.Exec(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	stmts := []string{
+		`CREATE INDEX IF NOT EXISTS messages_tsv ON messages USING GIN (tsv)`,
+		`CREATE INDEX IF NOT EXISTS messages_trgm ON messages USING GIN ((body->>'text') gin_trgm_ops)`,
+		`CREATE INDEX IF NOT EXISTS messages_fallback_trgm ON messages USING GIN (fallback gin_trgm_ops)`,
+		`CREATE INDEX IF NOT EXISTS messages_transcript_tsv ON messages USING GIN (to_tsvector('simple', transcript)) WHERE transcript IS NOT NULL`,
+		`CREATE INDEX IF NOT EXISTS messages_transcript_trgm ON messages USING GIN (transcript gin_trgm_ops) WHERE transcript IS NOT NULL`,
+		`CREATE INDEX IF NOT EXISTS message_words_keys ON message_words USING GIN (keys)`,
+	}
+	for _, q := range stmts {
+		if _, err := s.Pool.Exec(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RunSearchIndex keeps message_words complete until ctx is done. A search
 // brings it up to date by itself (catchUpWords); this does what was there
 // before, and keeps a search after a quiet week from having to catch up much.
 func (s *Store) RunSearchIndex(ctx context.Context) {
+	if s.SearchIndexOff {
+		return
+	}
 	done := 0
 	start := time.Now()
 	for {

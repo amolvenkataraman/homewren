@@ -51,18 +51,22 @@ class UriUpload(private val context: Context, val uri: Uri) : Attachment {
 @Composable
 fun PhoneComposer(state: ComposerState) {
     val context = LocalContext.current
-    val onAttach = state.onAttach
+    val onAdd = state.onAddAttachments
     var attachMenu by remember { mutableStateOf(false) }
-    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { onAttach(UriUpload(context, it)) } }
-    val document = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { onAttach(UriUpload(context, it)) } }
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+        if (uris.isNotEmpty()) onAdd(uris.map { UriUpload(context, it) })
+    }
+    val document = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) onAdd(uris.map { UriUpload(context, it) })
+    }
     Composer(state, onPick = { attachMenu = true })
     if (attachMenu) {
         SheetOverlay(onDismiss = { attachMenu = false }) {
-            if (state.canFiles) NActionRow(NIcons.Photo, "Photo or video", "From the phone's photo picker") {
+            if (state.canFiles) NActionRow(NIcons.Photo, "Photos or videos", "Pick one or more from your gallery") {
                 attachMenu = false
                 photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             }
-            if (state.canFiles) NActionRow(NIcons.File, "File", "Any document on the phone") {
+            if (state.canFiles) NActionRow(NIcons.File, "Files", "Pick one or more documents on the phone") {
                 attachMenu = false
                 document.launch(arrayOf("*/*"))
             }

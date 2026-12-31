@@ -28,8 +28,9 @@ import (
 type Store struct {
 	Pool      *pgxpool.Pool
 	Domain    string
-	Defaults  Settings      // from the environment; stored settings override them (see Init)
-	Signer    *media.Signer // set after Init; signs file URLs in served messages
+	Defaults       Settings      // from the environment; stored settings override them (see Init)
+	Signer         *media.Signer // set after Init; signs file URLs in served messages
+	SearchIndexOff bool          // true when HOMEWREN_SEARCH_INDEX=off (default): skips GIN & message_words indexing
 	settings  atomic.Pointer[Settings]
 	xmppCalls atomic.Bool              // calls with contacts on other XMPP servers (SetXMPPCalls)
 	features  atomic.Pointer[[]string] // what this server implements (fed.go: Features)

@@ -232,6 +232,10 @@ export default function Composer({
         return setShut(text)
       }
     }
+    if (ev.key === 'Enter' && ev.shiftKey && !text.trim() && !ev.nativeEvent.isComposing) {
+      ev.preventDefault()
+      return
+    }
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.nativeEvent.isComposing) {
       ev.preventDefault()
       submit()
@@ -254,9 +258,22 @@ export default function Composer({
   }
 
   function onPaste(ev: ClipboardEvent<HTMLTextAreaElement>) {
-    const f = ev.clipboardData?.files?.[0]
-    if (f && canFiles) {
+    if (!canFiles) return
+    let f: File | null = ev.clipboardData?.files?.[0] || null
+    if (!f && ev.clipboardData?.items) {
+      for (const item of Array.from(ev.clipboardData.items)) {
+        if (item.kind === 'file') {
+          f = item.getAsFile()
+          if (f) break
+        }
+      }
+    }
+    if (f) {
       ev.preventDefault()
+      if (!f.name && f.type) {
+        const ext = f.type.split('/')[1]?.split(';')[0]?.replace(/[^a-z0-9]/gi, '') || 'bin'
+        f = new File([f], `pasted.${ext}`, { type: f.type })
+      }
       attach(f)
     }
   }

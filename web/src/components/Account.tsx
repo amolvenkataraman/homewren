@@ -15,6 +15,7 @@ import WhoCanMessage from './ContactRules'
 import StatusSharing from './StatusSharing'
 import { VoicemailSwitch } from './Voicemail'
 import { callsAvailable } from '../lib/call'
+import { setLayout, useLayout } from '../lib/layout'
 import { MyBridges } from './Bridges'
 import LocalAccess from './LocalAccess'
 import { fmtListTime } from '../lib/text'
@@ -53,6 +54,9 @@ export default function AccountDialog({
     >
       <div className="space-y-7">
         <Profile />
+        <Section title="Chat layout">
+          <LayoutPicker />
+        </Section>
         <Section title="Your status">
           <StatusSharing />
         </Section>
@@ -78,6 +82,34 @@ export default function AccountDialog({
         <Devices onLogout={onLogout} />
       </div>
     </Modal>
+  )
+}
+
+function LayoutPicker() {
+  const layout = useLayout()
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      {([
+        ['bubbles', 'Bubbles', 'iMessage & Google Messages style'],
+        ['discord', 'Discord', 'Left-aligned cozy rows'],
+      ] as const).map(([id, title, desc]) => {
+        const active = layout === id
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={active}
+            onClick={() => setLayout(id)}
+            className={`rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+              active ? 'border-accent bg-accent-soft text-fg' : 'border-line bg-panel text-fg hover:bg-raised'
+            }`}
+          >
+            <div className="text-sm font-semibold">{title}</div>
+            <div className="text-xs text-muted">{desc}</div>
+          </button>
+        )
+      })}
+    </div>
   )
 }
 

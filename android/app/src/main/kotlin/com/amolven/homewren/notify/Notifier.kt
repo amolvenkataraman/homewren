@@ -2,6 +2,7 @@ package com.amolven.homewren.notify
 
 import android.Manifest
 import android.app.NotificationChannel
+import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -30,16 +31,21 @@ class Notifier(private val context: Context) : MessageNotices {
 
     init {
         val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannelGroup(NotificationChannelGroup(GROUP_CHATS, "Chats & calls"))
+        nm.createNotificationChannelGroup(NotificationChannelGroup(GROUP_BACKGROUND, "Background service"))
         nm.createNotificationChannel(NotificationChannel(MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH).apply {
+            group = GROUP_CHATS
             description = "New messages, one notification per conversation"
         })
         nm.createNotificationChannel(NotificationChannel(MESSAGES_QUIET, "Messages in do not disturb", NotificationManager.IMPORTANCE_LOW).apply {
+            group = GROUP_CHATS
             description = "New messages while your status is Do not disturb: in the list only, no sound or pop-up"
             setSound(null, null)
             enableVibration(false)
         })
-        nm.createNotificationChannel(NotificationChannel(CONNECTION, "Connection", NotificationManager.IMPORTANCE_MIN).apply {
-            description = "Shown while the app keeps its connection to your server open, so messages arrive with the app closed"
+        nm.createNotificationChannel(NotificationChannel(CONNECTION, "Background connection (safe to hide)", NotificationManager.IMPORTANCE_MIN).apply {
+            group = GROUP_BACKGROUND
+            description = "Keeps your server connection alive in the background. You can turn this category off to hide the persistent notification while keeping message and call alerts."
             setShowBadge(false)
         })
     }
@@ -219,6 +225,8 @@ class Notifier(private val context: Context) : MessageNotices {
 
     companion object {
         const val NOT_SENT = "Not sent: tap to retry"
+        const val GROUP_CHATS = "chats"
+        const val GROUP_BACKGROUND = "background"
         const val MESSAGES = "messages"
         const val MESSAGES_QUIET = "messages-quiet"
         const val CONNECTION = "connection"

@@ -111,6 +111,16 @@ interface ChatDevice {
         f: FileRef, onDismiss: () -> Unit, title: String?, subtitle: String?, caption: String?, onReply: (() -> Unit)?, onReact: (() -> Unit)?,
     )
 
+    /** A video, full screen with playback controls, Reply, React and Save. */
+    @Composable fun VideoViewer(
+        f: FileRef, onDismiss: () -> Unit, title: String?, subtitle: String?, caption: String?, onReply: (() -> Unit)?, onReact: (() -> Unit)?,
+    ) {
+        androidx.compose.runtime.LaunchedEffect(f.id) {
+            openFile(f)
+            onDismiss()
+        }
+    }
+
     // Calls (§6.9): how to make them is the app's.
 
     /** A call can be started here now (the server has them, and we're not in one). */
@@ -231,13 +241,18 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
     // that became an ordinary message, or a disappearing one that became lasting, would be worse than a lost text.
     var text by rememberSaveable(conv) { mutableStateOf(entry.draft) }
     var mode by rememberSaveable(conv, stateSaver = ComposeMode.Saver) { mutableStateOf<ComposeMode?>(null) }
-    var attachment by rememberSaveable(conv, stateSaver = Saver<Attachment?, String>({ it?.preview.orEmpty() }, { if (it.isEmpty()) null else device.attachment(it) })) { mutableStateOf<Attachment?>(null) }
+    var attachments by rememberSaveable(
+        conv,
+        stateSaver = Saver<List<Attachment>, List<String>>({ list -> list.map { it.preview } }, { list -> list.mapNotNull { device.attachment(it) } }),
+    ) { mutableStateOf(emptyList<Attachment>()) }
     var ephemeral by rememberSaveable(conv) { mutableStateOf(entry.ephemeralMode) }
+    var unreadDismissed by remember(conv) { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<Message?>(null) }
     var command by remember { mutableStateOf<BotCommand?>(null) }
     var emojiFor by remember { mutableStateOf<Message?>(null) }
     var deleteFor by remember { mutableStateOf<Message?>(null) }
     var viewing by remember { mutableStateOf<Pair<Message, FileRef>?>(null) }
+    var viewingVideo by remember { mutableStateOf<Pair<Message, FileRef>?>(null) }
     var highlight by remember { mutableStateOf<String?>(null) }
     var jumpTarget by rememberSaveable(conv) { mutableStateOf(jumpTo) }
 
@@ -380,6 +395,19 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
         }
         override fun jump(id: String) { jumpTarget = id }
         override fun openImage(m: Message, file: FileRef) { viewing = m to file }
+        override fun openVideo(m: Message, file: FileRef) {
+            scope.launch {
+                val fresh = try {
+                    withTimeoutOrNull(3_000) { session.refreshMessage(m) }
+                    entry.message(m.id)?.files?.firstOrNull { it.id == file.id } ?: file
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    file
+                }
+                viewingVideo = (entry.message(m.id) ?: m) to fresh
+            }
+        }
         override fun openFile(file: FileRef) {
             // Signed addresses last some hours, and the chat may have been open for days: a fresh one first (§6.6).
             if (file.url != null) scope.launch {
@@ -415,13 +443,14 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
         val original = m.body?.text.orEmpty()
         mode = ComposeMode.Edit(m.id, original)
         text = original
-        attachment = null
+        attachments = emptyList()
     }
 
-    fun tooBig(a: Attachment?): Boolean {
+    fun tooBig(list: List<Attachment>): Boolean {
         val limit = store.discovery?.limits?.uploadBytes
-        if (a == null || limit == null || limit <= 0 || a.size <= limit) return false
-        toast("That file is ${Texts.bytes(a.size)}; this server takes up to ${Texts.bytes(limit)}.")
+        if (limit == null || limit <= 0) return false
+        val big = list.firstOrNull { it.size > limit } ?: return false
+        toast("That file is ${Texts.bytes(big.size)}; this server takes up to ${Texts.bytes(limit)}.")
         return true
     }
 
@@ -438,17 +467,18 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
             }
             return
         }
-        val a = attachment
-        if (tooBig(a)) return
+        val list = attachments
+        if (tooBig(list)) return
         val replyTo = (current as? ComposeMode.Reply)?.id
         val job = session.send(
             conv, text, replyTo = replyTo, persist = !(ephemeral && canEphemeral),
-            upload = a, previewUri = a?.preview, previewIsImage = a?.isImage == true,
+            uploads = list, previewUris = list.map { it.preview to it.isImage },
         )
         if (job != null) {
             text = ""
-            attachment = null
+            attachments = emptyList()
             mode = null
+            unreadDismissed = true
             entry.draft = ""
             session.stoppedTyping(conv)
             scope.launch { listState.scrollToItem(0) }
@@ -512,7 +542,7 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
                             onDiscard = { session.discard(conv, row.pending.txn) },
                         )
                         is Timeline.MessageRow -> Column {
-                            if (unreadMark?.first == row.message.id) SeparatorView("${unreadMark.second} unread")
+                            if (!unreadDismissed && unreadMark?.first == row.message.id) UnreadDivider(unreadMark.second)
                             MessageView(
                                 messageItem(store, entry, row, zone, use24, canCall && store.mayCall(entry), hushed, edits), highlighted = highlight == row.message.id,
                                 maxWidth = bubbleMax, handler = handler,
@@ -550,8 +580,15 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
                     if (mode is ComposeMode.Edit) text = ""
                     mode = null
                 },
-                attachment = attachment,
-                onAttach = { attachment = it },
+                attachments = attachments,
+                onAddAttachments = { picked ->
+                    val next = (attachments + picked).take(20)
+                    if (attachments.size + picked.size > 20) toast("At most 20 files per message.")
+                    attachments = next
+                },
+                onRemoveAttachment = { idx ->
+                    if (idx in attachments.indices) attachments = attachments.filterIndexed { i, _ -> i != idx }
+                },
                 ephemeral = ephemeral && canEphemeral,
                 onEphemeral = { ephemeral = it },
                 onSend = ::send,
@@ -564,7 +601,7 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
                 adds = if (ephemeral && canEphemeral) emptyList() else listOfNotNull(
                     ComposerAdd(NIcons.Checklist, "List", "Everyone adds to it and ticks things off") { adding = Feature.Lists }.takeIf { entry.info.has(Feature.Lists) },
                     ComposerAdd(NIcons.Poll, "Poll", "Ask everyone here to choose") { adding = Feature.Polls }.takeIf { entry.info.has(Feature.Polls) },
-                    ComposerAdd(NIcons.Clock, "Send later", "Your server sends it at a time you choose") { if (!tooBig(attachment)) adding = Feature.Later }.takeIf { entry.info.has(Feature.Later) },
+                    ComposerAdd(NIcons.Clock, "Send later", "Your server sends it at a time you choose") { if (!tooBig(attachments)) adding = Feature.Later }.takeIf { entry.info.has(Feature.Later) },
                 ),
                 suggestions = { typed, cursor, set ->
                     Suggestions(
@@ -631,11 +668,11 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
         Feature.Lists -> NewListDialog(host, onDismiss = { adding = null }) { txn, title, items -> session.sendList(conv, txn, title, items); toBottom() }
         Feature.Polls -> NewPollDialog(host, onDismiss = { adding = null }) { txn, question, options, multiple -> session.sendPoll(conv, txn, question, options, multiple); toBottom() }
         Feature.Later -> {
-            val a = attachment
+            val a = attachments.firstOrNull()
             LaterDialog(host, text.trim(), file = a?.let { it.name ?: "Photo" }, onDismiss = { adding = null }) { txn, at, words ->
                 session.sendLater(conv, txn, at, words, replyTo = (mode as? ComposeMode.Reply)?.id, upload = a)
                 text = ""
-                attachment = null
+                attachments = emptyList()
                 mode = null
                 entry.draft = ""
                 session.stoppedTyping(conv)
@@ -693,6 +730,20 @@ private fun ChatViewBody(chat: ChatBase, device: ChatDevice, nav: Nav, conv: Str
                 mode = ComposeMode.Reply(m.id, store.nameIn(entry, m.from.addr), store.preview(m))
             } } else null,
             onReact = if (entry.info.has(Feature.Reactions)) { { viewing = null; emojiFor = m } } else null,
+        )
+    }
+    viewingVideo?.let { (m, f) ->
+        val at = Times.parse(m.ts.recv)
+        device.VideoViewer(
+            f, onDismiss = { viewingVideo = null },
+            title = if (store.isMe(m.from.addr)) "You" else store.nameIn(entry, m.from.addr),
+            subtitle = at?.let { Times.day(it, now(), zone) + ", " + Times.time(it, zone, use24 = use24) },
+            caption = m.body?.text,
+            onReply = if (m.persist) { {
+                viewingVideo = null
+                mode = ComposeMode.Reply(m.id, store.nameIn(entry, m.from.addr), store.preview(m))
+            } } else null,
+            onReact = if (entry.info.has(Feature.Reactions)) { { viewingVideo = null; emojiFor = m } } else null,
         )
     }
 }

@@ -4,10 +4,12 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import com.amolven.homewren.delivery.Delivery
 import com.amolven.homewren.session.Chat
 import com.amolven.homewren.ui.HomewrenApp
+import com.amolven.homewren.ui.LocalDiscordLayout
 import com.amolven.homewren.ui.showApp
 
 class MainActivity : ComponentActivity() {
@@ -20,7 +22,12 @@ class MainActivity : ComponentActivity() {
             openConv.value = intent?.getStringExtra(EXTRA_CONV)
             pairing(intent)
         }
-        showApp { HomewrenApp(Chat.get(this), openConv) }
+        val chat = Chat.get(this)
+        showApp {
+            CompositionLocalProvider(LocalDiscordLayout provides chat.settings.discordLayoutState.value) {
+                HomewrenApp(chat, openConv)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

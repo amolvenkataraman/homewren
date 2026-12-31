@@ -17,7 +17,7 @@ const enc = encodeURIComponent
 export async function pinMessage(id: string, on: boolean) {
   try {
     await api(on ? 'PUT' : 'DELETE', `/messages/${enc(id)}/pin`)
-    toast(on ? 'Pinned for everyone here' : 'Unpinned')
+    toast(on ? 'Pinned for everyone here' : 'Unpinned', 'info')
   } catch (err) {
     showError(err)
   }

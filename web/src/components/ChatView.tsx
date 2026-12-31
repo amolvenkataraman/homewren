@@ -27,6 +27,7 @@ import {
   loadNewer,
   loadOlder,
   memberOf,
+  myReadN,
   nameIn,
   others,
   presenceFor,
@@ -60,12 +61,14 @@ import { MarkedAvatar, RING } from './Marks'
 import PinBar, { pinMessage } from './Pins'
 import { stateText } from '../lib/presence'
 import { interactionsIn } from '../lib/interactions'
+import { useLayout } from '../lib/layout'
 
 const RUN_GAP = 3 * 60 * 1000 // same sender within 3 min → one run
 const SEPARATOR_GAP = 15 * 60 * 1000 // a centred time label after 15 min
 
 type Row =
   | { kind: 'sep'; key: string; label: string }
+  | { kind: 'unread'; key: string; count: number }
   | { kind: 'msg'; key: string; m: Message; mine: boolean; first: boolean; last: boolean; showName: boolean; seen: string }
   | { kind: 'pending'; key: string; p: Pending; first: boolean; last: boolean }
 
@@ -216,10 +219,19 @@ function MessageList({
   const [menu, setMenu] = useState<{ m: Message; anchor: HTMLElement; at?: { x: number; y: number }; reactOnly?: boolean } | null>(null)
   const [highlight, setHighlight] = useState<string | null>(null)
   const isGroup = e.info.type === 'group'
+  const layout = useLayout()
   const owner = amOwner(e)
   // Your bubbles: full accent, slightly discoloured when features are lost, much more when the lock isn't green (lib/marks.ts).
   const tone = bubbleTone(e, S.disc?.features)
   const [openedAt] = useState(() => Date.now())
+  // Snapshot the server's read_n when opening this conversation so we can place
+  // a "New messages" divider before the first unread message from someone else.
+  const unreadRef = useRef<{ conv: string; afterN: number | null }>({ conv: '', afterN: null })
+  if (unreadRef.current.conv !== convId) {
+    const rn = myReadN(e)
+    const hasUnread = e.unread > 0 || (rn > 0 && e.info.last_n > rn)
+    unreadRef.current = { conv: convId, afterN: hasUnread ? rn : null }
+  }
   const can = {
     read: has(e.info, 'read'),
     reactions: has(e.info, 'reactions'),
@@ -259,6 +271,18 @@ function MessageList({
     seenAt.set(target.n, list)
   }
 
+  const unreadAfterN = unreadRef.current.afterN
+  let firstUnreadId: string | null = null
+  let unreadCount = 0
+  if (unreadAfterN !== null) {
+    for (const m of persisted) {
+      if (m.persist !== false && !m.deleted && !isMe(m.from.addr) && m.n > unreadAfterN) {
+        if (!firstUnreadId) firstUnreadId = m.id
+        unreadCount++
+      }
+    }
+  }
+
   const rows: Row[] = []
   let prev: Message | null = null
   for (const m of merged) {
@@ -266,8 +290,10 @@ function MessageList({
     const pt = prev ? msgTime(prev) : 0
     const sep = !prev || t - pt > SEPARATOR_GAP
     if (sep && m.ts?.recv) rows.push({ kind: 'sep', key: `sep-${m.id}`, label: fmtSeparator(m.ts.recv) })
+    const isUnreadBreak = firstUnreadId !== null && m.id === firstUnreadId
+    if (isUnreadBreak) rows.push({ kind: 'unread', key: 'unread-bar', count: unreadCount })
     // Call-log rows stand alone; they never join a run of bubbles.
-    const sameRun = !sep && !!prev && sameAddr(prev.from.addr, m.from.addr) && t - pt < RUN_GAP && m.type !== 'hfcp.call' && prev.type !== 'hfcp.call'
+    const sameRun = !sep && !isUnreadBreak && !!prev && sameAddr(prev.from.addr, m.from.addr) && t - pt < RUN_GAP && m.type !== 'hfcp.call' && prev.type !== 'hfcp.call'
     const mine = isMe(m.from.addr)
     const seenNames = m.persist !== false ? seenAt.get(m.n) : undefined
     const seen = seenNames ? (isGroup ? `Seen by ${seenNames.join(', ')}` : 'Seen') : ''
@@ -279,7 +305,7 @@ function MessageList({
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i]
     const n = rows[i + 1]
-    if (r.kind === 'sep') continue
+    if (r.kind === 'sep' || r.kind === 'unread') continue
     if (r.kind === 'pending') {
       const before = rows[i - 1]
       r.first = !(before && ((before.kind === 'msg' && before.mine) || before.kind === 'pending'))
@@ -326,6 +352,7 @@ function MessageList({
   }, [convId])
   useEffect(() => {
     if (bottomTick) {
+      unreadRef.current.afterN = null
       forceBottom.current = true
       toBottom()
     }
@@ -509,7 +536,17 @@ function MessageList({
                 {r.label}
               </li>
             )
-          if (r.kind === 'pending') return <PendingRow key={r.key} p={r.p} first={r.first} last={r.last} tone={tone} onAction={onPending} />
+          if (r.kind === 'unread')
+            return (
+              <li key={r.key} className="my-3 flex items-center gap-3 px-4" role="separator" aria-label={`${r.count} new ${r.count === 1 ? 'message' : 'messages'}`}>
+                <span className="h-px flex-1 bg-accent/50" />
+                <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-semibold text-accent dark:text-[#8db4ff]">
+                  {r.count === 1 ? 'New message' : `${r.count} new messages`}
+                </span>
+                <span className="h-px flex-1 bg-accent/50" />
+              </li>
+            )
+          if (r.kind === 'pending') return <PendingRow key={r.key} p={r.p} first={r.first} last={r.last} tone={tone} layout={layout} onAction={onPending} />
           const m = r.m
           if (m.type === 'hfcp.call') return <CallLogRow key={r.key} m={m} />
           const quoted = m.reply_to ? findMsg(e, m.reply_to) || null : null
@@ -548,6 +585,7 @@ function MessageList({
               canEdit={can.edit && m.persist !== false && !m.deleted && isMe(m.from.addr) && (m.type === 'msg.text' || m.type === 'msg.file')}
               highlighted={highlight === m.id}
               fresh={msgTime(m) > openedAt}
+              layout={layout}
               myReactions={myKeys(m).join('\n')}
               reactionNames={JSON.stringify(reactNames)}
               onAction={onAction}

@@ -7,13 +7,14 @@
 // wrap each piece in the spans that cover it, as React elements. Text is
 // only ever rendered as React text, never as HTML.
 
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Body, Message, Span } from './types'
 import { apiBase, getSession } from './api'
 import { fileUrl } from './addresses'
 import { isServerUrl } from './guard'
 import { refused } from './thirdparty'
 import { mentionSpans, type Mention } from './botcmd'
+import { parseMarkdown } from './markdown'
 
 const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
 
@@ -46,23 +47,45 @@ export function safeMediaUrl(url: string | undefined | null): string | null {
   }
 }
 
+/** Click-to-reveal spoiler span. */
+function Spoiler({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      aria-label={open ? undefined : 'Reveal spoiler'}
+      onClick={(ev) => {
+        if (!open) {
+          ev.stopPropagation()
+          setOpen(true)
+        }
+      }}
+      onKeyDown={(ev) => {
+        if (!open && (ev.key === 'Enter' || ev.key === ' ')) {
+          ev.preventDefault()
+          ev.stopPropagation()
+          setOpen(true)
+        }
+      }}
+      className={`rounded px-1 py-0.5 transition-colors ${
+        open ? 'bg-black/10 dark:bg-white/15' : 'cursor-pointer select-none bg-fg/80 text-transparent hover:bg-fg/70 dark:bg-white/25'
+      }`}
+    >
+      {children}
+    </span>
+  )
+}
+
 // Wrapping order, innermost first.
-const ORDER: Span['t'][] = ['code', 'italic', 'bold', 'mention', 'link']
+const ORDER: Span['t'][] = ['code', 'italic', 'bold', 'underline', 'strike', 'mention', 'link', 'spoiler']
 
-export function renderBody(body: Body | undefined, mentionName?: (addr: string) => string): ReactNode {
-  const text = body?.text ?? ''
-  const cps = Array.from(text)
-  const L = cps.length
-  const spans = (body?.spans || [])
-    .filter((s) => s && ORDER.includes(s.t) && Number.isInteger(s.s) && Number.isInteger(s.e))
-    .map((s) => ({ ...s, s: Math.max(0, Math.min(L, s.s)), e: Math.max(0, Math.min(L, s.e)) }))
-    .filter((s) => s.s < s.e)
-  if (!spans.length) return text
-
-  const cuts = new Set<number>([0, L])
+function renderInline(cps: string[], from: number, to: number, spans: Span[], mentionName?: (addr: string) => string): ReactNode[] {
+  const cuts = new Set<number>([from, to])
   for (const s of spans) {
-    cuts.add(s.s)
-    cuts.add(s.e)
+    if (s.e <= from || s.s >= to) continue
+    cuts.add(Math.max(from, s.s))
+    cuts.add(Math.min(to, s.e))
   }
   const pts = [...cuts].sort((a, b) => a - b)
   const out: ReactNode[] = []
@@ -74,11 +97,11 @@ export function renderBody(body: Body | undefined, mentionName?: (addr: string) 
     for (const t of ORDER) {
       const sp = active.find((s) => s.t === t)
       if (!sp) continue
-      const k = `${t}${i}`
+      const k = `${t}${a}`
       switch (t) {
         case 'code':
           node = (
-            <code key={k} className="rounded bg-black/10 px-1 py-0.5 font-mono text-[0.9em] dark:bg-white/10">
+            <code key={k} className="rounded bg-black/12 px-1 py-0.5 font-mono text-[0.88em] dark:bg-white/15">
               {node}
             </code>
           )
@@ -88,6 +111,15 @@ export function renderBody(body: Body | undefined, mentionName?: (addr: string) 
           break
         case 'bold':
           node = <strong key={k} className="font-semibold">{node}</strong>
+          break
+        case 'underline':
+          node = <u key={k} className="underline underline-offset-2">{node}</u>
+          break
+        case 'strike':
+          node = <del key={k} className="line-through opacity-85">{node}</del>
+          break
+        case 'spoiler':
+          node = <Spoiler key={k}>{node}</Spoiler>
           break
         case 'mention':
           node = (
@@ -108,8 +140,48 @@ export function renderBody(body: Body | undefined, mentionName?: (addr: string) 
         }
       }
     }
-    out.push(<span key={i}>{node}</span>)
+    out.push(<span key={`s${a}`}>{node}</span>)
   }
+  return out
+}
+
+export function renderBody(body: Body | undefined, mentionName?: (addr: string) => string): ReactNode {
+  const text = body?.text ?? ''
+  const cps = Array.from(text)
+  const L = cps.length
+  const valid = new Set<Span['t']>([...ORDER, 'codeblock'])
+  const spans = (body?.spans || [])
+    .filter((s) => s && valid.has(s.t) && Number.isInteger(s.s) && Number.isInteger(s.e))
+    .map((s) => ({ ...s, s: Math.max(0, Math.min(L, s.s)), e: Math.max(0, Math.min(L, s.e)) }))
+    .filter((s) => s.s < s.e)
+  if (!spans.length) return text
+
+  const blocks = spans.filter((s) => s.t === 'codeblock').sort((a, b) => a.s - b.s)
+  const inline = spans.filter((s) => s.t !== 'codeblock')
+  if (!blocks.length) return renderInline(cps, 0, L, inline, mentionName)
+
+  const out: ReactNode[] = []
+  let pos = 0
+  for (const blk of blocks) {
+    if (blk.s < pos) continue
+    if (blk.s > pos) {
+      let end = blk.s
+      if (end > pos && cps[end - 1] === '\n') end--
+      if (end > pos) out.push(<span key={`t${pos}`}>{renderInline(cps, pos, end, inline, mentionName)}</span>)
+    }
+    out.push(
+      <pre
+        key={`cb${blk.s}`}
+        className="my-1.5 overflow-x-auto rounded-xl border border-black/10 bg-black/15 px-3 py-2 font-mono text-[13px] leading-relaxed dark:border-white/10 dark:bg-black/40"
+      >
+        {blk.lang && <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-65">{blk.lang}</div>}
+        <code>{cps.slice(blk.s, blk.e).join('')}</code>
+      </pre>,
+    )
+    pos = blk.e
+    if (pos < L && cps[pos] === '\n') pos++
+  }
+  if (pos < L) out.push(<span key={`t${pos}`}>{renderInline(cps, pos, L, inline, mentionName)}</span>)
   return out
 }
 
@@ -130,11 +202,14 @@ export function linkSpans(text: string): Span[] {
   return spans
 }
 
-/** A typed message's body: its links, and the people picked with `@`. */
+/** A typed message's body: Discord-style Markdown spans, links, and `@` mentions. */
 export function makeBody(text: string, mentions: Mention[] = []): Body {
-  const links = linkSpans(text)
-  const spans: Span[] = [...links, ...mentionSpans(text, mentions, links)].sort((a, b) => a.s - b.s)
-  return spans.length ? { text, spans } : { text }
+  const md = parseMarkdown(text)
+  const codeRanges = md.spans.filter((s) => s.t === 'code' || s.t === 'codeblock')
+  const inCode = (s: number, e: number) => codeRanges.some((r) => s < r.e && e > r.s)
+  const links = linkSpans(md.text).filter((l) => !inCode(l.s, l.e))
+  const spans: Span[] = [...md.spans, ...links, ...mentionSpans(md.text, mentions, [...links, ...codeRanges])].sort((a, b) => a.s - b.s)
+  return spans.length ? { text: md.text, spans } : { text: md.text }
 }
 
 /** One line for the conversation list, notifications and reply quotes. */
@@ -148,6 +223,8 @@ export function previewText(m: Message | null | undefined): string {
     if (m.body?.text) return m.body.text
     const f = m.files?.[0]
     if (!f || f.mime?.startsWith('image/')) return 'Photo'
+    if (f.mime?.startsWith('video/')) return 'Video'
+    if (f.mime?.startsWith('audio/')) return 'Audio'
     return f.name || 'File'
   }
   if (m.poll) return `Poll: ${m.poll.question}`

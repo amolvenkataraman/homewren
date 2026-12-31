@@ -198,7 +198,7 @@ func (s *Store) Find(ctx context.Context, viewerID string, q SearchQuery) (*Sear
 		}
 		pos = searchPos{similar: true}
 	}
-	if q.Similar && q.Text != "" && out.Next == "" {
+	if q.Similar && q.Text != "" && out.Next == "" && !s.SearchIndexOff {
 		more, next, err := f.similar(ctx, pos, q.Limit-len(hits))
 		if err != nil {
 			return nil, err
@@ -294,6 +294,9 @@ func (f *finder) exactText(a *args) (cond string, grams []int32, indexed bool) {
 	sub := func(s string) string {
 		p := a.add(likeAny(s))
 		return `(` + hasText + ` ILIKE ` + p + ` OR m.fallback ILIKE ` + p + ` OR m.transcript ILIKE ` + p + `)`
+	}
+	if f.s.SearchIndexOff {
+		return sub(f.q.Text), nil, false
 	}
 	words := func(q string) string {
 		return `(m.tsv @@ ` + q + ` OR to_tsvector('simple', m.transcript) @@ ` + q + `)`

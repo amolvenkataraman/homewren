@@ -208,7 +208,15 @@ func run() error {
 		log.Printf("ERROR: built-in bridges are off: %v", err)
 	}
 
-	go safe.Loop(ctx, "search index", st.RunSearchIndex)
+	if err := st.ConfigureSearchIndex(ctx, cfg.SearchIndex); err != nil {
+		return fmt.Errorf("search index: %w", err)
+	}
+	if cfg.SearchIndex {
+		log.Printf("search index: on (full word/trigram indexing)")
+		go safe.Loop(ctx, "search index", st.RunSearchIndex)
+	} else {
+		log.Printf("search index: off (lean DB; set HOMEWREN_SEARCH_INDEX=on to enable)")
+	}
 	if cfg.SpeechModel != "" {
 		exe, err := os.Executable()
 		if err != nil {

@@ -191,6 +191,10 @@ private class PhoneChat(private val chat: Chat, private val context: Context, pr
         f: FileRef, onDismiss: () -> Unit, title: String?, subtitle: String?, caption: String?, onReply: (() -> Unit)?, onReact: (() -> Unit)?,
     ) = com.amolven.homewren.ui.ImageViewer(f, onDismiss, title, subtitle, caption, onReply, onReact)
 
+    @Composable override fun VideoViewer(
+        f: FileRef, onDismiss: () -> Unit, title: String?, subtitle: String?, caption: String?, onReply: (() -> Unit)?, onReact: (() -> Unit)?,
+    ) = com.amolven.homewren.ui.VideoViewer(f, onDismiss, title, subtitle, caption, onReply, onReact)
+
     @Composable override fun canCall(): Boolean {
         val state by chat.callManager.state.collectAsState()
         return chat.callManager.available() && !state.active
@@ -277,6 +281,126 @@ fun ImageViewer(
             }
         }
     }
+}
+
+/**
+ * Full-screen in-app video viewer: fetches the video over the app's checked client into private cache,
+ * plays it with Android's VideoView + MediaController, and offers Reply, React, Share, and Save.
+ */
+@Composable
+fun VideoViewer(
+    f: FileRef,
+    onDismiss: () -> Unit,
+    title: String? = null,
+    subtitle: String? = null,
+    caption: String? = null,
+    onReply: (() -> Unit)? = null,
+    onReact: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val files = remember(context) { com.amolven.homewren.session.Chat.get(context).files }
+    var localFile by remember(f.id) { mutableStateOf<java.io.File?>(null) }
+    var error by remember(f.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(f.id, f.url) {
+        error = null
+        try {
+            localFile = files.fetch(f)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = "Couldn't load the video."
+        }
+    }
+    val white = androidx.compose.ui.graphics.Color.White
+    val scrim = androidx.compose.ui.graphics.Color(0x99000000)
+    FullScreen(onDismiss) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val ready = localFile
+            if (ready != null) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        android.widget.VideoView(ctx).apply {
+                            val mc = android.widget.MediaController(ctx)
+                            mc.setAnchorView(this)
+                            setMediaController(mc)
+                            setVideoPath(ready.absolutePath)
+                            setOnPreparedListener { mp ->
+                                mp.isLooping = false
+                                start()
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (error != null) {
+                NText(error!!, style = Nilaya.type.bodyLarge, color = white)
+            } else {
+                NText("Loading video…", style = Nilaya.type.bodyLarge, color = white.copy(alpha = 0.85f))
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().background(scrim).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            NIconButton(NIcons.Back, "Close", onClick = onDismiss, style = com.amolven.nilaya.ui.NIconButtonStyle.OverPhoto)
+            Column(modifier = Modifier.weight(1f)) {
+                NText(title ?: f.name.orEmpty(), style = Nilaya.type.bodyLargeStrong, color = white, maxLines = 1)
+                subtitle?.let { NText(it, style = Nilaya.type.meta, color = white.copy(alpha = 0.8f), maxLines = 1) }
+            }
+            if (f.url != null) {
+                NIconButton(NIcons.Share, "Open in another app", style = com.amolven.nilaya.ui.NIconButtonStyle.OverPhoto, onClick = {
+                    scope.launch { files.open(f) }
+                })
+            }
+        }
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(scrim)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
+        ) {
+            caption?.takeIf { it.isNotBlank() }?.let {
+                NText(it, style = Nilaya.type.bodyLarge, color = white, maxLines = 4, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
+            }
+            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                onReply?.let { PhotoAction(NIcons.Reply, "Reply", it) }
+                onReact?.let { PhotoAction(NIcons.Smile, "React", it) }
+                if (f.url != null) PhotoAction(NIcons.Download, "Save to phone") {
+                    scope.launch {
+                        val saved = saveVideo(context, f)
+                        NNotices.show(if (saved) "Saved to Movies/Chat." else "Couldn't save the video.")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private suspend fun saveVideo(context: android.content.Context, f: FileRef): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val url = f.url ?: return@withContext false
+    runCatching {
+        val resolver = context.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, f.name ?: "${f.id}.mp4")
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, f.mime ?: "video/mp4")
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_MOVIES + "/Chat")
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val item = resolver.insert(android.provider.MediaStore.Video.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+            ?: return@runCatching false
+        try {
+            com.amolven.homewren.session.Reach.files.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
+                if (!r.isSuccessful) error("HTTP ${r.code}")
+                resolver.openOutputStream(item)?.use { out -> r.body!!.byteStream().copyTo(out) } ?: error("no stream")
+            }
+            resolver.update(item, android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            true
+        } catch (e: Exception) {
+            resolver.delete(item, null, null)
+            throw e
+        }
+    }.getOrDefault(false)
 }
 
 @Composable

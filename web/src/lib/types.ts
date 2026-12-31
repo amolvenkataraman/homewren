@@ -137,13 +137,14 @@ export interface Conversation {
   unread?: number
 }
 
-export type SpanType = 'bold' | 'italic' | 'code' | 'link' | 'mention'
+export type SpanType = 'bold' | 'italic' | 'underline' | 'strike' | 'spoiler' | 'code' | 'codeblock' | 'link' | 'mention'
 export interface Span {
   t: SpanType
   s: number
   e: number
   href?: string
   addr?: string
+  lang?: string
 }
 export interface Body {
   text: string
