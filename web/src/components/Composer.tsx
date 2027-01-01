@@ -232,6 +232,9 @@ export default function Composer({
         return setShut(text)
       }
     }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'v' && canFiles && (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
+      tryAsyncClipboardImage()
+    }
     if (ev.key === 'Enter' && ev.shiftKey && !text.trim() && !ev.nativeEvent.isComposing) {
       ev.preventDefault()
       return
@@ -257,28 +260,98 @@ export default function Composer({
     else stopTyping()
   }
 
-  function onPaste(ev: ClipboardEvent<HTMLTextAreaElement>) {
-    if (!canFiles) return
-    let f: File | null = ev.clipboardData?.files?.[0] || null
-    if (!f && ev.clipboardData?.items) {
-      for (const item of Array.from(ev.clipboardData.items)) {
+  function attachPastedFile(raw: File) {
+    let f = raw
+    if (!f.name && f.type) {
+      const ext = f.type.split('/')[1]?.split(';')[0]?.replace(/[^a-z0-9]/gi, '') || 'bin'
+      f = new File([f], `pasted.${ext}`, { type: f.type })
+    }
+    attachRef.current(f)
+  }
+
+  function fileFromDataTransfer(cd: DataTransfer | null | undefined): File | null {
+    if (!cd) return null
+    if (cd.files?.length) return cd.files[0]
+    if (cd.items) {
+      for (const item of Array.from(cd.items)) {
         if (item.kind === 'file') {
-          f = item.getAsFile()
-          if (f) break
+          const f = item.getAsFile()
+          if (f) return f
         }
       }
     }
+    // Some Linux apps / WebKitGTK put copied images in text/html as data:image/... URIs.
+    const html = cd.getData?.('text/html') || ''
+    const m = /<img[^>]+src=["'](data:image\/([a-z0-9+.-]+);base64,([^"']+))["']/i.exec(html)
+    if (m) {
+      try {
+        const mime = `image/${m[2].toLowerCase()}`
+        const bin = atob(m[3])
+        const bytes = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+        const ext = m[2].replace(/[^a-z0-9]/gi, '') || 'png'
+        return new File([bytes], `pasted.${ext}`, { type: mime })
+      } catch {
+        // Ignore malformed data URI.
+      }
+    }
+    return null
+  }
+
+  function tryAsyncClipboardImage() {
+    // 1. Inside Tauri desktop: read directly from OS clipboard (fixes WebKitGTK on Linux).
+    const tauriInvoke = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<{ width: number; height: number; rgba: number[] } | null> } })
+      .__TAURI_INTERNALS__?.invoke
+    if (tauriInvoke) {
+      void tauriInvoke('read_clipboard_image')
+        .then((img) => {
+          if (!img || !img.width || !img.height || !img.rgba?.length) return
+          const canvas = document.createElement('canvas')
+          canvas.width = img.width
+          canvas.height = img.height
+          const ctx = canvas.getContext('2d')
+          if (!ctx) return
+          const data = new ImageData(new Uint8ClampedArray(img.rgba), img.width, img.height)
+          ctx.putImageData(data, 0, 0)
+          canvas.toBlob((blob) => {
+            if (blob) attachPastedFile(new File([blob], 'pasted.png', { type: 'image/png' }))
+          }, 'image/png')
+        })
+        .catch(() => {})
+      return
+    }
+    // 2. Standard browser Async Clipboard API fallback.
+    if (!navigator.clipboard?.read) return
+    void navigator.clipboard
+      .read()
+      .then(async (items) => {
+        for (const item of items) {
+          const imgType = item.types.find((t) => t.startsWith('image/'))
+          if (!imgType) continue
+          const blob = await item.getType(imgType)
+          const ext = imgType.split('/')[1]?.split(';')[0]?.replace(/[^a-z0-9]/gi, '') || 'png'
+          attachPastedFile(new File([blob], `pasted.${ext}`, { type: imgType }))
+          return
+        }
+      })
+      .catch(() => {})
+  }
+
+  function onPaste(ev: ClipboardEvent<HTMLTextAreaElement>) {
+    if (!canFiles) return
+    const f = fileFromDataTransfer(ev.clipboardData)
     if (f) {
       ev.preventDefault()
-      if (!f.name && f.type) {
-        const ext = f.type.split('/')[1]?.split(';')[0]?.replace(/[^a-z0-9]/gi, '') || 'bin'
-        f = new File([f], `pasted.${ext}`, { type: f.type })
-      }
-      attach(f)
+      attachPastedFile(f)
+      return
+    }
+    // WebKitGTK (Tauri on Linux) often leaves clipboardData empty for copied images.
+    if (!ev.clipboardData?.getData('text/plain')) {
+      tryAsyncClipboardImage()
     }
   }
 
-  // Files dropped anywhere on the open chat are attached (App.tsx keeps the browser from opening them).
+  // Files dropped or pasted anywhere on the open chat are attached (App.tsx keeps the browser from opening them).
   const [dropping, setDropping] = useState(false)
   const attachRef = useRef(attach)
   attachRef.current = attach
@@ -294,13 +367,27 @@ export default function Composer({
       if (ev.dataTransfer!.files.length > 1) toast('One file at a time: the first one was attached.', 'info')
       attachRef.current(ev.dataTransfer!.files[0])
     }
+    const onWinPaste = (ev: globalThis.ClipboardEvent) => {
+      if (document.querySelector('dialog[open]')) return
+      const target = ev.target as HTMLElement | null
+      if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable)) return
+      const f = fileFromDataTransfer(ev.clipboardData)
+      if (f) {
+        ev.preventDefault()
+        attachPastedFile(f)
+      } else if (!ev.clipboardData?.getData('text/plain')) {
+        tryAsyncClipboardImage()
+      }
+    }
     window.addEventListener('dragover', over)
     window.addEventListener('dragleave', leave)
     window.addEventListener('drop', drop)
+    window.addEventListener('paste', onWinPaste)
     return () => {
       window.removeEventListener('dragover', over)
       window.removeEventListener('dragleave', leave)
       window.removeEventListener('drop', drop)
+      window.removeEventListener('paste', onWinPaste)
     }
   }, [canFiles])
 
